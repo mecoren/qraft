@@ -1413,6 +1413,33 @@ fn json_document_tabs_keep_independent_text_and_output() {
     assert_eq!(state.input.text, "{\"b\":2}");
 }
 
+#[test]
+fn json_document_tabs_support_pin_rename_and_close_confirm() {
+    let mut state = super::ToolState::new("json_formatter");
+    assert!(state.toggle_doc_pin(0));
+    assert!(state.docs[0].pinned);
+    assert!(!state.toggle_doc_pin(0));
+    assert!(!state.docs[0].pinned);
+
+    assert!(state.start_doc_rename(0));
+    state.json_rename.as_mut().unwrap().1 = rune::TextEdit::new("Config");
+    state.confirm_doc_rename();
+    assert_eq!(state.docs[0].title, "Config");
+
+    state.new_doc();
+    state.docs[1].text = "{\"b\":2}".to_string();
+    assert!(!state.request_close_doc(1));
+    assert_eq!(state.json_close_confirm, Some(1));
+    state.cancel_close_doc();
+    assert_eq!(state.json_close_confirm, None);
+    assert_eq!(state.docs.len(), 2);
+
+    assert!(!state.request_close_doc(1));
+    state.confirm_close_doc();
+    assert_eq!(state.docs.len(), 1);
+    assert_eq!(state.json_close_confirm, None);
+}
+
 /// 46 个工具对空输入与垃圾输入都必须给出可读结果或错误：不 panic、不泄露原始 i18n 键。
 #[test]
 fn every_tool_survives_empty_and_garbage_input() {
@@ -1796,6 +1823,48 @@ fn folder_analyzer_hides_hidden_items_by_default() {
     .expect("search hidden");
     assert!(search_on.text.contains("Matches: 2"), "{}", search_on.text);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn json_array_table_sorts_and_exports_csv_tsv() {
+    let input = r#"[{"name":"B","score":2},{"name":"A","score":10},{"name":"C","score":1}]"#;
+    let csv = run_tool(
+        "json_array_table",
+        input,
+        &[("sort_column", json!("score")), ("format", json!("csv"))],
+    );
+    assert_eq!(
+        csv.text,
+        "name,score
+C,1
+B,2
+A,10"
+    );
+    assert!(csv.status.unwrap_or_default().contains("score"));
+
+    let tsv = run_tool(
+        "json_array_table",
+        input,
+        &[
+            ("sort_column", json!("name")),
+            ("sort_order", json!("desc")),
+            ("format", json!("tsv")),
+        ],
+    );
+    assert_eq!(
+        tsv.text,
+        "name	score
+C	1
+B	2
+A	10"
+    );
+
+    let quoted = run_tool(
+        "json_array_table",
+        r#"[{"note":"a,b","quote":"say \"hi\""},{"note":"plain","quote":"ok"}]"#,
+        &[("format", json!("csv"))],
+    );
+    assert!(quoted.text.contains("\"a,b\",\"say \"\"hi\"\"\""));
 }
 
 #[test]

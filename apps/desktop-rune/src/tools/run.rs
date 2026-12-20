@@ -3,6 +3,7 @@
 //! 每个工具从这里进入：先取参数，再调用 qraft-core（有 `backend_id` 的工具）
 //! 或 `crate::logic` 的同语义纯逻辑。UI 不参与规则。
 
+use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -2239,6 +2240,71 @@ fn json_array_table(input: &str, values: &Values, lang: Lang) -> Result<Outcome,
     if columns.is_empty() {
         return ok("");
     }
+    let sort_column = param_str(values, "sort_column").trim();
+    let descending = param_str(values, "sort_order") == "desc";
+    if !sort_column.is_empty()
+        && let Some(column) = columns
+            .iter()
+            .position(|name| name.eq_ignore_ascii_case(sort_column))
+    {
+        rows.sort_by(|left, right| {
+            let a = left.get(column).map_or("", String::as_str);
+            let b = right.get(column).map_or("", String::as_str);
+            // 空值始终排在末尾，升降序都保持可预期。
+            let a_empty = a.trim().is_empty();
+            let b_empty = b.trim().is_empty();
+            if a_empty != b_empty {
+                return if a_empty {
+                    std::cmp::Ordering::Greater
+                } else {
+                    std::cmp::Ordering::Less
+                };
+            }
+            let order = table_cell_cmp(a, b);
+            if descending { order.reverse() } else { order }
+        });
+    }
+
+    let format = param_str(values, "format");
+    let text = match format {
+        "csv" => table_rows_to_delimited(&columns, &rows, ','),
+        "tsv" => table_rows_to_delimited(&columns, &rows, '\t'),
+        _ => table_rows_to_markdown(&columns, &rows),
+    };
+    let mut status = format!("{} rows · {} columns", rows.len(), columns.len());
+    if !sort_column.is_empty()
+        && columns
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(sort_column))
+    {
+        let _ = write!(
+            status,
+            " · {} {sort_column} {}",
+            bi(lang, "按", "by"),
+            if descending {
+                bi(lang, "降序", "desc")
+            } else {
+                bi(lang, "升序", "asc")
+            }
+        );
+    }
+    Ok(Outcome {
+        text,
+        status: Some(status),
+        preview: Preview::None,
+    })
+}
+
+/// 表格单元格排序：两侧都是数字时按数值比较，否则不区分大小写按字典序。
+fn table_cell_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let (a, b) = (a.trim(), b.trim());
+    match (a.parse::<f64>(), b.parse::<f64>()) {
+        (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
+        _ => a.to_lowercase().cmp(&b.to_lowercase()),
+    }
+}
+
+fn table_rows_to_markdown(columns: &[String], rows: &[Vec<String>]) -> String {
     let escape = |text: &str| text.replace('|', "\\|").replace('\n', " ");
     let mut lines = Vec::new();
     lines.push(format!(
@@ -2257,15 +2323,41 @@ fn json_array_table(input: &str, values: &Values, lang: Lang) -> Result<Outcome,
             .collect::<Vec<_>>()
             .join(" | ")
     ));
-    for row in &rows {
+    for row in rows {
         let cells = row.iter().map(|cell| escape(cell)).collect::<Vec<_>>();
         lines.push(format!("| {} |", cells.join(" | ")));
     }
-    Ok(Outcome {
-        text: lines.join("\n"),
-        status: Some(format!("{} rows · {} columns", rows.len(), columns.len())),
-        preview: Preview::None,
-    })
+    lines.join("\n")
+}
+
+fn table_rows_to_delimited(columns: &[String], rows: &[Vec<String>], delimiter: char) -> String {
+    let cell = |value: &str| {
+        if delimiter == ',' {
+            if value.contains([',', '"', '\n', '\r']) {
+                return format!("\"{}\"", value.replace('"', "\"\""));
+            }
+            value.to_string()
+        } else {
+            value.replace(['\t', '\n', '\r'], " ")
+        }
+    };
+    let mut lines = Vec::with_capacity(rows.len() + 1);
+    lines.push(
+        columns
+            .iter()
+            .map(|column| cell(column))
+            .collect::<Vec<_>>()
+            .join(&delimiter.to_string()),
+    );
+    for row in rows {
+        lines.push(
+            row.iter()
+                .map(|value| cell(value))
+                .collect::<Vec<_>>()
+                .join(&delimiter.to_string()),
+        );
+    }
+    lines.join("\n")
 }
 
 fn color(input: &str, values: &Values) -> Result<Outcome, String> {

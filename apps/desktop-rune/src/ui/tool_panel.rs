@@ -197,6 +197,12 @@ pub fn render(
     }
     if fields::document_tabs(tool_id) {
         card = card.child(document_tabs_strip(state, theme, lang));
+        if let Some(bar) = json_rename_bar(state, theme, kit, lang) {
+            card = card.child(bar);
+        }
+        if let Some(bar) = json_close_bar(state, theme, lang) {
+            card = card.child(bar);
+        }
     }
     if tool_id == "text_compare" {
         card = card.child(compare_tabs_strip(state, theme, lang));
@@ -1983,30 +1989,34 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
         let active = index == state.active_doc;
         let title = doc.title.clone();
         let title_hint = title.clone();
+        let pinned = doc.pinned;
         let mut tab = row()
             .key(format!("json-doc-{index}"))
             .role("tab")
             .label(title.clone())
             .focusable(true)
             .h(24.0)
-            .max_w(160.0)
+            .max_w(168.0)
             .min_w(56.0)
             .items_center()
             .gap(6.0)
             .px(8.0)
             .radius(6.0)
-            .cursor(rune::Cursor::Pointer)
-            .child(
-                rune::text(title)
-                    .font(ui::small())
-                    .color(if active {
-                        theme.foreground
-                    } else {
-                        theme.muted_foreground
-                    })
-                    .truncate()
-                    .help_when_truncated(title_hint),
-            );
+            .cursor(rune::Cursor::Pointer);
+        if pinned {
+            tab = tab.child(glyph(&icons::Pin, 10.0, theme.primary));
+        }
+        tab = tab.child(
+            rune::text(title)
+                .font(ui::small())
+                .color(if active {
+                    theme.foreground
+                } else {
+                    theme.muted_foreground
+                })
+                .truncate()
+                .help_when_truncated(title_hint),
+        );
         if state.docs.len() > 1 {
             tab = tab.child(
                 rune::el()
@@ -2022,7 +2032,7 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
                     .press(theme.foreground.alpha(0.14))
                     .on_press(move |app: &mut QraftApp| {
                         if let Some(tool_id) = app.current_tool {
-                            app.tool_state(tool_id).close_doc(index);
+                            app.tool_state(tool_id).request_close_doc(index);
                         }
                     })
                     .child(glyph(&icons::X, 10.0, theme.muted_foreground)),
@@ -2033,11 +2043,16 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
         } else {
             tab = ui::interactive_row(tab, theme, 5.0);
         }
-        tabs = tabs.child(tab.on_press(move |app: &mut QraftApp| {
-            if let Some(tool_id) = app.current_tool {
-                app.tool_state(tool_id).switch_doc(index);
-            }
-        }));
+        tabs = tabs.child(
+            tab.on_secondary_press(move |app: &mut QraftApp, press, _tx: &mut Tx| {
+                app.json_tab_menu = Some((index, press));
+            })
+            .on_press(move |app: &mut QraftApp| {
+                if let Some(tool_id) = app.current_tool {
+                    app.tool_state(tool_id).switch_doc(index);
+                }
+            }),
+        );
     }
     tabs = tabs.child(icon_action(
         &icons::Plus,
@@ -2050,11 +2065,209 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
         },
     ));
     row()
+        .key("json-doc-tabs")
         .w_full()
         .h(30.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
         .child(row().grow(1.0).min_w(0.0).scroll_x().child(tabs))
+}
+
+fn json_bar_button(
+    key: &'static str,
+    label: &'static str,
+    icon: &'static rune::Icon,
+    primary: bool,
+    theme: &Theme,
+    on_press: impl Fn(&mut QraftApp) + 'static,
+) -> El {
+    rune::el()
+        .key(key)
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .press_on_return()
+        .h(24.0)
+        .items_center()
+        .gap(4.0)
+        .px(8.0)
+        .radius(6.0)
+        .cursor(rune::Cursor::Pointer)
+        .fill(if primary {
+            theme.primary
+        } else {
+            theme.secondary
+        })
+        .border(1.0, if primary { theme.primary } else { theme.border })
+        .hover(if primary {
+            theme.primary.alpha(0.88)
+        } else {
+            theme.foreground.alpha(0.06)
+        })
+        .press(theme.foreground.alpha(0.12))
+        .on_press(on_press)
+        .child(glyph(
+            icon,
+            12.0,
+            if primary {
+                theme.primary_foreground
+            } else {
+                theme.foreground
+            },
+        ))
+        .child(
+            rune::text(label)
+                .font(ui::small_medium())
+                .color(if primary {
+                    theme.primary_foreground
+                } else {
+                    theme.foreground
+                }),
+        )
+}
+
+fn json_rename_bar(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> Option<El> {
+    let (index, edit) = state.json_rename.as_ref()?;
+    if *index >= state.docs.len() {
+        return None;
+    }
+    let input = TextInput::new(edit)
+        .label(bi(lang, "标签名称", "Tab name").to_string())
+        .width(Some(220.0))
+        .height(24.0)
+        .autofocus()
+        .on_edit_opt(|app: &mut QraftApp| {
+            let tool_id = app.current_tool?;
+            app.tools
+                .get_mut(tool_id)?
+                .json_rename
+                .as_mut()
+                .map(|(_, edit)| edit)
+        })
+        .on_key(
+            |app: &mut QraftApp, event: &KeyEvent, _tx: &mut Tx| match event.key {
+                Key::Enter => {
+                    if let Some(tool_id) = app.current_tool {
+                        app.tool_state(tool_id).confirm_doc_rename();
+                    }
+                    true
+                }
+                Key::Escape => {
+                    if let Some(tool_id) = app.current_tool {
+                        app.tool_state(tool_id).cancel_doc_rename();
+                    }
+                    true
+                }
+                _ => false,
+            },
+        )
+        .build(kit)
+        .key("json-rename-input");
+    Some(
+        row()
+            .key("json-rename-bar")
+            .w_full()
+            .h(34.0)
+            .items_center()
+            .gap(8.0)
+            .px(10.0)
+            .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+            .fill(theme.muted)
+            .child(
+                rune::text(bi(lang, "重命名标签", "Rename tab"))
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
+            )
+            .child(input)
+            .child(json_bar_button(
+                "json-rename-confirm",
+                bi(lang, "确定", "Confirm"),
+                &icons::Check,
+                true,
+                theme,
+                |app: &mut QraftApp| {
+                    if let Some(tool_id) = app.current_tool {
+                        app.tool_state(tool_id).confirm_doc_rename();
+                    }
+                },
+            ))
+            .child(json_bar_button(
+                "json-rename-cancel",
+                bi(lang, "取消", "Cancel"),
+                &icons::X,
+                false,
+                theme,
+                |app: &mut QraftApp| {
+                    if let Some(tool_id) = app.current_tool {
+                        app.tool_state(tool_id).cancel_doc_rename();
+                    }
+                },
+            )),
+    )
+}
+
+fn json_close_bar(state: &ToolState, theme: &Theme, lang: Lang) -> Option<El> {
+    let index = state.json_close_confirm?;
+    let doc = state.docs.get(index)?;
+    let title = doc.title.clone();
+    let pinned = doc.pinned;
+    let message = if pinned {
+        format!(
+            "{}「{title}」",
+            bi(lang, "关闭固定标签？", "Close pinned tab?")
+        )
+    } else {
+        format!(
+            "{}「{title}」",
+            bi(
+                lang,
+                "关闭前确认：未保存内容将丢失",
+                "Close tab? Unsaved content will be lost"
+            )
+        )
+    };
+    Some(
+        row()
+            .key("json-close-confirm")
+            .w_full()
+            .items_center()
+            .gap(8.0)
+            .px(10.0)
+            .py(6.0)
+            .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+            .fill(theme.muted)
+            .child(
+                rune::text(message)
+                    .font(ui::small())
+                    .color(theme.muted_foreground)
+                    .grow(1.0)
+                    .truncate(),
+            )
+            .child(json_bar_button(
+                "json-close-cancel",
+                bi(lang, "取消", "Cancel"),
+                &icons::X,
+                false,
+                theme,
+                |app: &mut QraftApp| {
+                    if let Some(tool_id) = app.current_tool {
+                        app.tool_state(tool_id).cancel_close_doc();
+                    }
+                },
+            ))
+            .child(json_bar_button(
+                "json-close-discard",
+                bi(lang, "不保存关闭", "Close without saving"),
+                &icons::Trash2,
+                true,
+                theme,
+                |app: &mut QraftApp| {
+                    if let Some(tool_id) = app.current_tool {
+                        app.tool_state(tool_id).confirm_close_doc();
+                    }
+                },
+            )),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2179,7 +2392,8 @@ fn send_to_select(
     )
 }
 
-/// JSON 历史下拉：最近 10 条输入，点击载入并重新格式化。
+/// JSON 历史下拉：固定条目在前，其余按最近使用；每条带载入 / 固定 / 删除子菜单，
+/// 底部提供二段确认清空。
 fn json_history_menu(
     app: &QraftApp,
     state: &ToolState,
@@ -2193,9 +2407,12 @@ fn json_history_menu(
         .open(state.json_history_open)
         .min_width(320.0)
         .on_close(|app: &mut QraftApp| {
-            app.tool_state("json_formatter").json_history_open = false;
+            let state = app.tool_state("json_formatter");
+            state.json_history_open = false;
+            state.json_history_confirm = false;
         });
-    for (index, entry) in app.prefs.json_history.iter().enumerate() {
+    for (index, entry) in app.prefs.ordered_json_history().into_iter().enumerate() {
+        let pinned = app.prefs.json_history_pinned.contains(&entry);
         let summary = entry
             .lines()
             .find(|line| !line.trim().is_empty())
@@ -2205,23 +2422,81 @@ fn json_history_menu(
         } else {
             summary
         };
-        let text = entry.clone();
+        let label = if pinned {
+            format!("★ {summary}")
+        } else {
+            summary
+        };
+        let load_text = entry.clone();
+        let load = MenuItem::new(bi(lang, "载入", "Load"))
+            .key(format!("json-history-load-{index}"))
+            .icon(&icons::Clock)
+            .on_select(move |app: &mut QraftApp| {
+                let state = app.tool_state("json_formatter");
+                state.input = rune::TextEdit::new(load_text.clone());
+                state.json_history_open = false;
+                tools::execute_current(app);
+            });
+        let pin_text = entry.clone();
+        let pin = MenuItem::new(if pinned {
+            bi(lang, "取消固定", "Unpin")
+        } else {
+            bi(lang, "固定置顶", "Pin to top")
+        })
+        .key(format!("json-history-pin-{index}"))
+        .icon(if pinned { &icons::PinOff } else { &icons::Pin })
+        .on_select(move |app: &mut QraftApp| {
+            app.prefs.toggle_json_history_pin(&pin_text);
+            app.prefs.save();
+        });
+        let delete_text = entry.clone();
+        let delete = MenuItem::new(bi(lang, "删除", "Delete"))
+            .key(format!("json-history-delete-{index}"))
+            .icon(&icons::Trash2)
+            .danger(true)
+            .on_select(move |app: &mut QraftApp| {
+                app.prefs.remove_json_history(&delete_text);
+                app.prefs.save();
+            });
         menu = menu.item(
-            MenuItem::new(summary)
+            MenuItem::new(label)
                 .key(format!("json-history-{index}"))
+                .icon(if pinned { &icons::Star } else { &icons::Clock })
                 .description(format!(
                     "{} {}",
                     entry.chars().count(),
                     bi(lang, "字符", "chars")
                 ))
-                .on_select(move |app: &mut QraftApp| {
-                    let state = app.tool_state("json_formatter");
-                    state.input = rune::TextEdit::new(text.clone());
-                    state.json_history_open = false;
-                    tools::execute_current(app);
-                }),
+                .submenu(
+                    vec![
+                        MenuEntry::item(load),
+                        MenuEntry::item(pin),
+                        MenuEntry::item(delete),
+                    ],
+                    false,
+                ),
         );
     }
+    let clear_label = if state.json_history_confirm {
+        bi(lang, "再次点击确认清空", "Click again to clear all")
+    } else {
+        bi(lang, "清空 JSON 历史", "Clear JSON history")
+    };
+    menu = menu.separator().item(
+        MenuItem::new(clear_label)
+            .key("json-history-clear")
+            .icon(&icons::Trash2)
+            .danger(true)
+            .on_select(|app: &mut QraftApp| {
+                if app.tool_state("json_formatter").json_history_confirm {
+                    app.prefs.clear_json_history();
+                    app.prefs.save();
+                    app.tool_state("json_formatter").json_history_confirm = false;
+                } else {
+                    app.tool_state("json_formatter").json_history_confirm = true;
+                }
+            }),
+    );
     let trigger = icon_action(&icons::Clock, bi(lang, "历史", "History"), theme, |app| {
         let state = app.tool_state("json_formatter");
         state.json_history_open = !state.json_history_open;
