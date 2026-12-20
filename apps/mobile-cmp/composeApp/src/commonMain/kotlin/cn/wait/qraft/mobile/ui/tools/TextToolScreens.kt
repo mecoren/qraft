@@ -48,6 +48,7 @@ import cn.wait.qraft.mobile.core.engines.DuplicateDetector
 import cn.wait.qraft.mobile.core.engines.DuplicateMatchMode
 import cn.wait.qraft.mobile.core.engines.DuplicateResult
 import cn.wait.qraft.mobile.core.engines.ExtractPreset
+import cn.wait.qraft.mobile.core.engines.LatexLayout
 import cn.wait.qraft.mobile.core.engines.LatexMath
 import cn.wait.qraft.mobile.core.engines.ListCompareMode
 import cn.wait.qraft.mobile.core.engines.ListComparer
@@ -62,6 +63,7 @@ import cn.wait.qraft.mobile.core.engines.UnduplicateMode
 import cn.wait.qraft.mobile.core.engines.applyTextOp
 import cn.wait.qraft.mobile.core.engines.textStats
 import cn.wait.qraft.mobile.ui.components.LinearInput
+import cn.wait.qraft.mobile.ui.components.MathBlockView
 import cn.wait.qraft.mobile.ui.components.MermaidDiagramView
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QraftCard
@@ -713,15 +715,15 @@ private fun MarkdownPreview(markdown: String) {
                             .padding(vertical = 10.dp, horizontal = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
+                        MathBlockView(
+                            node = remember(block.tex) { LatexLayout.parse(block.tex) },
+                        )
                         Text(
                             text = LatexMath.render(block.tex),
-                            style = Linear.Title.copy(
-                                fontFamily = FontFamily.Serif,
-                                fontStyle = FontStyle.Italic,
-                                fontSize = 17.sp,
-                                lineHeight = 24.sp,
-                            ),
-                            color = Linear.Ink,
+                            style = Linear.Caption,
+                            color = Linear.Ink3,
+                            modifier = Modifier.padding(top = 4.dp),
+                            maxLines = 2,
                         )
                     }
                     is MdBlock.Quote -> Text(
@@ -767,7 +769,9 @@ private fun MarkdownPreview(markdown: String) {
                             null
                         }
                         val supported = mermaidDiagram is MermaidDiagram.Flowchart ||
-                            mermaidDiagram is MermaidDiagram.Sequence
+                            mermaidDiagram is MermaidDiagram.Sequence ||
+                            mermaidDiagram is MermaidDiagram.Pie ||
+                            mermaidDiagram is MermaidDiagram.Relation
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -779,11 +783,16 @@ private fun MarkdownPreview(markdown: String) {
                                 modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                val label = when {
-                                    supported && mermaidDiagram is MermaidDiagram.Flowchart ->
-                                        tr("mermaid · 流程图", "mermaid · flowchart")
-                                    supported && mermaidDiagram is MermaidDiagram.Sequence ->
-                                        tr("mermaid · 时序图", "mermaid · sequence")
+                                val label = when (mermaidDiagram) {
+                                    is MermaidDiagram.Flowchart -> tr("mermaid · 流程图", "mermaid · flowchart")
+                                    is MermaidDiagram.Sequence -> tr("mermaid · 时序图", "mermaid · sequence")
+                                    is MermaidDiagram.Pie -> tr("mermaid · 饼图", "mermaid · pie")
+                                    is MermaidDiagram.Relation -> when (mermaidDiagram.graph.kind) {
+                                        "stateDiagram" -> tr("mermaid · 状态图", "mermaid · state")
+                                        "classDiagram" -> tr("mermaid · 类图", "mermaid · class")
+                                        "erDiagram" -> tr("mermaid · ER 图", "mermaid · ER")
+                                        else -> "mermaid · ${mermaidDiagram.graph.kind}"
+                                    }
                                     else -> block.language.ifEmpty { "code" }
                                 }
                                 Text(

@@ -108,8 +108,10 @@ class MarkdownMathMermaidTest {
         val html = MarkdownEngine.renderHtml(markdown)
         assertTrue(html.contains("<pre class=\"mermaid\">"))
         assertTrue(html.contains("graph TD"))
-        val unsupported = MermaidEngine.parse("pie title Pets\n\"Dogs\": 386")
+        val supported = MermaidEngine.parse("pie title Pets\n\"Dogs\": 386")
+        assertTrue(supported is MermaidDiagram.Pie)
+        val unsupported = MermaidEngine.parse("gantt\ntitle Plan")
         assertTrue(unsupported is MermaidDiagram.Unsupported)
-        assertTrue((unsupported as MermaidDiagram.Unsupported).reason.contains("pie"))
+        assertTrue((unsupported as MermaidDiagram.Unsupported).reason.contains("gantt"))
     }
 }
