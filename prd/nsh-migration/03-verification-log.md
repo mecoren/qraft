@@ -208,3 +208,26 @@
 | `scripts/nsh-perf.ps1 -Rounds 3 -IdleSeconds 3`（隔离 `cn.wait.qraft.perf`，route=welcome） | 启动 587.4 / 419.5 / 375.7 ms → 中位 **419.5 ms**（门槛 550）；RSS 84.70 / 85.64 / 85.35 MB → 中位 **85.35 MB**（门槛 100）；空闲 CPU **0%**（门槛 1%）；**BUDGET_OK**。此前同机满载轮次曾出现 2369.8 ms 中位（RSS/CPU 仍达标），负载回落后复测达标 |
 | release 窗口冒烟 | 隔离 `QRAFT_APP_IDENTIFIER=cn.wait.qraft.test` + 临时 prefs/config/workspace，释放包 `dist/nsh/Qraft/Qraft.exe` 启动 `welcome` / `settings` / `xml_formatter`（`QRAFT_NSH_SAMPLE=1`）/ `markdown_editor` / `history`：窗口标题均为 `Qraft`，PrintWindow 截图 38–89 KB 非空；发现并修复 Markdown 预览标题栏动作按钮在 1200 宽三栏下被裁切（`PanelHeader wrap` 换行）后重捕确认全部按钮可见；截图仅存本地忽略目录 `apps/desktop-nsh/gui-test-screenshots/n10-*.png`，未入库 |
 | 已登记边界 | 目录树交互仅真机/底层 Rust 覆盖，未进无头用例；在线更新下载/安装/验签未在已发布 Release 上端到端实测（未配置 `updater.publicKey`，清单不验签）；无 Inno Setup 本机未产出安装器；仅 Windows x64 |
+
+## 11. N11（基准功能缺口补齐与生产交付，2026-12-20）
+
+| 检查 | 结果 |
+| --- | --- |
+| 缺口审计 | 冻结 Tauri 参考壳 vs NSH 只读审计：12 项缺口（P1 5 / P2 7）全部落地；计划与剩余边界落盘 `06-n11-parity-gap-plan.md` |
+| ext `cargo fmt -- --check` | 通过 |
+| ext `cargo clippy --all-targets -- -D warnings` | 退出 0（仅既有 MSRV/sqlformat 提示） |
+| ext `cargo test --locked` | **264 passed / 0 failed**（新增 `files::tests::detects_binary_samples`） |
+| `nsh check` | ✓ No type errors in .（ext crate check + tsc） |
+| `nsh test`（全量 ×2，隔离目录） | **298 passed / 0 failed**（Rust 264 + TSX 34）：40.3 s / 39.9 s；新增用例覆盖文件夹分析结构化面板/文本视图/文件详情、文本比较文件/补丁/折叠、Send-to 左右栏、JSON 转义/去转义/展开嵌套/时间戳/树展开折叠、正则 24 模板 + 搜索、重复行导出按钮、编辑器二进制护栏/Markdown 分栏预览、全局搜索命中行列跳转、QR 图像输入自动切读取、剪贴板/取色器入口、Markdown 外部修改冲突与重载 |
+| `node scripts/check-nsh-parity.mjs` | **13/13 PASS**（新增「N11 基准功能缺口补齐」；数据契约项允许 `src/clipboard-image.ts` 仅读剪贴板本地 URL 且无外网地址；双语 EXTRA 512 + `looks_binary` 文案） |
+| `node scripts/verify-release-tag.mjs v0.3.8 --skip-git` | 通过（7 处版本一致，双更新日志齐全） |
+| `check-gpui-parity.mjs` / `check-rune-parity.mjs` | **18/18** / **46/46 · 0.3.8** 通过 |
+| 根 workspace | `cargo fmt --all -- --check` 通过；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0；`cargo test --workspace --locked` 退出 0 |
+| Tauri 薄壳（冻结） | `cargo fmt --check` 通过；`cargo clippy --all-targets -- -D warnings` 退出 0；`cargo check --locked` 退出 0 |
+| 参考壳前端（冻结只读） | `pnpm prettier --check "src/**/*.{ts,tsx,css}"` 通过；`pnpm lint` 0 errors（159 既有 warnings）；`pnpm typecheck` 退出 0；`pnpm test` **191 files / 2222 tests passed** |
+| `nsh package --target windows --out .nsh/out` | ✓ TSX bundle **638.3 KB js / 715.7 KB bytecode**（570 ms）；release runner **48m46s**（同机多会话 cargo 构建争用）；产物 `Qraft/Qraft.exe` **81,452,032 B（77.68 MiB）** + `Qraft/nsh/` + 更新归档 `Qraft-0.3.8-windows-x86_64.zip` **33,997,017 B**；本机无 Inno Setup，生成 `.nsh/out/Qraft.iss` |
+| `package-windows.mjs --skip-build --package-dir .nsh/out/Qraft --out-dir dist/nsh` | 便携 zip `Qraft-NSH-0.3.8-Windows-x64.zip` **32,847,413 B（31.33 MiB）**，SHA256 `5a10c72c…91dc`；更新归档 SHA256 `c798eaa1…d8d64`；`nsh update-manifest` 生成 `latest.json`；`latest-nsh.json`；CycloneDX 1.5 SBOM **465 组件**；`SHA256SUMS.txt` 覆盖 7 资产；`Qraft.exe` SHA256 `fa259626…dde565d4` |
+| `node scripts/check-nsh-release-assets.mjs --dir dist/nsh` | PASS（7 资产哈希、便携 zip/latest-nsh、更新归档/latest.json、SBOM 字段与属性一致） |
+| `scripts/nsh-perf.ps1 -Rounds 3 -IdleSeconds 3` | 负载 59%（qemu/gradle）首测中位 853.8 ms（RSS 85.24 MB / CPU 0%，仅启动项未达）；负载 40% 复测 490.5 / 325.8 / 333.9 ms → 中位 **333.9 ms**（门槛 550）；RSS 85.79 / 84.98 / 84.93 MB → 中位 **84.98 MB**（门槛 100）；空闲 CPU **0%**（门槛 1%）；**BUDGET_OK** |
+| release 真窗冒烟（隔离 `cn.wait.qraft.test` + 临时 prefs/config/workspace） | `QRAFT_NSH_ROUTE=welcome` / `folder_analyzer`（`QRAFT_NSH_SAMPLE=1`，结构化面板显示 3 文件 / 0 目录 / 1.7 KB 与扩展名表）/ `json_formatter`（样例 + 新工具条动作按钮）：窗口标题均 `Qraft`，PrintWindow 截图 81,975 / 45,246 / 47,275 B 非空，布局无破损；截图仅存本地忽略目录 `apps/desktop-nsh/gui-test-screenshots/n11-*.png`，未入库 |
+| 已登记边界 | 见 `06-n11-parity-gap-plan.md` §2 与 `02-alignment-report.md` §10：全局搜索逐文件替换/分页/行内高亮、JSON 多文档标签/精度告警、文本比较多文档/同步滚动/块复制、Markdown 粘贴图片资源/打印、全局 Ctrl+V 捕获、原生 `<input type="color">` 不在 N11 范围；仅 Windows x64、安装器未签名、在线更新未在真实 Release 端到端实测 |

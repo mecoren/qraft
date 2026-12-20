@@ -40,3 +40,12 @@
 - Markdown：不落盘粘贴图片资源、不提供打印导出（NSH 无打印通道）；外部修改冲突已由 N11.2 的 mtime 校验 + 冲突条覆盖。
 - 图片工具剪贴板图片通过「粘贴图片」按钮读取（与 QR「粘贴图片 / 选择图片」），不注册全局 Ctrl+V 捕获以免影响文本输入。
 - 颜色取色器使用 `nsh/base` ColorPicker + 12 预设色块，替代 Tauri 的原生 `<input type="color">`。
+
+## 3. 执行结果（2026-12-20）
+
+| 节点 | 结果 | 验证读数 |
+| --- | --- | --- |
+| N11.0 | 只读审计 Tauri 基准 → 12 项缺口分级（P1 5 / P2 7）；落盘计划与账本；分支 `nsh/n11-parity-gaps` | 审计清单；基线 `main == origin/main`（`b5948a7d`） |
+| N11.1 | 纯 TSX 批次：文件夹分析结构化面板 + 模式感知选择器、文本比较文件/补丁/折叠、`json-tools.ts` 6 动作、24 条正则模板 + 搜索、Send-to 左右栏、重复行 TSV 导出 | 提交 `943ca038` → merge `976085a0` 已推送；`nsh check` 0；`nsh test` **295 passed**（Rust 264 + TSX 31） |
+| N11.2 | Rust+TSX 批次：二进制护栏（`looks_binary` / `ERR_BINARY_FILE`）、搜索命中跳转行列（修 `goToLine` 列重置）、QR 图像输入自动切读取、剪贴板图片（`clipboard-image.ts` + parity 白名单）、编辑器 Markdown 分栏预览、`nsh/base` ColorPicker + 预设色块；修复 i18n 并行语言竞态；parity 增 N11 项 | 提交 `cc89321e` → merge `2e2c8f6a` 已推送；ext 264；`nsh test` **297 passed**（Rust 264 + TSX 33）；parity **13/13** |
+| N11.3 | Markdown 保存 mtime 校验与冲突条（覆盖/重新载入/取消）+ 用例；README / `02` §10 / `03` §11 / 本计划回填；全量门禁 ×2；release 重新打包 + 便携打包 + 资产校验；性能 3 轮与真窗冒烟 | 提交 `e4728df5` → merge `f4590a5d` 已推送；`nsh test` **298 ×2**（40.3 s / 39.9 s）；`Qraft.exe` 81,452,032 B（77.68 MiB）；便携 zip 32,847,413 B（31.33 MiB，SHA256 `5a10c72c…91dc`）；更新归档 33,997,017 B；`latest.json` + SBOM 465 组件 + 资产校验 PASS；`nsh-perf.ps1 -Rounds 3` 中位 **333.9 ms / 84.98 MB / 0%** `BUDGET_OK`；真窗 `welcome/folder_analyzer/json_formatter` 标题 `Qraft`、截图 3 张非空 |
