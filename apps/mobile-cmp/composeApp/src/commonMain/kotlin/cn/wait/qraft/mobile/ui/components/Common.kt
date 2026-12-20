@@ -63,22 +63,21 @@ import top.yukonga.miuix.kmp.basic.Text
 fun toolTitle(text: LText, language: cn.wait.qraft.mobile.core.AppLanguage): String =
     if (language == cn.wait.qraft.mobile.core.AppLanguage.En) text.en else text.zh
 
-/** 工具行图标：28pt、7pt 圆角、中性 surface-2 底 + 7% 发丝描边（不使用分类彩色渐变）。 */
+/** 工具行图标：Miuix 风格圆角方块 + 主色淡底，glyph 用主色强调（Salt Player 列表图标语言）。 */
 @Composable
-fun ToolGlyph(spec: ToolSpec, size: Dp = 28.dp) {
+fun ToolGlyph(spec: ToolSpec, size: Dp = 40.dp) {
     Box(
         modifier = Modifier
             .size(size)
             .clip(Linear.RowIconShape)
-            .background(Linear.Surface2)
-            .border(1.dp, Linear.Hairline, Linear.RowIconShape),
+            .background(Linear.AccentSoft),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = spec.glyph,
-            color = Linear.Ink2,
-            fontSize = (size.value * 0.34f).sp,
-            fontWeight = FontWeight.Medium,
+            color = Linear.AccentInk,
+            fontSize = (size.value * 0.30f).sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
     }
@@ -115,7 +114,7 @@ fun SectionHeader(
     }
 }
 
-/** 数据面板：SaltUI Card 承载 surface-1、14pt 圆角与发丝描边；扁平无投影。 */
+/** 数据面板：SaltUI Card 承载 surfaceContainer、18pt 圆角；无描边、无投影（c001apk/Melox 卡片）。 */
 @OptIn(UnstableSaltUiApi::class)
 @Composable
 fun QraftCard(
@@ -131,7 +130,6 @@ fun QraftCard(
         modifier = base,
         shape = Linear.PanelShape,
         color = Linear.Surface1,
-        border = BorderStroke(1.dp, Linear.Hairline),
     ) {
         Column(Modifier.padding(contentPadding), content = content)
     }
@@ -216,7 +214,7 @@ fun SwitchRow(
     }
 }
 
-/** 互斥分段/过滤 chip：6pt 圆角、发丝描边；选中用表面抬升而非彩色；窄屏自动换行而非裁切。 */
+/** 互斥分段/过滤 chip：Miuix 胶囊、无描边；选中用主色淡底与主色文字；窄屏自动换行而非裁切。 */
 @Composable
 fun OptionChips(
     options: List<String>,
@@ -232,25 +230,20 @@ fun OptionChips(
         options.forEachIndexed { index, option ->
             val selected = index == selectedIndex
             val background by animateColorAsState(
-                targetValue = if (selected) Linear.Surface2 else Color.Transparent,
+                targetValue = if (selected) Linear.AccentSoft else Linear.Surface2.copy(alpha = 0.72f),
                 label = "chip-bg",
             )
-            val borderColor by animateColorAsState(
-                targetValue = if (selected) Linear.HairlineStrong else Linear.Hairline,
-                label = "chip-border",
-            )
             val textColor by animateColorAsState(
-                targetValue = if (selected) Linear.Ink else Linear.Ink2,
+                targetValue = if (selected) Linear.AccentInk else Linear.Ink2,
                 label = "chip-text",
             )
             Box(
                 modifier = Modifier
                     .height(34.dp)
-                    .clip(Linear.ChipShape)
+                    .clip(Linear.CapsuleShape)
                     .background(background)
-                    .border(1.dp, borderColor, Linear.ChipShape)
                     .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(index) })
-                    .padding(horizontal = 10.dp),
+                    .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -264,7 +257,7 @@ fun OptionChips(
     }
 }
 
-/** 单行/多行文本输入：6pt 圆角、surface-2 表面、7% 发丝描边。 */
+/** 单行/多行文本输入：Miuix 12pt 圆角、surfaceContainerHigh 表面、无描边。 */
 @Composable
 fun LinearInput(
     value: String,
@@ -274,7 +267,7 @@ fun LinearInput(
     singleLine: Boolean = true,
     secret: Boolean = false,
     textStyle: TextStyle = Linear.Body,
-    minHeight: Dp = 36.dp,
+    minHeight: Dp = 44.dp,
 ) {
     BasicTextField(
         value = value,
@@ -282,10 +275,9 @@ fun LinearInput(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = minHeight)
-            .clip(Linear.ChipShape)
+            .clip(Linear.RowIconShape)
             .background(Linear.Surface2)
-            .border(1.dp, Linear.Hairline, Linear.ChipShape)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         singleLine = singleLine,
         textStyle = textStyle.copy(color = Linear.Ink),
         cursorBrush = SolidColor(Linear.AccentInk),
@@ -436,18 +428,18 @@ fun CopyTextButton(text: String, modifier: Modifier = Modifier, label: String = 
     }
 }
 
-/** 属性/状态 chip：高 26、6pt 圆角、发丝描边（规范 5.5）。 */
+/** 属性/状态 chip：高 26、Miuix 胶囊、surfaceContainerHigh 表面。 */
 @Composable
 fun SmallPill(text: String, color: Color = Linear.Ink2) {
     Box(
         modifier = Modifier
             .height(26.dp)
-            .clip(Linear.ChipShape)
-            .border(1.dp, Linear.Hairline, Linear.ChipShape)
-            .padding(horizontal = 8.dp),
+            .clip(Linear.CapsuleShape)
+            .background(Linear.Surface2)
+            .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, style = Linear.Meta, color = color, maxLines = 1)
+        Text(text, style = Linear.MetaSmall, color = color, maxLines = 1)
     }
 }
 
@@ -485,7 +477,7 @@ fun EmptyState(icon: QIconKind, title: String, hint: String) {
     }
 }
 
-/** 页面顶栏：返回 + 标题 + 右侧动作，供工具页 / 设置 / 关于共用。 */
+/** 页面顶栏：Miuix 居中标题 + 返回 + 右侧动作（高 52dp），供设置 / 关于共用。 */
 @Composable
 fun PageTopBar(
     title: String,
@@ -496,14 +488,17 @@ fun PageTopBar(
     actions: (@Composable RowScope.() -> Unit)? = null,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp).height(48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconAction(QIconKind.Back, onBack, backDescription)
-        Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+        IconAction(QIconKind.Back, onBack, backDescription, tint = Linear.Ink)
+        Column(
+            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
                 text = title,
-                style = Linear.Title,
+                style = Linear.Title.copy(fontSize = 17.sp),
                 color = Linear.Ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -511,12 +506,16 @@ fun PageTopBar(
             if (subtitle != null) {
                 Text(
                     text = subtitle,
-                    style = Linear.MetaSmall,
+                    style = Linear.Caption,
                     color = Linear.Ink3,
                     maxLines = 1,
                 )
             }
         }
-        actions?.invoke(this)
+        if (actions != null) {
+            actions.invoke(this)
+        } else {
+            Box(Modifier.size(44.dp))
+        }
     }
 }

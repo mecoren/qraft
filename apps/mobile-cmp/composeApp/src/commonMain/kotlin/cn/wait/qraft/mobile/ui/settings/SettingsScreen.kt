@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.AppInfo
 import cn.wait.qraft.mobile.core.AppLanguage
 import cn.wait.qraft.mobile.core.QraftState
@@ -64,6 +66,20 @@ fun SettingsContent(state: QraftState, strings: Strings, embedded: Boolean) {
             bottom = if (embedded) 112.dp else 28.dp,
         ),
     ) {
+        if (embedded) {
+            item {
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = strings.t("设置", "Settings"),
+                        style = Linear.Title.copy(fontSize = 18.sp),
+                        color = Linear.Ink,
+                    )
+                }
+            }
+        }
         item {
             WorkspaceIdentity(strings)
         }
@@ -73,44 +89,52 @@ fun SettingsContent(state: QraftState, strings: Strings, embedded: Boolean) {
         }
         item {
             SettingsSectionLabel(strings.t("语言", "Language"))
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = Linear.RowV),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            QraftCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                Text(
-                    text = strings.t("界面语言", "Interface language"),
-                    style = Linear.Body,
-                    color = Linear.Ink,
-                    modifier = Modifier.weight(1f),
-                )
-                OptionChips(
-                    options = listOf("简体中文", "English"),
-                    selectedIndex = if (settings.language == AppLanguage.Zh) 0 else 1,
-                    onSelect = { index ->
-                        state.updateSettings {
-                            it.copy(language = if (index == 0) AppLanguage.Zh else AppLanguage.En)
-                        }
-                    },
-                    modifier = Modifier.weight(1.4f),
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = strings.t("界面语言", "Interface language"),
+                        style = Linear.Body,
+                        color = Linear.Ink,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OptionChips(
+                        options = listOf("简体中文", "English"),
+                        selectedIndex = if (settings.language == AppLanguage.Zh) 0 else 1,
+                        onSelect = { index ->
+                            state.updateSettings {
+                                it.copy(language = if (index == 0) AppLanguage.Zh else AppLanguage.En)
+                            }
+                        },
+                        modifier = Modifier.weight(1.4f),
+                    )
+                }
             }
         }
         item {
             SettingsSectionLabel(strings.t("数据", "Data"))
-            Column(Modifier.fillMaxWidth()) {
+            QraftCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            ) {
                 SettingActionRow(
                     title = strings.t("清空最近使用", "Clear recent history"),
                     subtitle = strings.t("${state.recents.size} 条记录", "${state.recents.size} entries"),
                     icon = QIconKind.Trash,
                 ) { confirm = "clear" }
-                DividerLine(startIndent = 30.dp)
+                DividerLine(startIndent = 34.dp)
                 SettingActionRow(
                     title = strings.t("恢复默认收藏", "Restore default favorites"),
                     subtitle = strings.t("重置为 Base64、JSON、哈希、二维码", "Reset to Base64, JSON, Hash, QR"),
                     icon = QIconKind.Refresh,
                 ) { confirm = "reset" }
-                DividerLine(startIndent = 30.dp)
+                DividerLine(startIndent = 34.dp)
                 SettingActionRow(
                     title = strings.t("管理扩展", "Manage extensions"),
                     subtitle = strings.t("查看扩展能力与移动端支持状态", "Inspect extension capabilities and mobile support"),
@@ -123,7 +147,7 @@ fun SettingsContent(state: QraftState, strings: Strings, embedded: Boolean) {
             QraftCard(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { state.open(Screen.About) },
-                contentPadding = PaddingValues(14.dp),
+                contentPadding = PaddingValues(16.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -134,11 +158,10 @@ fun SettingsContent(state: QraftState, strings: Strings, embedded: Boolean) {
                         modifier = Modifier
                             .size(36.dp)
                             .clip(Linear.RowIconShape)
-                            .background(Linear.Surface2)
-                            .border(1.dp, Linear.Hairline, Linear.RowIconShape),
+                            .background(Linear.AccentSoft),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("Q", style = Linear.Meta, color = Linear.Ink)
+                        Text("Q", style = Linear.Meta, color = Linear.AccentInk)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Qraft", style = Linear.Title, color = Linear.Ink)
@@ -196,11 +219,10 @@ private fun WorkspaceIdentity(strings: Strings) {
             modifier = Modifier
                 .size(40.dp)
                 .clip(Linear.RowIconShape)
-                .background(Linear.Surface2)
-                .border(1.dp, Linear.Hairline, Linear.RowIconShape),
+                .background(Linear.AccentSoft),
             contentAlignment = Alignment.Center,
         ) {
-            Text("Q", style = Linear.Title, color = Linear.Ink)
+            Text("Q", style = Linear.Title, color = Linear.AccentInk)
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Qraft", style = Linear.Title, color = Linear.Ink)
@@ -222,11 +244,11 @@ private fun SettingsSectionLabel(text: String) {
         text = text,
         style = Linear.Meta,
         color = Linear.Ink3,
-        modifier = Modifier.padding(top = Linear.GroupGap, bottom = 8.dp),
+        modifier = Modifier.padding(start = 4.dp, top = Linear.GroupGap, bottom = 8.dp),
     )
 }
 
-/** 外观：Linear 暗色 / 亮色按「跟随系统 / 浅色 / 深色」切换，并实时展示当前色板。 */
+/** 外观：Miuix 原生色板按「跟随系统 / 浅色 / 深色」切换，并实时展示当前色板。 */
 @Composable
 private fun LinearThemePanel(state: QraftState, strings: Strings) {
     val settings = state.settings
@@ -238,17 +260,17 @@ private fun LinearThemePanel(state: QraftState, strings: Strings) {
     }
     val subtitle = if (Linear.isLight) {
         strings.t(
-            "纸白画布 · 7% 墨色发丝线 · indigo 仅用于主操作",
-            "Paper canvas · 7% ink hairlines · indigo for the primary action only",
+            "Miuix 原生浅色 · #F7F7F7 画布 · 白卡容器",
+            "Native Miuix light · #F7F7F7 canvas · white cards",
         )
     } else {
         strings.t(
-            "中性暗色画布 · 低对比表面 · indigo 仅用于主操作",
-            "Neutral dark canvas · quiet surfaces · indigo for the primary action only",
+            "Miuix 原生暗色 · #101010 画布 · 抬升容器",
+            "Native Miuix dark · #101010 canvas · elevated containers",
         )
     }
 
-    QraftCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
+    QraftCard(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
