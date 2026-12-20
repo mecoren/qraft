@@ -55,7 +55,12 @@ release --check: 静态接线通过（未编译）
 
 - release 构建：`cargo build --release --locked --no-default-features` 退出 0，耗时 **20m59s**；
   `qraft-rune.exe` **76,649,984 B（73.10 MiB）**，sha256 `132b76e5b946bed4fd12bb9cbf71b2da0bdf87f73fe48072366cdd5d824103bc`。
-- 便携包与归档校验在 N4 提交后由干净 worktree 执行并回填（`package.mjs` + `verify-portable.mjs --require-clean`）。
+- 便携包（干净 main @ `49663a6d`，`QRAFT_TARGET_DIR` 指向本机 target）：`Qraft-0.3.8-Windows-Amd64-Rune-Portable.zip`
+  **30,708,764 B（29.29 MiB）**，sha256 `44f7f431a331495b1c8b963e26fb3d9bd2fa0fe784eb8765f50f56acf27c9a0a`；
+  内含 exe 76,649,984 B / README / VERSION.txt / SBOM 526 组件。
+- `node apps/desktop-rune/scripts/verify-portable.mjs --require-clean` → **5/5 OK**（SHA-256、4/4 条目无目录壳、
+  exe FileVersion 0.3.8、VERSION 版本/git/rune 快照/rustc 齐全、SBOM 526 组件/serial 一致）。
+- 包体仍高于 28MiB 档（较第 51 轮 29.22MiB +0.07MiB，因主题/字体/JSON/证书等功能新增），P4 维持 4 分并登记为后续优化项。
 
 ### 3.4 真窗性能
 
