@@ -1824,3 +1824,20 @@ fn json_array_table_handles_matrices_scalars_and_deep_flatten() {
     assert!(scalars.text.contains("| value |"), "{}", scalars.text);
     assert!(scalars.text.contains("| 1 |"), "{}", scalars.text);
 }
+
+#[test]
+fn color_converter_and_qrcode_defaults_match_tauri() {
+    let color_state = super::ToolState::new("color_converter");
+    assert_eq!(color_state.str_value("format"), "auto");
+    let out = run::execute(
+        "color_converter",
+        "rgb(59, 130, 246)",
+        &color_state.snapshot_values(),
+        None,
+    )
+    .expect("auto-detect color");
+    assert!(out.text.contains("#3b82f6"), "{}", out.text);
+
+    let qr_state = super::ToolState::new("qrcode_tool");
+    assert_eq!(qr_state.str_value("mode"), "scan");
+}

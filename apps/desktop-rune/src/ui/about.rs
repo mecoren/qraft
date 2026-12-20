@@ -159,6 +159,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                     .grow(1.0)
                     .min_h(0.0)
                     .scroll(ScrollSpec::default())
+                    .scroll_edge_fade(16.0)
                     .child(
                         col()
                             .w_full()

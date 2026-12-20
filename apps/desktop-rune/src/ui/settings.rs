@@ -127,6 +127,7 @@ pub fn render(
                 .min_w(0.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
+                .scroll_edge_fade(16.0)
                 .child(
                     col().w_full().padding(20.0).child(
                         col()
