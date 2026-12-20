@@ -38,6 +38,7 @@ import cn.wait.qraft.mobile.core.engines.PngOptimizer
 import cn.wait.qraft.mobile.ui.components.LinearInput
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QraftCard
+import cn.wait.qraft.mobile.ui.components.qraftDimImage
 import cn.wait.qraft.mobile.ui.theme.Linear
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -307,7 +308,7 @@ fun ImageConverterToolScreenImpl(strings: Strings) {
                 Image(
                     bitmap = image.asImageBitmap(),
                     contentDescription = strings.t("原图预览", "Original preview"),
-                    modifier = Modifier.fillMaxWidth().height(220.dp).clip(Linear.PanelShape),
+                    modifier = Modifier.fillMaxWidth().height(220.dp).clip(Linear.PanelShape).qraftDimImage(),
                     contentScale = ContentScale.Fit,
                 )
                 Text(
@@ -734,7 +735,7 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
                 Image(
                     bitmap = image.asImageBitmap(),
                     contentDescription = strings.t("PNG 预览", "PNG preview"),
-                    modifier = Modifier.fillMaxWidth().height(200.dp).clip(Linear.PanelShape),
+                    modifier = Modifier.fillMaxWidth().height(200.dp).clip(Linear.PanelShape).qraftDimImage(),
                     contentScale = ContentScale.Fit,
                 )
                 Text(
@@ -992,7 +993,7 @@ fun ColorBlindnessToolScreenImpl(strings: Strings) {
                 Image(
                     bitmap = image.asImageBitmap(),
                     contentDescription = strings.t("原图", "Original image"),
-                    modifier = Modifier.fillMaxWidth().height(180.dp).padding(top = 4.dp).clip(Linear.ChipShape),
+                    modifier = Modifier.fillMaxWidth().height(180.dp).padding(top = 4.dp).clip(Linear.ChipShape).qraftDimImage(),
                     contentScale = ContentScale.Fit,
                 )
                 simulated?.let { result ->
@@ -1000,7 +1001,7 @@ fun ColorBlindnessToolScreenImpl(strings: Strings) {
                     Image(
                         bitmap = result.asImageBitmap(),
                         contentDescription = strings.t("模拟结果", "Simulated result"),
-                        modifier = Modifier.fillMaxWidth().height(180.dp).padding(top = 4.dp).clip(Linear.ChipShape),
+                        modifier = Modifier.fillMaxWidth().height(180.dp).padding(top = 4.dp).clip(Linear.ChipShape).qraftDimImage(),
                         contentScale = ContentScale.Fit,
                     )
                 }

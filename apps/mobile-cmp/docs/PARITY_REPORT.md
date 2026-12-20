@@ -23,18 +23,21 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 单元测试方法数 (@Test) | 197 |
+| 单元测试方法数 (@Test) | 198 |
 | 当前版本更新日志条目 | ✅ 已包含 [1.7.0] |
 | 发布产物 | 由 `scripts/release.sh` 生成于 `release/v<version>/`（git 忽略，不入库），`verify-release.sh` 校验 |
 
-## UI 依赖约束（仅 Miuix + SaltUI）
+## UI 依赖约束（仅 Miuix）
 
 | 依赖声明 | 模块 | 版本引用 |
 | --- | --- | --- |
 | miuix-ui | top.yukonga.miuix.kmp:miuix-ui | miuix |
 | miuix-icons-symbol | top.yukonga.miuix.kmp:miuix-icons-symbol | miuix |
-| salt-ui | io.github.moriafly:salt-ui | saltui |
+| miuix-blur | top.yukonga.miuix.kmp:miuix-blur | miuix |
+| miuix-glass | top.yukonga.miuix.kmp:miuix-glass | miuix |
+| miuix-material | top.yukonga.miuix.kmp:miuix-material | miuix |
+| miuix-preference | top.yukonga.miuix.kmp:miuix-preference | miuix |
 
-- 允许的 UI 库仅 Miuix（top.yukonga.miuix.kmp）与 SaltUI（io.github.moriafly）。
+- 允许的 UI 库仅 Miuix（top.yukonga.miuix.kmp）。
 - Material/第三方 UI 引用扫描：✅ 未发现
-- UI 库声明数：3
+- UI 库声明数：6

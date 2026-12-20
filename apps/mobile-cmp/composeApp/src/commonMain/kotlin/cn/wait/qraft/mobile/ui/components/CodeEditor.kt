@@ -1,7 +1,5 @@
 package cn.wait.qraft.mobile.ui.components
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,15 +20,19 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.engines.CodeLanguage
 import cn.wait.qraft.mobile.core.engines.HighlightKind
 import cn.wait.qraft.mobile.core.engines.SyntaxHighlighter
 import cn.wait.qraft.mobile.ui.theme.Linear
-import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 
 /**
  * 带语法高亮的等宽编辑区。
@@ -56,11 +58,15 @@ fun HighlightedCodeArea(
         if ((composition?.max ?: 0) > value.length) composition = null
     }
 
-    val highlighted = remember(value, language, Linear.isLight) { highlight(value, language) }
+    val visualTransformation = remember(language, Linear.isLight) {
+        VisualTransformation { original ->
+            TransformedText(highlight(original.text, language), OffsetMapping.Identity)
+        }
+    }
 
-    BasicTextField(
+    TextField(
         value = TextFieldValue(
-            annotatedString = highlighted,
+            annotatedString = AnnotatedString(value),
             selection = selection,
             composition = composition,
         ),
@@ -70,6 +76,15 @@ fun HighlightedCodeArea(
             if (updated.text != value) onValueChange(updated.text)
         },
         modifier = modifier,
+        insideMargin = DpSize(0.dp, 0.dp),
+        colors = TextFieldDefaults.textFieldColors(
+            backgroundColor = Color.Transparent,
+            labelColor = Linear.Ink3,
+            borderColor = Color.Transparent,
+        ),
+        cornerRadius = 0.dp,
+        label = placeholder,
+        useLabelAsPlaceholder = placeholder.isNotEmpty(),
         readOnly = readOnly,
         textStyle = textStyle.copy(color = if (readOnly) Linear.Ink2 else Linear.Ink),
         cursorBrush = SolidColor(Linear.AccentInk),
@@ -78,19 +93,8 @@ fun HighlightedCodeArea(
             autoCorrectEnabled = false,
             imeAction = ImeAction.Default,
         ),
-        decorationBox = { inner ->
-            Box {
-                if (value.isEmpty() && placeholder.isNotEmpty()) {
-                    Text(
-                        text = placeholder,
-                        style = textStyle,
-                        color = Linear.Ink3,
-                        maxLines = 1,
-                    )
-                }
-                inner()
-            }
-        },
+        singleLine = false,
+        visualTransformation = visualTransformation,
     )
 }
 

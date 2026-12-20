@@ -29,13 +29,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import cn.wait.qraft.mobile.core.Strings
 import cn.wait.qraft.mobile.core.engines.DocxBlock
 import cn.wait.qraft.mobile.core.engines.DocxEditor
 import cn.wait.qraft.mobile.core.engines.DocxPageItem
 import cn.wait.qraft.mobile.core.engines.HtmlCodec
-import cn.wait.qraft.mobile.ui.components.LinearInput
+import cn.wait.qraft.mobile.ui.components.MiuixAlertDialog
+import cn.wait.qraft.mobile.ui.components.MiuixDialogButton
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.theme.Linear
@@ -43,6 +43,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
@@ -384,96 +385,89 @@ fun OfficeToolScreenImpl(strings: Strings) {
     }
 
     editing?.let { edit ->
-        Dialog(onDismissRequest = { editing = null }) {
-            QraftCard(Modifier.fillMaxWidth()) {
-                Text(
-                    "${strings.t("编辑单元格", "Edit cell")} ${columnName(edit.column)}${edit.row + 1}",
-                    style = Linear.Title,
-                    color = Linear.Ink,
-                )
-                edit.cell.formula?.let { formula ->
-                    Text(
-                        strings.t("原公式 =$formula（保存后将被替换）", "Formula =$formula (will be replaced on save)"),
-                        style = Linear.Caption,
-                        color = Linear.Ink3,
-                        modifier = Modifier.padding(top = 2.dp),
+        MiuixAlertDialog(
+            onDismissRequest = { editing = null },
+            title = { Text("${strings.t("编辑单元格", "Edit cell")} ${columnName(edit.column)}${edit.row + 1}") },
+            text = {
+                Column {
+                    edit.cell.formula?.let { formula ->
+                        Text(
+                            strings.t("原公式 =$formula（保存后将被替换）", "Formula =$formula (will be replaced on save)"),
+                            style = Linear.Caption,
+                            color = Linear.Ink3,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
+                    TextField(
+                        value = editValue,
+                        onValueChange = { editValue = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
                     )
                 }
-                Spacer(Modifier.height(8.dp))
-                LinearInput(
-                    value = editValue,
-                    onValueChange = { editValue = it },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ActionChip(strings.t("取消", "Cancel"), { editing = null })
-                    PrimaryButton(
-                        text = strings.t("保存", "Save"),
-                        onClick = {
-                            document?.let { doc ->
-                                val sheets = doc.sheets.mapIndexed { sheetIndex, sheet ->
-                                    if (sheetIndex != edit.sheetIndex) {
-                                        sheet
-                                    } else {
-                                        val rows = sheet.rows.map { it.toMutableList() }.toMutableList()
-                                        while (rows.size <= edit.row) rows.add(mutableListOf())
-                                        val cells = rows[edit.row]
-                                        while (cells.size <= edit.column) cells.add(OfficeCell())
-                                        cells[edit.column] = OfficeCell(editValue, null)
-                                        sheet.copy(rows = rows.map { it.toList() })
-                                    }
+            },
+            dismissButton = {
+                MiuixDialogButton(onClick = { editing = null }) { Text(strings.t("取消", "Cancel")) }
+            },
+            confirmButton = {
+                MiuixDialogButton(
+                    onClick = {
+                        document?.let { doc ->
+                            val sheets = doc.sheets.mapIndexed { sheetIndex, sheet ->
+                                if (sheetIndex != edit.sheetIndex) {
+                                    sheet
+                                } else {
+                                    val rows = sheet.rows.map { it.toMutableList() }.toMutableList()
+                                    while (rows.size <= edit.row) rows.add(mutableListOf())
+                                    val cells = rows[edit.row]
+                                    while (cells.size <= edit.column) cells.add(OfficeCell())
+                                    cells[edit.column] = OfficeCell(editValue, null)
+                                    sheet.copy(rows = rows.map { it.toList() })
                                 }
-                                document = doc.copy(sheets = sheets)
                             }
-                            editing = null
-                        },
-                    )
-                }
-            }
-        }
+                            document = doc.copy(sheets = sheets)
+                        }
+                        editing = null
+                    },
+                ) { Text(strings.t("保存", "Save")) }
+            },
+        )
     }
 
     editingParagraph?.let { index ->
-        Dialog(onDismissRequest = { editingParagraph = null }) {
-            QraftCard(Modifier.fillMaxWidth()) {
-                Text(
-                    strings.t("编辑段落", "Edit paragraph"),
-                    style = Linear.Title,
-                    color = Linear.Ink,
-                )
-                Text(
-                    strings.t("保存后按段落写回 DOCX，保留段落属性与首个 run 样式。", "Saved back to the DOCX paragraph, keeping paragraph properties and the first run style."),
-                    style = Linear.Caption,
-                    color = Linear.Ink3,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-                Spacer(Modifier.height(8.dp))
-                LinearInput(
-                    value = editValue,
-                    onValueChange = { editValue = it },
-                    singleLine = false,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
-                )
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ActionChip(strings.t("取消", "Cancel"), { editingParagraph = null })
-                    PrimaryButton(
-                        text = strings.t("保存", "Save"),
-                        onClick = {
-                            docxEdits = docxEdits + (index to editValue)
-                            editingParagraph = null
-                        },
+        MiuixAlertDialog(
+            onDismissRequest = { editingParagraph = null },
+            title = { Text(strings.t("编辑段落", "Edit paragraph")) },
+            text = {
+                Column {
+                    Text(
+                        strings.t("保存后按段落写回 DOCX，保留段落属性与首个 run 样式。", "Saved back to the DOCX paragraph, keeping paragraph properties and the first run style."),
+                        style = Linear.Caption,
+                        color = Linear.Ink3,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                    TextField(
+                        value = editValue,
+                        onValueChange = { editValue = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = false,
+                        minLines = 4,
+                        maxLines = 8,
                     )
                 }
-            }
-        }
+            },
+            dismissButton = {
+                MiuixDialogButton(onClick = { editingParagraph = null }) { Text(strings.t("取消", "Cancel")) }
+            },
+            confirmButton = {
+                MiuixDialogButton(
+                    onClick = {
+                        docxEdits = docxEdits + (index to editValue)
+                        editingParagraph = null
+                    },
+                ) { Text(strings.t("保存", "Save")) }
+            },
+        )
     }
 }
 

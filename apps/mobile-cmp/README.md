@@ -1,8 +1,7 @@
 # Qraft Mobile
 
 Qraft 的 Compose Multiplatform 移动端，与桌面端共享工具语义与本地优先原则。
-仓库内没有 Flutter 工程，视觉与功能对标基线为桌面端 `tool-catalog.ts`、任务约定的
-Salt Player / SaltUI 列表美学，以及 Miuix 原生控件动效。
+仓库内没有 Flutter 工程，视觉与功能对标基线为桌面端 `tool-catalog.ts` 与 Miuix OS4 原生设计语言。
 
 ## 构建
 
@@ -23,7 +22,8 @@ bash scripts/promote-release.sh --version 1.6.0 --stage internal  # 灰度/正�
 bash scripts/perf-sample.sh             # 已连接设备上的冷启动 / 温启动 / PSS 采样（Markdown）
 ```
 
-当前版本 **1.7.0**：46 个工具、197 项引擎/状态/二进制单测；按 c001apk / Salt Player 重构 Miuix 原生视觉与卡片列表，
+当前版本 **1.7.0**：46 个工具、197 项引擎/状态/二进制单测；采用 Miuix OS4 顶栏与玻璃胶囊底部菜单、
+横向滑动主页签、主题设置页与原生组件，
 PNG 支持自适应调色板 Indexed PNG 与批量 ZIP，IP 解析器支持显式白名单归属地查询，PDF 支持表单填写与批注，
 Office 支持 docx 分页与段落编辑导出，Markdown 支持二维公式与六类 Mermaid 图表；能力矩阵 46 ✅ / 0 ◐。
 能力矩阵见 `docs/PARITY.md`，对标报告见 `docs/PARITY_REPORT.md`，
@@ -38,8 +38,8 @@ JDK 17+）、Android SDK（compileSdk 37.2）、Gradle wrapper 9.9.4；AGP 9.5.3
 ## 技术栈
 
 - Compose Multiplatform 1.13.0 / Kotlin 2.5.0 / AGP 9.5.3 / Gradle 9.9.4
-- Miuix UI 0.9.5-rc06（控件配色、原生 Switch 动效基准）
-- SaltUI 3.1.0（SaltTheme 主题、Card 表面、列表美学）
+- Miuix UI 0.9.5-rc06（ui / icons-symbol / blur / glass / material / preference，OS4 顶栏、底栏、卡片与偏好项）
+- 无其它 UI 框架
 - kotlinx-coroutines 1.11.0 / kotlinx-serialization 1.13.0 / kotlinx-datetime 0.9.0 / Okio 3.18.2
 - AndroidX Activity Compose 1.13.1 / Core KTX 1.20.0 / DocumentFile 1.1.0 / ZXing 3.6.0 / desugar_jdk_libs 2.1.5
 - BouncyCastle 1.87（bcprov / bcpkix，加密私钥与证书扩展解析）

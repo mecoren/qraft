@@ -60,8 +60,8 @@ check_apk() {
     fail "$(basename "$apk") 标记为 debuggable"
   fi
   if grep "uses-permission:" <<<"$badging" \
-    | grep -vqE "cn\.wait\.qraft\.mobile\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION|android\.permission\.INTERNET"; then
-    fail "$(basename "$apk") 出现未登记的权限声明（本地优先约束仅允许 DYNAMIC_RECEIVER_NOT_EXPORTED 与 ip_parser 归属地查询所需的 INTERNET）"
+    | grep -vqE "cn\.wait\.qraft\.mobile\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION|android\.permission\.INTERNET|android\.permission\.VIBRATE"; then
+    fail "$(basename "$apk") 出现未登记的权限声明（本地优先约束仅允许 DYNAMIC_RECEIVER_NOT_EXPORTED、ip_parser 归属地查询所需的 INTERNET 与自定义触感所需的 VIBRATE）"
   fi
   # INTERNET 仅允许白名单域名 ip-api.com：要求 Manifest 声明 networkSecurityConfig（release 资源压缩会重命名 XML 文件）。
   if ! "$AAPT2" dump xmltree "$apk" --file AndroidManifest.xml 2>/dev/null | grep -q "networkSecurityConfig"; then

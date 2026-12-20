@@ -1,12 +1,12 @@
 package cn.wait.qraft.mobile.ui.settings
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -14,22 +14,41 @@ import androidx.compose.ui.unit.dp
 import cn.wait.qraft.mobile.core.QraftState
 import cn.wait.qraft.mobile.core.Strings
 import cn.wait.qraft.mobile.ui.components.DividerLine
-import cn.wait.qraft.mobile.ui.components.PageTopBar
 import cn.wait.qraft.mobile.ui.components.QraftCard
+import cn.wait.qraft.mobile.ui.components.QraftIcons
+import cn.wait.qraft.mobile.ui.components.QraftScaffold
+import cn.wait.qraft.mobile.ui.components.QraftToolbarIconButton
+import cn.wait.qraft.mobile.ui.components.QraftTopBar
 import cn.wait.qraft.mobile.ui.theme.Linear
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
 fun ExtensionsScreen(state: QraftState, strings: Strings) {
-    Column(Modifier.fillMaxSize().background(Linear.Canvas)) {
-        PageTopBar(
-            title = strings.t("管理扩展", "Manage Extensions"),
-            onBack = { state.back() },
-            backDescription = strings.t("返回", "Back"),
-        )
+    QraftScaffold(
+        topBar = {
+            QraftTopBar(
+                title = strings.t("管理扩展", "Manage Extensions"),
+                navigationIcon = {
+                    QraftToolbarIconButton(onClick = { state.back() }) {
+                        Icon(
+                            imageVector = QraftIcons.chevronBackward,
+                            contentDescription = strings.t("返回", "Back"),
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                },
+            )
+        },
+    ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = Linear.Gutter, end = Linear.Gutter, top = 8.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(
+                start = Linear.Gutter,
+                end = Linear.Gutter,
+                top = padding.calculateTopPadding() + 8.dp,
+                bottom = padding.calculateBottomPadding() + 28.dp,
+            ),
         ) {
             item {
                 Text(
@@ -56,12 +75,14 @@ fun ExtensionsScreen(state: QraftState, strings: Strings) {
                     color = Linear.Ink3,
                     modifier = Modifier.padding(top = Linear.GroupGap, bottom = 6.dp),
                 )
-                Column(Modifier.fillMaxWidth()) {
-                    ExtensionRow("JSON 格式", strings.t("自定义规则与实体命名", "Custom rules and entity naming"))
-                    DividerLine()
-                    ExtensionRow("文本处理", strings.t("自定义替换管道", "Custom replacement pipelines"))
-                    DividerLine()
-                    ExtensionRow("颜色主题", strings.t("导入调色板（后续版本）", "Import palettes (future)"))
+                QraftCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+                    Column(Modifier.fillMaxWidth()) {
+                        ExtensionRow("JSON 格式", strings.t("自定义规则与实体命名", "Custom rules and entity naming"))
+                        DividerLine()
+                        ExtensionRow("文本处理", strings.t("自定义替换管道", "Custom replacement pipelines"))
+                        DividerLine()
+                        ExtensionRow("颜色主题", strings.t("导入调色板（后续版本）", "Import palettes (future)"))
+                    }
                 }
             }
             item {

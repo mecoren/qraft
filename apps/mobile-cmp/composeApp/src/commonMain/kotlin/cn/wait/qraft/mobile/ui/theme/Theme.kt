@@ -3,35 +3,54 @@ package cn.wait.qraft.mobile.ui.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.AppSettings
+import cn.wait.qraft.mobile.core.PaletteStyleOption
 import cn.wait.qraft.mobile.core.PlatformAppearance
 import cn.wait.qraft.mobile.core.ThemeMode
-import com.moriafly.salt.ui.SaltColors
-import com.moriafly.salt.ui.SaltConfigs
-import com.moriafly.salt.ui.SaltDynamicColors
-import com.moriafly.salt.ui.SaltTheme
+import cn.wait.qraft.mobile.core.ThemeType
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.Colors
+import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.theme.darkColorScheme
-import top.yukonga.miuix.kmp.theme.lightColorScheme
+import top.yukonga.miuix.kmp.theme.ThemeController
+import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
+
+/** 当前应用设置，供顶/底栏样式、外观选项等共享组件读取。 */
+val LocalAppSettings = staticCompositionLocalOf { AppSettings() }
+
+/** 与设置页下标一一对应的调色风格列表。 */
+internal val paletteStyleOptions: List<ThemePaletteStyle> = listOf(
+    ThemePaletteStyle.TonalSpot,
+    ThemePaletteStyle.Neutral,
+    ThemePaletteStyle.Vibrant,
+    ThemePaletteStyle.Expressive,
+    ThemePaletteStyle.Rainbow,
+    ThemePaletteStyle.FruitSalad,
+    ThemePaletteStyle.Monochrome,
+    ThemePaletteStyle.Fidelity,
+    ThemePaletteStyle.Content,
+)
 
 /**
- * Miuix 原生设计语言的色板镜像（与 c001apk 保持同一套色值）。
+ * Miuix 原生设计语言的色板镜像。
  *
- * 浅色画布取 Miuix `background`（#F7F7F7）、卡片取 `surfaceContainer`（白）；
- * 暗色画布按 c001apk 口径固定为 #101010，卡片/控件层由 Miuix `darkColorScheme`
- * 的容器色自然抬升。自定义组件只读取本对象，Miuix/SaltUI 控件读取同一份 scheme，
- * 避免出现两套灰度。
+ * 浅色画布取 Miuix `background`、卡片取 `surfaceContainer`（白）；暗色画布固定为 #101010
+ * （纯黑模式为 #000000），卡片/控件层由 Miuix 配色方案的容器色自然抬升。
+ * 自定义组件与原生控件读取同一份配色，避免出现两套灰度。
  */
 data class LinearPalette(
     val isLight: Boolean,
@@ -115,7 +134,7 @@ val LinearLight = LinearPalette(
 /** 由 Miuix scheme 派生自定义组件色板，保持与原生控件同源。 */
 private fun paletteFrom(base: Colors, dark: Boolean): LinearPalette = LinearPalette(
     isLight = !dark,
-    canvas = if (dark) Color(0xFF101010) else base.background,
+    canvas = base.background,
     surface1 = base.surfaceContainer,
     surface2 = base.surfaceContainerHigh,
     hairline = base.dividerLine,
@@ -174,7 +193,7 @@ object Linear {
     val WarnSoft: Color get() = scheme.warnSoft
     val OkSoft: Color get() = scheme.okSoft
 
-    // —— 间距（c001apk 页面 12dp 边距 + Salt Player 卡片内 16dp）——
+    // —— 间距（12dp 页面边距 + 16dp 卡片内边距）——
     val Gutter = 12.dp
     val RowV = 10.dp
     val GroupGap = 20.dp
@@ -183,7 +202,7 @@ object Linear {
     // —— 圆角（Miuix 卡片 16dp，列表图标 12dp，胶囊 50%）——
     val ChipShape = RoundedCornerShape(10.dp)
     val RowIconShape = RoundedCornerShape(12.dp)
-    val PanelShape = RoundedCornerShape(18.dp)
+    val PanelShape = RoundedCornerShape(16.dp)
     val CapsuleShape = RoundedCornerShape(percent = 50)
 
     // —— 字体层级（Miuix 原生字号阶梯）——
@@ -249,7 +268,7 @@ object Linear {
         fontWeight = FontWeight.Normal,
         lineHeight = 16.sp,
     )
-    /** 11pt SF Mono：只用于纯 ASCII 编号、坐标轴刻度与短标识。 */
+    /** 11pt 等宽字体：只用于纯 ASCII 编号、坐标轴刻度与短标识。 */
     val Code = TextStyle(
         fontFamily = FontFamily.Monospace,
         fontSize = 11.sp,
@@ -265,27 +284,21 @@ object Linear {
     )
 }
 
-/** SaltUI 控件读取的配色：与 Miuix scheme 同源，卡片与列表融入同一表面层级。 */
-private fun saltColors(p: LinearPalette): SaltColors = SaltColors(
-    highlight = p.accent,
-    text = p.ink,
-    subText = p.ink2,
-    background = p.canvas,
-    subBackground = p.surface1,
-    popup = p.surface1,
-    stroke = p.hairlineStrong,
-    onHighlight = p.onAccent,
-    success = p.ok,
-    warning = p.warn,
-    error = p.urgent,
-)
+/** 全局字体缩放基准，作用于所有内容与栏内文字。 */
+private const val DefaultFontScale = 0.95f
+
+private fun parseSeedColor(hex: String): Color {
+    val clean = hex.trim().removePrefix("#")
+    val value = clean.takeIf { it.length == 6 }?.toLongOrNull(16)
+    return if (value != null) Color(0xFF000000L or value) else Color(0xFF6650A4)
+}
 
 /**
- * 应用主题：Miuix 原生明暗色板，跟随 `settings.themeMode`（跟随系统 / 浅色 / 深色）。
- * 旧 `dynamicColor` 字段继续持久化但不再覆盖色板。
+ * 应用主题：Miuix 原生配色方案，跟随主题模式、系统主题色、种子色与调色风格。
  *
- * SaltUI 负责页面表面与卡片材质，Miuix 负责控件配色与原生动效；两套主题共用同一份
- * Miuix scheme，浅色为系统默认白卡 + #F7F7F7 画布，暗色为 #101010 画布。
+ * - 开启「系统主题色」时走 Monet 配色（Android 12+ 使用系统壁纸色）；
+ * - 关闭后选择「默认」走 Miuix 原生明暗色板，其余颜色作为种子色驱动同一套配色引擎；
+ * - 暗色下画布固定 #101010，纯黑背景切换为 #000000。
  */
 @Composable
 fun QraftTheme(settings: AppSettings, content: @Composable () -> Unit) {
@@ -295,22 +308,47 @@ fun QraftTheme(settings: AppSettings, content: @Composable () -> Unit) {
         ThemeMode.Light -> false
         ThemeMode.Dark -> true
     }
-    val base = if (dark) {
-        darkColorScheme().copy(
-            background = Color(0xFF101010),
-            surface = Color(0xFF101010),
-        )
+    val nativeDefault = !settings.materialYou && settings.themeType == ThemeType.Default
+    val seed = if (settings.materialYou || nativeDefault) {
+        null
     } else {
-        lightColorScheme()
+        when (settings.themeType) {
+            ThemeType.Custom -> parseSeedColor(settings.customSeedColor)
+            ThemeType.Default -> null
+            else -> settings.themeType.seedArgb?.let(::Color) ?: Color(0xFF6650A4)
+        }
     }
-    val palette = remember(base, dark) { paletteFrom(base, dark) }
+    val mode = when {
+        nativeDefault && dark -> ColorSchemeMode.Dark
+        nativeDefault -> ColorSchemeMode.Light
+        dark -> ColorSchemeMode.MonetDark
+        else -> ColorSchemeMode.MonetLight
+    }
+    val style = paletteStyleOptions.getOrNull(settings.paletteStyle) ?: ThemePaletteStyle.TonalSpot
+    val controller = remember(mode, seed, style) {
+        ThemeController(colorSchemeMode = mode, keyColor = seed, paletteStyle = style)
+    }
+    val base = controller.currentColors()
+    val colors = if (dark) {
+        val background = if (settings.pureBlack) Color.Black else Color(0xFF101010)
+        base.copy(background = background, surface = background)
+    } else {
+        base
+    }
+    val palette = remember(colors, dark) { paletteFrom(colors, dark) }
     Linear.scheme = palette
-    PlatformAppearance(dark = dark)
-    val saltConfigs = remember(dark) { SaltConfigs.default(isDarkTheme = dark) }
-    val saltColors = remember(palette) { saltColors(palette) }
-    val saltDynamic = remember(saltColors) { SaltDynamicColors(light = saltColors, dark = saltColors) }
-    SaltTheme(configs = saltConfigs, dynamicColors = saltDynamic) {
-        MiuixTheme(base) {
+    PlatformAppearance(dark)
+    val density = LocalDensity.current
+
+    MiuixTheme(colors = colors) {
+        CompositionLocalProvider(
+            LocalAppSettings provides settings,
+            LocalContentColor provides colors.onSurface,
+            LocalDensity provides Density(
+                density = density.density * settings.contentScale,
+                fontScale = density.fontScale * settings.fontScale * DefaultFontScale,
+            ),
+        ) {
             content()
         }
     }
@@ -318,3 +356,7 @@ fun QraftTheme(settings: AppSettings, content: @Composable () -> Unit) {
 
 /** 兼容旧调用的品牌色别名；值与 Miuix primary 一致。 */
 val QraftBrand = Linear.Accent
+
+/** 确保所有外观枚举都被持久化层覆盖的编译期检查。 */
+@Suppress("unused")
+private val paletteStyleCount: Int = PaletteStyleOption.entries.size

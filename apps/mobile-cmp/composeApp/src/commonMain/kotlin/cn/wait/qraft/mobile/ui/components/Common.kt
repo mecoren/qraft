@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -49,21 +49,40 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.LText
 import cn.wait.qraft.mobile.core.ToolSpec
 import cn.wait.qraft.mobile.ui.theme.Linear
-import com.moriafly.salt.ui.Card
-import com.moriafly.salt.ui.UnstableSaltUiApi
+import cn.wait.qraft.mobile.ui.theme.LocalAppSettings
 import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.TextFieldDefaults
+
+/** 图片预览按「压暗图片」设置叠加轻微暗化层。 */
+@Composable
+fun Modifier.qraftDimImage(): Modifier {
+    val dim = LocalAppSettings.current.dimImages
+    return if (dim) {
+        drawWithContent {
+            drawContent()
+            drawRect(Color.Black.copy(alpha = 0.12f))
+        }
+    } else {
+        this
+    }
+}
 
 @Composable
 fun toolTitle(text: LText, language: cn.wait.qraft.mobile.core.AppLanguage): String =
     if (language == cn.wait.qraft.mobile.core.AppLanguage.En) text.en else text.zh
 
-/** 工具行图标：Miuix 风格圆角方块 + 主色淡底，glyph 用主色强调（Salt Player 列表图标语言）。 */
+/** 工具行图标：圆角方块 + 主色淡底，glyph 用主色强调。 */
 @Composable
 fun ToolGlyph(spec: ToolSpec, size: Dp = 40.dp) {
     Box(
@@ -114,8 +133,7 @@ fun SectionHeader(
     }
 }
 
-/** 数据面板：SaltUI Card 承载 surfaceContainer、18pt 圆角；无描边、无投影（c001apk/Melox 卡片）。 */
-@OptIn(UnstableSaltUiApi::class)
+/** 数据面板：Miuix 原生卡片承载 surfaceContainer 与圆角。 */
 @Composable
 fun QraftCard(
     modifier: Modifier = Modifier,
@@ -123,15 +141,22 @@ fun QraftCard(
     contentPadding: PaddingValues = PaddingValues(Linear.PanelPadding),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val base = modifier
-        .clip(Linear.PanelShape)
-        .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-    Card(
-        modifier = base,
-        shape = Linear.PanelShape,
-        color = Linear.Surface1,
-    ) {
-        Column(Modifier.padding(contentPadding), content = content)
+    val colors = CardDefaults.defaultColors(color = Linear.Surface1)
+    if (onClick != null) {
+        Card(
+            modifier = modifier,
+            insideMargin = contentPadding,
+            colors = colors,
+            onClick = onClick,
+            content = content,
+        )
+    } else {
+        Card(
+            modifier = modifier,
+            insideMargin = contentPadding,
+            colors = colors,
+            content = content,
+        )
     }
 }
 
@@ -257,7 +282,7 @@ fun OptionChips(
     }
 }
 
-/** 单行/多行文本输入：Miuix 12pt 圆角、surfaceContainerHigh 表面、无描边。 */
+/** 单行/多行文本输入：Miuix 原生 TextField，跟随主题配色与聚焦描边。 */
 @Composable
 fun LinearInput(
     value: String,
@@ -269,40 +294,37 @@ fun LinearInput(
     textStyle: TextStyle = Linear.Body,
     minHeight: Dp = 44.dp,
 ) {
-    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = minHeight)
-            .clip(Linear.RowIconShape)
-            .background(Linear.Surface2)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        singleLine = singleLine,
-        textStyle = textStyle.copy(color = Linear.Ink),
-        cursorBrush = SolidColor(Linear.AccentInk),
-        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(
-            capitalization = KeyboardCapitalization.None,
-            autoCorrectEnabled = false,
-            keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text,
-            imeAction = if (singleLine) ImeAction.Done else ImeAction.Default,
-        ),
-        decorationBox = { inner ->
-            Box(contentAlignment = Alignment.CenterStart) {
-                if (value.isEmpty() && placeholder.isNotEmpty()) {
-                    Text(
-                        text = placeholder,
-                        style = textStyle,
-                        color = Linear.Ink3,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                inner()
-            }
-        },
-    )
+    Box(
+        modifier = modifier.fillMaxWidth().heightIn(min = minHeight),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        TextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.fillMaxWidth().heightIn(min = minHeight),
+            insideMargin = DpSize(14.dp, 10.dp),
+            cornerRadius = 12.dp,
+            singleLine = singleLine,
+            textStyle = textStyle,
+            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.None,
+                autoCorrectEnabled = false,
+                keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text,
+                imeAction = if (singleLine) ImeAction.Done else ImeAction.Default,
+            ),
+        )
+        if (value.isEmpty() && placeholder.isNotEmpty()) {
+            Text(
+                text = placeholder,
+                style = textStyle,
+                color = Linear.Ink3,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 14.dp),
+            )
+        }
+    }
 }
 
 /**
@@ -322,29 +344,27 @@ fun CodeArea(
     monospace: Boolean = true,
 ) {
     val style = if (monospace) Linear.CodeArea else Linear.Body
-    BasicTextField(
+    TextField(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = (minLines * 20 + 24).dp)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .heightIn(min = (minLines * 20 + 24).dp),
+        insideMargin = DpSize(12.dp, 10.dp),
+        colors = TextFieldDefaults.textFieldColors(
+            backgroundColor = Color.Transparent,
+            labelColor = Linear.Ink3,
+            borderColor = Color.Transparent,
+        ),
+        cornerRadius = 0.dp,
+        label = placeholder,
+        useLabelAsPlaceholder = placeholder.isNotEmpty(),
         readOnly = readOnly,
         textStyle = style.copy(color = if (readOnly) Linear.Ink2 else Linear.Ink),
         cursorBrush = SolidColor(Linear.AccentInk),
+        singleLine = false,
         maxLines = maxLines,
-        decorationBox = { inner ->
-            Box {
-                if (value.isEmpty() && placeholder.isNotEmpty()) {
-                    Text(
-                        text = placeholder,
-                        style = style,
-                        color = Linear.Ink3,
-                    )
-                }
-                inner()
-            }
-        },
+        minLines = minLines,
     )
 }
 
@@ -477,7 +497,7 @@ fun EmptyState(icon: QIconKind, title: String, hint: String) {
     }
 }
 
-/** 页面顶栏：Miuix 居中标题 + 返回 + 右侧动作（高 52dp），供设置 / 关于共用。 */
+/** 页面顶栏：OS4 居中标题 + 玻璃返回按钮 + 右侧动作，供设置 / 关于等二级页共用。 */
 @Composable
 fun PageTopBar(
     title: String,
@@ -487,35 +507,21 @@ fun PageTopBar(
     backDescription: String = "返回",
     actions: (@Composable RowScope.() -> Unit)? = null,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp).height(48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconAction(QIconKind.Back, onBack, backDescription, tint = Linear.Ink)
-        Column(
-            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = title,
-                style = Linear.Title.copy(fontSize = 17.sp),
-                color = Linear.Ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (subtitle != null) {
-                Text(
-                    text = subtitle,
-                    style = Linear.Caption,
-                    color = Linear.Ink3,
-                    maxLines = 1,
+    QraftTopBar(
+        title = title,
+        subtitle = subtitle.orEmpty(),
+        modifier = modifier,
+        navigationIcon = {
+            QraftToolbarIconButton(onClick = onBack) {
+                Icon(
+                    imageVector = QraftIcons.chevronBackward,
+                    contentDescription = backDescription,
+                    modifier = Modifier.size(24.dp),
                 )
             }
-        }
-        if (actions != null) {
-            actions.invoke(this)
-        } else {
-            Box(Modifier.size(44.dp))
-        }
-    }
+        },
+        actions = {
+            if (actions != null) actions.invoke(this)
+        },
+    )
 }

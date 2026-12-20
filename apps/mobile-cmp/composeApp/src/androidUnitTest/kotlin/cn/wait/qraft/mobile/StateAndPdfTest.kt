@@ -1,9 +1,13 @@
 package cn.wait.qraft.mobile
 
 import cn.wait.qraft.mobile.core.AppLanguage
-import cn.wait.qraft.mobile.core.QraftState
+import cn.wait.qraft.mobile.core.BottomBarStyle
+import cn.wait.qraft.mobile.core.HapticStrength
 import cn.wait.qraft.mobile.core.KeyValueStore
+import cn.wait.qraft.mobile.core.QraftState
 import cn.wait.qraft.mobile.core.ThemeMode
+import cn.wait.qraft.mobile.core.ThemeType
+import cn.wait.qraft.mobile.core.TopBarStyle
 import cn.wait.qraft.mobile.core.TOOL_CATALOG
 import cn.wait.qraft.mobile.core.TOOL_ONLY_CATALOG
 import cn.wait.qraft.mobile.core.ToolCategory
@@ -123,6 +127,67 @@ class QraftStateTest {
         reloaded.resetFavorites()
         assertEquals("", store.getString("recents"))
         assertEquals("base64_codec,json_formatter,hash_calculator,qrcode_tool".split(",").toSet(), reloaded.favorites)
+    }
+
+    @Test
+    fun appearanceSettingsRoundTripAndLegacyDynamicColorCompat() {
+        val store = MemoryStore()
+        val state = QraftState(store)
+        state.updateSettings {
+            it.copy(
+                materialYou = true,
+                themeType = ThemeType.Custom,
+                customSeedColor = "12ABEF",
+                paletteStyle = 3,
+                pureBlack = true,
+                dimImages = false,
+                blurBars = true,
+                fontScale = 1.2f,
+                contentScale = 0.9f,
+                predictiveBack = false,
+                hapticFeedback = false,
+                customHaptics = true,
+                hapticStrength = HapticStrength.Strong,
+                reverseHapticEffects = true,
+                topBarStyle = TopBarStyle.Classic,
+                bottomBarStyle = BottomBarStyle.Floating,
+            )
+        }
+        val reloaded = QraftState(store)
+        assertTrue(reloaded.settings.materialYou)
+        assertEquals(ThemeType.Custom, reloaded.settings.themeType)
+        assertEquals("12ABEF", reloaded.settings.customSeedColor)
+        assertEquals(3, reloaded.settings.paletteStyle)
+        assertTrue(reloaded.settings.pureBlack)
+        assertFalse(reloaded.settings.dimImages)
+        assertTrue(reloaded.settings.blurBars)
+        assertEquals(1.2f, reloaded.settings.fontScale)
+        assertEquals(0.9f, reloaded.settings.contentScale)
+        assertFalse(reloaded.settings.predictiveBack)
+        assertFalse(reloaded.settings.hapticFeedback)
+        assertTrue(reloaded.settings.customHaptics)
+        assertEquals(HapticStrength.Strong, reloaded.settings.hapticStrength)
+        assertTrue(reloaded.settings.reverseHapticEffects)
+        assertEquals(TopBarStyle.Classic, reloaded.settings.topBarStyle)
+        assertEquals(BottomBarStyle.Floating, reloaded.settings.bottomBarStyle)
+
+        val defaults = QraftState(MemoryStore()).settings
+        assertFalse(defaults.materialYou)
+        assertFalse(defaults.blurBars)
+        assertTrue(defaults.dimImages)
+        assertTrue(defaults.predictiveBack)
+        assertTrue(defaults.hapticFeedback)
+        assertFalse(defaults.customHaptics)
+        assertEquals(HapticStrength.Medium, defaults.hapticStrength)
+        assertEquals(1f, defaults.fontScale)
+        assertEquals(1f, defaults.contentScale)
+        assertEquals(TopBarStyle.Os4, defaults.topBarStyle)
+        assertEquals(BottomBarStyle.Os4, defaults.bottomBarStyle)
+
+        val legacy = QraftState(MemoryStore(mapOf("settings.dynamicColor" to "true")))
+        assertTrue(legacy.settings.materialYou)
+        val invalidSeed = QraftState(MemoryStore(mapOf("settings.customSeedColor" to "#zzz")))
+        assertEquals("", invalidSeed.settings.customSeedColor)
     }
 }
 

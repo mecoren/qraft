@@ -62,7 +62,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.documentfile.provider.DocumentFile
 import cn.wait.qraft.mobile.core.Strings
 import cn.wait.qraft.mobile.core.engines.CodeLanguage
