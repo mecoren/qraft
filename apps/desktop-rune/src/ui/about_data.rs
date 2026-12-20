@@ -1,7 +1,8 @@
 //! 关于页的数据驱动分区：更新日志 / 第三方许可 / 开源组件。
 //!
-//! 数据复用 `apps/desktop-gpui/src/about/generated.rs`（由 `Tauri` changelog 与
-//! `AboutDialog` 生成），与 GPUI 版保持同一真相源；本模块只负责布局与交互。
+//! 更新日志与许可复用 `apps/desktop-gpui/src/about/generated.rs`（由 `Tauri` changelog 与
+//! `AboutDialog` 生成），与 GPUI 版保持同一真相源；组件页签改用本壳专用的
+//! `about_deps` 清单（Rune 壳无前端 JS 依赖），避免展示 React/Tauri 组件。
 
 use rune::{El, col, row};
 use rune_kit::{Kit, SegmentedControl};
@@ -13,6 +14,7 @@ use crate::theme::Theme;
 use crate::ui::{self, glyph};
 
 #[path = "../../../desktop-gpui/src/about/generated.rs"]
+#[allow(dead_code)]
 mod generated;
 
 /// 更新日志：版本卡可展开/折叠，分类用彩色徽标。
@@ -180,9 +182,12 @@ pub fn licenses(_app: &QraftApp, theme: &Theme, lang: Lang) -> El {
         .child(list)
 }
 
-/// 开源组件：前端 / Rust 两页签，行内展示版本、许可与仓库入口。
+/// 开源组件：核心组件 / Rust 依赖两页签（本壳专用清单），行内展示版本、许可与仓库入口。
 pub fn components(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
-    let labels = [bi(lang, "前端", "Frontend"), bi(lang, "Rust", "Rust")];
+    let labels = [
+        bi(lang, "核心组件", "Core"),
+        bi(lang, "Rust 依赖", "Rust crates"),
+    ];
     let current = app.about_component_tab.min(1);
     let picker = SegmentedControl::new(&labels, Some(current))
         .width(Some(220.0))
@@ -192,13 +197,13 @@ pub fn components(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
         })
         .build(kit);
 
-    let source = if current == 0 { "frontend" } else { "rust" };
+    let entries: &[super::about_deps::Component] = if current == 0 {
+        super::about_deps::CORE
+    } else {
+        super::about_deps::DEPENDENCIES
+    };
     let mut list = col().w_full().gap(0.0);
-    for (index, component) in generated::COMPONENTS
-        .iter()
-        .filter(|component| component.source == source)
-        .enumerate()
-    {
+    for (index, component) in entries.iter().enumerate() {
         let description = if lang.is_zh() {
             component.description_zh
         } else {
@@ -261,8 +266,8 @@ pub fn components(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
         .child(
             rune::text(bi(
                 lang,
-                "全部依赖均为宽松许可，完整清单见 THIRD-PARTY-NOTICES。",
-                "All dependencies use permissive licenses; see THIRD-PARTY-NOTICES.",
+                "Rune 壳核心组件与直接依赖的 Rust crate；完整传递依赖清单见随包 SBOM（qraft-rune-sbom.cdx.json）。",
+                "Rune shell core components and direct Rust crates; the full transitive list lives in the bundled SBOM (qraft-rune-sbom.cdx.json).",
             ))
             .font(ui::small())
             .color(theme.muted_foreground),

@@ -352,6 +352,7 @@ fn hits_panel(state: &LargeFileState, theme: &Theme, kit: &Kit, lang: Lang) -> E
         .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
         .fill(theme.popover)
         .scroll(ScrollSpec::default())
+        .scroll_edge_fade(16.0)
         .scroll_bar_styled(ui::scroll_style(kit, theme));
     if state.search_truncated {
         hits = hits.child(
@@ -503,6 +504,7 @@ fn lines_panel(
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default())
+        .scroll_edge_fade(20.0)
         .child(list)
         .scroll_bar(kit);
     col().w_full().grow(1.0).min_h(0.0).child(scroll)

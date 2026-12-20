@@ -171,6 +171,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
         .min_w(0.0)
         .w_full()
         .scroll(ScrollSpec::default())
+        .scroll_edge_fade(20.0)
         .child(content)
         .scroll_bar_styled(ui::scroll_style(kit, theme))
 }

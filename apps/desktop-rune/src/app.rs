@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use rune::{
     AppHandle, ColorScheme, Curve, Cx, Easing, El, ImageCache, Key, KeyEvent, TextEdit, Titlebar,
-    Tx, Waker, col,
+    Tx, Waker, col, row,
 };
 
 use crate::catalog;
@@ -369,7 +369,7 @@ impl Default for QraftApp {
             drag_files_over: false,
             drag_drop_target: None,
             palette_selected: None,
-            search_feature_mode: true,
+            search_feature_mode: false,
             search_page: 0,
             history_confirm: false,
             import_confirm: false,
@@ -826,6 +826,13 @@ impl QraftApp {
             self.tool_state(tool_id)
                 .set_value("source", serde_json::Value::String("file".to_string()));
         }
+        if tool_id == "qrcode_tool" {
+            self.tool_state(tool_id)
+                .set_value("mode", serde_json::Value::String("scan".to_string()));
+            if self.current_tool == Some(tool_id) {
+                crate::tools::execute_current(self);
+            }
+        }
     }
 
     /// 把一个工具的输出作为另一个工具的输入（send-to）。
@@ -833,6 +840,36 @@ impl QraftApp {
     /// `side` 1 表示送入第二个输入区（文本比较的 B 侧）。
     pub fn send_to(&mut self, tool_id: &'static str, text: String, side: u8) {
         if !catalog::is_available(tool_id) {
+            return;
+        }
+        // 文本编辑器走独立标签承载（Tauri openDroppedText 同口径），不覆盖当前标签正文。
+        if tool_id == "text_editor" && side == 0 {
+            self.open_tool(tool_id);
+            let title = bi(self.lang, "来自其他工具", "From another tool").to_string();
+            if let Some(index) = self
+                .editor
+                .tabs
+                .iter()
+                .position(|tab| tab.path.is_none() && tab.name == title)
+            {
+                crate::tools::editor::switch(self, index);
+            } else {
+                crate::tools::editor::new_tab(self);
+                if let Some(tab) = self.editor.tabs.get_mut(self.editor.active) {
+                    tab.name = title;
+                }
+            }
+            self.tool_state("text_editor").input = TextEdit::new(text.clone());
+            if let Some(tab) = self.editor.tabs.get_mut(self.editor.active) {
+                tab.text = text;
+            }
+            self.notify_info(
+                bi(self.lang, "已发送", "Sent").to_string(),
+                crate::catalog::by_id(tool_id).map_or_else(
+                    || tool_id.to_string(),
+                    |entry| catalog::name(entry, self.lang).to_string(),
+                ),
+            );
             return;
         }
         self.open_tool(tool_id);
@@ -1064,6 +1101,11 @@ impl QraftApp {
             .window_options(window_options)
             .color_scheme(color_scheme(self.palette))
             .cpu_first(rune::CpuFirst::Only)
+            .recover_panics_with(|app, report, cx| {
+                window_panic_fallback(app, report, cx.system_dark())
+            })
+            .on_panic(|_app, report, _tx| log_panic(report))
+            .capture_panic_location(true)
             .on_close_request(Self::on_close_request);
         app = app.on_close(|app: &mut Self, _tx| {
             let window = app.window_state;
@@ -1133,7 +1175,6 @@ impl QraftApp {
     /// 没有可打开文件时把已有窗口带到前台（`on_open_args` 存在时 rune 不再自动 reopen）。
     pub fn open_launch_args(&mut self, launch: &rune::LaunchArgs) {
         let cwd = launch.cwd().map(std::path::Path::to_path_buf);
-        let mut opened = false;
         for arg in launch.args() {
             let raw = std::path::PathBuf::from(arg.as_os_str());
             let path = if raw.is_absolute() {
@@ -1149,27 +1190,24 @@ impl QraftApp {
             let tool_id = crate::tools::documents::tool_for_path(&path).unwrap_or("text_editor");
             self.open_tool(tool_id);
             self.set_file(tool_id, path);
-            opened = true;
         }
-        if !opened && let Some(handle) = &self.handle {
+        // 二次启动转发文件后也必须把已有窗口带到前台（Tauri 同口径）。
+        if let Some(handle) = &self.handle {
             handle.focus();
         }
     }
 
-    /// 当前工具是否接受 Ctrl+V 剪贴板图片粘贴（二维码仅扫描模式）。
+    /// 当前工具是否接受 Ctrl+V 剪贴板图片粘贴（二维码读取与生成页均接受，粘贴后切到读取）。
     pub(crate) fn clipboard_image_tool(&self) -> Option<&'static str> {
         let tool_id = self.current_tool?;
-        let accepts = match tool_id {
+        let accepts = matches!(
+            tool_id,
             "image_converter"
-            | "png_compressor"
-            | "image_metadata"
-            | "color_blindness_simulator" => true,
-            "qrcode_tool" => self
-                .tools
-                .get("qrcode_tool")
-                .is_some_and(|state| state.str_value("mode") == "scan"),
-            _ => false,
-        };
+                | "png_compressor"
+                | "image_metadata"
+                | "color_blindness_simulator"
+                | "qrcode_tool"
+        );
         accepts.then_some(tool_id)
     }
 
@@ -2099,50 +2137,71 @@ pub fn detection_reason(lang: crate::i18n::Lang, key: &str) -> String {
     .to_string()
 }
 
-/// 剪贴板建议条。
-fn clipboard_bar(
-    app: &QraftApp,
-    theme: &Theme,
-    detection: crate::logic::clipboard_detect::Detection,
-) -> El {
+/// 剪贴板建议条：最多 3 个可点击 chip（对齐 Tauri/GPUI `ClipboardDetectBar`）。
+fn clipboard_bar(app: &QraftApp, theme: &Theme) -> El {
     let lang = app.lang;
-    let tool_id = detection.tool_id;
-    let entry = crate::catalog::by_id(tool_id);
-    let reason = detection_reason(lang, detection.reason);
-    let name = entry.map_or(tool_id, |entry| crate::catalog::name(entry, lang));
-    rune::row()
-        .key("clipboard-bar")
-        .w_full()
-        .h(36.0)
+    let mut chips = row()
         .items_center()
-        .gap(10.0)
-        .px(12.0)
-        .fill(theme.primary.alpha(if theme.light { 0.08 } else { 0.14 }))
-        .border_sides([0.0, 0.0, 1.0, 0.0], theme.primary.alpha(0.25))
-        .child(glyph(&crate::catalog::icons::Sparkles, 15.0, theme.primary))
-        .child(
-            rune::text(format!("{reason} · {name}"))
-                .font(ui::small())
-                .color(theme.foreground)
-                .grow(1.0)
-                .truncate(),
-        )
-        .child(
+        .gap(6.0)
+        .min_w(0.0)
+        .flex_wrap()
+        .grow(1.0);
+    for detection in app.clipboard_detections.iter().take(3) {
+        let tool_id = detection.tool_id;
+        let entry = crate::catalog::by_id(tool_id);
+        let reason = detection_reason(lang, detection.reason);
+        let name = entry.map_or(tool_id, |entry| crate::catalog::name(entry, lang));
+        chips = chips.child(
             rune::row()
+                .key(format!("clipboard-chip-{tool_id}"))
+                .role("button")
+                .label(format!("{reason} {name}"))
+                .focusable(true)
+                .press_on_return()
                 .h(22.0)
                 .items_center()
                 .gap(4.0)
                 .px(8.0)
                 .radius(6.0)
-                .fill(theme.primary)
+                .fill(theme.background)
+                .border(1.0, theme.border)
+                .hover(ui::hover_fill(theme))
+                .press(ui::press_fill(theme))
                 .cursor(rune::Cursor::Pointer)
                 .on_press(move |app: &mut QraftApp| app.open_clipboard_suggestion(tool_id))
+                .child(rune::text(reason).font(ui::small()).color(theme.foreground))
                 .child(
-                    rune::text(bi(lang, "打开", "Open"))
+                    rune::text("·")
                         .font(ui::small())
-                        .color(theme.primary_foreground),
+                        .color(theme.muted_foreground),
+                )
+                .child(
+                    rune::text(name)
+                        .font(ui::small_medium())
+                        .color(theme.foreground),
                 ),
+        );
+    }
+    rune::row()
+        .key("clipboard-bar")
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .px(16.0)
+        .py(6.0)
+        .fill(theme.surface(theme.background))
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
+        .child(glyph(
+            &crate::catalog::icons::Sparkles,
+            14.0,
+            theme.muted_foreground,
+        ))
+        .child(
+            rune::text(bi(lang, "检测到剪贴板内容:", "Detected clipboard content:"))
+                .font(ui::small())
+                .color(theme.muted_foreground),
         )
+        .child(chips)
         .child(
             rune::el()
                 .key("clipboard-dismiss")
@@ -2154,13 +2213,14 @@ fn clipboard_bar(
                 .center()
                 .radius(6.0)
                 .hover(theme.foreground.alpha(0.08))
+                .cursor(rune::Cursor::Pointer)
                 .on_press(|app: &mut QraftApp| {
                     app.clipboard_detections.clear();
                     app.clipboard_text.clear();
                 })
                 .child(glyph(
                     &crate::catalog::icons::X,
-                    12.0,
+                    14.0,
                     theme.muted_foreground,
                 )),
         )
@@ -2221,6 +2281,156 @@ fn drop_overlay(app: &QraftApp, theme: &Theme) -> El {
 }
 
 /// 根视图。
+/// 页面级渲染 panic 边界键：内容区兜底只替换该边界，标题栏与侧栏继续渲染。
+pub const PAGE_PANIC_KEY: &str = "page-content";
+
+/// 被 panic 恢复捕获的错误写入数据目录 `panic.log`（debug 同时走 stderr），便于现场定位。
+fn log_panic(report: &rune::PanicReport) {
+    let line = format!(
+        "{} phase={:?} context={} {}",
+        chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+        report.phase(),
+        report.context().unwrap_or("-"),
+        report.details().replace('\n', " | ")
+    );
+    #[cfg(debug_assertions)]
+    eprintln!("qraft panic: {line}");
+    let path = crate::prefs::data_dir().join("panic.log");
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        use std::io::Write as _;
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+/// 兜底卡片的重试按钮：页面级清对应边界，窗口级清整窗 panic 状态。
+fn panic_retry_button(key: &'static str, theme: &Theme, lang: Lang, page: bool) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(bi(lang, "重试", "Retry").to_string())
+        .focusable(true)
+        .press_on_return()
+        .h(28.0)
+        .px(12.0)
+        .center()
+        .radius(6.0)
+        .fill(theme.primary)
+        .hover(theme.primary.alpha(0.88))
+        .press(theme.primary.alpha(0.78))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
+        .cursor(rune::Cursor::Pointer)
+        .child(
+            rune::text(bi(lang, "重试", "Retry"))
+                .font(ui::small_medium())
+                .color(theme.primary_foreground),
+        )
+        .on_press(move |_: &mut QraftApp, tx: &mut Tx| {
+            if page {
+                tx.recover_panic_at(PAGE_PANIC_KEY);
+            } else {
+                tx.recover_panic();
+            }
+        })
+}
+
+/// 内容区 panic 兜底：外壳（标题栏/侧栏）保持可用，内容区给错误摘要与重试。
+pub fn page_panic_fallback(theme: &Theme, lang: Lang, report: &rune::PanicReport) -> El {
+    col()
+        .key("page-panic-fallback")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .items_center()
+        .justify_center()
+        .padding(24.0)
+        .child(
+            col()
+                .max_w(520.0)
+                .items_start()
+                .gap(10.0)
+                .child(ui::icon_box(
+                    &catalog::icons::CircleAlert,
+                    36.0,
+                    17.0,
+                    theme
+                        .destructive
+                        .alpha(if theme.light { 0.1 } else { 0.16 }),
+                    theme.destructive,
+                ))
+                .child(
+                    rune::text(bi(lang, "页面渲染出错", "This page failed to render"))
+                        .font(ui::title())
+                        .color(theme.foreground),
+                )
+                .child(
+                    rune::text(report.details())
+                        .font(ui::small())
+                        .color(theme.ink_2)
+                        .max_lines(5)
+                        .wrap(),
+                )
+                .child(panic_retry_button("page-panic-retry", theme, lang, true)),
+        )
+}
+
+/// 整窗 panic 兜底（`recover_panics_with`）：错误摘要 + 重新载入，避免整窗白屏/退出。
+pub fn window_panic_fallback(app: &QraftApp, report: &rune::PanicReport, system_dark: bool) -> El {
+    let theme = app.theme(system_dark);
+    let lang = app.lang;
+    col()
+        .key("window-panic-fallback")
+        .w_full()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .padding(24.0)
+        .fill(theme.surface(theme.background))
+        .child(
+            col()
+                .max_w(560.0)
+                .items_start()
+                .gap(10.0)
+                .child(ui::icon_box(
+                    &catalog::icons::CircleAlert,
+                    36.0,
+                    17.0,
+                    theme
+                        .destructive
+                        .alpha(if theme.light { 0.1 } else { 0.16 }),
+                    theme.destructive,
+                ))
+                .child(
+                    rune::text(bi(
+                        lang,
+                        "Qraft 遇到内部错误",
+                        "Qraft hit an internal error",
+                    ))
+                    .font(ui::title())
+                    .color(theme.foreground),
+                )
+                .child(
+                    rune::text(report.details())
+                        .font(ui::small())
+                        .color(theme.ink_2)
+                        .max_lines(8)
+                        .wrap(),
+                )
+                .child(panic_retry_button(
+                    "window-panic-retry",
+                    &theme,
+                    lang,
+                    false,
+                )),
+        )
+}
+
 pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
     let first_frame = if timing() {
         static FIRST_VIEW: std::sync::atomic::AtomicBool =
@@ -2328,19 +2538,29 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
             rune::Curve::tween(0.25, rune::Easing::cubic(0.23, 1.0, 0.32, 1.0)),
             rune::Curve::tween(0.167, rune::Easing::EASE_OUT),
         )
-        .child(main);
+        .child(rune::panic_boundary(
+            PAGE_PANIC_KEY,
+            (
+                app.page as u8,
+                app.current_tool.unwrap_or(""),
+                app.lang.is_zh(),
+                app.palette.as_str(),
+            ),
+            || main,
+            |report| page_panic_fallback(theme, app.lang, report),
+        ));
 
     // 剪贴板建议条只在内容列上方，不横跨侧栏（对齐 GPUI RegionKind::Content）。
-    let main = if let Some(detection) = app.clipboard_detections.first() {
+    let main = if app.clipboard_detections.is_empty() {
+        page
+    } else {
         col()
             .grow(1.0)
             .min_h(0.0)
             .min_w(0.0)
             .w_full()
-            .child(clipboard_bar(app, theme, *detection))
+            .child(clipboard_bar(app, theme))
             .child(page)
-    } else {
-        page
     };
 
     let body = if app.popout {
@@ -2399,21 +2619,25 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         .on_drop_files(|app: &mut QraftApp, files, _tx| {
             app.drag_files_over = false;
             app.drag_drop_target = None;
-            let Some(path) = files.first().cloned() else {
+            if files.is_empty() {
                 return;
-            };
+            }
             if let Some(tool_id) = app.current_tool
                 && crate::tools::fields::file_picker(tool_id).is_some()
             {
                 if files.len() > 1 && crate::tools::batch::is_batch_tool(tool_id) {
                     crate::tools::batch::set_paths(app, tool_id, files.to_vec());
                 } else {
-                    app.set_file(tool_id, path);
+                    for path in files {
+                        app.set_file(tool_id, path.clone());
+                    }
                 }
             } else {
-                let tool_id = app.drop_target_tool(Some(&path));
-                app.open_tool(tool_id);
-                app.set_file(tool_id, path);
+                for path in files {
+                    let tool_id = app.drop_target_tool(Some(path));
+                    app.open_tool(tool_id);
+                    app.set_file(tool_id, path.clone());
+                }
             }
         });
 
@@ -2450,6 +2674,15 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         let count = app.prefs.favorites.len();
         let menu = rune_kit::context_menu("sidebar-tool-menu", rune::el(), Some(press))
             .label(catalog::name(entry, app.lang).to_string())
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "在新窗口打开", "Open in new window"))
+                    .key("sidebar-popout")
+                    .on_select(move |app: &mut QraftApp| {
+                        app.sidebar_menu = None;
+                        app.open_popout(tool_id);
+                    }),
+            )
+            .separator()
             .item(
                 rune_kit::MenuItem::new(bi(
                     app.lang,
@@ -2923,6 +3156,7 @@ pub const SCENES: &[Scene] = &[
     ("qr", |app| {
         app.open_tool("qrcode_tool");
         let state = app.tool_state("qrcode_tool");
+        state.set_value("mode", serde_json::json!("generate"));
         state.input = TextEdit::new("https://qraft.dev");
     }),
     ("qr-scan", |app| {
@@ -3088,6 +3322,7 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
         app.page = Page::Welcome;
         app.overlay = Some(Overlay::Search);
         app.search_query = TextEdit::new("json");
+        app.search_feature_mode = true;
     }),
     ("duplicates", |app| {
         app.open_tool("duplicate_detector");
@@ -3329,6 +3564,23 @@ alpha gamma
         state.output = TextEdit::new(state.output_text.clone());
         state.status = Some("2 matches".to_string());
     }),
+    ("clipboard", |app| {
+        app.clipboard_text = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signature".to_string();
+        app.clipboard_detections = vec![
+            crate::logic::clipboard_detect::Detection {
+                tool_id: "jwt_parser",
+                reason: "chrome.detect.reason_jwt",
+            },
+            crate::logic::clipboard_detect::Detection {
+                tool_id: "timestamp_converter",
+                reason: "chrome.detect.reason_timestamp",
+            },
+            crate::logic::clipboard_detect::Detection {
+                tool_id: "json_formatter",
+                reason: "chrome.detect.reason_json",
+            },
+        ];
+    }),
     ("toast", |app| {
         app.notify_kind(
             bi(app.lang, "已复制", "Copied").to_string(),
@@ -3469,6 +3721,9 @@ pub fn run(mut initial: QraftApp) {
         .maximized(saved_window.is_some_and(|state| state.maximized))
         .color_scheme(color_scheme(initial.palette))
         .cpu_first(rune::CpuFirst::Only)
+        .recover_panics_with(|app, report, cx| window_panic_fallback(app, report, cx.system_dark()))
+        .on_panic(|_app, report, _tx| log_panic(report))
+        .capture_panic_location(true)
         .on_close_request(QraftApp::on_close_request)
         .on_open_args(|app: &mut QraftApp, launch, _tx: &mut Tx| {
             app.open_launch_args(&launch);

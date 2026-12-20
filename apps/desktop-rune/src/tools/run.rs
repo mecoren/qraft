@@ -156,7 +156,7 @@ fn execute_controlled_inner(
         "base64_codec" => base64(input, values, file),
         "gzip_codec" => gzip(input, values, file),
         "html_codec" => html(input, values),
-        "jwt_parser" => jwt(input),
+        "jwt_parser" => jwt(input, lang),
         "basic_auth_generator" => basic_auth(input, values),
         "regex_tester" => regex(input, values, param_str(values, "mode"), lang),
         "json_formatter" => json_format(input, values, false, lang),
@@ -497,12 +497,65 @@ fn html(input: &str, values: &Values) -> Result<Outcome, String> {
     ok(logic::html_codec::encode(input, mode))
 }
 
-fn jwt(input: &str) -> Result<Outcome, String> {
+/// JWT 解码：后端给出 header/payload/signature，再按 `exp`/`nbf`/`iat`
+/// 追加有效期状态与本地时间（对齐 Tauri `JwtParser` 的状态徽章与时间行）。
+fn jwt(input: &str, lang: Lang) -> Result<Outcome, String> {
     if input.trim().is_empty() {
         return ok("");
     }
     let output = backend::run_text("jwt_parser", input, &[])?;
-    ok(output.text)
+    let mut outcome = ok(output.text)?;
+    let Some(payload) = output.extra.as_ref().and_then(|extra| extra.get("payload")) else {
+        return Ok(outcome);
+    };
+    let claim = |key: &str| {
+        payload.get(key).and_then(|value| {
+            value.as_i64().or_else(|| {
+                value
+                    .as_f64()
+                    .filter(|number| number.is_finite())
+                    .map(|number| number as i64)
+            })
+        })
+    };
+    let now = chrono::Utc::now().timestamp();
+    let issued = claim("iat");
+    let not_before = claim("nbf");
+    let expires = claim("exp");
+    let status = if expires.is_none() && not_before.is_none() {
+        None
+    } else if expires.is_some_and(|at| now > at) {
+        Some(bi(lang, "已过期", "Expired"))
+    } else if not_before.is_some_and(|at| now < at) {
+        Some(bi(lang, "尚未生效", "Not yet valid"))
+    } else {
+        Some(bi(lang, "有效", "Valid"))
+    };
+    let mut summary = Vec::new();
+    if let Some(label) = status {
+        summary.push(format!("{}: {label}", bi(lang, "状态", "Status")));
+        outcome.status = Some(label.to_string());
+    }
+    for (key, zh, en, timestamp) in [
+        ("iat", "签发时间", "Issued at", issued),
+        ("nbf", "生效时间", "Not before", not_before),
+        ("exp", "过期时间", "Expires at", expires),
+    ] {
+        if let Some(at) = timestamp
+            && let Some(local) = chrono::DateTime::from_timestamp(at, 0)
+                .map(|date| date.with_timezone(&chrono::Local))
+        {
+            summary.push(format!(
+                "{key} ({}): {}",
+                bi(lang, zh, en),
+                local.format("%Y-%m-%d %H:%M:%S")
+            ));
+        }
+    }
+    if !summary.is_empty() {
+        outcome.text = format!("{}\n\n{}", summary.join("\n"), outcome.text);
+    }
+    Ok(outcome)
 }
 
 fn basic_auth(input: &str, values: &Values) -> Result<Outcome, String> {

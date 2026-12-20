@@ -4,13 +4,13 @@ Qraft 桌面版，使用 [Rune](https://github.com/anomalyco/rune) + rune-kit �
 
 ## 功能
 
-- **46 个工具**：Base64（编码 10 / 解码 9 模式，含文件/图片/音频/视频/PDF 与 Data URL）、GZip（文本 + 文件通道）、HTML、JWT、Basic Auth、证书/公钥解码、正则、XML/XSD、JSON 格式化/压缩/修复/实体类生成（TS/Java/Go/Rust/Python/C#）、SQL/XML/YAML/TOML、哈希、Lorem、密码（易混淆字符开关）、二维码（生成 + 图片读取）、UUID/ULID/NanoID（自定义字母表）、HMAC（SHA-1/224/256/384/512，hex/base64/base64url）、OTP（TOTP/HOTP，含校验码校验）、AES、色盲模拟、图片转换/PNG 压缩/元数据、视频转 GIF、文本处理（转义/URL/Unicode/大小写/行操作/查找提取/统计）、文本比较（多文档标签 + 交换两侧 + 工作区持久化）、列表比较、重复检测（按行/子串 + 保留策略 + 值/数量结果表与统计/TSV 导出）、文件夹分析（扫描结构化报告 / 搜索按文件分组）、文本编辑器、Markdown 编辑器、PDF 阅读器、Office 查看器、Cron（常用预设 + 自然语言描述）、IPv4 子网、JSON↔CSV、IP 解析（离线 CIDR + 可选 ip-api.com 归属地）、时间戳、进制（2–36 与位宽）、JSON 数组表格、颜色转换。
+- **46 个工具**：Base64（编码 10 / 解码 9 模式，含文件/图片/音频/视频/PDF 与 Data URL；音视频/PDF 解码结果可另存文件，不做播放或内嵌预览）、GZip（文本 + 文件通道）、HTML、JWT（含 `iat`/`nbf`/`exp` 有效期状态与本地时间）、Basic Auth、证书/公钥解码、正则、XML/XSD、JSON 格式化/压缩/修复/实体类生成（TS/Java/Go/Rust/Python/C#）、SQL/XML/YAML/TOML、哈希、Lorem、密码（易混淆字符开关）、二维码（默认图片读取，生成 + 读取；拖入/粘贴图片自动切到读取并识别）、UUID/ULID/NanoID（自定义字母表）、HMAC（SHA-1/224/256/384/512，hex/base64/base64url）、OTP（TOTP/HOTP，含校验码校验）、AES、色盲模拟、图片转换/PNG 压缩/元数据、视频转 GIF、文本处理（转义/URL/Unicode/大小写/行操作/词频/行编号/查找提取/统计）、文本比较（多文档标签 + 交换两侧 + 工作区持久化）、列表比较、重复检测（按行/子串 + 保留策略 + 值/数量结果表与统计/TSV 导出）、文件夹分析（扫描结构化报告 / 搜索按文件分组）、文本编辑器、Markdown 编辑器、PDF 阅读器、Office 查看器、Cron（常用预设 + 自然语言描述）、IPv4 子网、JSON↔CSV、IP 解析（离线 CIDR + 可选 ip-api.com 归属地）、时间戳、进制（2–36 与位宽）、JSON 数组表格、颜色转换（默认自动识别输入格式）。
 - **文档阅读**：PDF **多文档标签**（同路径复用刷新、切换保留每标签页/缩放/表单/标注态、脏关闭确认、合并全部标签、按范围提取到新标签、Ctrl+Tab/Ctrl+Shift+Tab 切换、中键关闭、自动滚入可视区）、元数据/页面位图（单页与连续页，连续页只渲染可视窗口附近的页）/逐页文本与全文导出、**表单填写保存**（文本/复选/单选/下拉/选项列表/按钮/签名域只读；与 GPUI 共用 `pdf_form.rs`）、**高亮/删除线/便签/文本标注写入**、**提取本页 / 合并多份 PDF**；Office（docx/xlsx/pptx）查看与**多文档标签**（同路径复用刷新、每标签保存工作表/幻灯片/Word 编辑态与单元格编辑矩阵、Ctrl+Tab/Ctrl+Shift+Tab 切换、中键或关闭按钮后激活相邻标签）、**Word 段落编辑并另存 DOCX**、**工作表单元格编辑/导出（2000 行 × 100 列上限，截断表只读）**、docx/xlsx 内容导出、CSV/文本导出；Markdown **多文档工作区**（标签新建/切换/固定置顶/重命名/中键与 × 关闭/脏关闭三选确认；标签、内容、激活项与视图/主题/大纲偏好持久化到本壳 `prefs.json#markdownWorkspace`，首次使用注入示例文档）、源码/分屏/预览三视图、五套预览主题（Qraft/GitHub/Newsprint/Pixyll/Night）、可折叠大纲导航（点击定位源码行）、统一状态栏（行列或当前章节、选区统计、字数/行数/阅读时间、编码与大小）、源码 `CodeEditor` 语法高亮与滚动、rune-kit 预览（Mermaid 图表、KaTeX 公式、白名单内联 HTML 转换）、复制源码/富文本/HTML 源码、打开/保存/另存为/导出独立 HTML、`Ctrl+N`/`Ctrl+W`/`Ctrl+Tab` 标签切换与 `Ctrl+Shift+S` 全部保存。
-- **壳层**：32px 自绘标题栏（文本/Markdown 编辑器上下文提供「文件 / 视图」菜单，可 popout 到独立窗口；popout 打开时继承当前工具内容、关闭时把结果回写主窗口，窗口位置独立持久化）、224/56px 侧栏（52px 头部：折叠 + 实时搜索；折叠态 36px 图标轨；工具行右键收藏/上移/下移）、欢迎页 KPI/最近/收藏/分类网格 + 反馈栏、历史页键盘选择、扩展页内置/第三方说明。
-- **浮层**：设置（Linear 明暗外观 / 界面与代码字族 / 固定类型尺度 / 通用 / 工具 / 27 项快捷键录制 / 从 Tauri·GPUI 只读导入收藏与最近使用）、关于（信息/真实更新日志/许可表/前端+Rust 组件，含手动更新检查、下载进度与安装、文件关联）、命令面板（Ctrl+P，剪贴板/工具/操作分组）、全局搜索（Ctrl+Shift+F，功能字段索引 + 全部打开标签的逐行命中高亮/分页/按文件替换/跨标签替换）；浮层 0.96→1 缩放入场、页面 24px 位移转场。
+- **壳层**：32px 自绘标题栏（文本/Markdown 编辑器上下文提供「文件 / 视图」菜单，可 popout 到独立窗口；popout 打开时继承当前工具内容、关闭时把结果回写主窗口，窗口位置独立持久化）、224/56px 侧栏（52px 头部：折叠 + 实时搜索；折叠态 36px 图标轨；工具行右键「在新窗口打开」/收藏/上移/下移）、欢迎页 KPI/最近/收藏/分类网格 + 反馈栏、历史页键盘选择、扩展页内置/第三方说明。
+- **浮层**：设置（Linear 明暗外观 / 界面与代码字族 / 固定类型尺度 / 通用 / 工具 / 27 项快捷键录制 / 从 Tauri·GPUI 只读导入收藏与最近使用）、关于（信息/真实更新日志/许可表/核心组件与 Rust 依赖清单，含手动更新检查、下载进度与安装、文件关联）、命令面板（Ctrl+P，剪贴板/工具/操作分组）、全局搜索（Ctrl+Shift+F，默认文本模式：全部打开标签的逐行命中高亮/分页/按文件替换/跨标签替换；可切到功能模式索引工具/配置字段/设置/页面）；浮层 0.96→1 缩放入场、页面 24px 位移转场。
 - **文本编辑器**：多标签工作区、打开的编辑器 + 文件夹树侧栏（打开文件夹、树内新建/重命名/删除、根与展开状态持久化）、行号槽、当前行高亮、括号配对高亮、按缩进折叠（行号槽箭头 + `Ctrl+Shift+[` / `Ctrl+Shift+]` 折叠/展开当前块，视图菜单折叠/展开全部）、多光标（Alt+点击、Ctrl+Alt+↑/↓、Ctrl+D、Ctrl+Shift+L）、行操作（Ctrl+Shift+K/D、Alt+↑/↓、Ctrl+/ 注释）、语法高亮、**状态栏文件编码（UTF-8/BOM、GB18030、Big5、Shift-JIS、EUC-KR、Windows-1252、UTF-16 LE/BE，支持按编码重新打开与保存）、LF/CRLF 行尾、缩进（空格/Tab、宽度、检测/转换/裁剪行尾空白）、语言模式**、自动换行、查找/替换（大小写/整词/正则）、**超过 20MB 的文件进入只读大文件视图**（后台行索引 + 锚点式行窗口 + 虚拟滚动、流式搜索与命中跳转、转到行、复制当前行、关闭取消；不整读进内存、不参与保存与草稿）、外部修改提示（全标签轮询 + 删除提示）、保存前 mtime 冲突拦截、脏关闭确认（标签/窗口/Markdown 草稿）、标签跨启动恢复、标签固定/全部保存/关闭其他/重开已关闭、标签条横向拖拽重排、左栏列表纵向拖拽重排、查找匹配全文底色、未保存正文写入 `drafts.json` 并随标签恢复（含编码/行尾/缩进/语言）、本地文件历史（覆盖保存前快照到本壳 `file-history/`，列表/恢复新标签/对比当前/清空；右键标签「设为对比基准」后与另一标签对比并复用补丁导出）、位置历史（Alt+←/→）、Ctrl+S/W/N/F。
-- **工作流**：图片转换 / PNG 压缩批量队列（多选或多文件拖放、逐项状态、批量保存全部、路径随偏好重启恢复）、文件夹分析/搜索真实进度（预扫描估算、逐项可取消）、收藏与最近使用、剪贴板智能检测建议条、完整文件拖放区、执行进度/取消、JSON 多文档标签 + 树形视图 + JSONPath + 最近输入历史 + 一键修复（报告条）、文本比较多文档标签 + 双栏行对齐 + F7 差异导航 + 补丁导出、重复检测结果表/统计/去重/TSV、图片工具 Ctrl+V 剪贴板图片粘贴、文件夹分析结构化报告、正则工作台（匹配表/捕获组、解释树、按行单测、快速参考、Rust/JS/Python 代码生成）、哈希 Text/File 模式、输出 send-to、图片与二维码预览（PNG/SVG 导出）、结果另存为、类型化 Toast（成功/信息/失败，悬停暂停）、单实例（二次启动经 `on_open_args` 按调用方 cwd 转发文件参数并聚焦已有窗口）。
-- **窗口**：Windows GUI 子系统（不闪控制台）、不透明 CPU-first 表面（`CpuFirst::Only`，规避新版 rune DX12 合成路径在 AMD 驱动上触发后台线程空转；不初始化 GPU）、窗口位置/尺寸/最大化跨启动还原、侧栏 167ms 折叠动画、Argus 档滚动条；无头验证（`--snap`/`--tree`/`--script`）绕过单实例锁并直接使用不透明表面确保离屏截图可见。
+- **工作流**：图片转换 / PNG 压缩批量队列（多选或多文件拖放、逐项状态、批量保存全部、路径随偏好重启恢复）、文件夹分析/搜索真实进度（预扫描估算、逐项可取消）、收藏与最近使用、剪贴板智能检测建议条（最多 3 个建议 chip）、完整文件拖放区（多文件拖放逐个载入标签/行） 、执行进度/取消、JSON 多文档标签 + 树形视图（复制/发送到）+ JSONPath + 自动记录的最近输入历史 + 一键修复（报告条）、文本比较多文档标签 + 双栏行对齐 + F7 差异导航 + 补丁导出、重复检测结果表/统计/去重/TSV、图片工具 Ctrl+V 剪贴板图片粘贴、文件夹分析结构化报告、正则工作台（匹配表/捕获组、解释树、按行单测、快速参考、模板库、Rust/JS/Python 代码生成）、哈希 Text/File 模式、输出 send-to（发送到文本编辑器时新建「来自其他工具」标签，不覆盖当前标签）、图片与二维码预览（PNG/SVG 导出）、结果另存为、类型化 Toast（成功/信息/失败，悬停暂停）、单实例（二次启动经 `on_open_args` 按调用方 cwd 转发文件参数并聚焦已有窗口）。
+- **窗口**：Windows GUI 子系统（不闪控制台）、不透明 CPU-first 表面（`CpuFirst::Only`，规避新版 rune DX12 合成路径在 AMD 驱动上触发后台线程空转；不初始化 GPU）、页面级与整窗 panic 兜底（错误摘要 + 重试，被捕获的 panic 写入数据目录 `panic.log`）、窗口位置/尺寸/最大化跨启动还原、侧栏 167ms 折叠动画、Argus 档滚动条；无头验证（`--snap`/`--tree`/`--script`）绕过单实例锁并直接使用不透明表面确保离屏截图可见。
 - **Linear 明暗外观**（设置 → 外观模式：跟随系统 / 亮色 / 暗色，固定 indigo 强调色）与 zh-CN / en-US 双语。
 - **更新与发版**：关于页手动检查 `latest.json`（优先 `windows-x86_64-nsis`、其次 `windows-x86_64`，缺失即报错且不回退其他平台）；清单缺签名时在下载前拒绝；安装包下载后与启动前各做一次 minisign 验签（与 Tauri 同一公钥）并按 semver 比对签名版本，失败即删除；失败或缺签名可跳转官方 Releases；NSIS 安装以 `/P /UPDATE` 启动（与 Tauri updater 同口径）；便携包附 SHA256 与 CycloneDX SBOM，exe 内嵌 VERSIONINFO（打包脚本校验版本一致）。
 - **数据隔离**：`%APPDATA%\cn.wait.qraft.rune\`，不改写 Tauri/GPUI 的已发布文件。
@@ -48,7 +48,7 @@ Qraft 桌面版，使用 [Rune](https://github.com/anomalyco/rune) + rune-kit �
 
 ## 构建
 
-Rune 为预发布框架，本包固定到上游 `dev` 的 `2d290c880c392249b4452c8865fdda2c8ea63514` 快照（2026-12-20 08:23 +1100，相对上轮 `30689d802e` 累计 37 提交；收尾续升自 `b8a1011e57` +4 提交）：`Cargo.toml`
+Rune 为预发布框架，本包固定到上游 `dev` 的 `c5cfdca44d4fd69710fa1b67bc4db72a05734d17` 快照（2026-12-20 14:42 +1100，上游 `dev` 最新；相对第 50 轮记录的 `2d290c88` 再前进 23 提交：paint/layout/text/render 性能批次与 focus/motion 修复）：`Cargo.toml`
 指向仓库同级的 `.refs/rune`，CI/新机器用 `scripts/fetch-rune-snapshot.sh` 按该 commit 浅克隆。
 新快照的 GPU/窗口/布局/SVG 已收归第一方 crate（无 vendored 依赖补丁），`Cargo.toml` 只保留
 `sqlformat` 本地补丁；`Cargo.lock` 与快照 `Cargo.lock` 指纹一起入档保证可复现。
@@ -69,7 +69,7 @@ hinting 质量以及 `retained-paint` / `partial-damage` 跨帧复用与局部
 重绘优化；rune-kit 仅启用 `syntax` / `code-editor` / `markdown` / `mermaid` / `math` 以及新快照
 按控件拆分的 `menu`（标题栏/右键菜单）/ `shell-layout`（SplitPane）/ `extra-widgets`（快捷键录制器等）
 （不编入 chart / node-graph / timeline / table 等 studio 控件）。去字体后的 headless welcome 为
-503 布局节点 / 888 字形（2026-12-20 实测）；`Cargo.lock` 5228 行，与快照 `Cargo.lock`
+503 布局节点 / 558 字形（2026-12-20 第 51 轮实测）；`Cargo.lock` 5228 行，与快照 `Cargo.lock`
 （sha256 `f22fd419ae0cf82734c787b08db1ad4b57bd1bdef18aa52d02711b894753c574`）指纹一起入档保证可复现。release profile 使用 fat LTO 以满足便携 zip 体积预算。
 
 本包的 `tooling` 特性（默认开启）把 rune 的 `--snap` / `--scene` / `--tree` / `--script` 编进二进制
@@ -97,12 +97,12 @@ cargo run -- --script scripts/base64.json --frames 120 --every 30 --strip run.pn
 cargo run -- --tree tree.json --frames 1
 ```
 
-可用场景（共 52 个）：`welcome` `light` `dark` `base64` `json` `image` `large` `color` `qr` `qr-scan` `base64-file`
+可用场景（共 53 个）：`welcome` `light` `dark` `base64` `json` `image` `large` `color` `qr` `qr-scan` `base64-file`
 `markdown` `markdown-rich` `markdown-html` `markdown-math` `markdown-tabs` `markdown-preview`
 `pdf` `pdf-continuous` `pdf-form` `pdf-mark` `image-batch` `office`
 `settings` `about` `update` `about-changelog` `about-components` `palette` `search` `duplicates` `textproc`
 `editor` `editor-fold` `editor-tabs` `editor-large` `editor-find` `editor-tree` `editor-tree-menu` `editor-dirty` `editor-external`
-`search-text` `history` `extensions` `en` `titlebar-menu` `compare` `json-tree` `regex-table` `toast` `settings-tools` `json-repair`。
+`search-text` `history` `extensions` `en` `titlebar-menu` `compare` `json-tree` `regex-table` `clipboard` `toast` `settings-tools` `json-repair`。
 `pdf` / `office` 场景分别读取
 `QRAFT_RUNE_PDF_SAMPLE` / `QRAFT_RUNE_OFFICE_SAMPLE` 指向的样例文件。
 `markdown-math` 的 KaTeX 在位图/真实窗口中由后台线程渲染，截图需加 `--realtime`。
@@ -112,7 +112,7 @@ cargo run -- --tree tree.json --frames 1
 ```bash
 bash scripts/check.sh                                  # fmt --check + clippy -D warnings + test
 node ../../scripts/check-rune-parity.mjs               # 工具/版本/快捷键/占位对齐
-node ../../scripts/check-rune-parity.mjs --release     # 追加发版接线/日志/脚本/SBOM/生成物/编译作业校验（14 项）
+node ../../scripts/check-rune-parity.mjs --release     # 追加发版接线/日志/脚本/SBOM/生成物/编译作业校验（共 23 项）
 ```
 
 `check-rune-parity` 同时是 CI 的 `rune-static` 作业；完整编译/测试另由 `.github/workflows/rune-compile.yml` 在预置 rune 快照的自托管 runner（标签 `rune-dev`）上执行。托管 runner 由
@@ -155,6 +155,9 @@ Tauri 自带路径；ProgID 与 40 个扩展名由 `scripts/check-rune-installer
 - JSON 修复只做语法确定的变换（围栏/注释/单引号/裸键/常量/尾逗号/缺逗号冒号/括号/NDJSON），修不动如实报告；报告条只显示处数，Tauri 的错误定位 chip 与逐项动作明细未做（rune-kit 编辑器无波浪线绘制钩子）。
 - 更新模态从官方 GitHub Releases 下载并启动安装包；它安装的是发布版 Qraft，不替换本仓库的 rune 开发二进制。
 - 文件关联仅 Windows 当前用户（HKCU），只写 OpenWithProgids，不抢占默认打开方式。
+- Base64 音视频/PDF 解码仅提供文件信息与另存（rune-kit 未启用媒体播放控件，不做内嵌播放/预览）；图片解码走图片预览。
+- 执行模型为显式「执行 / Ctrl+Enter」（文本处理操作按钮即时执行），不随输入自动防抖重算；输入改动后需再次执行刷新结果。
+- 剩余 Tauri 参考壳外围差异：JSON 数组表格输出 Markdown 表格文本（无交互列排序/CSV 下载）；JSON 历史自动记录最近 10 条输入（无固定/删除/清空），JSON 文档标签无重命名/固定/关闭确认；证书/公钥解码只接受 PEM 与原始 DER（HEX/Base64 DER 输入不支持），公钥解析仅 SPKI 公钥（PKCS#8/PKCS#1 私钥不支持）；正则工作台无步进调试器；文本比较无隐藏未变更/行内差异/折叠块/相似度；全局搜索功能模式不含工具区块锚点与设置字段级定位；设置仅 Linear 明暗外观（固定 indigo 强调色，无 5 套预设/自定义强调色与系统字体枚举）。
 - PDF 已渲染页面位图（75/100/150/200% 缩放，单页/连续页两种模式）、支持导出当前页 PNG；表单保存只写值并置 `NeedAppearances`（外观流交给阅读器重建），不新增/删除字段；标注写盘后是页面内容、不可再编辑。Office 页面为解析模型视图，导出 docx/xlsx 保留文字/标题/列表/表格与单元格内容，不还原原版式；xlsx 网格使用虚拟滚动（解析上限 2000 行，仅挂载可视行），导出含全部已解析行；Office 多文档以标签页并列，导出/复制/单元格编辑针对当前激活标签。
 - Markdown 预览支持 Mermaid 与 KaTeX；内联 HTML 走白名单转换（`b/i/code/a/img/br/h*/ul/li/blockquote/hr` → Markdown，`script/style/iframe/object/embed` 整段丢弃、脚本 URL 拒绝），不做任意 HTML 渲染与 WYSIWYG。多文档标签、源码/分屏/预览三视图、五套预览主题、大纲导航、状态栏、富文本/HTML 源码复制与工作区持久化（`prefs.json#markdownWorkspace`）已与 Tauri/GPUI 对齐；源码编辑器使用 rune-kit `CodeEditor`（语法高亮/查找由全局快捷键、自动换行、固定视口内部滚动），仍不含 Monaco 级 LSP/Minimap/吸顶。
 - **窗口材质**：为规避新版 rune DX12 合成路径在 AMD 驱动（32.0.21045）上触发驱动后台线程持续空转（空闲 CPU ~100%），主窗口与 popout 统一走不透明 CPU-first 表面（`CpuFirst::Only`，不加载 D3D12/AMD 驱动模块）；Windows 11 Mica 透明材质暂时停用，界面视觉以不透明主题表面呈现（与无头快照一致）。

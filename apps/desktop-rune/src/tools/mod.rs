@@ -389,6 +389,8 @@ pub struct ToolState {
     pub repair_report: Option<String>,
     /// Cron 常用表达式下拉是否展开。
     pub cron_presets_open: bool,
+    /// 正则模板库下拉是否展开。
+    pub regex_templates_open: bool,
     /// 图片工具批量队列（转换器 / PNG 压缩器）。
     pub batch: Vec<batch::BatchItem>,
     /// 批量任务是否运行中。
@@ -539,6 +541,7 @@ impl ToolState {
             json_timestamp_open: false,
             repair_report: None,
             cron_presets_open: false,
+            regex_templates_open: false,
             batch: Vec::new(),
             batch_running: false,
             batch_cancel: None,
