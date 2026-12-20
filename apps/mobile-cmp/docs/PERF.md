@@ -9,6 +9,25 @@
 - 工具切换：首页 → Base64 → 返回 → JSON，连续 5 次取中位数（可用 `am start -W` 近似或屏幕录制人工观察）。
 - 温启动（1.5.0 起）：后台存活时回到桌面（HOME）再 `am start -W`，取 `TotalTime`。
 
+## 1.7.0 采样（2026-12-20）
+
+环境：`Pixel_10_Pro_XL` AVD（`sdk_gphone16k_x86_64` / Android 17 / API 37），release 签名通用包，
+软件渲染，逻辑分辨率 540×1170 / 240dpi，`scripts/perf-sample.sh --rounds 3`。
+
+| 指标 | 值 | 备注 |
+| --- | --- | --- |
+| 冷启动 TotalTime（3 轮） | 1641 / 2070 / 1763 ms，中位数 1763 ms | 优于 1.6.0 的 2275 ms（-22.5%）；Miuix 原生主题与卡片列表减少组合层级 |
+| 温启动 TotalTime（3 轮） | 165 / 224 / 248 ms | 与 1.6.0（154 / 199 ms）处于同一量级 |
+| 首页 TOTAL PSS | 30,361 KB（约 29.6 MiB） | 低于 1.6.0 的 31,221 KB（-2.8%） |
+| Release 通用 APK | 4,856,883 B（4.63 MiB） | 含 PDFBox-Android（表单/批注）与白名单网络配置；预算 10 MiB 内 |
+| 分 ABI APK | 4,804,596–4,857,471 B | 各含对应 ABI 原生库，预算 8 MiB 内 |
+| Release AAB | 8,830,473 B（8.42 MiB） | 预算 12 MiB 内 |
+| 引擎/状态/二进制单测 | 197 项通过 | 1.7.0 新增 26 项（PNG/IP/PDF/DOCX/Markdown） |
+
+优化与变更：主题色板改由 Miuix `lightColorScheme/darkColorScheme` 同源派生、首页分组卡片按分类聚合渲染；
+PDFBox 资源在 Application 启动时初始化但不进入首页路径（工具页首次使用才加载 PDF 解析类）；
+IP 归属地仅用户点击时联网；其余工具保持完全离线。模拟器 540×1170 实拍明/暗首页、Base64 工具页、设置页无溢出遮挡。
+
 ## 1.6.0 采样（2026-12-20）
 
 环境：`Pixel_10_Pro_XL` AVD（`sdk_gphone16k_x86_64` / Android 17 / API 37），release 签名通用包，

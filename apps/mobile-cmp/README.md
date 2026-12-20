@@ -23,9 +23,9 @@ bash scripts/promote-release.sh --version 1.6.0 --stage internal  # 灰度/正�
 bash scripts/perf-sample.sh             # 已连接设备上的冷启动 / 温启动 / PSS 采样（Markdown）
 ```
 
-当前版本 **1.6.0**：46 个工具、171 项引擎/状态/二进制单测；新增文本比较词级行内差异与标准统一补丁、
-文件夹单文件检查、图片元数据完整容器解析、JSON JMESPath 引擎与 7 种格式转换、YAML/TOML 文档级格式化、
-Markdown 数学公式与 Mermaid 流程图/时序图原生预览，并升级依赖与 UI 动效。
+当前版本 **1.7.0**：46 个工具、197 项引擎/状态/二进制单测；按 c001apk / Salt Player 重构 Miuix 原生视觉与卡片列表，
+PNG 支持自适应调色板 Indexed PNG 与批量 ZIP，IP 解析器支持显式白名单归属地查询，PDF 支持表单填写与批注，
+Office 支持 docx 分页与段落编辑导出，Markdown 支持二维公式与六类 Mermaid 图表；能力矩阵 46 ✅ / 0 ◐。
 能力矩阵见 `docs/PARITY.md`，对标报告见 `docs/PARITY_REPORT.md`，
 发布/灰度/回滚见 `docs/RELEASE.md`，性能采样见 `docs/PERF.md`，实施节点见 `docs/PLAN.md`。
 
@@ -41,7 +41,7 @@ JDK 17+）、Android SDK（compileSdk 37.2）、Gradle wrapper 9.9.4；AGP 9.5.3
 - Miuix UI 0.9.5-rc06（控件配色、原生 Switch 动效基准）
 - SaltUI 3.1.0（SaltTheme 主题、Card 表面、列表美学）
 - kotlinx-coroutines 1.11.0 / kotlinx-serialization 1.13.0 / kotlinx-datetime 0.9.0 / Okio 3.18.2
-- AndroidX Activity Compose 1.13.1 / Core KTX 1.20.0 / DocumentFile 1.1.0 / ZXing 3.5.4 / desugar_jdk_libs 2.1.5
+- AndroidX Activity Compose 1.13.1 / Core KTX 1.20.0 / DocumentFile 1.1.0 / ZXing 3.6.0 / desugar_jdk_libs 2.1.5
 - BouncyCastle 1.87（bcprov / bcpkix，加密私钥与证书扩展解析）
 - PDFBox-Android 2.0.27.0（非 UI 功能库，PDF 表单填写与批注写回；排除其旧版 BouncyCastle）
 - 无其它 UI 框架；无遥测；默认零网络访问。仅 IP 解析器在用户显式点击归属地查询时访问白名单域名 `ip-api.com`（`network_security_config` 明文白名单仅该域名），其余工具完全离线

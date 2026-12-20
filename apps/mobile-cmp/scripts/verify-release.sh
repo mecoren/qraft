@@ -63,9 +63,9 @@ check_apk() {
     | grep -vqE "cn\.wait\.qraft\.mobile\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION|android\.permission\.INTERNET"; then
     fail "$(basename "$apk") 出现未登记的权限声明（本地优先约束仅允许 DYNAMIC_RECEIVER_NOT_EXPORTED 与 ip_parser 归属地查询所需的 INTERNET）"
   fi
-  # INTERNET 仅允许白名单域名 ip-api.com：要求 APK 内打包 network_security_config 资源。
-  if ! unzip -l "$apk" 2>/dev/null | grep -q "res/.*network_security_config"; then
-    fail "$(basename "$apk") 缺少 network_security_config（ip-api.com 白名单约束）"
+  # INTERNET 仅允许白名单域名 ip-api.com：要求 Manifest 声明 networkSecurityConfig（release 资源压缩会重命名 XML 文件）。
+  if ! "$AAPT2" dump xmltree "$apk" --file AndroidManifest.xml 2>/dev/null | grep -q "networkSecurityConfig"; then
+    fail "$(basename "$apk") 缺少 networkSecurityConfig（ip-api.com 白名单约束）"
   fi
   native_line="$(grep '^native-code:' <<<"$badging" || true)"
   if [[ "$expected" == "universal" ]]; then

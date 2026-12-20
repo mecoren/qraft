@@ -2,6 +2,31 @@
 
 遵循 Keep a Changelog，版本号与 `version.properties` 同步。
 
+## [1.7.0] - 2026-12-20
+
+在 1.6.0 基础上完成 c001apk/Miuix 原生视觉 1:1 迁移并收口最后 5 个 ◐ 工具（PNG 调色板、IP 归属地、PDF 表单/批注、Office docx 编辑分页、Markdown 二维公式与六类 Mermaid 图表），能力矩阵达到 46 ✅ / 0 ◐，单元测试 171 → 197 项。
+
+### Added
+
+- 视觉体系：主题切换为 Miuix 原生明暗色板（暗底 `#101010`、浅色 `#F7F7F7`、`surfaceContainer` 卡片），首页改为居中标题 + 46dp 搜索胶囊 + 胶囊分类 chips + Salt Player 分组卡片列表 + 浮动胶囊底栏；工具页与设置页分组卡片化。
+- PNG 压缩器：自适应中位切分调色板（64/128/192/255 色）输出 Indexed PNG（PLTE/tRNS），可选 Floyd–Steinberg 抖动；1/2/4/6 无损档；批量多选压缩并导出 ZIP。
+- IP 解析器：显式点击查询 ip-api.com 归属地/ISP/ASN/时区/坐标/网络特征/反向 DNS，支持本机公网 IP；仅 `network_security_config` 白名单域名可访问。
+- PDF 编辑器：PDFBox-Android 实现 AcroForm 表单填写写回（文本/复选/单选/下拉/列表）与文本/便签/高亮/删除线批注叠加，另存副本，逐项容错。
+- Office 工具：docx 分页纸张预览、点按段落编辑并写回 DOCX（保留段落/字体样式）；pptx/xlsx 既有能力保持。
+- Markdown：块级公式二维排版（分式/根号/上下标/矩阵）与 Mermaid 饼图/状态图/类图/ER 图预览。
+- 依赖：ZXing 3.5.4 → 3.6.0；新增 PDFBox-Android 2.0.27.0（非 UI 功能库，排除其旧版 BouncyCastle）。
+
+### Changed
+
+- 版本升至 1.7.0，versionCode 8；单测 171 → 197 项；能力矩阵 46 ✅ / 0 ◐。
+- 隐私边界：默认零网络访问，仅 IP 归属地显式查询访问 `ip-api.com`；About/README/RELEASE 与发布权限校验同步。
+
+### Known limitations
+
+- 仓库内无 Flutter 工程，无法执行同一源码 1:1 像素或同机 Flutter 性能 A/B。
+- 仅配置并验证 Android 目标（minSdk 24 / targetSdk 37）。
+- 平台边界：PDF 批注文本使用 Helvetica（非拉丁字符跳过并提示）；Office 分页为近似拍版；Markdown 公式/Mermaid 为常用子集原生渲染；PNG 非 OxiPNG/zopfli 极限体积。
+
 ## [1.6.0] - 2026-12-20
 
 在 1.5.0 基础上完成剩余工具深度收口、Markdown 数学与图表预览、依赖升级与 UI/动效精修。单元测试 123 → 171 项。
