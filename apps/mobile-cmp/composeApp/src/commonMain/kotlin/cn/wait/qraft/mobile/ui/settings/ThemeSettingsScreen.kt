@@ -53,6 +53,7 @@ import cn.wait.qraft.mobile.ui.components.QraftIcons
 import cn.wait.qraft.mobile.ui.components.QraftScaffold
 import cn.wait.qraft.mobile.ui.components.QraftToolbarIconButton
 import cn.wait.qraft.mobile.ui.components.QraftTopBar
+import cn.wait.qraft.mobile.ui.components.rememberQraftClick
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
@@ -393,6 +394,7 @@ private fun ThemeModePreview(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val performClick = rememberQraftClick(onClick = onClick)
     Card(
         modifier = modifier.semantics(mergeDescendants = true) {
             role = Role.RadioButton
@@ -401,7 +403,7 @@ private fun ThemeModePreview(
         cornerRadius = 26.dp,
         insideMargin = PaddingValues(vertical = 6.dp),
         colors = CardDefaults.defaultColors(color = Color.Transparent),
-        onClick = onClick,
+        onClick = performClick,
     ) {
         Box(
             modifier = Modifier
@@ -541,7 +543,7 @@ private fun SliderDialog(
         title = { Text(title) },
         titleActions = {
             IconButton(
-                onClick = { progress = 1f },
+                onClick = rememberQraftClick { progress = 1f },
                 modifier = Modifier.size(40.dp),
             ) {
                 Icon(

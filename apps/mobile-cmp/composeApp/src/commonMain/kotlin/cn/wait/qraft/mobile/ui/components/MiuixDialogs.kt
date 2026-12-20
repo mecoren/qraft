@@ -158,8 +158,11 @@ fun MiuixDialogButton(
     } else {
         ButtonDefaults.textButtonColors()
     }
+    val performClick = rememberQraftClick {
+        if (dismissOnClick && close != null) close(onClick) else onClick()
+    }
     Button(
-        onClick = { if (dismissOnClick && close != null) close(onClick) else onClick() },
+        onClick = performClick,
         modifier = modifier.fillMaxWidth(),
         enabled = enabled,
         colors = ButtonColors(colors.color, colors.disabledColor, colors.textColor, colors.disabledTextColor),

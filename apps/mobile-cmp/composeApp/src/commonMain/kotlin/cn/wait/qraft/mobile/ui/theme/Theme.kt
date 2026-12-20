@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -22,6 +23,7 @@ import cn.wait.qraft.mobile.core.PaletteStyleOption
 import cn.wait.qraft.mobile.core.PlatformAppearance
 import cn.wait.qraft.mobile.core.ThemeMode
 import cn.wait.qraft.mobile.core.ThemeType
+import cn.wait.qraft.mobile.core.rememberConfiguredHapticFeedback
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.LocalContentColor
@@ -339,6 +341,7 @@ fun QraftTheme(settings: AppSettings, content: @Composable () -> Unit) {
     Linear.scheme = palette
     PlatformAppearance(dark)
     val density = LocalDensity.current
+    val hapticFeedback = rememberConfiguredHapticFeedback(settings)
 
     MiuixTheme(colors = colors) {
         CompositionLocalProvider(
@@ -348,6 +351,7 @@ fun QraftTheme(settings: AppSettings, content: @Composable () -> Unit) {
                 density = density.density * settings.contentScale,
                 fontScale = density.fontScale * settings.fontScale * DefaultFontScale,
             ),
+            LocalHapticFeedback provides hapticFeedback,
         ) {
             content()
         }

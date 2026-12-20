@@ -115,7 +115,12 @@ class QraftState(private val store: KeyValueStore) {
 }
 
 @Composable
-expect fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit)
+expect fun PlatformBackHandler(
+    enabled: Boolean,
+    predictiveBack: Boolean,
+    onBackProgress: (Float) -> Unit,
+    onBack: () -> Unit,
+)
 
 /** 应用外观切换后同步系统状态栏/导航栏图标明暗（Android 实现，桌面端可 no-op）。 */
 @Composable
@@ -126,11 +131,3 @@ expect fun barBlurSupported(): Boolean
 
 /** Android 10+ 支持系统预定义触感效果；低版本不展示触感兼容模式开关。 */
 expect fun hapticCompatSupported(): Boolean
-
-/** 应用统一的触感反馈入口，按设置选择系统默认反馈或自定义振动强度。 */
-interface QraftHapticController {
-    fun perform(strength: HapticStrength, customHaptics: Boolean, reverseHaptics: Boolean)
-}
-
-@Composable
-expect fun rememberQraftHapticController(): QraftHapticController

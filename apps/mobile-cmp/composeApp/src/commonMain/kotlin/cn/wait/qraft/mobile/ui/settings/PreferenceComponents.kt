@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import cn.wait.qraft.mobile.ui.components.rememberQraftClick
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -110,13 +111,14 @@ fun BasicListItem(
     val leading: (@Composable () -> Unit)? = leadingImageVector?.let { icon ->
         { PreferenceLeadingIcon(icon, enabled) }
     }
+    val performClick = rememberQraftClick(enabled = enabled) { onClick?.invoke() }
     PreferenceCard(modifier) {
         if (onClick != null && trailingContent == null) {
             ArrowPreference(
                 title = headlineText.orEmpty(),
                 summary = supportingText,
                 enabled = enabled,
-                onClick = onClick,
+                onClick = performClick,
                 startAction = leading,
             )
         } else {
@@ -124,7 +126,7 @@ fun BasicListItem(
                 title = headlineText,
                 summary = supportingText,
                 enabled = enabled,
-                onClick = onClick,
+                onClick = if (onClick != null) performClick else null,
                 startAction = leading,
                 endActions = trailingContent?.let { trailing -> { trailing() } },
             )

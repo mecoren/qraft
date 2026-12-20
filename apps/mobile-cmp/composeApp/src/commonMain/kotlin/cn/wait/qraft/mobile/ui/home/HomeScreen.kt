@@ -2,7 +2,6 @@ package cn.wait.qraft.mobile.ui.home
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -39,7 +37,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -61,7 +61,6 @@ import cn.wait.qraft.mobile.core.label
 import cn.wait.qraft.mobile.core.name
 import cn.wait.qraft.mobile.core.searchTools
 import cn.wait.qraft.mobile.core.toolById
-import cn.wait.qraft.mobile.core.rememberQraftHapticController
 import cn.wait.qraft.mobile.ui.components.ConfirmDialog
 import cn.wait.qraft.mobile.ui.components.DividerLine
 import cn.wait.qraft.mobile.ui.components.EmptyState
@@ -77,6 +76,8 @@ import cn.wait.qraft.mobile.ui.components.QraftScaffold
 import cn.wait.qraft.mobile.ui.components.QraftToolbarIconButton
 import cn.wait.qraft.mobile.ui.components.QraftTopBar
 import cn.wait.qraft.mobile.ui.components.ToolGlyph
+import cn.wait.qraft.mobile.ui.components.qraftClickable
+import cn.wait.qraft.mobile.ui.components.qraftSelectable
 import cn.wait.qraft.mobile.ui.components.rememberQraftBarBackdrop
 import cn.wait.qraft.mobile.ui.settings.SettingsContent
 import cn.wait.qraft.mobile.ui.theme.Linear
@@ -105,17 +106,13 @@ fun HomeScreen(
         pageCount = { tabs.size },
     )
     val scope = rememberCoroutineScope()
-    val haptic = rememberQraftHapticController()
+    val haptic = LocalHapticFeedback.current
     val settings = LocalAppSettings.current
     val outerBackdrop = rememberQraftBarBackdrop(enabled = settings.blurBars)
 
     val selectTab: (HomeTab) -> Unit = { tab ->
-        if (settings.hapticFeedback && tab != state.activeTab) {
-            haptic.perform(
-                strength = settings.hapticStrength,
-                customHaptics = settings.customHaptics,
-                reverseHaptics = settings.reverseHapticEffects,
-            )
+        if (tab != state.activeTab) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
         if (tab != HomeTab.Home) state.query = ""
         state.activeTab = tab
@@ -402,7 +399,7 @@ private fun SearchField(state: QraftState, strings: Strings) {
                 modifier = Modifier
                     .size(34.dp)
                     .clip(Linear.CapsuleShape)
-                    .clickable(role = Role.Button) { state.query = "" }
+                    .qraftClickable(role = Role.Button) { state.query = "" }
                     .semantics { contentDescription = clearDescription }
                     .padding(8.dp),
             )
@@ -450,7 +447,7 @@ private fun FilterChip(text: String, selected: Boolean, onClick: () -> Unit) {
             .height(36.dp)
             .clip(Linear.CapsuleShape)
             .background(background)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .qraftSelectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -500,7 +497,7 @@ private fun ToolRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
+            .qraftClickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -687,7 +684,7 @@ private fun RecentTab(
                             color = Linear.Urgent,
                             modifier = Modifier
                                 .clip(Linear.CapsuleShape)
-                                .clickable(role = Role.Button) { confirmClear = true }
+                                .qraftClickable(role = Role.Button) { confirmClear = true }
                                 .padding(horizontal = 18.dp, vertical = 10.dp),
                         )
                     }
