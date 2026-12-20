@@ -370,6 +370,7 @@ fn config_card(
             .w_full()
             .h(body_height)
             .scroll(ScrollSpec::default())
+            .scroll_edge_fade(12.0)
             .scroll_bar_styled(ui::scroll_style(kit, theme))
             .child(col().w_full().px(12.0).py(8.0).gap(2.0).child(rows)),
     );
@@ -1812,6 +1813,7 @@ fn batch_list(
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default())
+        .scroll_edge_fade(16.0)
         .child(list)
         .scroll_bar_styled(ui::scroll_style(kit, theme))
 }
@@ -2318,15 +2320,20 @@ fn cron_presets_menu(
 }
 
 /// JSON 树形视图：可折叠节点 + 类型/长度标注；超过 2000 个节点截断。
-#[allow(clippy::unnecessary_wraps)]
-fn json_tree_card(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> Option<El> {
-    let value: serde_json::Value = serde_json::from_str(&state.output_text).ok()?;
+fn json_tree_card(
+    state: &ToolState,
+    value: &serde_json::Value,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    actions: El,
+) -> El {
     let mut rows: Vec<El> = Vec::new();
     let mut count = 0usize;
     push_json_node(
         "$",
         "$",
-        &value,
+        value,
         0,
         &state.json_tree_expanded,
         &mut rows,
@@ -2337,31 +2344,34 @@ fn json_tree_card(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> Op
     let header = card_header(
         bi(lang, "JSON 树", "JSON tree").to_string(),
         theme,
-        row().items_center().gap(2.0).child(
-            rune::text(format!("{count} {}", bi(lang, "节点", "nodes")))
-                .font(ui::small())
-                .color(theme.muted_foreground),
-        ),
-    );
-    Some(
-        col()
-            .key("output-card")
-            .h_full()
-            .min_h(0.0)
-            .w_full()
-            .child(header)
+        row()
+            .items_center()
+            .gap(2.0)
             .child(
-                col()
-                    .w_full()
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .py(4.0)
-                    .scroll(ScrollSpec::default())
-                    .child(col().w_full().children(rows))
-                    .scroll_bar_styled(ui::scroll_style(kit, theme)),
+                rune::text(format!("{count} {}", bi(lang, "节点", "nodes")))
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
             )
-            .child(status_bar(stats(&state.output), theme, lang)),
-    )
+            .child(actions),
+    );
+    col()
+        .key("output-card")
+        .h_full()
+        .min_h(0.0)
+        .w_full()
+        .child(header)
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .py(4.0)
+                .scroll(ScrollSpec::default())
+                .scroll_edge_fade(16.0)
+                .child(col().w_full().children(rows))
+                .scroll_bar_styled(ui::scroll_style(kit, theme)),
+        )
+        .child(status_bar(stats(&state.output), theme, lang))
 }
 
 /// 递归压入一个 JSON 节点；容器按 `expanded` 展开，根节点始终展开。
@@ -2676,6 +2686,7 @@ fn compare_output_card(
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default())
+        .scroll_edge_fade(16.0)
         .child(list)
         .scroll_bar_styled(ui::scroll_style(kit, theme));
     let stats_row = row()
@@ -3056,6 +3067,7 @@ fn folder_scan_body(
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default())
+        .scroll_edge_fade(16.0)
         .child(list)
         .scroll_bar_styled(ui::scroll_style(kit, theme));
     let root_row = row().w_full().px(10.0).pt(6.0).child(
@@ -3184,6 +3196,7 @@ fn folder_search_body(
             .grow(1.0)
             .min_h(0.0)
             .scroll(ScrollSpec::default())
+            .scroll_edge_fade(16.0)
             .child(list)
             .scroll_bar_styled(ui::scroll_style(kit, theme))
     };
@@ -3341,6 +3354,7 @@ fn duplicates_output_card(
             .grow(1.0)
             .min_h(0.0)
             .scroll(ScrollSpec::default())
+            .scroll_edge_fade(16.0)
             .child(list)
             .scroll_bar_styled(ui::scroll_style(kit, theme))
     };
@@ -3572,9 +3586,9 @@ fn output_card(
 
     if tool_id == "json_formatter"
         && state.str_value("view") == "tree"
-        && let Some(tree) = json_tree_card(state, theme, kit, lang)
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&state.output_text)
     {
-        return tree;
+        return json_tree_card(state, &value, theme, kit, lang, actions);
     }
 
     let header = card_header(bi(lang, "输出", "Output").to_string(), theme, actions);
@@ -4273,6 +4287,7 @@ fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &rune::Cx<Qra
                 .w_full()
                 .py(4.0)
                 .scroll(ScrollSpec::default())
+                .scroll_edge_fade(12.0)
                 .child(list)
                 .scroll_bar_styled(ui::scroll_style(kit, theme)),
         );
@@ -4411,6 +4426,7 @@ fn folder_section(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                 .h(list_height)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
+                .scroll_edge_fade(12.0)
                 .child(list)
                 .scroll_bar_styled(ui::scroll_style(kit, theme)),
         )

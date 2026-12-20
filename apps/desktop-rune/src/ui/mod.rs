@@ -5,6 +5,7 @@
 
 pub mod about;
 pub mod about_data;
+pub mod about_deps;
 pub mod documents;
 pub mod editor_close;
 pub mod editor_history;

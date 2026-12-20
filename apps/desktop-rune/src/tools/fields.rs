@@ -1180,7 +1180,7 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 "模式",
                 "Mode",
                 FieldKind::Segmented(QR_MODES),
-                FieldDefault::Text("generate"),
+                FieldDefault::Text("scan"),
             ),
             when(
                 field(
@@ -2004,7 +2004,7 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
             "输入格式",
             "Input format",
             FieldKind::Select(CSS_COLOR_FORMATS),
-            FieldDefault::Text("hex"),
+            FieldDefault::Text("auto"),
         )],
         _ => Vec::new(),
     }

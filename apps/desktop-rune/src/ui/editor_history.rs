@@ -97,6 +97,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> Option<El
         .max_h(260.0)
         .padding(4.0)
         .scroll(ScrollSpec::default())
+        .scroll_edge_fade(16.0)
         .child(list)
         .scroll_bar_styled(ui::scroll_style(kit, theme))
         .border(1.0, theme.input)

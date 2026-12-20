@@ -2088,7 +2088,11 @@ fn launch_args_forward_relative_file_and_clipboard_tool_gate() {
     app.open_tool("qrcode_tool");
     app.tool_state("qrcode_tool")
         .set_value("mode", serde_json::json!("generate"));
-    assert_eq!(app.clipboard_image_tool(), None);
+    assert_eq!(
+        app.clipboard_image_tool(),
+        Some("qrcode_tool"),
+        "QR accepts pasted images in either mode and switches to scan"
+    );
     app.tool_state("qrcode_tool")
         .set_value("mode", serde_json::json!("scan"));
     assert_eq!(app.clipboard_image_tool(), Some("qrcode_tool"));
@@ -2205,4 +2209,166 @@ fn leaving_history_or_opening_overlay_resets_clear_confirmation() {
     app.history_confirm = true;
     app.open_overlay(app::Overlay::Settings);
     assert!(!app.history_confirm);
+}
+
+#[test]
+fn clipboard_bar_renders_up_to_three_detection_chips() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-clipboard-bar-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let app = app::QraftApp {
+        clipboard_text: "x".to_string(),
+        clipboard_detections: vec![
+            crate::logic::clipboard_detect::Detection {
+                tool_id: "json_formatter",
+                reason: "chrome.detect.reason_json",
+            },
+            crate::logic::clipboard_detect::Detection {
+                tool_id: "base64_codec",
+                reason: "chrome.detect.reason_base64",
+            },
+            crate::logic::clipboard_detect::Detection {
+                tool_id: "hash_calculator",
+                reason: "chrome.detect.reason_hash",
+            },
+            crate::logic::clipboard_detect::Detection {
+                tool_id: "timestamp_converter",
+                reason: "chrome.detect.reason_timestamp",
+            },
+        ],
+        ..app::QraftApp::default()
+    };
+    let mut runtime = Runtime::new(app, app::view, (1200.0, 800.0), Env::new(false, 1.0));
+    runtime.frame(0.0);
+    assert!(runtime.find("clipboard-bar").is_some());
+    assert!(runtime.find("clipboard-chip-json_formatter").is_some());
+    assert!(runtime.find("clipboard-chip-base64_codec").is_some());
+    assert!(runtime.find("clipboard-chip-hash_calculator").is_some());
+    assert!(
+        runtime.find("clipboard-chip-timestamp_converter").is_none(),
+        "only the first three detections render"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn send_to_text_editor_opens_new_tab_and_reuses_it() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-send-to-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut app = app::QraftApp::default();
+    app.open_tool("text_editor");
+    app.tool_state("text_editor").input = rune::TextEdit::new("keep me");
+
+    app.send_to("text_editor", "from tool".to_string(), 0);
+    assert_eq!(app.editor.tabs.len(), 2, "send-to opens a new tab");
+    assert_eq!(app.editor.tabs[0].text, "keep me", "existing tab preserved");
+    assert_eq!(app.editor.tabs[app.editor.active].name, "来自其他工具");
+    assert_eq!(app.editor.tabs[app.editor.active].text, "from tool");
+    assert_eq!(app.tool_state("text_editor").input.text, "from tool");
+
+    app.send_to("text_editor", "second".to_string(), 0);
+    assert_eq!(app.editor.tabs.len(), 2, "same-title send-to tab is reused");
+    assert_eq!(app.tool_state("text_editor").input.text, "second");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn qr_file_input_switches_to_scan_mode() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-qr-scan-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut app = app::QraftApp::default();
+    assert_eq!(app.tool_state("qrcode_tool").str_value("mode"), "scan");
+    app.tool_state("qrcode_tool")
+        .set_value("mode", serde_json::json!("generate"));
+    let path = dir.join("qr.png");
+    std::fs::write(&path, b"not-an-image").expect("write fixture");
+    app.set_file("qrcode_tool", path);
+    assert_eq!(app.tool_state("qrcode_tool").str_value("mode"), "scan");
+    assert!(app.tool_state("qrcode_tool").file.is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn page_panic_boundary_falls_back_and_recovers() {
+    struct Broken {
+        fail: bool,
+    }
+    let mut runtime = Runtime::new(
+        Broken { fail: true },
+        |state: &Broken, _cx: &mut rune::Cx<Broken>| {
+            rune::col().key("shell").child(rune::panic_boundary(
+                app::PAGE_PANIC_KEY,
+                state.fail,
+                || {
+                    assert!(!state.fail, "boom");
+                    rune::el().key("page-ok")
+                },
+                |report| {
+                    let theme =
+                        crate::theme::Theme::build(crate::theme::PaletteId::Daylight, false, None);
+                    app::page_panic_fallback(&theme, crate::i18n::Lang::ZhCn, report)
+                },
+            ))
+        },
+        (600.0, 400.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    assert!(runtime.find("shell").is_some(), "shell survives page panic");
+    assert!(runtime.find("page-panic-fallback").is_some());
+    assert!(runtime.find("page-panic-retry").is_some());
+
+    runtime.update(|state, _| state.fail = false);
+    runtime.recover_panic_at(app::PAGE_PANIC_KEY);
+    runtime.frame(0.016);
+    assert!(runtime.find("page-ok").is_some());
+    assert!(runtime.find("page-panic-fallback").is_none());
+}
+
+#[test]
+fn window_panic_recovery_renders_fallback() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-panic-window-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let spec = rune::AppSpec::new(
+        "panic-test",
+        (480.0, 320.0),
+        app::QraftApp::default,
+        |_state: &app::QraftApp, _cx: &mut rune::Cx<app::QraftApp>| -> rune::El {
+            panic!("boom");
+        },
+    );
+    let mut runtime = rune::App::new(spec)
+        .recover_panics_with(|state, report, cx| {
+            app::window_panic_fallback(state, report, cx.system_dark())
+        })
+        .headless_runtime((480.0, 320.0), Env::new(false, 1.0));
+    runtime.frame(0.0);
+    assert!(runtime.find("window-panic-fallback").is_some());
+    assert!(runtime.find("window-panic-retry").is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn about_components_list_rune_deps_without_tauri_frontend() {
+    let core: Vec<&str> = crate::ui::about_deps::CORE
+        .iter()
+        .map(|component| component.name)
+        .collect();
+    assert_eq!(core, ["rune", "rune-kit", "qraft-core", "qraft-runtime"]);
+    let deps: Vec<&str> = crate::ui::about_deps::DEPENDENCIES
+        .iter()
+        .map(|component| component.name)
+        .collect();
+    assert!(deps.contains(&"tokio"));
+    assert!(deps.contains(&"serde"));
+    assert!(!deps.contains(&"react"));
+    assert!(!deps.contains(&"tauri"));
+    assert!(
+        crate::ui::about_deps::DEPENDENCIES
+            .iter()
+            .all(|component| !component.license.is_empty() && !component.description_en.is_empty())
+    );
 }

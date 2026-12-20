@@ -81,6 +81,7 @@ pub fn render(
                 .border(1.0, theme.border)
                 .padding(10.0)
                 .scroll(rune::ScrollSpec::default())
+                .scroll_edge_fade(12.0)
                 .child(
                     rune::text(detail)
                         .font(ui::small())

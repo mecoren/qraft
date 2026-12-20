@@ -585,6 +585,7 @@ fn pdf_pages_list(
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default())
+        .scroll_edge_fade(16.0)
         .child(list)
         .scroll_bar_styled(ui::scroll_style(kit, theme))
 }
@@ -747,6 +748,7 @@ fn pdf_form_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El 
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default())
+        .scroll_edge_fade(16.0)
         .child(list)
         .scroll_bar_styled(ui::scroll_style(kit, theme))
 }
@@ -904,6 +906,7 @@ fn pdf_overlay_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> 
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default())
+        .scroll_edge_fade(16.0)
         .child(list)
         .scroll_bar_styled(ui::scroll_style(kit, theme))
 }
@@ -1300,6 +1303,7 @@ fn pdf_continuous_pane(
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
+                .scroll_edge_fade(24.0)
                 .child(list)
                 .scroll_bar_styled(ui::scroll_style(kit, theme)),
         )
@@ -1856,6 +1860,7 @@ fn sheet_body(
             .grow(1.0)
             .min_h(0.0)
             .scroll(ScrollSpec::default())
+            .scroll_edge_fade(20.0)
             .child(table)
             .scroll_bar_styled(ui::scroll_style(kit, theme)),
     )
@@ -1925,6 +1930,7 @@ fn slides_body(
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
+                .scroll_edge_fade(20.0)
                 .child(list)
                 .scroll_bar_styled(ui::scroll_style(kit, theme)),
         );
@@ -1963,6 +1969,7 @@ fn slides_body(
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
+                .scroll_edge_fade(16.0)
                 .child(content)
                 .scroll_bar_styled(ui::scroll_style(kit, theme)),
         );
@@ -2059,6 +2066,7 @@ fn word_body(word: &office::WordDoc, theme: &Theme, kit: &Kit, lang: Lang) -> El
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
+                .scroll_edge_fade(20.0)
                 .child(content)
                 .scroll_bar_styled(ui::scroll_style(kit, theme)),
         )
@@ -2987,6 +2995,7 @@ fn markdown_outline_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang
             .grow(1.0)
             .min_h(0.0)
             .scroll(ScrollSpec::default())
+            .scroll_edge_fade(16.0)
             .child(list)
             .scroll_bar_styled(ui::scroll_style(kit, theme)),
     )
@@ -3246,6 +3255,7 @@ fn markdown_preview_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang
             .min_h(0.0)
             .fill(bg)
             .scroll(ScrollSpec::default())
+            .scroll_edge_fade(20.0)
             .child(
                 col().w_full().padding(18.0).child(
                     Markdown::new(crate::logic::html::inline_html_to_markdown(&markdown_text))
