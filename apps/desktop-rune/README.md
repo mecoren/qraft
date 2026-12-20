@@ -112,7 +112,7 @@ cargo run -- --tree tree.json --frames 1
 ```bash
 bash scripts/check.sh                                  # fmt --check + clippy -D warnings + test
 node ../../scripts/check-rune-parity.mjs               # 工具/版本/快捷键/占位对齐
-node ../../scripts/check-rune-parity.mjs --release     # 追加发版接线/日志/脚本/SBOM/生成物/编译作业校验（14 项）
+node ../../scripts/check-rune-parity.mjs --release     # 追加发版接线/日志/脚本/SBOM/生成物/编译作业校验（共 23 项）
 ```
 
 `check-rune-parity` 同时是 CI 的 `rune-static` 作业；完整编译/测试另由 `.github/workflows/rune-compile.yml` 在预置 rune 快照的自托管 runner（标签 `rune-dev`）上执行。托管 runner 由
