@@ -10,6 +10,19 @@ data class ChangelogEntry(
 /** 应用内更新日志，与 `apps/mobile-cmp/CHANGELOG.md` 同源维护，中英文成对。 */
 val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "1.6.0",
+        date = "2026-12-20",
+        summary = LText("工具深度收口、Markdown 数学与图表预览、依赖升级与动效精修", "Deeper tool parity, Markdown math/diagram preview, dependency upgrades and motion polish"),
+        changes = listOf(
+            LText("文本比较支持行内词级差异、标准统一补丁与全量渲染；文件夹分析新增单文件检查模式", "Text compare adds word-level inline diff, standard unified patches and full-list rendering; folder analyzer adds single-file inspection"),
+            LText("图片元数据补齐 PNG 文本/物理尺寸/EXIF、JPEG 子 IFD、WebP EXIF/动画与 GIF 块扫描", "Image metadata adds PNG text/pHYs/EXIF, JPEG sub-IFD, WebP EXIF/animation and GIF block scanning"),
+            LText("JSON 新增 JMESPath 引擎与 YAML/XML/TOML/JSON5/Properties/URL/CSV 转换", "JSON adds a JMESPath engine and conversion to YAML/XML/TOML/JSON5/Properties/URL/CSV"),
+            LText("YAML / TOML 格式化升级为文档级解析输出，支持缩进、键排序、对齐与错误行列", "YAML / TOML formatters become document-level parsers with indent, key sorting, alignment and line/column errors"),
+            LText("Markdown 支持数学公式与 Mermaid 流程图/时序图原生预览；芯片/底栏动效与无障碍精修", "Markdown adds math formulas and native Mermaid flowchart/sequence previews; chip/tab motion and accessibility polish"),
+            LText("依赖升级至 AGP 9.5.3 / Gradle 9.9.4 与新版本 KotlinX/AndroidX；单测 123 → 171", "Dependencies upgraded to AGP 9.5.3 / Gradle 9.9.4 with newer KotlinX/AndroidX; unit tests 123 → 171"),
+        ),
+    ),
+    ChangelogEntry(
         version = "1.5.0",
         date = "2026-12-20",
         summary = LText("工具能力收口、UI/性能精修与发版对标机制", "Tool capability closure, UI/performance polish and release/parity tooling"),

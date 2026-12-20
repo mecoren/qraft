@@ -2,6 +2,39 @@
 
 遵循 Keep a Changelog，版本号与 `version.properties` 同步。
 
+## [1.6.0] - 2026-12-20
+
+在 1.5.0 基础上完成剩余工具深度收口、Markdown 数学与图表预览、依赖升级与 UI/动效精修。单元测试 123 → 171 项。
+
+### Added
+
+- 文本比较：行内词级差异高亮（CJK 逐字/标点/空白分片）、标准 unified patch（`---`/`+++`、hunk 头、上下文）、仅显示变更行，`LazyColumn` 全量渲染去除 300 行截断。
+- 文件夹分析器：新增单文件检查模式（扩展名分类、魔数嗅探、BOM/UTF-8/GBK 解码、行/词/字符、SHA-256、前 30 行预览）。
+- 图片元数据：PNG `tEXt`/`zTXt`/`iTXt`/`pHYs`/`eXIf`、JPEG JFIF/COM/ExifSubIFD 与曝光/光圈/ISO/焦距/拍摄时间、WebP `EXIF`/`ANMF`/VP8/VP8L、GIF 色表/帧数/透明/隔行/循环/注释、BMP 压缩与方向。
+- JSON 工作台：新增 JMESPath 查询引擎（投影/切片/过滤/管道/多选/比较/表达式引用与全部标准内置函数）；新增转换为 YAML/XML/TOML/JSON5/Properties/URL 参数/CSV。
+- YAML 格式化：文档级解析/输出（2/4 缩进、递归键排序、注释/锚点/别名/标签/块标量/流式集合/多文档保留、单行 flow 压缩、错误行列定位）。
+- TOML 格式化：文档级解析/输出（注释/空行/多行字符串/数组与内联表、2/4 缩进、等号对齐、键排序、单行压缩、错误行列定位）。
+- Markdown：支持 `$...$`/`$$...$$` 数学公式（LaTeX 常用子集：分数/根号/上下标/矩阵/常用符号）与 Mermaid 流程图/时序图原生 Canvas 预览（节点形状/箭头/标签/参与者/消息/备注），HTML 导出保留 `math`/`mermaid` 占位。
+- UI/动效：选项/分类芯片与底栏选中态颜色过渡动画、底栏柔和投影与近不透明表面、Mermaid 图表无障碍描述。
+- 依赖升级：AGP 9.5.3、Gradle 9.9.4、kotlinx-coroutines 1.11.0、kotlinx-serialization 1.13.0、kotlinx-datetime 0.9.0（迁移 `kotlin.time.Instant`）、Okio 3.18.2、ZXing 3.5.4、AndroidX Activity 1.13.1 / Core 1.20.0、desugar_jdk_libs 2.1.5（minSdk 24 核心库脱糖）。
+
+### Fixed
+
+- 修复 YAML/TOML 规范化后末尾换行与块标量缩进语义、YAML 流式集合续行与根标量注释丢失问题。
+- 修复图片元数据 JPEG marker 扫描、WebP/PNG EXIF 解析与损坏输入越界问题；扩展 GIF/WebP/BMP 字段与截断警告。
+- 修复 JSON `sum()` 整数显示为小数、JMESPath 过滤/投影边界与格式转换细节。
+
+### Changed
+
+- 版本升至 1.6.0，versionCode 7；单测 123 → 171 项；`docs/PARITY.md` 能力矩阵 41 ✅ / 5 ◐（保留 png_compressor、markdown_editor、pdf_editor、office_editor、ip_parser 差异）。
+- `README.md`、`docs/PARITY.md`、`docs/RELEASE.md`、`docs/PERF.md`、`docs/PLAN.md` 与对标报告同步至 1.6.0。
+
+### Known limitations
+
+- 仓库内无 Flutter 工程（无 `pubspec.yaml` / `*.dart`），无法执行 1:1 像素对照或同机 Flutter 性能 A/B。
+- 仅配置并验证 Android 目标（minSdk 24 / targetSdk 37）；iOS/桌面目标未在当前 Windows 环境构建。
+- 保留的 5 个 ◐ 工具差异：PNG 压缩非 OxiPNG/pngquant 等价；Markdown 数学为 Unicode 线性排版、Mermaid 仅 flowchart/sequenceDiagram；PDF 无表单填写/批注；Office 无分页渲染/版式还原；IP 归属地查询因本地优先不联网。
+
 ## [1.5.0] - 2026-12-20
 
 在 1.4.0 基础上收口剩余工具能力、精修 UI 与启动路径，并完善多 ABI 打包、常态化对标报告与灰度/回滚机制。单元测试 111 → 123 项。

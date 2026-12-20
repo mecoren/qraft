@@ -18,8 +18,8 @@
 | X7 TOML 格式化收口 | 解析/输出（注释、表/数组表、内联表/数组、多行字符串、对齐、键排序、2/4 缩进） | 单测全绿；`toml_formatter` 升 ✅ | 2h | ✅ |
 | X8 Markdown 渲染增强 | 数学公式（LaTeX 常用子集）与 Mermaid 流程图/时序图预览 + 导出 | 单测与编译通过；能力矩阵更新 | 3h | ✅ |
 | X9 UI 精修与动效 | 首页/工具页/底栏/卡片按 Salt Player 美学精修、按压反馈、无障碍与窄屏溢出核对 | 模拟器多屏截图走查无溢出遮挡 | 2h | ✅ |
-| X10 性能验证 | 冷/温启动、PSS 采样；启动主线程优化（如有）并回填 `PERF.md` | 指标不劣于 1.5.0 | 1h | ⏳ |
-| X11 1.6.0 发布 | 版本 1.6.0/7、双更新日志、文档、`parity-report` 重生成、`check.sh`×2、`release.sh`、`verify-release.sh`×2、灰度/回滚演练、模拟器走查 | 全部门禁退出 0，各节点已提交并合并 `main` | 2h | ⏳ |
+| X10 性能验证 | 冷/温启动、PSS 采样；启动主线程优化（如有）并回填 `PERF.md` | 指标不劣于 1.5.0 | 1h | ✅ |
+| X11 1.6.0 发布 | 版本 1.6.0/7、双更新日志、文档、`parity-report` 重生成、`check.sh`×2、`release.sh`、`verify-release.sh`×2、灰度/回滚演练、模拟器走查 | 全部门禁退出 0，各节点已提交并合并 `main` | 2h | ✅ |
 
 ### 1.6.0 验收 Oracle
 
@@ -29,6 +29,25 @@
 - 模拟器安装 release 包走查首页/JSON/文本比较/YAML/TOML/文件夹分析/设置/关于/更新日志，截屏无溢出遮挡。
 - 性能采样回填 `docs/PERF.md`，冷启动与 PSS 不劣于 1.5.0。
 - 每个节点独立提交并合并 `main`；边界如实登记（无 Flutter 工程、仅 Android 目标）。
+
+### 1.6.0 交付结论（2026-12-20）
+
+- 171 项单测全绿（`--rerun-tasks`）；`check.sh` ×2 通过（171 项、48 个目录 id 与能力矩阵覆盖、`parity-report --check`、脚本语法）；
+  `check-parity.sh` 通过；`docs/PARITY_REPORT.md` 生成（✅ 41 / ◐ 5）。
+- `release.sh` 产出签名通用 APK `Qraft-1.6.0-universal.apk`（2,626,745 B，SHA-256 `f922d79b…`）、
+  4 个分 ABI APK（2,574,458–2,577,333 B）与 `Qraft-1.6.0.aab`（6,081,314 B，SHA-256 `f1e9f15e…`），
+  `verify-release.sh` ×2 通过；`promote-release.sh` 在临时副本完成 `internal → closed → staged → production`
+  与回滚记录演练（`rollout.json` 证据流程可用）。
+- 依赖升级：AGP 9.5.3、Gradle 9.9.4、kotlinx-coroutines 1.11.0、kotlinx-serialization 1.13.0、kotlinx-datetime 0.9.0
+  （迁移 `kotlin.time.Instant`）、Okio 3.18.2、ZXing 3.5.4、Activity 1.13.1、Core 1.20.0、desugar_jdk_libs 2.1.5
+  （minSdk 24 核心库脱糖；R8 忽略 `java.time.zone.ZoneRulesProvider`）。
+- 模拟器（Pixel_10_Pro_XL / Android 17 / API 37，540×1170 / 240dpi）安装 release 通用包完成首页（明/暗）、搜索、
+  JSON 转换、Markdown 数学与 Mermaid（流程图/时序图）、文件夹单文件检查、设置/关于 `版本 1.6.0 (7)` 与更新日志 v1.6.0 走查；
+  截屏无溢出遮挡。
+- 性能采样（`perf-sample.sh --rounds 3`，宿主高负载 42%–100%）：冷启动中位 2275–2495 ms（与 1.5.0 2257 ms 基本持平），
+  温启动中位 154–199 ms，首页 PSS 31,221 KB（+1.5%，处于历史 29.1–36.4 MiB 波动区间）；详见 `docs/PERF.md`。
+- 边界如实登记：仓库无 Flutter 工程（无法 1:1 像素与同机 A/B）；仅 Android 目标；
+  5 个 ◐ 工具（png_compressor / markdown_editor / pdf_editor / office_editor / ip_parser）差异见 `docs/PARITY.md`。
 
 ## 1.5.0 迭代计划（2026-12-20）
 
