@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 source "$ROOT/scripts/gradle-env.sh"
 
-"$GRADLE" :composeApp:testDebugUnitTest :composeApp:assembleDebug --console=plain
+"$GRADLE" :composeApp:testDebugUnitTest :composeApp:assembleDebug :composeApp:lintDebug --console=plain
 
 if grep -R "TODO\|FIXME" composeApp/src/commonMain composeApp/src/androidMain --include='*.kt' >/dev/null; then
   echo "发现 TODO/FIXME/占位标记，请清理后再提交：" >&2
