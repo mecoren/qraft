@@ -1017,7 +1017,7 @@ pub fn apply_find_replace(
 }
 
 /// 词频：按空白分词，保留首次出现顺序；按次数降序、同频按首次出现排序。
-fn word_frequency(input: &str) -> Vec<(String, usize)> {
+pub fn word_frequency(input: &str) -> Vec<(String, usize)> {
     let mut counts: HashMap<String, usize> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
     for word in input.split_whitespace() {
@@ -1056,7 +1056,7 @@ fn word_frequency(input: &str) -> Vec<(String, usize)> {
 }
 
 /// 删除包含关键字的行（大小写不敏感），保留结尾换行形态。
-fn remove_lines_containing(input: &str, keyword: &str) -> String {
+pub fn remove_lines_containing(input: &str, keyword: &str) -> String {
     if keyword.is_empty() {
         return input.to_string();
     }
@@ -1070,7 +1070,7 @@ fn remove_lines_containing(input: &str, keyword: &str) -> String {
 }
 
 /// 给每行加前缀，保留结尾换行形态。
-fn add_prefix(input: &str, prefix: &str) -> String {
+pub fn add_prefix(input: &str, prefix: &str) -> String {
     if prefix.is_empty() {
         return input.to_string();
     }
@@ -1083,7 +1083,7 @@ fn add_prefix(input: &str, prefix: &str) -> String {
 }
 
 /// 每行加 `1. ` 形式行号，保留结尾换行形态。
-fn number_lines(input: &str) -> String {
+pub fn number_lines(input: &str) -> String {
     let (lines, ends_with_newline) = split_lines_keep_shape(input);
     let out: Vec<String> = lines
         .into_iter()
@@ -1209,7 +1209,10 @@ pub fn compute_stats(input: &str) -> TextStats {
 
 #[cfg(test)]
 mod tests {
-    use super::{ExtractPreset, Transform, apply_find_replace, compute_stats, extract_pattern};
+    use super::{
+        ExtractPreset, Transform, add_prefix, apply_find_replace, compute_stats, extract_pattern,
+        number_lines, remove_lines_containing, word_frequency,
+    };
 
     #[test]
     fn escape_roundtrips_control_and_quotes() {
@@ -1369,5 +1372,34 @@ mod tests {
         assert_eq!(stats.paragraphs, 1);
         let empty = compute_stats("");
         assert_eq!(empty, super::TextStats::default());
+    }
+
+    #[test]
+    fn word_frequency_orders_by_count_then_first_seen() {
+        let rows = word_frequency("b a b c a b");
+        assert_eq!(
+            rows,
+            vec![
+                ("b".to_string(), 3),
+                ("a".to_string(), 2),
+                ("c".to_string(), 1),
+            ]
+        );
+        assert_eq!(word_frequency("   ").len(), 0);
+    }
+
+    #[test]
+    fn line_ops_preserve_trailing_newline_and_match_tauri() {
+        assert_eq!(
+            remove_lines_containing("keep\nDrop me\nalso keep\n", "drop"),
+            "keep\nalso keep\n"
+        );
+        assert_eq!(remove_lines_containing("a\nb", ""), "a\nb");
+        assert_eq!(add_prefix("a\nb\n", "> "), "> a\n> b\n");
+        assert_eq!(add_prefix("a", "["), "[a");
+        assert_eq!(number_lines("a\nb"), "1. a\n2. b");
+        assert_eq!(number_lines("a\nb\n"), "1. a\n2. b\n");
+        assert_eq!(number_lines(""), "");
+        assert_eq!(remove_lines_containing("", "x"), "");
     }
 }

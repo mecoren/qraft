@@ -1841,3 +1841,35 @@ fn color_converter_and_qrcode_defaults_match_tauri() {
     let qr_state = super::ToolState::new("qrcode_tool");
     assert_eq!(qr_state.str_value("mode"), "scan");
 }
+
+#[test]
+fn jwt_reports_validity_and_readable_claims() {
+    use base64::Engine as _;
+    let encode = |value: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value);
+    let token = |payload: &str| {
+        format!(
+            "{}.{}.sig",
+            encode(r#"{"alg":"HS256","typ":"JWT"}"#),
+            encode(payload)
+        )
+    };
+
+    let expired = run_tool("jwt_parser", &token(r#"{"sub":"u1","iat":1,"exp":2}"#), &[]);
+    assert!(expired.text.contains("已过期"), "{}", expired.text);
+    assert!(expired.text.contains("exp (过期时间)"), "{}", expired.text);
+    assert_eq!(expired.status.as_deref(), Some("已过期"));
+
+    let valid = run_tool(
+        "jwt_parser",
+        &token(r#"{"sub":"u1","nbf":1,"exp":4102444800}"#),
+        &[],
+    );
+    assert!(valid.text.contains("有效"), "{}", valid.text);
+    assert_eq!(valid.status.as_deref(), Some("有效"));
+
+    let pending = run_tool("jwt_parser", &token(r#"{"nbf":4102444800}"#), &[]);
+    assert!(pending.text.contains("尚未生效"), "{}", pending.text);
+
+    let undated = run_tool("jwt_parser", &token(r#"{"sub":"u1"}"#), &[]);
+    assert!(!undated.text.contains("状态:"), "{}", undated.text);
+}

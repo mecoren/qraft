@@ -2619,21 +2619,25 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         .on_drop_files(|app: &mut QraftApp, files, _tx| {
             app.drag_files_over = false;
             app.drag_drop_target = None;
-            let Some(path) = files.first().cloned() else {
+            if files.is_empty() {
                 return;
-            };
+            }
             if let Some(tool_id) = app.current_tool
                 && crate::tools::fields::file_picker(tool_id).is_some()
             {
                 if files.len() > 1 && crate::tools::batch::is_batch_tool(tool_id) {
                     crate::tools::batch::set_paths(app, tool_id, files.to_vec());
                 } else {
-                    app.set_file(tool_id, path);
+                    for path in files {
+                        app.set_file(tool_id, path.clone());
+                    }
                 }
             } else {
-                let tool_id = app.drop_target_tool(Some(&path));
-                app.open_tool(tool_id);
-                app.set_file(tool_id, path);
+                for path in files {
+                    let tool_id = app.drop_target_tool(Some(path));
+                    app.open_tool(tool_id);
+                    app.set_file(tool_id, path.clone());
+                }
             }
         });
 
@@ -2670,6 +2674,15 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         let count = app.prefs.favorites.len();
         let menu = rune_kit::context_menu("sidebar-tool-menu", rune::el(), Some(press))
             .label(catalog::name(entry, app.lang).to_string())
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "在新窗口打开", "Open in new window"))
+                    .key("sidebar-popout")
+                    .on_select(move |app: &mut QraftApp| {
+                        app.sidebar_menu = None;
+                        app.open_popout(tool_id);
+                    }),
+            )
+            .separator()
             .item(
                 rune_kit::MenuItem::new(bi(
                     app.lang,

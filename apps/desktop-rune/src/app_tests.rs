@@ -2372,3 +2372,51 @@ fn about_components_list_rune_deps_without_tauri_frontend() {
             .all(|component| !component.license.is_empty() && !component.description_en.is_empty())
     );
 }
+
+#[test]
+fn i18n_lookup_reads_shared_regex_template_labels() {
+    assert_eq!(
+        crate::i18n::lookup(crate::i18n::Lang::ZhCn, "tools.regex_tester.tpl_url"),
+        Some("HTTP/HTTPS 网址")
+    );
+    assert_eq!(
+        crate::i18n::lookup(crate::i18n::Lang::EnUs, "tools.regex_tester.tplcat_web"),
+        Some("Web & Email")
+    );
+    assert_eq!(
+        crate::i18n::lookup(crate::i18n::Lang::ZhCn, "missing.key"),
+        None
+    );
+    let categories = crate::logic::regex_data::REGEX_TEMPLATES;
+    assert!(categories.len() >= 5);
+    for category in categories {
+        let category_key = format!("tools.regex_tester.tplcat_{}", category.id);
+        assert!(
+            crate::i18n::lookup(crate::i18n::Lang::ZhCn, &category_key).is_some(),
+            "missing category label {category_key}"
+        );
+        for template in category.templates {
+            let key = format!("tools.regex_tester.tpl_{}", template.tpl_key);
+            assert!(
+                crate::i18n::lookup(crate::i18n::Lang::ZhCn, &key).is_some(),
+                "missing template label {key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn text_processor_renders_line_ops_and_word_frequency_actions() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-textproc-ui-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut app = app::QraftApp::default();
+    app.open_tool("json_minifier");
+    let mut runtime = Runtime::new(app, app::view, (1200.0, 800.0), Env::new(false, 1.0));
+    runtime.frame(0.0);
+    assert!(runtime.find("textop-词频").is_some());
+    assert!(runtime.find("textop-删含字行").is_some());
+    assert!(runtime.find("textop-加前缀").is_some());
+    assert!(runtime.find("textop-行编号").is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}

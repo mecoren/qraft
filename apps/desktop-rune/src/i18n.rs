@@ -64,6 +64,26 @@ pub fn t_with(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
         })
 }
 
+#[path = "../../desktop-gpui/src/i18n/generated/en_us.rs"]
+#[allow(dead_code)]
+mod en_us;
+#[path = "../../desktop-gpui/src/i18n/generated/zh_cn.rs"]
+#[allow(dead_code)]
+mod zh_cn;
+
+/// 按点分 key 查 GPUI 生成的双语表（当前用于正则模板库名称/分类）。
+pub fn lookup(lang: Lang, key: &str) -> Option<&'static str> {
+    let table = if lang.is_zh() {
+        zh_cn::KEYS
+    } else {
+        en_us::KEYS
+    };
+    table
+        .binary_search_by(|(candidate, _)| (*candidate).cmp(key))
+        .ok()
+        .map(|index| table[index].1)
+}
+
 /// 让 Rune 内建文案（输入框右键菜单、标题栏按钮、Markdown/搜索辅助文字）跟随界面语言。
 ///
 /// 英文直接沿用 Rune 默认值（返回 `None`）；中文逐项映射。`set_locale` 同时决定拼写

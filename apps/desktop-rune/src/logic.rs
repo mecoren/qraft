@@ -67,6 +67,8 @@ pub mod pdf_form;
 pub mod pdf_overlay;
 /// PNG 有损量化（本壳自研，与 Tauri 中位切分同算法）。
 pub mod png_quant;
+#[path = "../../desktop-gpui/src/logic/regex_data_generated.rs"]
+pub mod regex_data;
 #[path = "../../desktop-gpui/src/logic/regex_lab.rs"]
 pub mod regex_lab;
 pub mod regex_reference;
