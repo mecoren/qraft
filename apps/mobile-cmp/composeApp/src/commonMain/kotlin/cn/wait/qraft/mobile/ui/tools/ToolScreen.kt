@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -16,7 +18,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.QraftState
 import cn.wait.qraft.mobile.core.Strings
 import cn.wait.qraft.mobile.core.ToolSpec
@@ -26,8 +31,8 @@ import cn.wait.qraft.mobile.core.name
 import cn.wait.qraft.mobile.core.toolById
 import cn.wait.qraft.mobile.ui.components.IconAction
 import cn.wait.qraft.mobile.ui.components.PageTopBar
-import cn.wait.qraft.mobile.ui.components.QIcon
 import cn.wait.qraft.mobile.ui.components.QIconKind
+import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.components.SmallPill
 import cn.wait.qraft.mobile.ui.components.ToolGlyph
 import cn.wait.qraft.mobile.ui.theme.Linear
@@ -53,56 +58,67 @@ fun ToolScreen(state: QraftState, strings: Strings, toolId: String) {
     ) {
         Column(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp).height(48.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            IconAction(QIconKind.Back, { state.back() }, strings.t("返回", "Back"))
+            IconAction(QIconKind.Back, { state.back() }, strings.t("返回", "Back"), tint = Linear.Ink)
             Text(
-                text = strings.label(tool.category) + " · " + strings.t("工具", "Tool"),
-                style = Linear.MetaSmall,
-                color = Linear.Ink3,
+                text = tool.name(state.settings.language),
+                style = Linear.Title.copy(fontSize = 17.sp),
+                color = Linear.Ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
+                textAlign = TextAlign.Center,
             )
             IconAction(
                 icon = QIconKind.Star,
                 onClick = { state.toggleFavorite(tool.id) },
                 contentDescription = if (favorite) strings.t("取消收藏", "Remove favorite") else strings.t("收藏", "Favorite"),
-                tint = if (favorite) Linear.AccentInk else Linear.Ink2,
+                tint = if (favorite) Linear.Accent else Linear.Ink2,
                 filled = favorite,
                 selected = favorite,
             )
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        QraftCard(
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp),
         ) {
-            ToolGlyph(tool, size = 32.dp)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = tool.name(state.settings.language),
-                    style = Linear.Title,
-                    color = Linear.Ink,
-                )
-                Text(
-                    text = tool.description(state.settings.language),
-                    style = Linear.Subtitle,
-                    color = Linear.Ink2,
-                    maxLines = 2,
-                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ToolGlyph(tool, size = 44.dp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = strings.label(tool.category),
+                        style = Linear.MetaSmall,
+                        color = Linear.AccentInk,
+                    )
+                    Text(
+                        text = tool.description(state.settings.language),
+                        style = Linear.Subtitle,
+                        color = Linear.Ink2,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            SmallPill(strings.label(tool.category))
-            SmallPill(strings.t("本地处理", "On-device"))
-            SmallPill(strings.t("离线可用", "Offline"))
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                SmallPill(strings.label(tool.category))
+                if (tool.id == "ip_parser") {
+                    SmallPill(strings.t("按需联网", "On-demand network"))
+                } else {
+                    SmallPill(strings.t("本地处理", "On-device"))
+                    SmallPill(strings.t("离线可用", "Offline"))
+                }
+            }
         }
         ToolHost(state, strings, tool)
         }
@@ -117,7 +133,7 @@ fun ToolHost(state: QraftState, strings: Strings, tool: ToolSpec) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .imePadding()
-            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 28.dp),
+            .padding(start = Linear.Gutter, end = Linear.Gutter, top = 2.dp, bottom = 28.dp),
     ) {
         when (tool.id) {
             "base64_codec" -> Base64ToolScreen()

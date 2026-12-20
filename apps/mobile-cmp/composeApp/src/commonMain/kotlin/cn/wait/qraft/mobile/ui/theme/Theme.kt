@@ -26,10 +26,12 @@ import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
 
 /**
- * Linear 设计语言（iter3）的色板实例：暗色为规范原始值，亮色为同一语言的白昼调校。
+ * Miuix 原生设计语言的色板镜像（与 c001apk 保持同一套色值）。
  *
- * 亮色不使用纯白画布与暖灰，避免 `ink-3` 在白底发脏；面板用白色，层级靠 7% 墨色
- * 发丝线与 `#EFF0F3` 抬升面表达。两套外观共用同一套字体、圆角与间距。
+ * 浅色画布取 Miuix `background`（#F7F7F7）、卡片取 `surfaceContainer`（白）；
+ * 暗色画布按 c001apk 口径固定为 #101010，卡片/控件层由 Miuix `darkColorScheme`
+ * 的容器色自然抬升。自定义组件只读取本对象，Miuix/SaltUI 控件读取同一份 scheme，
+ * 避免出现两套灰度。
  */
 data class LinearPalette(
     val isLight: Boolean,
@@ -57,60 +59,88 @@ data class LinearPalette(
     val okSoft: Color,
 )
 
+/** 首帧/预览兜底色板；运行时由 [paletteFrom] 用真实 Miuix scheme 覆盖。 */
 val LinearDark = LinearPalette(
     isLight = false,
-    canvas = Color(0xFF0E0E10),
-    surface1 = Color(0xFF161618),
-    surface2 = Color(0xFF1D1D20),
-    hairline = Color(0x12FFFFFF), // #FFFFFF12，7% 白
-    hairlineStrong = Color(0x24FFFFFF),
-    ink = Color(0xFFEDEDEF),
-    ink2 = Color(0xFFA0A0A8),
-    ink3 = Color(0xFF75757D),
-    accent = Color(0xFF5E6AD2),
-    onAccent = Color(0xFFEDEDEF),
-    accentInk = Color(0xFF8F98F5),
-    urgent = Color(0xFFF2784B),
-    warn = Color(0xFFF0BF4C),
-    ok = Color(0xFF4CB782),
-    hover = Color(0x0DFFFFFF), // 5% 白
-    selected = Color(0x14FFFFFF), // 8% 白
-    pressed = Color(0x1FFFFFFF), // 12% 白
+    canvas = Color(0xFF101010),
+    surface1 = Color(0xFF1C1C1C),
+    surface2 = Color(0xFF2A2A2A),
+    hairline = Color(0x1FFFFFFF),
+    hairlineStrong = Color(0x33FFFFFF),
+    ink = Color(0xFFFFFFFF),
+    ink2 = Color(0xFFCCCCCC),
+    ink3 = Color(0xFF969696),
+    accent = Color(0xFF3482FF),
+    onAccent = Color(0xFFFFFFFF),
+    accentInk = Color(0xFF6FA8FF),
+    urgent = Color(0xFFFF6B5A),
+    warn = Color(0xFFFFC857),
+    ok = Color(0xFF5BD18B),
+    hover = Color(0x0DFFFFFF),
+    selected = Color(0x14FFFFFF),
+    pressed = Color(0x1FFFFFFF),
     scrim = Color(0x73000000),
-    accentSoft = Color(0x245E6AD2),
-    urgentSoft = Color(0x1FF2784B),
-    warnSoft = Color(0x1FF0BF4C),
-    okSoft = Color(0x1F4CB782),
+    accentSoft = Color(0x243482FF),
+    urgentSoft = Color(0x24FF6B5A),
+    warnSoft = Color(0x24FFC857),
+    okSoft = Color(0x245BD18B),
 )
 
 val LinearLight = LinearPalette(
     isLight = true,
-    canvas = Color(0xFFF7F8FA), // 冷中性纸白，非纯白、不偏暖
+    canvas = Color(0xFFF7F7F7),
     surface1 = Color(0xFFFFFFFF),
-    surface2 = Color(0xFFEFF0F3),
-    hairline = Color(0x120E0E10), // 7% 墨色
-    hairlineStrong = Color(0x240E0E10),
-    ink = Color(0xFF1C1C1F),
-    ink2 = Color(0xFF5E5F67),
-    ink3 = Color(0xFF73757F), // 去暖调，避免白底发脏
-    accent = Color(0xFF5E6AD2),
-    onAccent = Color(0xFFFAFAFB),
-    accentInk = Color(0xFF4F5BC4),
-    urgent = Color(0xFFD14A20),
-    warn = Color(0xFFB7791F),
-    ok = Color(0xFF178F5F),
-    hover = Color(0x0D0E0E10), // 5% 墨色
-    selected = Color(0x140E0E10), // 8% 墨色
-    pressed = Color(0x1F0E0E10), // 12% 墨色
+    surface2 = Color(0xFFF0F0F0),
+    hairline = Color(0x14000000),
+    hairlineStrong = Color(0x26000000),
+    ink = Color(0xFF1A1A1A),
+    ink2 = Color(0xFF666666),
+    ink3 = Color(0xFF999999),
+    accent = Color(0xFF3482FF),
+    onAccent = Color(0xFFFFFFFF),
+    accentInk = Color(0xFF3482FF),
+    urgent = Color(0xFFE94634),
+    warn = Color(0xFFB26A00),
+    ok = Color(0xFF1E8E3E),
+    hover = Color(0x0D000000),
+    selected = Color(0x14000000),
+    pressed = Color(0x1F000000),
     scrim = Color(0x47000000),
-    accentSoft = Color(0x245E6AD2),
-    urgentSoft = Color(0x1FD14A20),
-    warnSoft = Color(0x1FB7791F),
-    okSoft = Color(0x1F178F5F),
+    accentSoft = Color(0x243482FF),
+    urgentSoft = Color(0x24E94634),
+    warnSoft = Color(0x24B26A00),
+    okSoft = Color(0x241E8E3E),
+)
+
+/** 由 Miuix scheme 派生自定义组件色板，保持与原生控件同源。 */
+private fun paletteFrom(base: Colors, dark: Boolean): LinearPalette = LinearPalette(
+    isLight = !dark,
+    canvas = if (dark) Color(0xFF101010) else base.background,
+    surface1 = base.surfaceContainer,
+    surface2 = base.surfaceContainerHigh,
+    hairline = base.dividerLine,
+    hairlineStrong = base.outline,
+    ink = base.onBackground,
+    ink2 = base.onSurfaceSecondary,
+    ink3 = base.onSurfaceVariantSummary,
+    accent = base.primary,
+    onAccent = base.onPrimary,
+    accentInk = base.primary,
+    urgent = base.error,
+    warn = if (dark) Color(0xFFFFC857) else Color(0xFFB26A00),
+    ok = if (dark) Color(0xFF5BD18B) else Color(0xFF1E8E3E),
+    hover = base.onBackground.copy(alpha = 0.05f),
+    selected = base.onBackground.copy(alpha = 0.08f),
+    pressed = base.onBackground.copy(alpha = 0.12f),
+    scrim = base.windowDimming,
+    accentSoft = base.primary.copy(alpha = 0.14f),
+    urgentSoft = base.error.copy(alpha = 0.14f),
+    warnSoft = (if (dark) Color(0xFFFFC857) else Color(0xFFB26A00)).copy(alpha = 0.14f),
+    okSoft = (if (dark) Color(0xFF5BD18B) else Color(0xFF1E8E3E)).copy(alpha = 0.14f),
 )
 
 /**
- * Linear 设计语言的全局 token 入口。
+ * 设计 token 全局入口。
  *
  * 色板保存在 Compose 快照状态中：读取 `Linear.Canvas` 等 token 的可组合项会订阅外观变化并
  * 自动重组，无需重建整棵内容树，因此切换主题不会清空工具输入与滚动位置。
@@ -144,25 +174,24 @@ object Linear {
     val WarnSoft: Color get() = scheme.warnSoft
     val OkSoft: Color get() = scheme.okSoft
 
-    // —— 间距 ——
-    val Gutter = 16.dp
+    // —— 间距（c001apk 页面 12dp 边距 + Salt Player 卡片内 16dp）——
+    val Gutter = 12.dp
     val RowV = 10.dp
-    val GroupGap = 22.dp
-    val PanelPadding = 14.dp
+    val GroupGap = 20.dp
+    val PanelPadding = 16.dp
 
-    // —— 圆角 ——
-    val ChipShape = RoundedCornerShape(6.dp)
-    val RowIconShape = RoundedCornerShape(7.dp)
-    val PanelShape = RoundedCornerShape(14.dp)
+    // —— 圆角（Miuix 卡片 16dp，列表图标 12dp，胶囊 50%）——
+    val ChipShape = RoundedCornerShape(10.dp)
+    val RowIconShape = RoundedCornerShape(12.dp)
+    val PanelShape = RoundedCornerShape(18.dp)
     val CapsuleShape = RoundedCornerShape(percent = 50)
 
-    // —— 字体层级 ——
+    // —— 字体层级（Miuix 原生字号阶梯）——
     val PageTitle = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontSize = 26.sp,
-        fontWeight = FontWeight.Medium,
-        lineHeight = 32.sp,
-        letterSpacing = (-0.4).sp,
+        fontSize = 28.sp,
+        fontWeight = FontWeight.Bold,
+        lineHeight = 34.sp,
     )
     val Stat = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -173,27 +202,27 @@ object Linear {
     )
     val Title = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontSize = 15.sp,
+        fontSize = 16.sp,
         fontWeight = FontWeight.SemiBold,
-        lineHeight = 20.sp,
+        lineHeight = 22.sp,
     )
     val Body = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontSize = 15.sp,
         fontWeight = FontWeight.Normal,
-        lineHeight = 20.sp,
+        lineHeight = 21.sp,
     )
     val BodyMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontSize = 15.sp,
         fontWeight = FontWeight.Medium,
-        lineHeight = 20.sp,
+        lineHeight = 21.sp,
     )
     val Subtitle = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontSize = 14.sp,
+        fontSize = 13.sp,
         fontWeight = FontWeight.Normal,
-        lineHeight = 19.sp,
+        lineHeight = 18.sp,
     )
     val Meta = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -236,68 +265,8 @@ object Linear {
     )
 }
 
-/** Miuix 控件内部读取的配色：与当前 Linear 色板逐项对齐。 */
-private fun linearMiuixColors(p: LinearPalette, dark: Boolean): Colors {
-    val base = if (dark) darkColorScheme() else lightColorScheme()
-    return base.copy(
-        primary = p.accent,
-        onPrimary = p.onAccent,
-        primaryVariant = p.accentInk,
-        onPrimaryVariant = p.canvas,
-        primaryContainer = p.surface2,
-        onPrimaryContainer = p.ink,
-        secondary = p.surface2,
-        onSecondary = p.ink,
-        secondaryVariant = p.surface2,
-        onSecondaryVariant = p.ink2,
-        secondaryContainer = p.surface1,
-        onSecondaryContainer = p.ink,
-        secondaryContainerVariant = p.surface2,
-        onSecondaryContainerVariant = p.ink,
-        tertiaryContainer = p.surface1,
-        onTertiaryContainer = p.ink,
-        tertiaryContainerVariant = p.surface2,
-        error = p.urgent,
-        onError = p.canvas,
-        errorContainer = p.urgentSoft,
-        onErrorContainer = p.urgent,
-        disabledPrimary = p.surface2,
-        disabledOnPrimary = p.ink3,
-        disabledPrimaryButton = p.surface2,
-        disabledOnPrimaryButton = p.ink3,
-        disabledPrimarySlider = p.surface2,
-        disabledSecondary = p.surface1,
-        disabledOnSecondary = p.ink3,
-        disabledSecondaryVariant = p.surface1,
-        disabledOnSecondaryVariant = p.ink3,
-        background = p.canvas,
-        onBackground = p.ink,
-        onBackgroundVariant = p.ink2,
-        surface = p.surface1,
-        onSurface = p.ink,
-        surfaceVariant = p.surface2,
-        onSurfaceSecondary = p.ink2,
-        onSurfaceVariantSummary = p.ink3,
-        onSurfaceVariantActions = p.ink2,
-        disabledOnSurface = p.ink3,
-        surfaceContainer = p.surface1,
-        onSurfaceContainer = p.ink,
-        onSurfaceContainerVariant = p.ink2,
-        surfaceContainerHigh = p.surface2,
-        onSurfaceContainerHigh = p.ink,
-        surfaceContainerHighest = p.surface2,
-        onSurfaceContainerHighest = p.ink,
-        outline = p.hairlineStrong,
-        dividerLine = p.hairline,
-        windowDimming = p.scrim,
-        sliderKeyPoint = p.accent,
-        sliderKeyPointForeground = p.onAccent,
-        sliderBackground = p.surface2,
-    )
-}
-
-/** SaltUI 控件读取的配色：与 Linear 色板同源，让 SaltUI 卡片/列表融入整体表面层级。 */
-private fun linearSaltColors(p: LinearPalette): SaltColors = SaltColors(
+/** SaltUI 控件读取的配色：与 Miuix scheme 同源，卡片与列表融入同一表面层级。 */
+private fun saltColors(p: LinearPalette): SaltColors = SaltColors(
     highlight = p.accent,
     text = p.ink,
     subText = p.ink2,
@@ -311,17 +280,12 @@ private fun linearSaltColors(p: LinearPalette): SaltColors = SaltColors(
     error = p.urgent,
 )
 
-private val linearSaltDynamicColors = SaltDynamicColors(
-    light = linearSaltColors(LinearLight),
-    dark = linearSaltColors(LinearDark),
-)
-
 /**
- * 应用主题：Linear 暗色 / 亮色，跟随 `settings.themeMode`（跟随系统 / 浅色 / 深色）。
- * 旧 `dynamicColor` 字段继续持久化但不再覆盖 Linear 色板。
+ * 应用主题：Miuix 原生明暗色板，跟随 `settings.themeMode`（跟随系统 / 浅色 / 深色）。
+ * 旧 `dynamicColor` 字段继续持久化但不再覆盖色板。
  *
  * SaltUI 负责页面表面与卡片材质，Miuix 负责控件配色与原生动效；两套主题共用同一份
- * Linear 色板，避免控件与容器出现两套灰度。
+ * Miuix scheme，浅色为系统默认白卡 + #F7F7F7 画布，暗色为 #101010 画布。
  */
 @Composable
 fun QraftTheme(settings: AppSettings, content: @Composable () -> Unit) {
@@ -331,18 +295,26 @@ fun QraftTheme(settings: AppSettings, content: @Composable () -> Unit) {
         ThemeMode.Light -> false
         ThemeMode.Dark -> true
     }
-    val palette = if (dark) LinearDark else LinearLight
+    val base = if (dark) {
+        darkColorScheme().copy(
+            background = Color(0xFF101010),
+            surface = Color(0xFF101010),
+        )
+    } else {
+        lightColorScheme()
+    }
+    val palette = remember(base, dark) { paletteFrom(base, dark) }
     Linear.scheme = palette
     PlatformAppearance(dark = dark)
-    val colors = remember(dark) { linearMiuixColors(palette, dark) }
     val saltConfigs = remember(dark) { SaltConfigs.default(isDarkTheme = dark) }
-    if (Linear.scheme !== palette) Linear.scheme = palette
-    SaltTheme(configs = saltConfigs, dynamicColors = linearSaltDynamicColors) {
-        MiuixTheme(colors) {
+    val saltColors = remember(palette) { saltColors(palette) }
+    val saltDynamic = remember(saltColors) { SaltDynamicColors(light = saltColors, dark = saltColors) }
+    SaltTheme(configs = saltConfigs, dynamicColors = saltDynamic) {
+        MiuixTheme(base) {
             content()
         }
     }
 }
 
-/** 兼容旧调用的品牌色别名；值与 Linear.Accent 一致。 */
+/** 兼容旧调用的品牌色别名；值与 Miuix primary 一致。 */
 val QraftBrand = Linear.Accent
