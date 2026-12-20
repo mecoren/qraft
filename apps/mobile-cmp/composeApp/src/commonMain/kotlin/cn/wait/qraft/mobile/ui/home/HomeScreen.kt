@@ -23,10 +23,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -354,19 +352,7 @@ private fun BrowseTab(
 private fun SearchField(state: QraftState, strings: Strings) {
     val language = state.settings.language
     val focusManager = LocalFocusManager.current
-    val fieldState = rememberTextFieldState(initialText = state.query)
     val searchDescription = strings.t("搜索工具", "Search tools")
-
-    LaunchedEffect(state.query) {
-        if (fieldState.text.toString() != state.query) {
-            fieldState.setTextAndPlaceCursorAtEnd(state.query)
-        }
-    }
-    LaunchedEffect(fieldState) {
-        snapshotFlow { fieldState.text.toString() }.collect { value ->
-            if (value != state.query) state.query = value
-        }
-    }
 
     Row(
         modifier = Modifier
@@ -380,7 +366,8 @@ private fun SearchField(state: QraftState, strings: Strings) {
     ) {
         QIcon(QIconKind.Search, Linear.Ink3, size = 20.dp)
         TextField(
-            state = fieldState,
+            value = state.query,
+            onValueChange = { state.query = it },
             modifier = Modifier
                 .weight(1f)
                 .semantics { contentDescription = searchDescription },
@@ -402,8 +389,8 @@ private fun SearchField(state: QraftState, strings: Strings) {
                 autoCorrectEnabled = false,
                 imeAction = ImeAction.Search,
             ),
-            onKeyboardAction = { focusManager.clearFocus() },
-            lineLimits = TextFieldLineLimits.SingleLine,
+            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+            singleLine = true,
             cursorBrush = SolidColor(Linear.Accent),
         )
         if (state.query.isNotEmpty()) {
