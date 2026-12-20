@@ -19,8 +19,8 @@
 | Y4 PDF 表单与批注 | AcroForm 填写写回、文本/便签/高亮/删除线叠加、另存副本、加密与损坏防护 | 新增 PDF 写回单测全绿；模拟器主路径走查；`pdf_editor` 升 ✅ | 3h | ✅ |
 | Y5 Office 编辑收口 | docx 段落编辑与 XML 写回、docx 分页纸张渲染、xlsx 既有编辑/导出回归、旧格式转换指引 | 新增 docx 读写单测全绿；`office_editor` 升 ✅ | 2.5h | ✅ |
 | Y6 Markdown 深度增强 | 块级公式二维排版（分式/根号/上下标/矩阵）、Mermaid 饼图/状态图/类图/ER 图预览、导出占位更新 | 新增解析/渲染单测全绿；`markdown_editor` 升 ✅ | 3h | ✅ |
-| Y7 体验与性能 | 搜索/列表稳定性、启动路径检查、MainActivity 首帧、内存与 APK/ABI 体积回归；模拟器多屏走查 | `perf-sample.sh --rounds 3` 回填 `PERF.md`；冷启动/PSS 不劣于 1.6.0 | 1.5h | ⏳ |
-| Y8 1.7.0 发布 | 版本 1.7.0/8、双更新日志、README/PARITY/REPORT/RELEASE/PERF/PLAN 同步；`check.sh`×2、`release.sh`、`verify-release.sh`×2、灰度/回滚演练、逐节点提交并合并 `main` | 全部门禁退出 0；工作区干净 | 2.5h | ⏳ |
+| Y7 体验与性能 | 搜索/列表稳定性、启动路径检查、MainActivity 首帧、内存与 APK/ABI 体积回归；模拟器多屏走查 | `perf-sample.sh --rounds 3` 回填 `PERF.md`；冷启动/PSS 不劣于 1.6.0 | 1.5h | ✅ |
+| Y8 1.7.0 发布 | 版本 1.7.0/8、双更新日志、README/PARITY/REPORT/RELEASE/PERF/PLAN 同步；`check.sh`×2、`release.sh`、`verify-release.sh`×2、灰度/回滚演练、逐节点提交并合并 `main` | 全部门禁退出 0；工作区干净 | 2.5h | ✅ |
 
 ### 1.7.0 验收 Oracle
 
@@ -30,6 +30,15 @@
 - `release.sh` 产出签名 1.7.0 通用 APK + 4 个分 ABI APK + AAB；`verify-release.sh` ×2 通过。
 - 模拟器 540×1170 明/暗首页、搜索、设置、PNG、IP、PDF、Office、Markdown 走查无溢出遮挡。
 - 性能采样回填 `docs/PERF.md`；逐节点提交并合并 `main`。
+
+### 1.7.0 交付结论（2026-12-20）
+
+- 能力矩阵 **46 ✅ / 0 ◐**，197 项单测全绿；`check.sh` 连续通过，`parity-report --check` 一致。
+- 视觉：Miuix 原生明暗色板 + c001apk 居中标题/搜索胶囊/浮动胶囊底栏 + Salt Player 分组卡片列表；模拟器 540×1170 实拍明/暗首页、Base64、设置无溢出。
+- 功能：PNG 自适应调色板 Indexed PNG 与批量 ZIP；IP 显式 ip-api.com 归属地查询（白名单 + INTERNET 校验）；PDF AcroForm 填写与四类批注；Office docx 分页预览/段落编辑导出；Markdown 二维公式与 6 类 Mermaid 图。
+- 发布：`release/v1.7.0/` 产出签名通用 APK 4,856,883 B、4 个分 ABI APK（4.80–4.86 MB）与 AAB 8,830,473 B；`verify-release.sh` ×2 通过。
+- 性能：模拟器 release 冷启动中位 **1763 ms**（1.6.0 2275 ms，-22.5%）、首页 PSS **30,361 KB**（1.6.0 31,221 KB，-2.8%），详见 `docs/PERF.md`。
+- 边界：仓库无 Flutter 工程（无法同源码 1:1 像素/性能 A/B）；仅 Android 目标；PDF 非拉丁批注/Office 近似分页/Markdown 子集渲染/Png 非极限优化等平台边界已在 `PARITY.md` 登记。
 
 ## 1.6.0 迭代计划（2026-12-20）
 

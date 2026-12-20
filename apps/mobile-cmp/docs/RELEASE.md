@@ -85,7 +85,7 @@ bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / 温
 
 验收清单：
 
-1. `testDebugUnitTest` 全绿（当前 181 项）。
+1. `testDebugUnitTest` 全绿（当前 197 项）。
 2. APK 安装后冷启动成功，首页、工具页、设置、深色模式、返回栈正常。
 3. 46 个工具按 `docs/PARITY.md` 抽检，关键路径可完成。
 4. `adb shell dumpsys package cn.wait.qraft.mobile | grep version` 与 `version.properties` 一致。

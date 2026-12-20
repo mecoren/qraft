@@ -10,6 +10,19 @@ data class ChangelogEntry(
 /** 应用内更新日志，与 `apps/mobile-cmp/CHANGELOG.md` 同源维护，中英文成对。 */
 val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "1.7.0",
+        date = "2026-12-20",
+        summary = LText("Miuix 原生视觉 1:1 迁移、剩余工具全部收口与 46/46 完整能力矩阵", "Native Miuix visual migration, closure of all remaining tools and a full 46/46 capability matrix"),
+        changes = listOf(
+            LText("按 c001apk / Salt Player 重构主题与首页：Miuix 原生明暗色板、#101010 暗底、46dp 搜索胶囊、分组卡片列表与浮动胶囊底栏", "Themes and home rebuilt after c001apk / Salt Player: native Miuix light/dark palette, #101010 dark canvas, 46dp search pill, grouped card list and floating capsule navigation"),
+            LText("PNG 压缩支持自适应中位切分调色板（64/128/192/255 色）Indexed PNG 与批量 ZIP 导出", "PNG compression adds median-cut indexed palettes (64/128/192/255 colors) and batch ZIP export"),
+            LText("IP 解析器支持显式查询归属地/ISP/ASN/时区/坐标，仅白名单访问 ip-api.com", "IP parser adds on-demand geolocation/ISP/ASN/timezone/coordinates with whitelisted ip-api.com access only"),
+            LText("PDF 编辑器支持 AcroForm 表单填写写回与文本/便签/高亮/删除线批注叠加", "PDF editor adds AcroForm filling writeback and text/note/highlight/strike annotation overlays"),
+            LText("Office 工具支持 docx 分页纸张预览、段落编辑写回与导出", "Office tools add docx paginated paper preview, paragraph editing writeback and export"),
+            LText("Markdown 块级公式二维排版，Mermaid 新增饼图/状态图/类图/ER 图预览；单测 171 → 197", "Markdown adds 2D block math and Mermaid pie/state/class/ER previews; unit tests 171 → 197"),
+        ),
+    ),
+    ChangelogEntry(
         version = "1.6.0",
         date = "2026-12-20",
         summary = LText("工具深度收口、Markdown 数学与图表预览、依赖升级与动效精修", "Deeper tool parity, Markdown math/diagram preview, dependency upgrades and motion polish"),
