@@ -12,7 +12,7 @@ kotlinxDatetime = "0.9.0"
 okio = "3.18.2"
 bouncycastle = "1.87"
 junit = "4.13.2"
-zxing = "3.5.4"
+zxing = "3.6.0"
 documentfile = "1.1.0"
 desugarJdkLibs = "2.1.5"
 
