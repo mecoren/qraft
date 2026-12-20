@@ -68,7 +68,9 @@ fi
 
 UI_LIBS="$(grep -E '^[a-zA-Z0-9_-]+ = \{ module = "top\.yukonga\.miuix\.kmp:.*' "$VERSIONS_TOML" || true)"
 UI_LIB_COUNT="$(printf '%s\n' "$UI_LIBS" | sed '/^$/d' | wc -l | tr -d ' ')"
-FORBIDDEN_UI="$(grep -nE 'androidx\.compose\.material|com\.google\.android\.material|material3' "$BUILD_FILE" || true)"
+FORBIDDEN_UI="$(grep -nE 'androidx\.compose\.material|com\.google\.android\.material|material3|salt-ui|saltui' "$BUILD_FILE" || true)"
+FORBIDDEN_UI_SRC="$(grep -rnE 'androidx\.compose\.material|com\.google\.android\.material|com\.moriafly|SaltUI|androidx\.compose\.foundation\.text\.BasicTextField' \
+  composeApp/src --include='*.kt' || true)"
 
 RELEASE_ROW="由 \`scripts/release.sh\` 生成于 \`release/v<version>/\`（git 忽略，不入库），\`verify-release.sh\` 校验"
 
@@ -109,7 +111,8 @@ $(if [[ -n "$PARTIAL_LIST" ]]; then printf '%s\n' "$PARTIAL_LIST" | sed 's/^/- /
 $(printf '%s\n' "$UI_LIBS" | sed '/^$/d' | sed -E 's/^([a-zA-Z0-9_-]+) = \{ module = "([^"]+)", version\.ref = "([^"]+)" \}/| \1 | \2 | \3 |/')
 
 - 允许的 UI 库仅 Miuix（top.yukonga.miuix.kmp）。
-- Material/第三方 UI 引用扫描：$(if [[ -n "$FORBIDDEN_UI" ]]; then echo "❌ 发现：" ; printf '%s\n' "$FORBIDDEN_UI"; else echo "✅ 未发现"; fi)
+- Material/第三方 UI 依赖声明扫描：$(if [[ -n "$FORBIDDEN_UI" ]]; then echo "❌ 发现：" ; printf '%s\n' "$FORBIDDEN_UI"; else echo "✅ 未发现"; fi)
+- Material/SaltUI/原生 BasicTextField 源码扫描：$(if [[ -n "$FORBIDDEN_UI_SRC" ]]; then echo "❌ 发现：" ; printf '%s\n' "$FORBIDDEN_UI_SRC"; else echo "✅ 未发现"; fi)
 - UI 库声明数：${UI_LIB_COUNT}
 EOF
 )"
