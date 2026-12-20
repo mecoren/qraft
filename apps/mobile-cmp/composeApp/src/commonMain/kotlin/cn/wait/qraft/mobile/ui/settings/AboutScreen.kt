@@ -148,8 +148,8 @@ fun AboutScreen(state: QraftState, strings: Strings) {
                 ) {
                     Text(
                         text = strings.t(
-                            "Qraft 不会上传你的文本、图片或文件。移动端不申请网络权限，所有工具均在本机完成。",
-                            "Qraft never uploads your text, images or files. The mobile app requests no network permission; every tool runs on device.",
+                            "Qraft 不会上传你的文本、图片或文件。除用户显式点击 IP 归属地查询（仅访问白名单域名 ip-api.com）外，所有工具均在本机完成。",
+                            "Qraft never uploads your text, images or files. Except for an explicit IP geolocation lookup (whitelisted ip-api.com only), every tool runs on device.",
                         ),
                         style = Linear.Subtitle,
                         color = Linear.Ink2,

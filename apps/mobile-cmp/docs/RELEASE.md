@@ -78,13 +78,14 @@ bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / 温
 3. `SHA256SUMS` 校验通过（覆盖通用 APK、4 个分 ABI APK 与 AAB），发布清单为合法 JSON 且 versionName/versionCode/
    产物名/ABI/字节数/SHA-256 全部对齐。
 4. APK 不可调试、无未登记权限（仅允许 AndroidX 自动添加的
-   `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`，无网络权限），且分 ABI APK 只包含对应原生库、通用 APK 包含全部 ABI。
+   `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`，以及 IP 归属地显式查询所需 `android.permission.INTERNET`；
+   APK 必须打包 `network_security_config`，明文白名单仅 `ip-api.com`），且分 ABI APK 只包含对应原生库、通用 APK 包含全部 ABI。
 5. 全部 APK v2 签名校验通过。
 6. 体积预算：通用 APK ≤ 10 MiB，分 ABI APK ≤ 8 MiB，AAB ≤ 12 MiB。
 
 验收清单：
 
-1. `testDebugUnitTest` 全绿（当前 171 项）。
+1. `testDebugUnitTest` 全绿（当前 181 项）。
 2. APK 安装后冷启动成功，首页、工具页、设置、深色模式、返回栈正常。
 3. 46 个工具按 `docs/PARITY.md` 抽检，关键路径可完成。
 4. `adb shell dumpsys package cn.wait.qraft.mobile | grep version` 与 `version.properties` 一致。

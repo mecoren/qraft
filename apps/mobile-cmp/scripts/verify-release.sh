@@ -60,8 +60,12 @@ check_apk() {
     fail "$(basename "$apk") 标记为 debuggable"
   fi
   if grep "uses-permission:" <<<"$badging" \
-    | grep -vq "cn.wait.qraft.mobile.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"; then
-    fail "$(basename "$apk") 出现未登记的权限声明（本地优先约束）"
+    | grep -vqE "cn\.wait\.qraft\.mobile\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION|android\.permission\.INTERNET"; then
+    fail "$(basename "$apk") 出现未登记的权限声明（本地优先约束仅允许 DYNAMIC_RECEIVER_NOT_EXPORTED 与 ip_parser 归属地查询所需的 INTERNET）"
+  fi
+  # INTERNET 仅允许白名单域名 ip-api.com：要求 APK 内打包 network_security_config 资源。
+  if ! unzip -l "$apk" 2>/dev/null | grep -q "res/.*network_security_config"; then
+    fail "$(basename "$apk") 缺少 network_security_config（ip-api.com 白名单约束）"
   fi
   native_line="$(grep '^native-code:' <<<"$badging" || true)"
   if [[ "$expected" == "universal" ]]; then
