@@ -1576,6 +1576,9 @@ fn input_card(
     if tool_id == "cron_parser" {
         actions = actions.child(cron_presets_menu(state, theme, kit, lang, layers));
     }
+    if tool_id == "regex_tester" && state.str_value("mode") != "reference" {
+        actions = actions.child(regex_templates_menu(state, theme, kit, lang, layers));
+    }
     if tool_id == "text_compare" {
         actions = actions.child(icon_action(
             &icons::ArrowLeftRight,
@@ -1622,13 +1625,15 @@ fn input_card(
                         })
             })
             .on_drop_files(move |app: &mut QraftApp, files, _tx| {
-                let Some(path) = files.first().cloned() else {
+                if files.is_empty() {
                     return;
-                };
+                }
                 if files.len() > 1 && crate::tools::batch::is_batch_tool(tool_id) {
                     crate::tools::batch::set_paths(app, tool_id, files.to_vec());
                 } else {
-                    app.set_file(tool_id, path);
+                    for path in files {
+                        app.set_file(tool_id, path.clone());
+                    }
                 }
                 app.tool_state(tool_id).drop_hover = false;
             })
@@ -2317,6 +2322,79 @@ fn cron_presets_menu(
         },
     );
     menu.trigger(trigger).build(kit, layers)
+}
+
+/// 正则模板库下拉：按分类列出常用模板，选中后写入表达式/样例/标志并立即执行。
+fn regex_templates_menu(
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    layers: &mut Vec<El>,
+) -> El {
+    let mut menu = Menu::new("regex-templates")
+        .label(bi(lang, "正则模板", "Regex templates"))
+        .open(state.regex_templates_open)
+        .min_width(360.0)
+        .on_close(|app: &mut QraftApp| {
+            app.tool_state("regex_tester").regex_templates_open = false;
+        });
+    for (index, category) in crate::logic::regex_data::REGEX_TEMPLATES.iter().enumerate() {
+        if index > 0 {
+            menu = menu.separator();
+        }
+        let category_key = format!("tools.regex_tester.tplcat_{}", category.id);
+        let category_label = crate::i18n::lookup(lang, &category_key).unwrap_or(category.id);
+        menu = menu.item(
+            MenuItem::new(category_label.to_string())
+                .key(format!("regex-tpl-cat-{}", category.id))
+                .disabled(true),
+        );
+        for template in category.templates {
+            let key = format!("tools.regex_tester.tpl_{}", template.tpl_key);
+            let label = crate::i18n::lookup(lang, &key).unwrap_or(template.tpl_key);
+            let pattern = template.pattern.to_string();
+            let sample = template.sample.to_string();
+            let flags = template.flags.to_string();
+            menu = menu.item(
+                MenuItem::new(label.to_string())
+                    .key(format!("regex-tpl-{}-{}", category.id, template.tpl_key))
+                    .description(pattern.clone())
+                    .on_select(move |app: &mut QraftApp| {
+                        let state = app.tool_state("regex_tester");
+                        state.regex_templates_open = false;
+                        state.set_value("pattern", serde_json::Value::String(pattern.clone()));
+                        state.input = rune::TextEdit::new(sample.clone());
+                        apply_regex_flags(state, &flags);
+                        tools::execute_current(app);
+                    }),
+            );
+        }
+    }
+    let trigger = icon_action(
+        &icons::BookOpen,
+        bi(lang, "模板", "Templates"),
+        theme,
+        |app| {
+            let state = app.tool_state("regex_tester");
+            state.regex_templates_open = !state.regex_templates_open;
+        },
+    );
+    menu.trigger(trigger).build(kit, layers)
+}
+
+/// 把模板 flags（`i/m/s/x/U/R`）写回正则配置开关。
+fn apply_regex_flags(state: &mut ToolState, flags: &str) {
+    for (key, flag) in [
+        ("ignore_case", 'i'),
+        ("multiline", 'm'),
+        ("dotall", 's'),
+        ("extended", 'x'),
+        ("swap_greed", 'U'),
+        ("crlf", 'R'),
+    ] {
+        state.set_value(key, serde_json::Value::Bool(flags.contains(flag)));
+    }
 }
 
 /// JSON 树形视图：可折叠节点 + 类型/长度标注；超过 2000 个节点截断。
@@ -3700,7 +3778,7 @@ fn text_processor_panel(
         .gap(8.0);
     let config = text_processor_config(app, state, theme, kit, lang, layers);
     let input = text_processor_input_card(state, theme, kit, lang);
-    let output = text_processor_output_card(state, theme, kit, lang);
+    let output = text_processor_output_card(state, theme, kit, lang, layers);
     let body = SplitPane::horizontal(state.split_ratio, input, output)
         .key("textproc-split")
         .min_sizes(180.0, 180.0)
@@ -3806,6 +3884,46 @@ fn text_processor_config(
         apply_text_extract(app);
     }));
 
+    let mut extras = row().items_center().flex_wrap().gap(8.0);
+    extras = extras.child(text_chip(
+        bi(lang, "词频", "Word freq"),
+        theme,
+        apply_text_word_frequency,
+    ));
+    if let Some(model) = state.texts.get("keyword") {
+        extras = extras.child(
+            TextInput::new(model)
+                .width(Some(150.0))
+                .placeholder(bi(lang, "删除包含关键字的行", "Remove lines containing").to_string())
+                .on_edit(move |app: &mut QraftApp| app.tool_text_mut("json_minifier", "keyword"))
+                .build(kit),
+        );
+    }
+    extras = extras.child(text_chip(
+        bi(lang, "删含字行", "Remove matching"),
+        theme,
+        apply_text_remove_lines,
+    ));
+    if let Some(model) = state.texts.get("prefix") {
+        extras = extras.child(
+            TextInput::new(model)
+                .width(Some(110.0))
+                .placeholder(bi(lang, "行前缀", "Line prefix").to_string())
+                .on_edit(move |app: &mut QraftApp| app.tool_text_mut("json_minifier", "prefix"))
+                .build(kit),
+        );
+    }
+    extras = extras.child(text_chip(
+        bi(lang, "加前缀", "Add prefix"),
+        theme,
+        apply_text_prefix,
+    ));
+    extras = extras.child(text_chip(
+        bi(lang, "行编号", "Number lines"),
+        theme,
+        apply_text_number_lines,
+    ));
+
     col()
         .w_full()
         .shrink()
@@ -3825,8 +3943,8 @@ fn text_processor_config(
                 .child(
                     rune::text(bi(
                         lang,
-                        "常用文本处理：转义、URL、Unicode、大小写、行操作、查找与提取",
-                        "Escape, URL, Unicode, case, line tools, find and extract",
+                        "常用文本处理：转义、URL、Unicode、大小写、行操作、查找、提取与词频",
+                        "Escape, URL, Unicode, case, line tools, find, extract and word frequency",
                     ))
                     .font(ui::small())
                     .color(theme.muted_foreground),
@@ -3849,7 +3967,8 @@ fn text_processor_config(
                     bi(lang, "提取", "Extract"),
                     extract,
                     theme,
-                )),
+                ))
+                .child(text_config_line(bi(lang, "行/词", "Lines"), extras, theme)),
         )
 }
 
@@ -3958,32 +4077,38 @@ fn text_processor_input_card(state: &ToolState, theme: &Theme, kit: &Kit, lang: 
         .child(text_processor_stats(&state.input, theme, lang))
 }
 
-/// 输出卡：只读结果 + 「作为输入」/复制 + 统计状态栏。
-fn text_processor_output_card(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
-    let actions = row()
-        .items_center()
-        .gap(2.0)
-        .child(ghost_action(
-            &icons::ArrowUpFromLine,
-            bi(lang, "作为输入", "Use as input"),
-            !state.output_text.is_empty(),
-            theme,
-            |app: &mut QraftApp| {
-                let state = app.tool_state("json_minifier");
-                let text = state.output_text.clone();
-                state.input = rune::TextEdit::new(text);
-                state.output = rune::TextEdit::new(String::new());
-                state.output_text.clear();
-                state.status = None;
-            },
-        ))
-        .child(ghost_action_tx(
-            &icons::Copy,
-            bi(lang, "复制", "Copy"),
-            !state.output_text.is_empty(),
-            theme,
-            |app: &mut QraftApp, tx| tools::copy_output(app, tx),
-        ));
+/// 输出卡：只读结果 + 「作为输入」/发送到/复制 + 统计状态栏。
+fn text_processor_output_card(
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    layers: &mut Vec<El>,
+) -> El {
+    let mut actions = row().items_center().gap(2.0).child(ghost_action(
+        &icons::ArrowUpFromLine,
+        bi(lang, "作为输入", "Use as input"),
+        !state.output_text.is_empty(),
+        theme,
+        |app: &mut QraftApp| {
+            let state = app.tool_state("json_minifier");
+            let text = state.output_text.clone();
+            state.input = rune::TextEdit::new(text);
+            state.output = rune::TextEdit::new(String::new());
+            state.output_text.clear();
+            state.status = None;
+        },
+    ));
+    if let Some(send) = send_to_select(state, theme, kit, lang, "json_minifier", layers) {
+        actions = actions.child(send);
+    }
+    actions = actions.child(ghost_action_tx(
+        &icons::Copy,
+        bi(lang, "复制", "Copy"),
+        !state.output_text.is_empty(),
+        theme,
+        |app: &mut QraftApp, tx| tools::copy_output(app, tx),
+    ));
     let header = card_header(bi(lang, "输出", "Output").to_string(), theme, actions);
     let area = TextArea::new(&state.output)
         .plain()
@@ -4100,6 +4225,64 @@ fn apply_text_extract(app: &mut QraftApp) {
         }
         Err(error) => state.error = Some(error),
     }
+}
+
+/// 词频统计：`值\t次数` 逐行写入输出（与 Tauri `handleWordFrequency` 同口径）。
+fn apply_text_word_frequency(app: &mut QraftApp) {
+    let state = app.tool_state("json_minifier");
+    let input = state.input.text.clone();
+    let rows = text_ops::word_frequency(&input);
+    let output = rows
+        .iter()
+        .map(|(value, count)| format!("{value}\t{count}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    state.status = Some(format!("{} items", rows.len()));
+    state.output_text.clone_from(&output);
+    state.output = rune::TextEdit::new(output);
+    state.error = None;
+}
+
+fn apply_text_remove_lines(app: &mut QraftApp) {
+    let lang = app.lang;
+    let state = app.tool_state("json_minifier");
+    let input = state.input.text.clone();
+    let keyword = state.str_value("keyword").to_string();
+    if keyword.is_empty() {
+        state.status = Some(bi(lang, "请先输入关键字", "Enter a keyword").to_string());
+        return;
+    }
+    let output = text_ops::remove_lines_containing(&input, &keyword);
+    state.status = Some(format!("{} B → {} B", input.len(), output.len()));
+    state.output_text.clone_from(&output);
+    state.output = rune::TextEdit::new(output);
+    state.error = None;
+}
+
+fn apply_text_prefix(app: &mut QraftApp) {
+    let lang = app.lang;
+    let state = app.tool_state("json_minifier");
+    let input = state.input.text.clone();
+    let prefix = state.str_value("prefix").to_string();
+    if prefix.is_empty() {
+        state.status = Some(bi(lang, "请先输入前缀", "Enter a prefix").to_string());
+        return;
+    }
+    let output = text_ops::add_prefix(&input, &prefix);
+    state.status = Some(format!("{} B → {} B", input.len(), output.len()));
+    state.output_text.clone_from(&output);
+    state.output = rune::TextEdit::new(output);
+    state.error = None;
+}
+
+fn apply_text_number_lines(app: &mut QraftApp) {
+    let state = app.tool_state("json_minifier");
+    let input = state.input.text.clone();
+    let output = text_ops::number_lines(&input);
+    state.status = Some(format!("{} B → {} B", input.len(), output.len()));
+    state.output_text.clone_from(&output);
+    state.output = rune::TextEdit::new(output);
+    state.error = None;
 }
 
 /// 文本编辑器：多标签工作区（左侧打开列表 + 标签条 + 语法高亮 + 查找替换）。

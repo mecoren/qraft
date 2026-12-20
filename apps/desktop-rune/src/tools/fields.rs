@@ -965,6 +965,28 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldKind::Select(EXTRACT_PRESETS),
                 FieldDefault::Text("url"),
             ),
+            field(
+                "keyword",
+                "关键字",
+                "Keyword",
+                FieldKind::Text {
+                    placeholder_zh: "删除包含关键字的行",
+                    placeholder_en: "Remove lines containing",
+                    width: 150.0,
+                },
+                FieldDefault::Text(""),
+            ),
+            field(
+                "prefix",
+                "前缀",
+                "Prefix",
+                FieldKind::Text {
+                    placeholder_zh: "行前缀",
+                    placeholder_en: "Line prefix",
+                    width: 110.0,
+                },
+                FieldDefault::Text(""),
+            ),
         ],
         "sql_formatter" => vec![
             field(
