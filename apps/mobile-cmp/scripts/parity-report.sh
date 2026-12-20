@@ -69,7 +69,7 @@ fi
 UI_LIBS="$(grep -E '^[a-zA-Z0-9_-]+ = \{ module = "top\.yukonga\.miuix\.kmp:.*' "$VERSIONS_TOML" || true)"
 UI_LIB_COUNT="$(printf '%s\n' "$UI_LIBS" | sed '/^$/d' | wc -l | tr -d ' ')"
 FORBIDDEN_UI="$(grep -nE 'androidx\.compose\.material|com\.google\.android\.material|material3|salt-ui|saltui|moriafly' "$BUILD_FILE" "$VERSIONS_TOML" || true)"
-FORBIDDEN_UI_SRC="$(grep -rnE 'androidx\.compose\.material|com\.google\.android\.material|com\.moriafly|io\.github\.moriafly|androidx\.compose\.foundation\.text\.Basic(Text|TextField)|AndroidView|androidx\.compose\.ui\.viewinterop|android\.widget\.' \
+FORBIDDEN_UI_SRC="$(grep -rnE '^import (androidx\.compose\.material|com\.google\.android\.material|com\.moriafly|io\.github\.moriafly|androidx\.compose\.foundation\.text\.BasicText|androidx\.compose\.foundation\.text\.BasicTextField|androidx\.compose\.ui\.viewinterop|android\.widget\.)|androidx\.compose\.material\.|com\.google\.android\.material\.|com\.moriafly\.|io\.github\.moriafly\.|AndroidView[[:space:]]*\(|BasicText(Field)?[[:space:]]*\(|androidx\.compose\.ui\.viewinterop\.|android\.widget\.[A-Za-z0-9_]+[[:space:]]*\(' \
   composeApp/src --include='*.kt' || true)"
 if [[ -n "$FORBIDDEN_UI" || -n "$FORBIDDEN_UI_SRC" ]]; then
   echo "发现被禁止的 UI 依赖或源码引用（仅允许 Miuix）：" >&2
