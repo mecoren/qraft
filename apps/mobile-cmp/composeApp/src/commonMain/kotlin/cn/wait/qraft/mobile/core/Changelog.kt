@@ -10,6 +10,16 @@ data class ChangelogEntry(
 /** 应用内更新日志，与 `apps/mobile-cmp/CHANGELOG.md` 同源维护，中英文成对。 */
 val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "1.8.1",
+        date = "2026-12-21",
+        summary = LText("Android Lint 阻断修复、纯 Miuix 门禁加固与发布流程收口", "Android Lint fixes, stricter Miuix-only gate and release hardening"),
+        changes = listOf(
+            LText("修复 API 27/33 系统栏与返回回调的属性兼容告警，补齐 Android 13 单色启动图标", "Fixed API 27/33 bar and back-callback attribute compatibility and added an Android 13 monochrome launcher icon"),
+            LText("check/release 门禁纳入 Android Lint；纯 Miuix 扫描覆盖 BasicText、AndroidView、viewinterop 与 android.widget", "check/release gates now run Android Lint; Miuix-only scan covers BasicText, AndroidView, viewinterop and android.widget"),
+            LText("CI 发布后清理临时签名材料；版本升至 1.8.1 / 10，单测保持 201 项", "CI cleans temporary signing material after release; version bumped to 1.8.1 / 10 with 201 unit tests"),
+        ),
+    ),
+    ChangelogEntry(
         version = "1.8.0",
         date = "2026-12-21",
         summary = LText("纯 Miuix 单栈收口：OS4 全页面、主题设置与输入组件统一", "Miuix-only stack: OS4 screens, theme settings and unified inputs"),

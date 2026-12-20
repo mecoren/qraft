@@ -2,6 +2,21 @@
 
 遵循 Keep a Changelog，版本号与 `version.properties` 同步。
 
+## [1.8.1] - 2026-12-21
+
+1.8.0 的质量加固版本：修复 Android Lint 阻断，收紧纯 Miuix 与发布门禁，并补齐 Android 13 单色启动图标。
+
+### Fixed
+
+- 修复 `windowLightNavigationBar` 在 minSdk 24 下缺少 API 27 保护导致的 Android Lint `NewApi` 阻断错误；为 `enableOnBackInvokedCallback` 补齐 API 33 属性标注。
+- 补齐自适应启动图标的 `monochrome` 层，支持 Android 13+ 主题化图标。
+
+### Changed
+
+- `scripts/check.sh` 与 `scripts/release.sh` 纳入 `:composeApp:lintDebug`；纯 Miuix 源码扫描扩展至 `BasicText`/`BasicTextField`、`AndroidView`/`viewinterop` 与 `android.widget` 原生控件，Gradle 声明扫描同时覆盖 `libs.versions.toml`。
+- CI 发布任务结束后以 `if: always()` 清理临时解码的 keystore 与口令配置文件，避免签名材料残留。
+- 版本升至 1.8.1，versionCode 10；单测保持 201 项全绿；能力矩阵保持 46 ✅ / 0 ◐。
+
 ## [1.8.0] - 2026-12-21
 
 在 1.7.0 基础上完成 Miuix OS4 全页面迁移与纯 Miuix 单栈收口：移除 SaltUI，接入 blur / glass / material / preference 模块，补齐主题设置页、OS4 玻璃顶/底栏与横向分页主页签；全部输入控件迁至 Miuix `TextField`，并强化源码级 UI 约束门禁。单元测试 198 → 201 项。

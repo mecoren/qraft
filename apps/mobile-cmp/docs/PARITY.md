@@ -1,6 +1,6 @@
 # Qraft Mobile ↔ 能力矩阵
 
-> 版本：1.8.0 · 46 个工具（与 `apps/desktop-tauri/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称）
+> 版本：1.8.1 · 46 个工具（与 `apps/desktop-tauri/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称）
 > 状态：✅ 完整 · ◐ 可用（有明确差异）· 每行给出证据位置。
 > 基线说明：仓库内无 Flutter 工程，移动端对标基线取桌面端工具目录与交互语义，视觉采用 Miuix OS4 原生设计语言。
 
@@ -80,9 +80,10 @@
 | json_array_table | ✅ | 表格预览、TSV/CSV | — |
 | color_converter | ✅ | HEX/RGB/HSL/HSV/CMYK、CSS 空格语法、148 个 CSS 命名色与名称反查、11 阶明暗色阶 | — |
 
-## 审计结论（2026-12-21，1.8.0）
+## 审计结论（2026-12-21，1.8.1）
 
 - 46/46 工具均有可运行实现，无占位页；目录 id/分类/双语名称与桌面端一致（`check-parity.sh` 48 个 id 含 settings/extensions）。
+- 1.8.1 质量加固：Android Lint 阻断清零并纳入 `check.sh` / `release.sh`；纯 Miuix 源码扫描扩展至 `BasicText`/`BasicTextField`、`AndroidView`/`viewinterop`、`android.widget`，启动图标补齐 Android 13 单色层；CI 发布后强制清理临时签名材料。
 - 201 项单元测试全绿（`--rerun-tasks`）；1.8.0 新增设置边界、旧键兼容与外观枚举持久化 3 项，
   并修复 `fontScale` / `contentScale` 为 `NaN` 时未回退默认值的问题。
 - 1.8.0 完成纯 Miuix 单栈收口：移除 SaltUI，接入 Miuix blur/glass/material/preference；首页搜索、`CodeArea`
