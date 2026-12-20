@@ -171,3 +171,18 @@ Markdown Mermaid 结果按源码哈希缓存（16 条）；图片预览按内容
 | 自动化验证 | ext `cargo test --locked` **263 passed**；`nsh test` **294 passed**（Rust 263 + TSX 31）；`nsh check` 0；parity **12/12**；根 workspace 与 Tauri 前端既有门禁不回归 |
 | 打包 / 发版 | `nsh package` 产出 `Qraft.exe` 81,089,024 B（77.33 MiB）与更新归档 `Qraft-0.3.8-windows-x86_64.zip` 33,853,215 B；`package-windows.mjs` 生成便携 zip 32,712,149 B（31.20 MiB）+ `latest.json`（`nsh update-manifest`）+ `latest-nsh.json` + CycloneDX 1.5 SBOM（465 组件）+ SHA256SUMS；资产校验 PASS；release workflow 传递 `RELEASE_BASE_URL` |
 | 已登记边界 | 编辑器无 LSP/Monaco/Minimap/粘性滚动/括号对着色（设置项标注）；大文件只读不写回；RichEditor 与 TipTap 扩展差异；PDF/Office 既有边界；仅 Windows x64；在线更新未在已发布 Release 上端到端实测、清单未签名（未配置 `updater.publicKey`）；目录树交互留真机冒烟 |
+
+## 10. N11 基准功能缺口补齐（2026-12-20）
+
+> 计划与剩余边界见 `06-n11-parity-gap-plan.md`；逐项验证见 `03-verification-log.md` §11。
+
+| 维度 | N11 落地结果 |
+| --- | --- |
+| 缺口审计 | 以冻结 Tauri 参考壳逐项只读复核（Explore 子代理 + 人工复核），确认 12 项用户可见缺口（P1 5 / P2 7）并全部落地；其余差异登记在 `06` §2 与 README 已登记边界 |
+| 工具补齐 | 文件夹分析：`FolderScanPanel` 概览卡 + 扩展名/分类/文本指标/最大文件，`FolderSearchPanel` 分组命中，`FolderInspectPanel` SHA-256 复制 + 预览，结构化/文本切换与模式感知选择器；文本比较：逐侧打开文件、导出 `.patch`、`DiffView` 折叠未变；JSON：转义/去转义、展开嵌套、时间戳互转、剪贴板粘贴、树展开/折叠全部（`json-tools.ts` 纯函数）；正则：5 类 24 条模板库 + 「更多模板」搜索面板；颜色：`nsh/base` ColorPicker + 12 预设色块；重复行：TSV 导出（UTF-8 BOM） |
+| 壳层 / 编辑器 | 全局搜索命中跳转 1 基行列（`revealEditorPosition`，状态栏同步）；Send-to 文本比较左右栏（`HandoffSide`）；编辑器二进制文件护栏（`files::looks_binary` + `ERR_BINARY_FILE` + 确认条）；编辑器 Markdown 分栏预览（`TextView`）；Markdown 保存 mtime 校验与冲突条（覆盖保存/重新载入/取消） |
+| 媒体 / 剪贴板 | 图片工具与 QR「粘贴图片」按钮读取剪贴板图片（`clipboard-image.ts` 仅把 `Clipboard.readImage()` 的本地 URL 读成字节，parity 门禁白名单校验无外网地址）；QR 输入图片路径/data URI 自动切读取模式并隐藏生成格式选项 |
+| 自动化验证 | ext `cargo test --locked` **264 passed**（新增 `looks_binary` 用例，修复 i18n 测试并行语言标志竞态）；`nsh test` **298 passed**（Rust 264 + TSX 34）×2；`nsh check` 0；parity **13/13**（新增 N11 项）；根 workspace fmt/clippy/test、Tauri 薄壳 fmt/clippy/check、参考壳前端 prettier/lint/typecheck 与全量 **191 files / 2222 tests** 全绿 |
+| 打包 / 发版 | `nsh package --target windows`（release runner 48m46s，同机多会话构建争用）：`Qraft.exe` **81,452,032 B（77.68 MiB）**，更新归档 `Qraft-0.3.8-windows-x86_64.zip` **33,997,017 B**；`package-windows.mjs`：便携 zip `Qraft-NSH-0.3.8-Windows-x64.zip` **32,847,413 B（31.33 MiB，SHA256 `5a10c72c…91dc`）**、`latest.json`（更新清单）、`latest-nsh.json`、CycloneDX 1.5 SBOM（465 组件）、`SHA256SUMS.txt`（7 资产）；`check-nsh-release-assets.mjs` PASS |
+| 性能 / 冒烟 | `nsh-perf.ps1 -Rounds 3 -IdleSeconds 3`：490.5 / 325.8 / 333.9 ms → 中位 **333.9 ms**（门槛 550）；RSS 中位 **84.98 MB**（门槛 100）；空闲 CPU **0%**（门槛 1%）；**BUDGET_OK**（同机 qemu/gradle 负载 40% 下；构建刚结束负载 59% 时首测中位 853.8 ms 未达标，负载回落复测达标）。释放包真窗冒烟：`welcome` / `folder_analyzer`（样例结构化面板：3 文件 / 0 目录 / 1.7 KB + 扩展名表）/ `json_formatter`（新工具条动作按钮）窗口标题 `Qraft`，PrintWindow 截图 81,975 / 45,246 / 47,275 B 非空（仅本地忽略目录 `gui-test-screenshots/n11-*.png`，未入库） |
+| 已登记边界 | 全局搜索文本模式：跨全部打开标签「全部替换」+ 100 条命中上限，不提供逐文件替换/分页加载/行内高亮；JSON：单文档 + 历史，不提供多文档标签与大数据精度告警；文本比较：单文档 + 左右打开/补丁导出/折叠未变，不提供多文档标签、同步滚动与块复制；Markdown：不落盘粘贴图片资源、不提供打印导出；图片工具以「粘贴图片」按钮读取剪贴板（未注册全局 Ctrl+V 捕获）；取色器使用 `nsh/base` ColorPicker + 预设色块替代原生 `<input type="color">` |

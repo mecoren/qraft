@@ -948,9 +948,19 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
                 max_bytes
             };
             let requested = body_str(&body_value, "encoding").to_owned();
+            let allow_lossy = body_value
+                .get("allowLossy")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let result = blocking(move || -> Result<String, String> {
                 let file = Path::new(&path);
                 let bytes = files::read_bytes(file, max_bytes)?;
+                if !allow_lossy && files::looks_binary(&bytes) {
+                    return Err(format!(
+                        "ERR_BINARY_FILE: {}",
+                        crate::i18n::tr("检测到二进制文件，可能无法按文本正常显示")
+                    ));
+                }
                 let encoding = if requested.is_empty() || requested == "auto" {
                     qraft_runtime::media::text_encoding::detect_encoding(&bytes).to_owned()
                 } else if qraft_runtime::media::text_encoding::is_supported_encoding(&requested) {

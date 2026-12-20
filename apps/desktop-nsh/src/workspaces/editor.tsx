@@ -9,6 +9,7 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
   Select,
+  TextView,
   type DiffViewRef,
   type EditorEdit,
   type EditorPosition,
@@ -190,6 +191,11 @@ export const editorState = signal<EditorState>({
   expandedDirs: [],
   hydrated: false,
 });
+
+/** 二进制文件提示：打开被识别为二进制的文件时先停留在提示条，确认后允许有损打开。 */
+const binaryPrompt = signal<string | null>(null);
+/** 编辑器内 Markdown 分栏预览开关（仅 Markdown 文档显示）。 */
+const mdPreview = signal(false);
 
 /** 状态栏元数据指纹（内容/光标变化不触发 4 个 Select 重算，仅语言/编码等变化时更新）。 */
 const activeMetaKey = computed(() => {
@@ -422,7 +428,7 @@ async function ensureHydrated(): Promise<void> {
 
 /* ------------------------------- 动作 ------------------------------- */
 
-export async function openEditorPath(path: string): Promise<void> {
+export async function openEditorPath(path: string, allowLossy = false): Promise<void> {
   const state = editorState();
   const existing = state.docs.find((doc) => doc.path === path);
   if (existing) {
@@ -473,6 +479,7 @@ export async function openEditorPath(path: string): Promise<void> {
       path,
       maxBytes: LARGE_FILE_BYTES,
       encoding: "",
+      allowLossy,
     });
     const normalized = normalizeEol(file.content);
     const doc: EditorDoc = {
@@ -503,6 +510,11 @@ export async function openEditorPath(path: string): Promise<void> {
     });
     void persistNow();
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!allowLossy && message.includes("ERR_BINARY_FILE")) {
+      binaryPrompt.set(path);
+      return;
+    }
     toastError(error);
   }
 }
@@ -992,6 +1004,35 @@ function setEditorCursor(line: number, col: number, selectionChars: number): voi
   }
   if (!doc.largeFile) recordEditLocation(doc.id, line, col);
   updateActiveDoc(() => ({ cursorLine: line, cursorCol: col, selectionChars }));
+}
+
+/** 全局搜索命中跳转：切到目标标签并把光标定位到 1 基行列（等待编辑器就绪）。 */
+export async function revealEditorPosition(docId: number, line: number, column: number): Promise<void> {
+  if (!editorState().docs.some((doc) => doc.id === docId)) return;
+  if (editorState().active !== docId) selectEditorTab(docId);
+  const targetLine = Math.max(0, line - 1);
+  const targetCol = Math.max(0, column - 1);
+  for (let attempt = 0; attempt < 25; attempt += 1) {
+    const view = editorApi();
+    if (view) {
+      try {
+        view.goToLine(targetLine);
+        view.setSelections([
+          {
+            anchor: { line: targetLine, column: targetCol },
+            head: { line: targetLine, column: targetCol },
+          },
+        ]);
+        view.revealPosition({ line: targetLine, column: targetCol }, false);
+        view.focus();
+        setEditorCursor(targetLine, targetCol, 0);
+        return;
+      } catch {
+        /* 编辑器尚未就绪 */
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  }
 }
 
 function toggleFind(): void {
@@ -1530,13 +1571,14 @@ async function revealEditLocation(target: EditLocation): Promise<void> {
       const view = editorApi();
       if (view) {
         try {
+          view.goToLine(target.line);
           view.setSelections([
             {
               anchor: { line: target.line, column: target.column },
               head: { line: target.line, column: target.column },
             },
           ]);
-          view.goToLine(target.line);
+          view.revealPosition({ line: target.line, column: target.column }, false);
           view.focus();
           setEditorCursor(target.line, target.column, 0);
         } catch {
@@ -1683,6 +1725,7 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
     const current = state();
     return current.docs.find((doc) => doc.id === current.active) ?? untitledDoc(current.active);
   };
+  const isMarkdownDoc = () => activeDoc().language === "markdown" && !activeDoc().largeFile;
   const tabs = () =>
     state().docs.map((doc) => ({
       id: doc.id,
@@ -1729,6 +1772,15 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
           testID="editor-toggle-find"
         />
         <ActionButton label={t("自动换行")} onPress={toggleWrap} />
+        <If when={isMarkdownDoc()}>
+          <ActionButton
+            label={pick("预览", "Preview")}
+            icon="eye"
+            active={mdPreview()}
+            onPress={() => mdPreview.set(!mdPreview())}
+            testID="editor-md-preview"
+          />
+        </If>
         <ActionButton label={t("字号 -")} onPress={() => adjustFont(-1)} />
         <ActionButton label={t("字号 +")} onPress={() => adjustFont(1)} />
         <ActionButton label={t("复制")} icon="copy" onPress={() => void copyActiveEditor()} />
@@ -1792,6 +1844,42 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
           );
         }}
       </If>
+      <If when={binaryPrompt() !== null}>
+        {() => {
+          const path = binaryPrompt() ?? "";
+          return (
+            <View
+              class="h-10 shrink-0 w-full flex-row items-center gap-2 px-3 border-b border-border bg-secondary"
+              testID="editor-binary-bar"
+            >
+              <Text class="flex-1 min-w-0 text-[12px] text-foreground truncate">
+                {pick(
+                  "检测到二进制文件，按文本打开可能显示为乱码。",
+                  "Binary file detected; opening as text may show garbled characters.",
+                )}
+              </Text>
+              <Btn
+                variant="primary"
+                onPress={() => {
+                  binaryPrompt.set(null);
+                  void openEditorPath(path, true);
+                }}
+                class="h-7"
+                testID="editor-binary-open-anyway"
+              >
+                <Text class="text-[12px] text-primary-foreground">
+                  {pick("仍然打开", "Open anyway")}
+                </Text>
+              </Btn>
+              <ActionButton
+                label={t("取消")}
+                onPress={() => binaryPrompt.set(null)}
+                testID="editor-binary-cancel"
+              />
+            </View>
+          );
+        }}
+      </If>
       <If when={state().closeConfirm !== null}>
         {() => {
           const id = state().closeConfirm ?? 0;
@@ -1844,56 +1932,80 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
               <TabComparePanel />
             </If>
             <If when={historyCompare() === null && tabCompare() === null}>
-              <View class="flex-1 min-h-0 min-w-0 w-full" testID="editor-workspace">
-                <If
-                  when={activeDoc().largeFile}
-                  else={
-                    <Editor
-                      ref={editorRef}
-                      language={activeDoc().language}
-                      value={activeDoc().content}
-                      onChange={({ value }) => setEditorContent(value)}
-                      onSelectionChange={({ selections }) => {
-                        const primary = selections[selections.length - 1];
-                        if (!primary) return;
-                        const chars = selections.reduce((sum, selection) => {
-                          if (selection.anchor.line === selection.head.line) {
-                            return sum + Math.abs(selection.head.column - selection.anchor.column);
-                          }
-                          return sum;
-                        }, 0);
-                        setEditorCursor(primary.head.line, primary.head.column, chars);
+              <View class="flex-1 min-h-0 min-w-0 w-full flex-row">
+                <View class="flex-1 min-h-0 min-w-0" testID="editor-workspace">
+                  <If
+                    when={activeDoc().largeFile}
+                    else={
+                      <Editor
+                        ref={editorRef}
+                        language={activeDoc().language}
+                        value={activeDoc().content}
+                        onChange={({ value }) => setEditorContent(value)}
+                        onSelectionChange={({ selections }) => {
+                          const primary = selections[selections.length - 1];
+                          if (!primary) return;
+                          const chars = selections.reduce((sum, selection) => {
+                            if (selection.anchor.line === selection.head.line) {
+                              return sum + Math.abs(selection.head.column - selection.anchor.column);
+                            }
+                            return sum;
+                          }, 0);
+                          setEditorCursor(primary.head.line, primary.head.column, chars);
+                        }}
+                        fontSize={state().fontSize}
+                        lineHeight={Math.max(18, state().fontSize + 7)}
+                        softWrap={state().wrap}
+                        readOnly={false}
+                        tabSize={activeDoc().indent === "tab" ? 4 : Number(activeDoc().indent)}
+                        hardTabs={activeDoc().indent === "tab"}
+                        search={
+                          state().findOpen && state().findQuery.trim() !== ""
+                            ? { query: state().findQuery }
+                            : undefined
+                        }
+                        onSearchChange={(event: { result: EditorSearchResult }) => {
+                          const count = event.result.count;
+                          if (editorState().matchCount !== count) patch({ matchCount: count });
+                        }}
+                        class="flex-1 w-full h-full"
+                      />
+                    }
+                  >
+                    <Each of={[`${activeDoc().id}:${activeDoc().path ?? ""}`]} key={(key) => key}>
+                      {(key) => {
+                        const current = activeDoc();
+                        return (
+                          <LargeFileView
+                            path={current.path ?? ""}
+                            fontSize={state().fontSize}
+                          />
+                        );
                       }}
-                      fontSize={state().fontSize}
-                      lineHeight={Math.max(18, state().fontSize + 7)}
-                      softWrap={state().wrap}
-                      readOnly={false}
-                      tabSize={activeDoc().indent === "tab" ? 4 : Number(activeDoc().indent)}
-                      hardTabs={activeDoc().indent === "tab"}
-                      search={
-                        state().findOpen && state().findQuery.trim() !== ""
-                          ? { query: state().findQuery }
-                          : undefined
-                      }
-                      onSearchChange={(event: { result: EditorSearchResult }) => {
-                        const count = event.result.count;
-                        if (editorState().matchCount !== count) patch({ matchCount: count });
-                      }}
-                      class="flex-1 w-full h-full"
-                    />
-                  }
-                >
-                  <Each of={[`${activeDoc().id}:${activeDoc().path ?? ""}`]} key={(key) => key}>
-                    {(key) => {
-                      const current = activeDoc();
-                      return (
-                        <LargeFileView
-                          path={current.path ?? ""}
-                          fontSize={state().fontSize}
-                        />
-                      );
-                    }}
-                  </Each>
+                    </Each>
+                  </If>
+                </View>
+                <If when={isMarkdownDoc() && mdPreview()}>
+                  <View
+                    class="w-[44%] min-w-[220px] min-h-0 flex-col border-l border-border"
+                    testID="editor-md-preview-pane"
+                  >
+                    <View class="h-7 shrink-0 w-full flex-row items-center gap-2 px-2 border-b border-input">
+                      <Text class="flex-1 min-w-0 text-[12px] font-medium text-foreground truncate">
+                        {pick("Markdown 预览", "Markdown preview")}
+                      </Text>
+                      <ActionButton
+                        label={t("关闭")}
+                        onPress={() => mdPreview.set(false)}
+                        testID="editor-md-preview-close"
+                      />
+                    </View>
+                    <Scroll class="flex-1 min-h-0 w-full">
+                      <View class="w-full p-3">
+                        <TextView markdown={activeDoc().content} selectable />
+                      </View>
+                    </Scroll>
+                  </View>
                 </If>
               </View>
             </If>

@@ -3,6 +3,8 @@
 > 注：2026-12-18 起的 N9 收口（Tauri 业务能力全对齐与生产级交付）计划、矩阵与验收见
 > `04-n9-parity-completion-plan.md`；最新状态与读数回填在 `02-alignment-report.md` §8、
 > `03-verification-log.md` §9 与仓库根 `.goal-loop-ledger.md`「desktop-nsh N9」。
+> 2026-12-20 的 N11（Tauri 基准功能缺口 12 项补齐与生产交付）见 `06-n11-parity-gap-plan.md`，
+> 读数见 `02-alignment-report.md` §10、`03-verification-log.md` §11 与账本「desktop-nsh N11」。
 >
 > 目标：在 `apps/desktop-nsh` 用最新 **Native Shell (nsh) 0.10.0** 与 **nsh Kit**
 > （`nsh-core 0.10.0` + `nsh-base 0.10.0`（`editor` / `highlight` / `math`））交付 Qraft 的第四原生壳，布局与信息架构

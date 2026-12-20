@@ -1,7 +1,15 @@
 //! 专用工具视图（转换器 / 解析器）：时间戳、颜色、Cron、OTP、JWT、IP 解析。
 
 import { Image, Scroll, Text, View, effect, signal } from "nsh";
-import { Select } from "nsh/base";
+import {
+  ColorArea,
+  ColorField,
+  ColorPicker,
+  ColorSlider,
+  ColorSwatch,
+  Popover,
+  Select,
+} from "nsh/base";
 
 import * as api from "../api";
 import { consumeHandoff, handoff } from "../handoff";
@@ -241,6 +249,21 @@ function mixColor(rgb: [number, number, number], target: [number, number, number
   );
 }
 
+const COLOR_PRESETS = [
+  "#5E6AD2",
+  "#0088F2",
+  "#0099C8",
+  "#00A267",
+  "#43C07A",
+  "#EEB154",
+  "#E64343",
+  "#FF6467",
+  "#D946EF",
+  "#8B5CF6",
+  "#F97316",
+  "#14B8A6",
+];
+
 export function ColorView(props: { entry: api.CatalogEntry }) {
   useHandoffText("color_converter");
   const session = () => sessionOf("color_converter");
@@ -288,6 +311,59 @@ export function ColorView(props: { entry: api.CatalogEntry }) {
           class="w-[240px] font-mono"
           testID="color-input"
         />
+        <Popover
+          placement="bottom"
+          align="start"
+          offset={4}
+          popupClass="rounded-[10px] border border-border bg-popover p-3 shadow-md w-[248px]"
+          trigger={
+            <View
+              class="h-7 px-2 flex-row items-center gap-1.5 rounded-[6px] border border-input bg-card hover:bg-accent"
+              testID="color-picker-trigger"
+              accessibilityLabel={pick("取色器", "Color picker")}
+            >
+              <View
+                class="size-4 rounded-[4px] border border-border"
+                style={{
+                  backgroundColor:
+                    session().error || session().output === ""
+                      ? "#808080"
+                      : String(extra().hex ?? "#000000"),
+                }}
+              />
+              <Icon name="chevron-down" size={12} color="muted-foreground" />
+            </View>
+          }
+        >
+          <View class="flex-col gap-2">
+            <ColorPicker
+              value={
+                session().error || session().output === ""
+                  ? "#808080"
+                  : String(extra().hex ?? "#000000")
+              }
+              format="hex"
+              onChange={({ formatted }) => setInput("color_converter", formatted)}
+            >
+              <ColorArea class="w-full h-[132px] rounded-[8px]" />
+              <ColorSlider channel="hue" class="w-full h-5" />
+              <ColorField class="h-7 w-full px-2 rounded-[6px] border border-input bg-card text-[12px] font-mono text-foreground" />
+            </ColorPicker>
+            <View class="w-full flex-row flex-wrap gap-1">
+              <Each of={COLOR_PRESETS} key={(color) => color}>
+                {(color) => (
+                  <ColorSwatch
+                    color={color()}
+                    class="size-6 rounded-[5px] border border-border"
+                    testID={`color-preset-${color().slice(1)}`}
+                    accessibilityLabel={color()}
+                    onPress={({ color: picked }) => setInput("color_converter", picked)}
+                  />
+                )}
+              </Each>
+            </View>
+          </View>
+        </Popover>
         <Text class="text-[12px] text-muted-foreground">{pick("输入格式", "Format")}</Text>
         <OptionSelect
           toolId="color_converter"
