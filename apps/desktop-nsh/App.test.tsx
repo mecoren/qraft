@@ -980,3 +980,22 @@ test("editor guards binary files and previews markdown split", async () => {
   await app.waitFor("id:editor-md-preview-pane");
   await app.waitUntil(() => app.texts().filter((text) => text.includes("preview")).length >= 2);
 });
+
+test("markdown save detects external modification and reloads from disk", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  const mdPath = await writeTempFixture("n11-conflict.md", "# Original\n");
+  await app.dropFiles("id:app-root", [fileUrlFor(mdPath)]);
+  await app.waitFor("id:markdown-source");
+  await app.clear("id:markdown-source");
+  await app.type("id:markdown-source", "local edit");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("local edit")));
+  await Qraft.request(
+    "files.write_text",
+    JSON.stringify({ path: mdPath, content: "# External change\n" }),
+  );
+  await app.press("id:md-save");
+  await app.waitFor("id:markdown-conflict-bar");
+  await app.press("id:markdown-conflict-reload");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("External change")));
+  await deleteTempFixture(mdPath);
+});

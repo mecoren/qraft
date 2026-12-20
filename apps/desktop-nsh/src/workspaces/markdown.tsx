@@ -84,6 +84,7 @@ interface MdState {
   outlineListOpen: boolean;
   outlineWidth: number;
   closeConfirm: number | null;
+  conflict: { id: number; path: string } | null;
   rename: { id: number; value: string } | null;
   cursorLine: number;
   cursorCol: number;
@@ -185,6 +186,7 @@ export const markdownState = signal<MdState>({
   outlineListOpen: true,
   outlineWidth: OUTLINE_WIDTH_DEFAULT,
   closeConfirm: null,
+  conflict: null,
   rename: null,
   cursorLine: 0,
   cursorCol: 0,
@@ -689,18 +691,39 @@ function saveDialogName(doc: MdDoc): string {
     : `${doc.title}.md`;
 }
 
-async function writeMarkdownFile(id: number, rawPath: string, saveAndClose: boolean): Promise<void> {
+async function writeMarkdownFile(
+  id: number,
+  rawPath: string,
+  saveAndClose: boolean,
+  force = false,
+): Promise<void> {
   flushWysiwyg();
   const doc = markdownState().docs.find((item) => item.id === id);
   if (!doc) return;
   let path = rawPath;
   if (api.extensionOf(path) === "") path = `${path}.md`;
+  const expectedMtimeMs = doc.path === path && !force ? (doc.mtimeMs ?? 0) : 0;
+  let saved: { bytes: number; mtimeMs: number };
   try {
-    await api.request("files.write_text", { path, content: doc.content });
+    saved = await api.request<{ bytes: number; mtimeMs: number }>("files.write_text_encoded", {
+      path,
+      content: doc.content,
+      encoding: "utf-8",
+      expectedMtimeMs,
+      force,
+    });
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (expectedMtimeMs > 0 && message.includes("ERR_FILE_MODIFIED")) {
+      patch({ conflict: { id, path } });
+      return;
+    }
     toastError(error);
     return;
   }
+  patch({
+    conflict: markdownState().conflict?.id === id ? null : markdownState().conflict,
+  });
   toast("success", t("已保存"));
   if (saveAndClose) {
     closeMarkdownNow(id);
@@ -710,11 +733,44 @@ async function writeMarkdownFile(id: number, rawPath: string, saveAndClose: bool
   patch({
     docs: state.docs.map((item) =>
       item.id === id
-        ? { ...item, path, title: api.fileTitle(path), savedContent: item.content }
+        ? {
+            ...item,
+            path,
+            title: api.fileTitle(path),
+            savedContent: item.content,
+            mtimeMs: saved.mtimeMs,
+          }
         : item,
     ),
   });
   void persistDocsNow();
+}
+
+/** 保存冲突后从磁盘重新载入当前 Markdown 文档。 */
+async function reloadMarkdownDoc(id: number): Promise<void> {
+  const doc = markdownState().docs.find((item) => item.id === id);
+  if (!doc?.path) return;
+  try {
+    const file = await api.request<{ content: string; mtimeMs: number }>(
+      "files.read_text_encoded",
+      { path: doc.path, maxBytes: 20 * 1024 * 1024, encoding: "" },
+    );
+    patch({
+      docs: markdownState().docs.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              content: file.content,
+              savedContent: file.content,
+              mtimeMs: file.mtimeMs,
+            }
+          : item,
+      ),
+      conflict: null,
+    });
+  } catch (error) {
+    toastError(error);
+  }
 }
 
 export function saveMarkdownActive(): void {
@@ -1024,6 +1080,45 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
       </If>
       <If when={state().rename !== null}>
         <RenameBar />
+      </If>
+      <If when={state().conflict !== null}>
+        {() => {
+          const conflict = state().conflict;
+          if (!conflict) return <View />;
+          return (
+            <View
+              class="h-10 shrink-0 w-full flex-row items-center gap-2 px-3 border-b border-border bg-secondary"
+              testID="markdown-conflict-bar"
+            >
+              <Text class="flex-1 min-w-0 text-[12px] text-foreground truncate">
+                {pick("文件已被外部修改，保存冲突。", "File changed on disk; save conflict.")}
+              </Text>
+              <Btn
+                variant="primary"
+                onPress={() => {
+                  patch({ conflict: null });
+                  void writeMarkdownFile(conflict.id, conflict.path, false, true);
+                }}
+                class="h-7"
+                testID="markdown-conflict-overwrite"
+              >
+                <Text class="text-[12px] text-primary-foreground">
+                  {pick("覆盖保存", "Overwrite")}
+                </Text>
+              </Btn>
+              <ActionButton
+                label={pick("重新载入", "Reload")}
+                onPress={() => void reloadMarkdownDoc(conflict.id)}
+                testID="markdown-conflict-reload"
+              />
+              <ActionButton
+                label={t("取消")}
+                onPress={() => patch({ conflict: null })}
+                testID="markdown-conflict-cancel"
+              />
+            </View>
+          );
+        }}
       </If>
       <If when={state().closeConfirm !== null}>
         {() => {
