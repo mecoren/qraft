@@ -1565,7 +1565,7 @@ fn extensions_page_renders_fixed_header_and_cards() {
 }
 
 #[test]
-fn settings_theme_shows_linear_tokens_without_palette_grid() {
+fn settings_theme_renders_palette_grid_and_custom_accent_panel() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-theme-grid-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
@@ -1582,20 +1582,97 @@ fn settings_theme_shows_linear_tokens_without_palette_grid() {
     runtime.frame(0.0);
 
     let elements = runtime.elements();
-    let theme_panel = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("settings-linear-theme"));
+    for key in [
+        "settings-theme",
+        "palette-system",
+        "palette-obsidian",
+        "palette-deep-sea",
+        "palette-twilight",
+        "palette-emerald-night",
+        "palette-daylight",
+        "palette-custom",
+    ] {
+        assert!(runtime.find(key).is_some(), "设置页缺少主题元素 {key}");
+    }
     assert!(
-        theme_panel.is_some(),
-        "设置页应展示 Linear 暗色主题 token 面板"
+        elements
+            .iter()
+            .all(|el| el.key.as_deref() != Some("custom-accent-panel")),
+        "非 Custom 主题不应显示强调色面板"
     );
-    assert!(
-        elements.iter().all(|el| el
-            .key
-            .as_deref()
-            .is_none_or(|key| !key.starts_with("palette-"))),
-        "Linear 暗色专属后不应再渲染旧调色板网格"
+
+    runtime.update(|state, _| {
+        state.set_palette(crate::theme::PaletteId::Custom);
+        state.accent_input = rune::TextEdit::new("#10B981");
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("custom-accent-panel").is_some());
+    assert!(runtime.find("custom-accent-input").is_some());
+    for index in 0..12 {
+        assert!(
+            runtime.find(&format!("accent-preset-{index}")).is_some(),
+            "缺少预设强调色 {index}"
+        );
+    }
+
+    runtime.update(|state, _| {
+        assert!(state.set_custom_accent("#10b981"));
+        assert!(!state.set_custom_accent("not-a-color"));
+        assert_eq!(state.prefs.custom_accent, "#10b981");
+        assert_eq!(
+            state.custom_accent.map(rune::Color::hex),
+            Some("#10b981ff".to_string())
+        );
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn settings_font_section_exposes_system_fonts_scale_and_weight() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-font-ui-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
     );
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        state.open_overlay(app::Overlay::Settings);
+        state.settings_section = app::SettingsSection::Font;
+    });
+    runtime.frame(0.0);
+    for prefix in ["font-ui", "font-code"] {
+        assert!(
+            runtime
+                .elements()
+                .iter()
+                .any(|el| el.key.as_deref().is_some_and(|key| key.starts_with(prefix))),
+            "字体设置缺少 {prefix} 选择器"
+        );
+    }
+    for key in ["font-scale-control", "font-weight-control"] {
+        assert!(runtime.find(key).is_some(), "字体设置缺少 {key}");
+    }
+
+    runtime.update(|state, _| {
+        state.set_font_scale("large");
+        state.set_font_weight("semibold");
+        assert_eq!(state.prefs.font_scale, "large");
+        assert_eq!(state.prefs.font_weight, "semibold");
+        assert!((state.font_scale() - 1.125).abs() < f32::EPSILON);
+    });
+
+    runtime.update(|state, _| {
+        state.set_font_scale("huge");
+        state.set_font_weight("black");
+        assert_eq!(state.prefs.font_scale, "large", "非法字号档位应被忽略");
+        assert_eq!(state.prefs.font_weight, "semibold", "非法字重档位应被忽略");
+    });
     let _ = std::fs::remove_dir_all(dir);
 }
 

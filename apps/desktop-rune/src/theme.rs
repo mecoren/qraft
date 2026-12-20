@@ -139,32 +139,105 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// 构建 Linear 主题：System 跟随系统，Daylight 亮色，其余值使用暗色。
-    pub fn build(palette: PaletteId, system_dark: bool, _custom_accent: Option<Color>) -> Self {
+    /// 构建主题：Obsidian / Daylight 保持 Linear 规范色值；Deep Sea / Twilight /
+    /// Emerald Night 使用与 Tauri 色相一致的深色预设；Custom 在中性深色基底上
+    /// 叠加用户强调色。System 先按系统亮暗解析。
+    pub fn build(palette: PaletteId, system_dark: bool, custom_accent: Option<Color>) -> Self {
         let resolved = palette.resolve(system_dark);
-        let light = resolved == PaletteId::Daylight;
+        match resolved {
+            PaletteId::Daylight => Self::linear_light(palette),
+            PaletteId::Obsidian | PaletteId::System => Self::linear_dark(palette),
+            other => Self::tinted_dark(palette, other, custom_accent),
+        }
+    }
 
-        let canvas = hex_color(if light { "#F7F8FA" } else { "#0E0E10" });
-        let surface_1 = hex_color(if light { "#FFFFFF" } else { "#161618" });
-        let surface_2 = hex_color(if light { "#EFF0F3" } else { "#1D1D20" });
-        let hairline = hex_color(if light { "#0E0E1012" } else { "#FFFFFF12" });
-        let ink = hex_color(if light { "#1C1C1F" } else { "#EDEDEF" });
-        let ink_2 = hex_color(if light { "#5E5F67" } else { "#A0A0A8" });
-        let ink_3 = hex_color(if light { "#73757F" } else { "#75757D" });
+    fn linear_dark(palette: PaletteId) -> Self {
+        let canvas = hex_color("#0E0E10");
+        let surface_1 = hex_color("#161618");
+        let surface_2 = hex_color("#1D1D20");
+        let hairline = hex_color("#FFFFFF12");
+        let ink = hex_color("#EDEDEF");
+        let ink_2 = hex_color("#A0A0A8");
+        let ink_3 = hex_color("#75757D");
         let accent = hex_color("#5E6AD2");
-        let accent_ink = hex_color(if light { "#4F5BC4" } else { "#8F98F5" });
-        let urgent = hex_color(if light { "#D14A20" } else { "#F2784B" });
-        let warn = hex_color(if light { "#B7791F" } else { "#F0BF4C" });
-        let ok = hex_color(if light { "#178F5F" } else { "#4CB782" });
-        let hover = hex_color(if light { "#0E0E100D" } else { "#FFFFFF0D" });
-        let selected = hex_color(if light { "#0E0E1014" } else { "#FFFFFF14" });
-        let scrollbar = hex_color(if light { "#0E0E1024" } else { "#FFFFFF24" });
-        let primary_foreground = if light { hex_color("#FAFAFB") } else { ink };
-        let diff_line = if light { 0.1 } else { 0.08 };
-        let diff_emph = if light { 0.18 } else { 0.14 };
+        let accent_ink = hex_color("#8F98F5");
+        let urgent = hex_color("#F2784B");
+        let warn = hex_color("#F0BF4C");
+        let ok = hex_color("#4CB782");
+        let hover = hex_color("#FFFFFF0D");
+        let selected = hex_color("#FFFFFF14");
+        let scrollbar = hex_color("#FFFFFF24");
 
         Self {
-            light,
+            light: false,
+            palette,
+            translucent: false,
+            background: canvas,
+            foreground: ink,
+            card: surface_1,
+            popover: surface_1,
+            sidebar: canvas,
+            sidebar_foreground: ink,
+            sidebar_accent: selected,
+            sidebar_accent_foreground: ink,
+            sidebar_primary: accent,
+            sidebar_border: hairline,
+            muted: surface_1,
+            muted_foreground: ink_2,
+            secondary: surface_2,
+            surface_2,
+            ink_2,
+            ink_3,
+            accent_ink,
+            accent: hover,
+            accent_foreground: ink,
+            primary: accent,
+            primary_foreground: ink,
+            border: hairline,
+            input: hairline,
+            ring: accent,
+            destructive: urgent,
+            success: ok,
+            warning: warn,
+            info: accent_ink,
+            card_glow: Color::TRANSPARENT,
+            diff_add_line: ok.alpha(0.08),
+            diff_add_emph: ok.alpha(0.14),
+            diff_remove_line: urgent.alpha(0.08),
+            diff_remove_emph: urgent.alpha(0.14),
+            editor_selection_bg: accent.alpha(0.24),
+            editor_line_highlight_bg: Color::WHITE.alpha(0.04),
+            scrollbar_slider: scrollbar,
+            hero_from: canvas,
+            hero_via: canvas,
+            hero_to: canvas,
+            hero_foreground: ink,
+            logo_fg: ink,
+            layer_base: 1.0,
+            layer_content: 1.0,
+        }
+    }
+
+    fn linear_light(palette: PaletteId) -> Self {
+        let canvas = hex_color("#F7F8FA");
+        let surface_1 = hex_color("#FFFFFF");
+        let surface_2 = hex_color("#EFF0F3");
+        let hairline = hex_color("#0E0E1012");
+        let ink = hex_color("#1C1C1F");
+        let ink_2 = hex_color("#5E5F67");
+        let ink_3 = hex_color("#73757F");
+        let accent = hex_color("#5E6AD2");
+        let accent_ink = hex_color("#4F5BC4");
+        let urgent = hex_color("#D14A20");
+        let warn = hex_color("#B7791F");
+        let ok = hex_color("#178F5F");
+        let hover = hex_color("#0E0E100D");
+        let selected = hex_color("#0E0E1014");
+        let scrollbar = hex_color("#0E0E1024");
+        let primary_foreground = hex_color("#FAFAFB");
+
+        Self {
+            light: true,
             palette,
             translucent: false,
             background: canvas,
@@ -196,19 +269,101 @@ impl Theme {
             warning: warn,
             info: accent_ink,
             card_glow: Color::TRANSPARENT,
-            diff_add_line: ok.alpha(diff_line),
-            diff_add_emph: ok.alpha(diff_emph),
-            diff_remove_line: urgent.alpha(diff_line),
-            diff_remove_emph: urgent.alpha(diff_emph),
-            editor_selection_bg: accent.alpha(if light { 0.18 } else { 0.24 }),
-            editor_line_highlight_bg: if light {
-                ink.alpha(0.04)
-            } else {
-                Color::WHITE.alpha(0.04)
-            },
+            diff_add_line: ok.alpha(0.1),
+            diff_add_emph: ok.alpha(0.18),
+            diff_remove_line: urgent.alpha(0.1),
+            diff_remove_emph: urgent.alpha(0.18),
+            editor_selection_bg: accent.alpha(0.18),
+            editor_line_highlight_bg: ink.alpha(0.04),
             scrollbar_slider: scrollbar,
             hero_from: canvas,
             hero_via: canvas,
+            hero_to: canvas,
+            hero_foreground: ink,
+            logo_fg: ink,
+            layer_base: 1.0,
+            layer_content: 1.0,
+        }
+    }
+
+    /// 深色预设与 Custom：沿用 Linear 的排版/圆角/表面层级，背景色相与主色跟着
+    /// Tauri 预设（Deep Sea 220° / Twilight 25° / Emerald Night 162°）。
+    fn tinted_dark(palette: PaletteId, resolved: PaletteId, custom_accent: Option<Color>) -> Self {
+        let (hue, chroma) = match resolved {
+            PaletteId::DeepSea => (220.0_f32, 0.16_f32),
+            PaletteId::Twilight => (25.0_f32, 0.2_f32),
+            PaletteId::EmeraldNight => (162.0_f32, 0.16_f32),
+            _ => (0.0_f32, 0.0_f32),
+        };
+        let neutral = resolved == PaletteId::Custom;
+        let bg_c = if neutral { 0.0 } else { 0.01 };
+        let canvas = rune::oklch(0.16, bg_c, hue);
+        let surface_1 = rune::oklch(0.21, bg_c, hue);
+        let surface_2 = rune::oklch(0.27, bg_c, hue);
+        let ink = rune::oklch(0.96, bg_c, hue);
+        let ink_2 = rune::oklch(0.68, bg_c * 2.0, hue);
+        let ink_3 = rune::oklch(0.6, bg_c * 1.5, hue);
+        let accent = if neutral {
+            custom_accent.unwrap_or_else(|| hex_color("#3B82F6"))
+        } else {
+            rune::oklch(0.62, chroma, hue)
+        };
+        let accent_ink = accent.mix(Color::WHITE, 0.28);
+        let urgent = rune::oklch(0.704, 0.191, 22.216);
+        let warn = rune::oklch(0.8, 0.13, 75.0);
+        let ok = rune::oklch(0.72, 0.15, 155.0);
+        let hairline = Color::WHITE.alpha(0.10);
+        let input_line = Color::WHITE.alpha(0.15);
+        let hover = Color::WHITE.alpha(0.05);
+        let selected = accent.alpha(0.18);
+        let primary_foreground = if accent.luminance() > 0.45 {
+            hex_color("#0E0E10")
+        } else {
+            hex_color("#FAFAFB")
+        };
+
+        Self {
+            light: false,
+            palette,
+            translucent: false,
+            background: canvas,
+            foreground: ink,
+            card: surface_1,
+            popover: surface_1,
+            sidebar: rune::oklch(0.18, bg_c, hue),
+            sidebar_foreground: ink,
+            sidebar_accent: selected,
+            sidebar_accent_foreground: ink,
+            sidebar_primary: accent,
+            sidebar_border: hairline,
+            muted: surface_1,
+            muted_foreground: ink_2,
+            secondary: surface_2,
+            surface_2,
+            ink_2,
+            ink_3,
+            accent_ink,
+            accent: hover,
+            accent_foreground: ink,
+            primary: accent,
+            primary_foreground,
+            border: hairline,
+            input: input_line,
+            ring: accent,
+            destructive: urgent,
+            success: ok,
+            warning: warn,
+            info: accent_ink,
+            card_glow: Color::TRANSPARENT,
+            diff_add_line: ok.alpha(0.08),
+            diff_add_emph: ok.alpha(0.14),
+            diff_remove_line: urgent.alpha(0.08),
+            diff_remove_emph: urgent.alpha(0.14),
+            editor_selection_bg: accent.alpha(0.24),
+            editor_line_highlight_bg: Color::WHITE.alpha(0.04),
+            scrollbar_slider: Color::WHITE.alpha(0.14),
+            hero_from: accent.mix(canvas, 0.45),
+            hero_via: accent.mix(canvas, 0.72),
             hero_to: canvas,
             hero_foreground: ink,
             logo_fg: ink,
@@ -428,9 +583,25 @@ impl Theme {
     }
 }
 
-/// 自定义强调色的持久化格式（`#rrggbb`）；旧数据兼容解析，主题固定使用 Linear indigo。
+/// 规范化自定义强调色：接受 `#RRGGBB` 或 `RRGGBB`，返回小写 `#rrggbb`。
+pub fn normalize_accent(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    let with_hash = if trimmed.starts_with('#') {
+        trimmed.to_string()
+    } else {
+        format!("#{trimmed}")
+    };
+    if with_hash.len() != 7 || !with_hash[1..].chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return None;
+    }
+    let color = rune::theme::hex(&with_hash)?;
+    let hex = color.hex();
+    Some(hex[..7].to_string())
+}
+
+/// 自定义强调色解析：仅接受 6 位十六进制（`#RRGGBB` / `RRGGBB`）。
 pub fn parse_accent(value: &str) -> Option<Color> {
-    rune::theme::hex(value.trim())
+    normalize_accent(value).and_then(|hex| rune::theme::hex(&hex))
 }
 
 #[cfg(test)]
@@ -484,18 +655,49 @@ mod tests {
     }
 
     #[test]
-    fn legacy_dark_palettes_stay_linear_dark() {
-        for palette in [
-            PaletteId::Obsidian,
-            PaletteId::DeepSea,
-            PaletteId::Twilight,
-            PaletteId::EmeraldNight,
-            PaletteId::Custom,
+    fn dark_presets_are_distinct_and_match_tauri_hues() {
+        let obsidian = Theme::build(PaletteId::Obsidian, true, None);
+        let deep_sea = Theme::build(PaletteId::DeepSea, true, None);
+        let twilight = Theme::build(PaletteId::Twilight, true, None);
+        let emerald = Theme::build(PaletteId::EmeraldNight, true, None);
+        for (name, theme) in [
+            ("deep-sea", deep_sea),
+            ("twilight", twilight),
+            ("emerald-night", emerald),
         ] {
-            let theme = Theme::build(palette, false, None);
-            assert!(!theme.light, "{} 应落到 Linear 暗色", palette.as_str());
-            assert_eq!(theme.background.hex(), "#0e0e10ff");
+            assert!(!theme.light, "{name} 应为深色");
+            assert_ne!(
+                theme.background.hex(),
+                obsidian.background.hex(),
+                "{name} 背景应与 Obsidian 不同"
+            );
+            assert_ne!(
+                theme.primary.hex(),
+                obsidian.primary.hex(),
+                "{name} 主色应不同"
+            );
         }
+        assert_ne!(deep_sea.background.hex(), twilight.background.hex());
+        assert_ne!(twilight.background.hex(), emerald.background.hex());
+    }
+
+    #[test]
+    fn custom_palette_applies_accent_and_switches_foreground() {
+        let accent = parse_accent("#10b981").expect("valid accent");
+        let theme = Theme::build(PaletteId::Custom, true, Some(accent));
+        assert!(!theme.light);
+        assert_eq!(theme.primary.hex(), accent.hex());
+        assert_eq!(theme.ring.hex(), accent.hex());
+        assert_eq!(theme.sidebar_primary.hex(), accent.hex());
+        assert_eq!(theme.primary_foreground.hex(), "#fafafbff");
+
+        let light_accent = parse_accent("#fde047").expect("valid light accent");
+        let light_theme = Theme::build(PaletteId::Custom, true, Some(light_accent));
+        assert_eq!(light_theme.primary.hex(), light_accent.hex());
+        assert_eq!(light_theme.primary_foreground.hex(), "#0e0e10ff");
+
+        let fallback = Theme::build(PaletteId::Custom, true, None);
+        assert_eq!(fallback.primary.hex(), "#3b82f6ff");
     }
 
     #[test]
@@ -517,9 +719,13 @@ mod tests {
     }
 
     #[test]
-    fn accent_parser_accepts_hex_only() {
+    fn accent_parser_accepts_six_digit_hex_only() {
+        assert_eq!(normalize_accent("#3B82F6").as_deref(), Some("#3b82f6"));
+        assert_eq!(normalize_accent("3b82f6").as_deref(), Some("#3b82f6"));
         assert!(parse_accent("#3b82f6").is_some());
         assert!(parse_accent("blue").is_none());
         assert!(parse_accent("#xyz").is_none());
+        assert!(parse_accent("#3b82f").is_none());
+        assert!(parse_accent("#3b82f6ff").is_none());
     }
 }

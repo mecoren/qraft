@@ -207,6 +207,9 @@ pub struct QraftApp {
     pub palette_query: TextEdit,
     /// 侧栏实时过滤输入。
     pub sidebar_query: TextEdit,
+    /// 设置页自定义强调色输入（`#RRGGBB`）。
+    pub accent_input: TextEdit,
+    pub accent_invalid: bool,
     pub toasts: Vec<Toast>,
     pub next_toast: u64,
     pub next_toast_timer: u64,
@@ -333,6 +336,10 @@ impl Default for QraftApp {
         let lang = Lang::from_code(&prefs.language);
         let palette = PaletteId::from_str(&prefs.palette);
         let custom_accent = parse_accent(&prefs.custom_accent);
+        let accent_input = TextEdit::new(
+            crate::theme::normalize_accent(&prefs.custom_accent)
+                .unwrap_or_else(|| prefs.custom_accent.clone()),
+        );
         let shortcut_recorders = Prefs::SHORTCUT_ACTIONS
             .iter()
             .map(|(action, _, _)| {
@@ -360,6 +367,8 @@ impl Default for QraftApp {
             search_query: TextEdit::new(""),
             palette_query: TextEdit::new(""),
             sidebar_query: TextEdit::new(""),
+            accent_input,
+            accent_invalid: false,
             toasts: Vec::new(),
             next_toast: 1,
             next_toast_timer: 1,
@@ -420,9 +429,42 @@ impl QraftApp {
         Theme::build(self.palette, system_dark, self.custom_accent)
     }
 
-    /// Linear 类型尺度固定：旧 `font_scale` 偏好字段保留但不改变 UI 缩放。
-    pub const fn font_scale() -> f32 {
-        1.0
+    /// 当前字号档位对应的整体缩放系数（与 Tauri `FONT_SIZE_LEVELS` 一致）。
+    pub fn font_scale(&self) -> f32 {
+        match self.prefs.font_scale.as_str() {
+            "small" => 0.875,
+            "large" => 1.125,
+            "xlarge" => 1.25,
+            "xxlarge" => 1.375,
+            _ => 1.0,
+        }
+    }
+
+    /// 切换字号档位并持久化；下一帧由 `view` 调用 `cx.zoom` 应用。
+    pub fn set_font_scale(&mut self, scale: &str) {
+        if matches!(scale, "small" | "standard" | "large" | "xlarge" | "xxlarge") {
+            self.prefs.font_scale = scale.to_string();
+            self.prefs.save();
+        }
+    }
+
+    /// 切换字重档位并持久化；`ui::set_font_weight` 在下一帧重建文本样式时生效。
+    pub fn set_font_weight(&mut self, weight: &str) {
+        if matches!(weight, "light" | "regular" | "medium" | "semibold" | "bold") {
+            self.prefs.font_weight = weight.to_string();
+            self.prefs.save();
+        }
+    }
+
+    /// 设置自定义强调色；非法 hex 不落库，保持上一次有效值。
+    pub fn set_custom_accent(&mut self, value: &str) -> bool {
+        let Some(normalized) = crate::theme::normalize_accent(value) else {
+            return false;
+        };
+        self.custom_accent = parse_accent(&normalized);
+        self.prefs.custom_accent = normalized;
+        self.prefs.save();
+        true
     }
 
     /// 从 Tauri/GPUI 只读导入收藏、最近使用与主题；二次确认由设置页按钮控制。
@@ -2460,7 +2502,7 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
     let system_dark = cx.system_dark();
     app.reduced_motion.set(cx.is_reduced_motion());
     crate::ui::set_font_weight(&app.prefs.font_weight);
-    let scale = QraftApp::font_scale();
+    let scale = app.font_scale();
     if (app.applied_scale.get() - scale).abs() > f32::EPSILON {
         cx.zoom(scale);
         app.applied_scale.set(scale);
@@ -3287,6 +3329,16 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
     ("settings", |app| {
         app.page = Page::Welcome;
         app.overlay = Some(Overlay::Settings);
+    }),
+    ("settings-font", |app| {
+        app.page = Page::Welcome;
+        app.overlay = Some(Overlay::Settings);
+        app.settings_section = SettingsSection::Font;
+    }),
+    ("settings-custom", |app| {
+        app.page = Page::Welcome;
+        app.overlay = Some(Overlay::Settings);
+        app.set_palette(PaletteId::Custom);
     }),
     ("about", |app| {
         app.page = Page::Welcome;
