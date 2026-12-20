@@ -46,10 +46,26 @@ pub fn overlay_max_height(window_height: f32) -> f32 {
     (window_height - TITLEBAR_HEIGHT - 32.0).max(0.0)
 }
 
-/// 旧设置字段兼容入口：Linear 类型尺度固定，不再按用户字重档位偏移。
-pub fn set_font_weight(_weight: &str) {}
+use std::sync::atomic::{AtomicI32, Ordering};
+
+static FONT_WEIGHT_DELTA: AtomicI32 = AtomicI32::new(0);
+
+/// 字重档位 → 相对常规 400 的全局偏移（light −100 / regular 0 / medium +100 /
+/// semibold +200 / bold +300）；`text_style` 在重建时应用并夹取到 300–800。
+pub fn set_font_weight(weight: &str) {
+    let delta = match weight {
+        "light" => -100,
+        "medium" => 100,
+        "semibold" => 200,
+        "bold" => 300,
+        _ => 0,
+    };
+    FONT_WEIGHT_DELTA.store(delta, Ordering::Relaxed);
+}
 
 fn text_style(size: f32, weight: f32, line_height: f32) -> TextStyle {
+    let delta = FONT_WEIGHT_DELTA.load(Ordering::Relaxed) as f32;
+    let weight = (weight + delta).clamp(300.0, 800.0);
     TextStyle::new(size, weight).lh(line_height)
 }
 
