@@ -340,6 +340,34 @@ impl Default for FindOptions {
     }
 }
 
+/// 编辑器跳转行浮层状态（`Ctrl+G`）。
+pub struct GotoLine {
+    pub open: bool,
+    pub input: TextEdit,
+}
+
+impl Default for GotoLine {
+    fn default() -> Self {
+        Self {
+            open: false,
+            input: TextEdit::new(""),
+        }
+    }
+}
+
+/// 文档缩略图（Minimap）单桶：`indent` / `width` 均为 0–1 归一化值。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MinimapBucket {
+    pub indent: f32,
+    pub width: f32,
+}
+
+/// 缩略图上方的行数/体积阈值（超过后自动隐藏，避免大文件每帧采样）。
+pub const MINIMAP_LINE_LIMIT: usize = 20_000;
+pub const MINIMAP_BYTE_LIMIT: usize = 1_500_000;
+/// 缩略图默认采样桶数。
+pub const MINIMAP_BUCKETS: usize = 96;
+
 /// 编辑器本地历史弹窗状态（保存前快照元数据与选中项）。
 #[derive(Clone, Debug)]
 pub struct EditorHistoryDialog {
@@ -359,6 +387,10 @@ pub struct EditorWorkspace {
     /// 启动时是否已从 prefs 恢复过标签。
     pub restored: bool,
     pub find: FindOptions,
+    /// `Ctrl+G` 跳转行浮层。
+    pub goto: GotoLine,
+    /// `CodeEditor` 布局/滚动句柄（缩略图视口高亮与跳转行定位）。
+    pub layout: rune_kit::CodeLayoutHandle,
     pub highlighter: Highlighter,
     /// 左栏（打开的编辑器 / 文件夹）是否显示（View 菜单与 Ctrl+B）。
     pub sidebar_visible: bool,
@@ -401,6 +433,8 @@ impl Default for EditorWorkspace {
             next_id: 1,
             restored: false,
             find: FindOptions::default(),
+            goto: GotoLine::default(),
+            layout: rune_kit::CodeLayoutHandle::new(),
             highlighter: Highlighter::builtin(),
             sidebar_visible: true,
             tree: FolderTree::default(),
@@ -3129,6 +3163,134 @@ pub fn line_of_offset(text: &str, offset: usize) -> usize {
     text[..offset].bytes().filter(|byte| *byte == b'\n').count()
 }
 
+/// 1-based 行号 → 行首字节偏移；越界返回 `None`。
+#[must_use]
+pub fn line_start_byte(text: &str, line: usize) -> Option<usize> {
+    if line == 0 || line > text.split('\n').count() {
+        return None;
+    }
+    if line == 1 {
+        return Some(0);
+    }
+    text.char_indices()
+        .filter(|(_, ch)| *ch == '\n')
+        .nth(line - 2)
+        .map(|(index, _)| index + 1)
+}
+
+/// 文本行数（空文本按 1 行计，与编辑器状态栏一致）。
+#[must_use]
+pub fn line_count(text: &str) -> usize {
+    text.split('\n').count().max(1)
+}
+
+/// 打开跳转行浮层并清空上次输入。
+pub fn open_goto(app: &mut QraftApp) {
+    app.editor.goto.open = true;
+    app.editor.goto.input = TextEdit::new("");
+}
+
+/// 关闭跳转行浮层。
+pub fn close_goto(app: &mut QraftApp) {
+    app.editor.goto.open = false;
+}
+
+/// 跳到 1-based 行首并聚焦编辑器；越界返回 `false`。
+pub fn goto_line(app: &mut QraftApp, line: usize) -> bool {
+    let text = current_text(app);
+    let Some(offset) = line_start_byte(&text, line) else {
+        return false;
+    };
+    record_nav(app);
+    let state = app.tool_state("text_editor");
+    state.input.clear_extra_carets();
+    state.input.set_selection(offset, offset);
+    state.input.focused = true;
+    app.editor.goto.open = false;
+    true
+}
+
+/// 从跳转行输入框提交；输入不是正整数或越界时返回 `false` 并保留浮层。
+pub fn submit_goto(app: &mut QraftApp) -> bool {
+    let Ok(line) = app.editor.goto.input.text.trim().parse::<usize>() else {
+        return false;
+    };
+    goto_line(app, line)
+}
+
+/// 当前匹配在全部命中中的 0-based 序号（用于 `k / n` 状态显示）。
+#[must_use]
+pub fn current_match_index(ranges: &[(usize, usize)], caret: usize) -> Option<usize> {
+    if ranges.is_empty() {
+        return None;
+    }
+    if let Some(index) = ranges
+        .iter()
+        .position(|&(start, end)| start <= caret && caret <= end)
+    {
+        return Some(index);
+    }
+    Some(
+        ranges
+            .iter()
+            .position(|&(start, _)| start >= caret)
+            .unwrap_or(ranges.len() - 1),
+    )
+}
+
+/// 把 Markdown 编辑器文本按行采样为缩略图桶（0–1 归一化的缩进/宽度）。
+#[must_use]
+pub fn minimap_buckets(text: &str, buckets: usize) -> Vec<MinimapBucket> {
+    struct Acc {
+        min_indent: usize,
+        max_cols: usize,
+        lines: usize,
+    }
+    let buckets = buckets.max(1);
+    let lines: Vec<&str> = text.split('\n').collect();
+    let line_count = lines.len().max(1);
+    let mut acc: Vec<Acc> = (0..buckets)
+        .map(|_| Acc {
+            min_indent: usize::MAX,
+            max_cols: 0,
+            lines: 0,
+        })
+        .collect();
+    for (index, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut indent = 0_usize;
+        for ch in line.chars() {
+            match ch {
+                ' ' => indent += 1,
+                '\t' => indent += 4,
+                _ => break,
+            }
+        }
+        let bucket = (index * buckets / line_count).min(buckets - 1);
+        let entry = &mut acc[bucket];
+        entry.min_indent = entry.min_indent.min(indent);
+        entry.max_cols = entry.max_cols.max(indent + trimmed.chars().count());
+        entry.lines += 1;
+    }
+    acc.into_iter()
+        .map(|entry| {
+            if entry.lines == 0 {
+                MinimapBucket::default()
+            } else {
+                let indent = (entry.min_indent as f32 / 64.0).clamp(0.0, 0.55);
+                let span = entry.max_cols.saturating_sub(entry.min_indent).max(1) as f32;
+                MinimapBucket {
+                    indent,
+                    width: (span / 96.0).clamp(0.06, 1.0),
+                }
+            }
+        })
+        .collect()
+}
+
 /// `line` 所属的最内层折叠块头；`line` 本身是头行时返回自身。
 #[must_use]
 pub fn fold_header_at(ranges: &[(usize, usize)], line: usize) -> Option<usize> {
@@ -4373,5 +4535,43 @@ mod history_tests {
         assert!(last.title.contains("left.txt"));
         assert!(app.editor.compare_selection.is_none());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn goto_line_helper_is_one_based_and_clamps() {
+        assert_eq!(line_start_byte("a\nb\nc", 1), Some(0));
+        assert_eq!(line_start_byte("a\nb\nc", 2), Some(2));
+        assert_eq!(line_start_byte("a\nb\nc", 3), Some(4));
+        assert_eq!(line_start_byte("a\nb\nc", 4), None);
+        assert_eq!(line_start_byte("a\nb\nc", 0), None);
+        assert_eq!(line_count(""), 1);
+        assert_eq!(line_count("a\nb\n"), 3);
+    }
+
+    #[test]
+    fn minimap_buckets_keep_indent_and_width_normalized() {
+        let text = "fn main() {\n    let x = 1;\n\n        deep();\n}\n";
+        let buckets = minimap_buckets(text, 4);
+        assert_eq!(buckets.len(), 4);
+        assert!(buckets[0].width > 0.0);
+        assert!(buckets[2].width > 0.0);
+        assert_eq!(buckets[3], MinimapBucket::default());
+        let bigger = minimap_buckets(text, 8);
+        assert!(bigger.iter().all(|bucket| {
+            (0.0..=0.55).contains(&bucket.indent) && (0.0..=1.0).contains(&bucket.width)
+        }));
+    }
+
+    #[test]
+    fn current_match_index_tracks_caret_and_next_match() {
+        let ranges = [(2, 5), (10, 14), (20, 22)];
+        assert_eq!(current_match_index(&ranges, 0), Some(0));
+        assert_eq!(current_match_index(&ranges, 3), Some(0));
+        assert_eq!(current_match_index(&ranges, 5), Some(0));
+        assert_eq!(current_match_index(&ranges, 7), Some(1));
+        assert_eq!(current_match_index(&ranges, 12), Some(1));
+        assert_eq!(current_match_index(&ranges, 22), Some(2));
+        assert_eq!(current_match_index(&ranges, 99), Some(2));
+        assert_eq!(current_match_index(&[], 0), None);
     }
 }

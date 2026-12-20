@@ -1325,6 +1325,21 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                         .build(kit),
                 ))
                 .child(setting_row(
+                    bi(lang, "缩略图", "Minimap"),
+                    "右侧文档缩略图；超过 2 万行或 1.5 MB 自动隐藏",
+                    "Right-side document minimap; hidden above 20k lines or 1.5 MB",
+                    lang,
+                    theme,
+                    Switch::new(app.prefs.editor_minimap)
+                        .label(bi(lang, "缩略图", "Minimap").to_string())
+                        .hide_label()
+                        .on_toggle(|app: &mut QraftApp| {
+                            app.prefs.editor_minimap = !app.prefs.editor_minimap;
+                            app.prefs.save();
+                        })
+                        .build(kit),
+                ))
+                .child(setting_row(
                     bi(lang, "自动换行", "Word wrap"),
                     "超长行折行显示，关闭后横向滚动",
                     "Wrap long lines; turn off to scroll horizontally",

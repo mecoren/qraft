@@ -36,7 +36,8 @@ Qraft 桌面版，使用 [Rune](https://github.com/anomalyco/rune) + rune-kit �
 | `Alt+Left` / `Alt+Right`               | 位置历史后退 / 前进                         |
 | `F7` / `Shift+F7`                      | 文本比较上一处 / 下一处差异                 |
 | `Ctrl+Shift+U`                         | 循环字符命名风格                            |
-| `Ctrl+F`                               | 文本编辑器查找替换                          |
+| `Ctrl+F`                               | 文本编辑器查找替换（自动聚焦输入）         |
+| `Ctrl+G`                               | 文本编辑器跳转行（1-based，Enter 跳转）     |
 | `Ctrl+D` / `Ctrl+Shift+L`              | 选择下一个匹配 / 选中全部出现               |
 | `Alt+点击` / `Ctrl+Alt+↑↓`             | 追加光标 / 上下增加光标                     |
 | `Ctrl+Shift+K` / `Ctrl+Shift+D`        | 删除行 / 复制行                             |
@@ -97,11 +98,11 @@ cargo run -- --script scripts/base64.json --frames 120 --every 30 --strip run.pn
 cargo run -- --tree tree.json --frames 1
 ```
 
-可用场景（共 53 个）：`welcome` `light` `dark` `base64` `json` `image` `large` `color` `qr` `qr-scan` `base64-file`
+可用场景（共 55 个）：`welcome` `light` `dark` `base64` `json` `image` `large` `color` `qr` `qr-scan` `base64-file`
 `markdown` `markdown-rich` `markdown-html` `markdown-math` `markdown-tabs` `markdown-preview`
 `pdf` `pdf-continuous` `pdf-form` `pdf-mark` `image-batch` `office`
 `settings` `about` `update` `about-changelog` `about-components` `palette` `search` `duplicates` `textproc`
-`editor` `editor-fold` `editor-tabs` `editor-large` `editor-find` `editor-tree` `editor-tree-menu` `editor-dirty` `editor-external`
+`editor` `editor-fold` `editor-tabs` `editor-large` `editor-find` `editor-minimap` `editor-goto` `editor-tree` `editor-tree-menu` `editor-dirty` `editor-external`
 `search-text` `history` `extensions` `en` `titlebar-menu` `compare` `json-tree` `regex-table` `clipboard` `toast` `settings-tools` `json-repair`。
 `pdf` / `office` 场景分别读取
 `QRAFT_RUNE_PDF_SAMPLE` / `QRAFT_RUNE_OFFICE_SAMPLE` 指向的样例文件。
@@ -147,7 +148,7 @@ Tauri 自带路径；ProgID 与 40 个扩展名由 `scripts/check-rune-installer
 
 - 视频转 GIF 依赖 Windows Media Foundation；非 Windows 返回明确错误，不打包 ffmpeg。
 - 大文件哈希在后台单趟流式读取并支持取消；图片处理仍按内存预览，超大文件请使用专门工具。
-- 编辑器行号槽、括号配对与缩进折叠已接入；超过 2 万行关闭行号槽与折叠，超过 1.5 MB 关闭折叠与语法高亮，避免大文件每帧重建装饰。多光标支持 Alt+点击、Ctrl+Alt+↑/↓、Ctrl+D 与 Ctrl+Shift+L；行操作见上。标签数 ≥6 时动作区显示「全部标签」下拉（可切换/关闭当前项），横向滚动保留。Minimap、吸顶滚动与缩进参考线未做（rune-kit `CodeEditor` 无对应绘制钩子）；自动换行与状态栏编码/行尾/缩进/语言已接入。
+- 编辑器行号槽、括号配对与缩进折叠已接入；超过 2 万行关闭行号槽与折叠，超过 1.5 MB 关闭折叠与语法高亮，避免大文件每帧重建装饰。多光标支持 Alt+点击、Ctrl+Alt+↑/↓、Ctrl+D 与 Ctrl+Shift+L；行操作见上。标签数 ≥6 时动作区显示「全部标签」下拉（可切换/关闭当前项），横向滚动保留。右侧文档缩略图（96 桶采样、当前视口高亮、点击跳行）可在设置关闭，超过 2 万行或 1.5 MB 自动隐藏；`Ctrl+G` 打开跳转行条，查找条支持 Enter/Shift+Enter 与 `k / n` 匹配序号。吸顶滚动与缩进参考线未做（`CodeEditor` 无对应绘制钩子），自动换行、当前行高亮（含行号槽）与状态栏编码/行尾/缩进/语言已接入。
 - popout 独立窗口与主窗口**实时同步**：打开时带入正文/字段/输出，编辑后 400ms 内互相同步（不切走主窗口当前页面），关闭时回写最终快照；两窗口同时修改同一工具以最后一次编辑为准（超大文本 >1 MB 只走关闭回写）。
 - PDF 连续页只挂载可视行并只保留视口附近 4 页位图，远离视口的页在滚动时重新渲染（对齐 Tauri pdfjs 只渲染可见页）。PDF 表单保存写 `/V` + `NeedAppearances`（由阅读器重建外观流）；标注直接画入页面内容流，与 Tauri pdf-lib 同为「写盘后不可再编辑」。
 - 设置支持 7 档主题与 Custom 强调色、本机系统字体枚举（Windows 读取字体注册表，非 Windows/读取失败回退内置字族）、界面/代码字族、5 档字号（0.875×–1.375×，经整体缩放生效）与 5 档字重（相对常规 400 的全局偏移）、27 项快捷键录制与编辑器选项（行号、当前行高亮、自动换行、空格缩进、缩进宽度）；字族未安装时按系统回退。

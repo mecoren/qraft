@@ -5306,6 +5306,61 @@ fn editor_card(
                 content_height,
             ));
     }
+    let mut goto_bar = None;
+    if app.editor.goto.open {
+        let line_total = crate::tools::editor::line_count(&state.input.text);
+        let current_line =
+            crate::tools::editor::line_of_offset(&state.input.text, state.input.focus) + 1;
+        goto_bar = Some(
+            row()
+                .key("editor-goto-bar")
+                .w_full()
+                .items_center()
+                .gap(6.0)
+                .px(8.0)
+                .py(5.0)
+                .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+                .child(
+                    rune::text(bi(lang, "转到行", "Go to line"))
+                        .font(ui::small())
+                        .color(theme.muted_foreground),
+                )
+                .child(
+                    TextInput::new(&app.editor.goto.input)
+                        .width(Some(120.0))
+                        .placeholder(format!("1–{line_total}"))
+                        .autofocus()
+                        .on_edit(|app: &mut QraftApp| &mut app.editor.goto.input)
+                        .on_key_preview(|app: &mut QraftApp, event: &KeyEvent, tx: &mut Tx| {
+                            if matches!(event.key, Key::Escape) {
+                                crate::tools::editor::close_goto(app);
+                                tx.focus("text-editor-code", true);
+                                return true;
+                            }
+                            false
+                        })
+                        .on_submit(|app: &mut QraftApp, tx: &mut Tx| {
+                            if crate::tools::editor::submit_goto(app) {
+                                tx.focus("text-editor-code", true);
+                            }
+                        })
+                        .build(kit)
+                        .key("editor-goto-input"),
+                )
+                .child(
+                    rune::text(format!("{current_line} / {line_total}"))
+                        .font(ui::small())
+                        .color(theme.muted_foreground),
+                )
+                .child(icon_action(
+                    &icons::X,
+                    bi(lang, "关闭跳转行", "Close go to line"),
+                    theme,
+                    |app: &mut QraftApp| crate::tools::editor::close_goto(app),
+                )),
+        );
+        content_height = (content_height - 38.0).max(100.0);
+    }
     let mut find_area = None;
     if app.editor.find.open {
         let found = crate::tools::editor::matches(app);
@@ -5345,8 +5400,17 @@ fn editor_card(
             ));
         let status = if invalid {
             bi(lang, "正则无效", "Invalid regex").to_string()
+        } else if count == 0 {
+            "0 / 0".to_string()
         } else {
-            format!("{count}")
+            let index = found
+                .as_ref()
+                .ok()
+                .and_then(|ranges| {
+                    crate::tools::editor::current_match_index(ranges, state.input.focus)
+                })
+                .map_or(1, |index| index + 1);
+            format!("{index} / {count}")
         };
         let mut find_row = row()
             .w_full()
@@ -5360,12 +5424,24 @@ fn editor_card(
                     .width(None)
                     .placeholder(bi(lang, "查找", "Find").to_string())
                     .on_edit(|app: &mut QraftApp| &mut app.editor.find.query)
+                    .on_key_preview(|app: &mut QraftApp, event: &KeyEvent, _tx: &mut Tx| {
+                        if matches!(event.key, Key::Enter) && event.mods.shift {
+                            crate::tools::editor::find_step(app, false);
+                            return true;
+                        }
+                        false
+                    })
+                    .on_submit(|app: &mut QraftApp, _tx: &mut Tx| {
+                        crate::tools::editor::find_step(app, true);
+                    })
                     .build(kit)
+                    .key("editor-find-input")
                     .grow(1.0),
             )
             .child(options)
             .child(
                 rune::text(status)
+                    .key("editor-find-status")
                     .font(ui::small())
                     .color(theme.muted_foreground),
             )
@@ -5510,6 +5586,7 @@ fn editor_card(
     };
     let area = rune_kit::CodeEditor::new(&state.input)
         .plain()
+        .key("text-editor-code")
         .label("Text")
         .style(rune::TextStyle::new(13.0, 400.0).lh(20.0).mono())
         .width(None)
@@ -5519,12 +5596,15 @@ fn editor_card(
         .highlight_matching_brackets(true)
         .auto_indent(true)
         .auto_close_pairs(true)
+        .reveal_caret_on_focus(true)
         .wrap(app.prefs.editor_word_wrap)
         .tab_width(usize::from(indent.tab_size))
         .use_tabs(!indent.insert_spaces)
+        .layout_handle(&app.editor.layout)
         .scroll_bar_styled(ui::scroll_style(kit, theme))
         .spans(spans)
         .line_fills(fills)
+        .line_fills_include_gutter(app.prefs.editor_current_line)
         .folds(&folds)
         .on_fold_toggle(|app: &mut QraftApp, line: usize, tx: &mut Tx| {
             let active = app.editor.active;
@@ -5539,6 +5619,32 @@ fn editor_card(
         .on_input_press(editor_press)
         .on_edit(|app: &mut QraftApp| &mut app.tool_state("text_editor").input)
         .build(kit);
+
+    let show_minimap = app.prefs.editor_minimap
+        && line_count <= crate::tools::editor::MINIMAP_LINE_LIMIT
+        && text.len() <= crate::tools::editor::MINIMAP_BYTE_LIMIT;
+    let editor_area = if show_minimap {
+        let top_line = app.editor.layout.read_anchor().map_or_else(
+            || crate::tools::editor::line_of_offset(text, state.input.focus),
+            |anchor| anchor.line,
+        );
+        row()
+            .key("editor-code-row")
+            .w_full()
+            .h(content_height.max(160.0))
+            .min_h(0.0)
+            .min_w(0.0)
+            .child(col().grow(1.0).min_w(0.0).min_h(0.0).h_full().child(area))
+            .child(editor_minimap(
+                text,
+                top_line,
+                content_height.max(160.0),
+                theme,
+                lang,
+            ))
+    } else {
+        area.w_full().h(content_height.max(160.0))
+    };
 
     let mut card = col()
         .key("text-editor-card")
@@ -5643,11 +5749,72 @@ fn editor_card(
                 ),
         );
     }
+    if let Some(bar) = goto_bar {
+        card = card.child(bar);
+    }
     if let Some(finder) = find_area {
         card = card.child(finder);
     }
-    card.child(area.w_full().h(content_height.max(160.0)))
+    card.child(editor_area)
         .child(editor_status_bar(app, state, theme, kit, lang, layers))
+}
+
+/// 右侧文档缩略图：按 96 个采样桶渲染缩进/行宽条带，当前视口所在桶高亮，点击跳转到桶首行。
+fn editor_minimap(text: &str, top_line: usize, height: f32, theme: &Theme, lang: Lang) -> El {
+    let line_count = text.split('\n').count().max(1);
+    let bucket_count = crate::tools::editor::MINIMAP_BUCKETS;
+    let buckets = crate::tools::editor::minimap_buckets(text, bucket_count);
+    let current = (top_line * bucket_count / line_count).min(bucket_count - 1);
+    let width = 72.0_f32;
+    let max_bar = width - 18.0;
+    let mut rows = col().key("editor-minimap-rows").w_full().h_full().gap(0.0);
+    for (index, bucket) in buckets.iter().enumerate() {
+        let line = (index * line_count / bucket_count).min(line_count.saturating_sub(1));
+        let selected = index == current;
+        let mut row_el = row()
+            .key(format!("editor-minimap-bucket-{index}"))
+            .w_full()
+            .grow(1.0)
+            .min_h(1.0)
+            .items_center()
+            .cursor(rune::Cursor::Pointer)
+            .hover(theme.foreground.alpha(0.05))
+            .on_press(move |app: &mut QraftApp, tx: &mut Tx| {
+                if crate::tools::editor::goto_line(app, line + 1) {
+                    tx.focus("text-editor-code", true);
+                }
+            });
+        if selected {
+            row_el = row_el.fill(theme.primary.alpha(0.16));
+        }
+        if bucket.width > 0.0 {
+            let indent = bucket.indent * max_bar;
+            let bar_width = (bucket.width * (max_bar - indent)).max(2.0);
+            let color = if selected {
+                theme.primary
+            } else {
+                theme.muted_foreground.alpha(0.55)
+            };
+            row_el = row_el.child(
+                row()
+                    .w_full()
+                    .pl(8.0 + indent)
+                    .child(rune::el().w(bar_width).h(1.2).radius(0.6).fill(color)),
+            );
+        }
+        rows = rows.child(row_el);
+    }
+    col()
+        .key("editor-minimap")
+        .role("img")
+        .label(bi(lang, "文档缩略图", "Document minimap").to_string())
+        .help(bi(lang, "点击跳转到对应行", "Click to jump to the line").to_string())
+        .w(width)
+        .h(height)
+        .min_h(0.0)
+        .fill(theme.card)
+        .border_sides([0.0, 0.0, 0.0, 1.0], theme.input)
+        .child(rows)
 }
 
 /// 当前光标所在行的字节范围（用于行高亮）。
