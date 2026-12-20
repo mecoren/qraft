@@ -344,11 +344,11 @@ val TOOL_CATALOG: List<ToolSpec> = listOf(
     ),
     ToolSpec(
         id = "pdf_editor",
-        name = LText("PDF 阅读器", "PDF Viewer"),
-        description = LText("打开 PDF 阅读、缩放，查看表单字段并导出副本", "Read PDFs, zoom, inspect form fields and export a copy"),
+        name = LText("PDF 编辑器", "PDF Editor"),
+        description = LText("阅读、缩放 PDF，填写 AcroForm 表单、叠加文本/便签/高亮/删除线批注并另存副本", "Read and zoom PDFs, fill AcroForm fields, overlay text/note/highlight/strike annotations and save a copy"),
         category = ToolCategory.Editor,
         glyph = "PDF",
-        keywords = listOf("pdf", "表单", "阅读", "文档"),
+        keywords = listOf("pdf", "表单", "acroform", "批注", "annotate", "阅读", "文档", "编辑"),
     ),
     ToolSpec(
         id = "office_editor",

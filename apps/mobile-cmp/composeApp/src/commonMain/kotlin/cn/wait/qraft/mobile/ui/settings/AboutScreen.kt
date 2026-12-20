@@ -137,6 +137,8 @@ fun AboutScreen(state: QraftState, strings: Strings) {
                     DividerLine()
                     LicenseRow("SaltUI", "Moriafly · Apache-2.0")
                     DividerLine()
+                    LicenseRow("PDFBox-Android", "Tom Roush · Apache-2.0（PDF 表单/批注）")
+                    DividerLine()
                     LicenseRow("Kotlin & kotlinx", "JetBrains · Apache-2.0")
                 }
             }

@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.nio.file.Files
 import java.util.Properties
 
 plugins {
@@ -36,6 +37,8 @@ kotlin {
             implementation(libs.bouncycastle)
             implementation(libs.bouncycastle.pkix)
             implementation(libs.zxing.core)
+            // PDF 功能库（非 UI）；旧版 BouncyCastle 由文件末尾 configurations 排除，统一使用 1.87。
+            implementation(libs.pdfbox.android)
             implementation(libs.documentfile)
             implementation(libs.kotlinx.coroutines.android)
         }
@@ -53,6 +56,35 @@ kotlin {
 dependencies {
     // kotlinx-datetime 0.9 在 JVM/Android 侧依赖 java.time，minSdk 24 需要核心库脱糖。
     add("coreLibraryDesugaring", libs.desugar.jdk.libs)
+}
+
+// PDFBox-Android 传递依赖旧版 BouncyCastle（jdk15to18），与项目 1.87（jdk18on）类冲突。
+configurations.all {
+    exclude(group = "org.bouncycastle", module = "bcprov-jdk15to18")
+    exclude(group = "org.bouncycastle", module = "bcpkix-jdk15to18")
+    exclude(group = "org.bouncycastle", module = "bcutil-jdk15to18")
+}
+
+// JVM 单测没有 Android AssetManager：将 PDFBox AAR 的 assets 解压到单测资源目录，
+// 让 Standard14Fonts 走 classpath 回退路径加载 AFM/CMap，与真机行为保持一致。
+val pdfboxTestResources = layout.buildDirectory.dir("generated/pdfboxTestResources")
+val extractPdfBoxTestResources = tasks.register<Copy>("extractPdfBoxTestResources") {
+    val dep = dependencies.create("com.tom-roush:pdfbox-android:${libs.versions.pdfboxAndroid.get()}") as org.gradle.api.artifacts.ExternalModuleDependency
+    dep.isTransitive = false
+    val aar = configurations.detachedConfiguration(dep).singleFile
+    from(zipTree(aar)) {
+        include("assets/**")
+        eachFile {
+            relativePath = org.gradle.api.file.RelativePath(true, *relativePath.segments.drop(1).toTypedArray())
+        }
+        includeEmptyDirs = false
+    }
+    into(pdfboxTestResources)
+}
+tasks.matching { it.name.contains("UnitTest") && (it.name.contains("JavaRes") || it.name.contains("Resources")) }
+    .configureEach { dependsOn(extractPdfBoxTestResources) }
+tasks.withType<Test>().configureEach {
+    dependsOn(extractPdfBoxTestResources)
 }
 
 android {
@@ -115,6 +147,14 @@ android {
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        unitTests.all { test ->
+            test.dependsOn(extractPdfBoxTestResources)
+            test.classpath += files(pdfboxTestResources)
+        }
     }
 
     packaging {

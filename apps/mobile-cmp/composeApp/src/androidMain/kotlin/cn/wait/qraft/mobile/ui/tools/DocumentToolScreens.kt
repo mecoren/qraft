@@ -1,5 +1,18 @@
 package cn.wait.qraft.mobile.ui.tools
 
+import cn.wait.qraft.mobile.core.engines.PdfOverlayKind
+import cn.wait.qraft.mobile.core.engines.PdfOverlayItem
+import cn.wait.qraft.mobile.core.engines.PdfEditor
+import cn.wait.qraft.mobile.core.engines.PdfEditableField
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.Canvas
 import cn.wait.qraft.mobile.ui.components.CodeArea
 import cn.wait.qraft.mobile.ui.theme.Linear
 import android.content.Context
@@ -691,16 +704,37 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
     val context = LocalContext.current
     var uri by remember { mutableStateOf<Uri?>(null) }
     var name by remember { mutableStateOf("") }
-    var size by remember { mutableStateOf(0) }
+    var fileSize by remember { mutableStateOf(0) }
     var pageCount by remember { mutableStateOf(0) }
     var page by remember { mutableStateOf(0) }
     var zoom by remember { mutableStateOf(1) }
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var inspection by remember { mutableStateOf<PdfInspection?>(null) }
-    var showFields by remember { mutableStateOf(false) }
+    var pdfBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var editableFields by remember { mutableStateOf<List<PdfEditableField>>(emptyList()) }
+    val fieldValues = remember { mutableStateMapOf<String, String>() }
+    val overlays = remember { mutableStateListOf<PdfOverlayItem>() }
+    var overlayKind by remember { mutableStateOf(0) }
+    var overlayText by remember { mutableStateOf("") }
+    var placing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var editSummary by remember { mutableStateOf<String?>(null) }
+    var editErrors by remember { mutableStateOf<List<String>>(emptyList()) }
+    var exporting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val overlayKinds = listOf(
+        PdfOverlayKind.Text,
+        PdfOverlayKind.Note,
+        PdfOverlayKind.Highlight,
+        PdfOverlayKind.Strike,
+    )
+    val overlayLabels = listOf(
+        strings.t("文本", "Text"),
+        strings.t("便签", "Note"),
+        strings.t("高亮", "Highlight"),
+        strings.t("删除线", "Strike"),
+    )
 
     fun failureMessage(throwable: Throwable, meta: PdfInspection?): String = if (meta?.encrypted == true) {
         strings.t("加密 PDF：仅展示元数据，渲染需要密码。", "Encrypted PDF: metadata is available, rendering requires a password.")
@@ -715,15 +749,21 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
             bitmap = null
             error = null
             message = null
-            showFields = false
+            editSummary = null
+            editErrors = emptyList()
+            placing = false
             inspection = null
             pageCount = 0
+            overlays.clear()
+            fieldValues.clear()
+            editableFields = emptyList()
             scope.launch {
                 val loaded = withContext(Dispatchers.IO) {
                     val bytes = runCatching {
                         context.contentResolver.openInputStream(picked)?.use { it.readBytes() }
                     }.getOrNull()
                     val meta = bytes?.let { PdfInspector.inspect(it).getOrNull() }
+                    val fields = bytes?.let { PdfEditor.formFields(it).getOrNull() }.orEmpty()
                     val displayName = runCatching {
                         context.contentResolver.query(
                             picked,
@@ -738,19 +778,29 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
                             PdfRenderer(pfd).use { renderer -> renderer.pageCount }
                         } ?: error("无法打开 PDF 文件")
                     }
-                    Triple(meta, bytes?.size ?: 0, Triple(displayName, pagesResult, meta?.pageCount ?: 0))
+                    Triple(meta, bytes, Triple(displayName, pagesResult, fields))
                 }
                 val meta = loaded.first
+                pdfBytes = loaded.second
                 inspection = meta
-                size = loaded.second
+                fileSize = loaded.second?.size ?: 0
                 name = loaded.third.first
-                pageCount = loaded.third.second.getOrNull() ?: loaded.third.third
+                pageCount = loaded.third.second.getOrNull() ?: meta?.pageCount ?: 0
+                editableFields = loaded.third.third
+                editableFields.forEach { field ->
+                    if (field.type != "Button" && field.type != "Signature") {
+                        fieldValues[field.name] = when (field.type) {
+                            "CheckBox" -> if (field.checked) "true" else "false"
+                            else -> field.value
+                        }
+                    }
+                }
                 loaded.third.second.exceptionOrNull()?.let { error = failureMessage(it, meta) }
             }
         }
     }
     val saver = rememberSaveFile { ok ->
-        message = if (ok) strings.t("已导出副本", "Copy exported") else strings.t("已取消导出", "Export cancelled")
+        message = if (ok) strings.t("已导出", "Exported") else strings.t("已取消导出", "Export cancelled")
     }
     LaunchedEffect(uri, page, zoom) {
         val current = uri ?: return@LaunchedEffect
@@ -779,7 +829,9 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = Linear.Gutter)) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Linear.Gutter),
+    ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             PrimaryButton(strings.t("打开 PDF", "Open PDF"), { picker.launch(arrayOf("application/pdf")) })
         }
@@ -814,7 +866,7 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
             OptionChips(listOf("100%", "150%", "200%"), zoom, onSelect = { zoom = it })
             Spacer(Modifier.height(6.dp))
             Text(
-                "${name.ifEmpty { "PDF" }} · " + String.format(java.util.Locale.US, "%.1f KB", size / 1024.0),
+                "${name.ifEmpty { "PDF" }} · " + String.format(java.util.Locale.US, "%.1f KB", fileSize / 1024.0),
                 fontSize = 12.sp,
                 color = Linear.Ink2,
                 modifier = Modifier.padding(bottom = 6.dp),
@@ -831,69 +883,253 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
                     SmallPill("PDF ${meta.version}")
                     SmallPill(strings.t("${pageCount.coerceAtLeast(meta.pageCount)} 页", "${pageCount.coerceAtLeast(meta.pageCount)} pages"))
                     if (meta.encrypted) SmallPill(strings.t("加密", "Encrypted"), Linear.Warn)
-                    if (meta.hasAcroForm || meta.formFields.isNotEmpty()) {
-                        SmallAction(strings.t("表单字段 ${meta.formFields.size}", "Form fields ${meta.formFields.size}")) {
-                            showFields = true
-                        }
+                    if (editableFields.isNotEmpty()) {
+                        SmallPill(strings.t("表单字段 ${editableFields.size}", "Form fields ${editableFields.size}"))
                     }
                 }
             }
-            Box(
-                modifier = Modifier.fillMaxWidth().weight(1f).padding(bottom = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                val bmp = bitmap
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = strings.t("PDF 页面", "PDF page"),
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else if (error == null && pageCount > 0) {
-                    Text(strings.t("渲染中…", "Rendering…"), fontSize = 12.sp, color = Linear.Ink2)
-                }
-            }
-        } else {
-            Spacer(Modifier.height(24.dp))
-            InfoCard(strings.t("移动端首版提供阅读、翻页、缩放与副本导出；表单字段可只读查看，表单填写与批注编辑在后续版本补齐。", "This mobile version supports reading, page navigation, zoom, copy export and read-only form field inspection; form filling and annotations follow in a later release."))
-        }
-        error?.let { ErrorCard(it) }
-    }
 
-    if (showFields) {
-        val fields = inspection?.formFields.orEmpty()
-        Dialog(onDismissRequest = { showFields = false }) {
-            QraftCard(Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        strings.t("表单字段", "Form fields"),
-                        style = Linear.Title,
-                        color = Linear.Ink,
-                        modifier = Modifier.weight(1f),
-                    )
-                    SmallAction(strings.t("关闭", "Close")) { showFields = false }
-                }
-                Spacer(Modifier.height(8.dp))
-                if (fields.isEmpty()) {
-                    Text(strings.t("此 PDF 没有可读取的表单字段。", "This PDF contains no readable form fields."), style = Linear.Subtitle, color = Linear.Ink2)
-                } else {
-                    Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                        fields.forEach { field ->
-                            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(field.name, style = Linear.Meta, color = Linear.Ink, modifier = Modifier.weight(1f))
-                                    SmallPill(field.type)
-                                    if (field.readOnly) SmallPill(strings.t("只读", "Read-only"))
+            if (editableFields.any { !it.readOnly && it.type != "Signature" }) {
+                QraftCard(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                    Text(strings.t("表单填写", "Fill form"), style = Linear.Title, color = Linear.Ink)
+                    editableFields.forEach { field ->
+                        if (field.type == "Button" || field.type == "Signature" || field.readOnly) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(field.name, style = Linear.MetaSmall, color = Linear.Ink2)
+                                    field.value.takeIf { it.isNotBlank() }?.let {
+                                        Text(it, style = Linear.Body, color = Linear.Ink2)
+                                    }
                                 }
-                                field.value?.let { value ->
-                                    Text(value, style = Linear.Body, color = Linear.Ink2, modifier = Modifier.padding(top = 2.dp))
+                                if (field.readOnly) SmallPill(strings.t("只读", "Read-only"))
+                            }
+                        } else {
+                            Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                Text(field.name, style = Linear.MetaSmall, color = Linear.Ink2)
+                                Spacer(Modifier.height(4.dp))
+                                when {
+                                    field.type == "CheckBox" -> ToggleLine(
+                                        strings.t("勾选", "Checked"),
+                                        fieldValues[field.name] == "true",
+                                    ) { fieldValues[field.name] = if (it) "true" else "false" }
+                                    field.options.isNotEmpty() -> {
+                                        val current = fieldValues[field.name].orEmpty()
+                                        val selectedIndex = field.options.indexOf(current).coerceAtLeast(0)
+                                        OptionChips(field.options, selectedIndex, onSelect = { index ->
+                                            fieldValues[field.name] = field.options[index]
+                                        })
+                                    }
+                                    else -> LinearInput(
+                                        value = fieldValues[field.name].orEmpty(),
+                                        onValueChange = { fieldValues[field.name] = it },
+                                        placeholder = strings.t("输入内容", "Enter value"),
+                                    )
                                 }
                             }
                         }
                     }
                 }
             }
+
+            val bmp = bitmap
+            if (bmp != null) {
+                val ratio = bmp.width.toFloat() / bmp.height.toFloat()
+                QraftCard(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                ) {
+                    Box(
+                        Modifier.fillMaxWidth().aspectRatio(ratio).clip(Linear.RowIconShape),
+                    ) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = strings.t("PDF 页面", "PDF page"),
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Canvas(Modifier.fillMaxSize()) {
+                            overlays.filter { it.page == page + 1 }.forEach { item ->
+                                val color = when (item.kind) {
+                                    PdfOverlayKind.Text -> ComposeColor(0xFF1F2937)
+                                    PdfOverlayKind.Note -> ComposeColor(0xFFF59E0B)
+                                    PdfOverlayKind.Highlight -> ComposeColor(0xFFFFF176)
+                                    PdfOverlayKind.Strike -> ComposeColor(0xFFEF4444)
+                                }
+                                when (item.kind) {
+                                    PdfOverlayKind.Highlight -> drawRect(
+                                        color.copy(alpha = 0.35f),
+                                        topLeft = Offset(item.x * size.width, item.y * size.height),
+                                        size = Size(item.width * size.width, item.height * size.height),
+                                    )
+                                    PdfOverlayKind.Strike -> {
+                                        val y = (item.y + item.height / 2f) * size.height
+                                        drawLine(
+                                            color,
+                                            Offset(item.x * size.width, y),
+                                            Offset((item.x + item.width) * size.width, y),
+                                            strokeWidth = 3f,
+                                        )
+                                    }
+                                    PdfOverlayKind.Text, PdfOverlayKind.Note -> {
+                                        val w = item.width * size.width
+                                        val h = item.height * size.height
+                                        drawRoundRect(
+                                            color.copy(alpha = 0.18f),
+                                            topLeft = Offset(item.x * size.width, item.y * size.height),
+                                            size = Size(w, h),
+                                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f),
+                                        )
+                                        drawRoundRect(
+                                            color,
+                                            topLeft = Offset(item.x * size.width, item.y * size.height),
+                                            size = Size(w, h),
+                                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f),
+                                            style = Stroke(1.5f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Box(
+                            Modifier.fillMaxSize().pointerInput(placing, overlayKind, overlayText, page) {
+                                detectTapGestures { offset ->
+                                    if (placing) {
+                                        val x = (offset.x / size.width).coerceIn(0f, 0.92f)
+                                        val y = (offset.y / size.height).coerceIn(0f, 0.92f)
+                                        val kind = overlayKinds[overlayKind]
+                                        val text = overlayText.trim().ifEmpty {
+                                            if (kind == PdfOverlayKind.Note) "Note" else "Text"
+                                        }
+                                        overlays.add(
+                                            PdfOverlayItem(
+                                                id = "ov${overlays.size + 1}",
+                                                kind = kind,
+                                                page = page + 1,
+                                                x = x,
+                                                y = y,
+                                                text = text,
+                                                width = 0.28f,
+                                                height = 0.045f,
+                                            ),
+                                        )
+                                        placing = false
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+            } else if (error == null && pageCount > 0) {
+                Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                    Text(strings.t("渲染中…", "Rendering…"), fontSize = 12.sp, color = Linear.Ink2)
+                }
+            }
+
+            QraftCard(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                Text(strings.t("批注叠加", "Annotations"), style = Linear.Title, color = Linear.Ink)
+                Spacer(Modifier.height(6.dp))
+                OptionChips(overlayLabels, overlayKind, onSelect = {
+                    overlayKind = it
+                    placing = false
+                })
+                if (overlayKinds[overlayKind] == PdfOverlayKind.Text || overlayKinds[overlayKind] == PdfOverlayKind.Note) {
+                    Spacer(Modifier.height(6.dp))
+                    LinearInput(
+                        value = overlayText,
+                        onValueChange = { overlayText = it },
+                        placeholder = strings.t("批注文字（英文/数字；导出用 Helvetica）", "Annotation text (Latin; Helvetica on export)"),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PrimaryButton(
+                        text = if (placing) strings.t("取消放置", "Cancel placing") else strings.t("点按页面放置", "Tap page to place"),
+                        onClick = { placing = !placing },
+                    )
+                    Text(
+                        strings.t("第 ${page + 1} 页已有 ${overlays.count { it.page == page + 1 }} 条", "${overlays.count { it.page == page + 1 }} on page ${page + 1}"),
+                        style = Linear.Caption,
+                        color = Linear.Ink2,
+                    )
+                }
+                if (overlays.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    overlays.forEachIndexed { index, item ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                "P${item.page} · ${overlayLabels[overlayKinds.indexOf(item.kind)]} · ${item.text}",
+                                style = Linear.Caption,
+                                color = Linear.Ink2,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            SmallAction(strings.t("移除", "Remove")) { overlays.removeAt(index) }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PrimaryButton(
+                    text = if (exporting) strings.t("正在应用…", "Applying…") else strings.t("应用并导出", "Apply & export"),
+                    enabled = !exporting && pdfBytes != null && !inspection?.encrypted.orFalse(),
+                    onClick = {
+                        val bytes = pdfBytes ?: return@PrimaryButton
+                        if (exporting) return@PrimaryButton
+                        exporting = true
+                        editErrors = emptyList()
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                PdfEditor.apply(bytes, fieldValues.toMap(), overlays.toList())
+                            }
+                            result.onSuccess { applied ->
+                                editSummary = strings.t(
+                                    "已写回 ${applied.updatedFields} 个表单字段、${applied.drawnOverlays} 条批注",
+                                    "Wrote ${applied.updatedFields} form fields and ${applied.drawnOverlays} annotations",
+                                )
+                                editErrors = applied.errors
+                                val base = name.substringBeforeLast('.', "document").ifEmpty { "document" }
+                                saver.save("$base-edited.pdf", "application/pdf", applied.bytes)
+                            }.onFailure {
+                                error = it.message ?: strings.t("PDF 导出失败", "PDF export failed")
+                            }
+                            exporting = false
+                        }
+                    },
+                )
+            }
+            editSummary?.let {
+                Text(it, style = Linear.Caption, color = Linear.AccentInk, modifier = Modifier.padding(bottom = 4.dp))
+            }
+            if (editErrors.isNotEmpty()) {
+                ResultCard(
+                    strings.t("部分条目未写入", "Some items were skipped"),
+                    editErrors.mapIndexed { index, msg -> "${index + 1}" to msg },
+                )
+            }
+        } else {
+            Spacer(Modifier.height(16.dp))
+            InfoCard(
+                strings.t(
+                    "支持阅读、翻页、缩放、AcroForm 表单填写（文本/复选/单选/下拉/列表）与文本/便签/高亮/删除线叠加批注，并可另存为副本。加密 PDF 仅展示元数据。",
+                    "Read, paginate, zoom, fill AcroForm fields (text/checkbox/radio/dropdown/list) and overlay text/note/highlight/strike annotations, then save a copy. Encrypted PDFs show metadata only.",
+                ),
+            )
         }
+        error?.let { ErrorCard(it) }
     }
 }
+
+private fun Boolean?.orFalse(): Boolean = this == true

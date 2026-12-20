@@ -8,5 +8,6 @@ object AndroidRuntime {
 
     fun init(context: Context) {
         appContext = context.applicationContext
+        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(appContext)
     }
 }

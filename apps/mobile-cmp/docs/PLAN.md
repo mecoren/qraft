@@ -16,7 +16,7 @@
 | Y1 c001apk 视觉 1:1 迁移 | Miuix 原生明暗色板（暗底 `#101010`、`surfaceContainer` 卡片）、12dp 页面边距、46dp 搜索胶囊、顶部栏、Salt Player 风格分组卡片列表、浮动胶囊底栏、设置分组卡片、工具页 chrome 与按压/颜色过渡动效 | Debug 构建与全量单测通过；模拟器 540×1170 明/暗首页、设置、工具页截图无溢出遮挡 | 3h | ✅ |
 | Y2 PNG 压缩器收口 | 自适应中位切分调色板（64/128/192/255 色）、Indexed PNG（PLTE/tRNS）编码、无损优化档位、批量队列与 ZIP 导出 | 新增 PNG 编解码单测全绿；`png_compressor` 升 ✅ | 2.5h | ✅ |
 | Y3 IP 归属地查询 | 显式手动触发的 ip-api.com 离线/联网查询（白名单域名）、结果解析、Android 网络实现、权限与发布校验同步、隐私文案更新 | 解析单测全绿；`verify-release` 允许白名单权限；`ip_parser` 升 ✅ | 2h | ✅ |
-| Y4 PDF 表单与批注 | AcroForm 填写写回、文本/便签/高亮/删除线叠加、另存副本、加密与损坏防护 | 新增 PDF 写回单测全绿；模拟器主路径走查；`pdf_editor` 升 ✅ | 3h | ⏳ |
+| Y4 PDF 表单与批注 | AcroForm 填写写回、文本/便签/高亮/删除线叠加、另存副本、加密与损坏防护 | 新增 PDF 写回单测全绿；模拟器主路径走查；`pdf_editor` 升 ✅ | 3h | ✅ |
 | Y5 Office 编辑收口 | docx 段落编辑与 XML 写回、docx 分页纸张渲染、xlsx 既有编辑/导出回归、旧格式转换指引 | 新增 docx 读写单测全绿；`office_editor` 升 ✅ | 2.5h | ⏳ |
 | Y6 Markdown 深度增强 | 块级公式二维排版（分式/根号/上下标/矩阵）、Mermaid 饼图/状态图/类图/ER 图预览、导出占位更新 | 新增解析/渲染单测全绿；`markdown_editor` 升 ✅ | 3h | ⏳ |
 | Y7 体验与性能 | 搜索/列表稳定性、启动路径检查、MainActivity 首帧、内存与 APK/ABI 体积回归；模拟器多屏走查 | `perf-sample.sh --rounds 3` 回填 `PERF.md`；冷启动/PSS 不劣于 1.6.0 | 1.5h | ⏳ |
