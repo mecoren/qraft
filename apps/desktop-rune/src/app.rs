@@ -1510,7 +1510,10 @@ impl QraftApp {
                     tx.scroll_into_view(format!("compare-row-{row}"));
                 }
             }
-            "search" if editor_active => self.editor.find.open = true,
+            "search" if editor_active => {
+                self.editor.find.open = true;
+                tx.focus_when_shown("editor-find-input", true);
+            }
             "close_panel" => {
                 if !self.close_top_panel() {
                     return false;
@@ -1566,6 +1569,10 @@ impl QraftApp {
         }
         if self.overlay.is_some() {
             self.close_overlay();
+            return true;
+        }
+        if self.current_tool == Some("text_editor") && self.editor.goto.open {
+            crate::tools::editor::close_goto(self);
             return true;
         }
         if self.current_tool == Some("text_editor") && self.editor.find.open {
@@ -1749,9 +1756,33 @@ impl QraftApp {
             Key::Escape
                 if self.overlay.is_none()
                     && self.current_tool == Some("text_editor")
+                    && self.editor.goto.open =>
+            {
+                crate::tools::editor::close_goto(self);
+                true
+            }
+            Key::Escape
+                if self.overlay.is_none()
+                    && self.current_tool == Some("text_editor")
                     && self.editor.find.open =>
             {
                 self.editor.find.open = false;
+                true
+            }
+            Key::Command('g')
+                if primary
+                    && !shift
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("text_editor") =>
+            {
+                if self
+                    .editor
+                    .active_tab()
+                    .is_none_or(|tab| tab.large.is_none())
+                {
+                    crate::tools::editor::open_goto(self);
+                    tx.focus_when_shown("editor-goto-input", true);
+                }
                 true
             }
             Key::Command('f')
@@ -1773,6 +1804,7 @@ impl QraftApp {
                     tx.focus_when_shown("large-search-input", true);
                 } else {
                     self.editor.find.open = true;
+                    tx.focus_when_shown("editor-find-input", true);
                 }
                 true
             }
@@ -3561,6 +3593,34 @@ alpha gamma
         app.editor.find.show_replace = true;
         app.editor.find.query = TextEdit::new("alpha");
         app.editor.find.replace = TextEdit::new("gamma");
+    }),
+    ("editor-minimap", |app| {
+        use std::fmt::Write as _;
+        app.open_tool("text_editor");
+        let mut text = String::from("// Qraft minimap demo\n");
+        for line in 1..=80_u32 {
+            let indent = "    ".repeat((line % 4) as usize);
+            let _ = writeln!(
+                text,
+                "{indent}fn worker_{line:02}() -> u32 {{ {} }}",
+                line * 3
+            );
+        }
+        app.tool_state("text_editor").input = TextEdit::new(text);
+        app.editor.find.open = true;
+        app.editor.find.query = TextEdit::new("worker_2");
+        app.editor.find.case_sensitive = true;
+    }),
+    ("editor-goto", |app| {
+        use std::fmt::Write as _;
+        app.open_tool("text_editor");
+        let mut text = String::new();
+        for line in 1..=40_u32 {
+            let _ = writeln!(text, "line {line}: qraft editor navigation");
+        }
+        app.tool_state("text_editor").input = TextEdit::new(text);
+        app.editor.goto.open = true;
+        app.editor.goto.input = TextEdit::new("24");
     }),
     ("editor-tree", |app| {
         app.open_tool("text_editor");

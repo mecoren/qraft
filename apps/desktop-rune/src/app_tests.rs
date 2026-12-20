@@ -2536,3 +2536,122 @@ fn text_processor_renders_line_ops_and_word_frequency_actions() {
     assert!(runtime.find("textop-行编号").is_some());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn editor_minimap_renders_and_respects_preference() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-minimap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut app = app::QraftApp::default();
+    app.prefs.editor_minimap = true;
+    app.open_tool("text_editor");
+    app.tool_state("text_editor").input =
+        rune::TextEdit::new("fn main() {\n    let a = 1;\n    let b = 2;\n}\n");
+    let mut runtime = Runtime::new(app, app::view, (1200.0, 800.0), Env::new(false, 1.0));
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-minimap").is_some());
+    assert!(runtime.find("editor-minimap-bucket-0").is_some());
+    runtime.click("editor-minimap-bucket-48");
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        let caret = state.tool_state("text_editor").input.focus;
+        assert!(caret > 0, "minimap click should move the caret");
+    });
+    runtime.update(|state, _| state.prefs.editor_minimap = false);
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("editor-minimap").is_none(),
+        "preference off hides the minimap"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn editor_goto_bar_and_submit_jump_to_requested_line() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-goto-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut app = app::QraftApp::default();
+    app.open_tool("text_editor");
+    app.tool_state("text_editor").input = rune::TextEdit::new("one\ntwo\nthree\nfour\n");
+    let mut runtime = Runtime::new(app, app::view, (1200.0, 800.0), Env::new(false, 1.0));
+    runtime.on_key = Some(app::QraftApp::on_key);
+    runtime.frame(0.0);
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Command('g'),
+        mods: rune::Mods {
+            cmd: true,
+            ctrl: true,
+            ..rune::Mods::default()
+        },
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-goto-bar").is_some());
+    assert!(
+        runtime.presented_focus_key().is_some(),
+        "goto bar input should take focus"
+    );
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    runtime.update(|state, _| assert!(!state.editor.goto.open));
+    runtime.update(|state, tx| {
+        crate::tools::editor::open_goto(state);
+        state.editor.goto.input = rune::TextEdit::new("3");
+        tx.focus_when_shown("editor-goto-input", true);
+    });
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        assert!(crate::tools::editor::submit_goto(state));
+        let input = &state.tool_state("text_editor").input;
+        assert_eq!(input.focus, 8, "line 3 starts at byte 8");
+        assert_eq!((input.anchor, input.focus), (8, 8));
+        assert!(!state.editor.goto.open);
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-goto-bar").is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn editor_find_bar_shows_match_counter() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-find-count-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut app = app::QraftApp::default();
+    app.open_tool("text_editor");
+    app.tool_state("text_editor").input = rune::TextEdit::new("alpha beta\nalpha gamma\n");
+    app.tool_state("text_editor").input.focus = 3;
+    app.editor.find.query = rune::TextEdit::new("alpha");
+    let mut runtime = Runtime::new(app, app::view, (1200.0, 800.0), Env::new(false, 1.0));
+    runtime.on_key = Some(app::QraftApp::on_key);
+    runtime.frame(0.0);
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Command('f'),
+        mods: rune::Mods {
+            cmd: true,
+            ctrl: true,
+            ..rune::Mods::default()
+        },
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-find-status").is_some());
+    assert!(
+        runtime.presented_focus_key().is_some(),
+        "find input should receive focus after Ctrl+F"
+    );
+    runtime.update(|state, _| {
+        let ranges = crate::tools::editor::matches(state).expect("matches");
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(
+            crate::tools::editor::current_match_index(&ranges, 3),
+            Some(0)
+        );
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}

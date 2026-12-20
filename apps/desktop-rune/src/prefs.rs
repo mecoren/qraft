@@ -132,6 +132,8 @@ pub struct Prefs {
     pub editor_line_numbers: bool,
     /// 文本编辑器高亮当前行。
     pub editor_current_line: bool,
+    /// 文本编辑器右侧文档缩略图（>2 万行或 >1.5 MB 时自动隐藏）。
+    pub editor_minimap: bool,
     /// 文本编辑器自动换行（对齐 Tauri `editor.display.wordWrap` 默认开）。
     pub editor_word_wrap: bool,
     /// 新建标签使用空格缩进（`false` = Tab）；标签内菜单可覆盖。
@@ -179,6 +181,7 @@ impl Default for Prefs {
             font_weight: "regular".to_string(),
             editor_line_numbers: true,
             editor_current_line: false,
+            editor_minimap: true,
             editor_word_wrap: true,
             editor_insert_spaces: true,
             editor_tab_size: 2,
@@ -934,6 +937,7 @@ mod tests {
         assert_eq!(prefs.font_family, "");
         assert!(prefs.editor_line_numbers);
         assert!(!prefs.editor_current_line);
+        assert!(prefs.editor_minimap);
         assert!(prefs.editor_word_wrap);
         assert!(prefs.editor_insert_spaces);
         assert_eq!(prefs.editor_tab_size, 2);
