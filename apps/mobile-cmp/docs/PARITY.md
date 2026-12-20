@@ -75,7 +75,7 @@
 | cron_parser | ✅ | 5/6 字段（含秒级）、21 个时区、上次/下次执行、`@daily`/`@hourly` 等宏、字段标签与跳步搜索 | — |
 | ipv4_subnet_calculator | ✅ | IP/CIDR 与掩码形式、网络/掩码/广播/主机范围/类别 | — |
 | json_csv_converter | ✅ | RFC 4180、引号转义、逗号/分号/Tab/竖线、表头开关、类型推断、深展平 | — |
-| ip_parser | ◐ | IPv4/IPv6、CIDR、压缩形式、整数/十六进制/二进制/PTR、IPv4 映射地址与 IPv6 作用域；完全离线 | 不含归属地查询（不申请网络权限） |
+| ip_parser | ✅ | IPv4/IPv6、CIDR、压缩形式、整数/十六进制/二进制/PTR、IPv4 映射地址与 IPv6 作用域；用户显式点击时经白名单域名 ip-api.com 查询归属地、国家旗帜、地区/城市、ISP、ASN/组织、时区、邮编、坐标、反向 DNS 与移动/代理/托管特征（也支持查询本机公网 IP） | 仅显式触发，不自动联网；明文 HTTP 白名单仅 ip-api.com；不请求 flagcdn（旗帜本地推导） |
 | timestamp_converter | ✅ | 自动秒/毫秒/微秒/纳秒、17 个时区、ISO 与可读格式 | — |
 | number_base_converter | ✅ | 2–36 任意精度、8/16/32/64 位补码、逗号/下划线分隔、前缀 | — |
 | json_array_table | ✅ | 表格预览、TSV/CSV | — |

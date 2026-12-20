@@ -387,7 +387,7 @@ val TOOL_CATALOG: List<ToolSpec> = listOf(
     ToolSpec(
         id = "ip_parser",
         name = LText("IP 地址解析器", "IP Address Parser"),
-        description = LText("解析 IPv4/IPv6 与 CIDR，完全离线，不申请网络权限", "Analyze IPv4/IPv6 and CIDR fully offline, with no network permission"),
+        description = LText("解析 IPv4/IPv6 与 CIDR，并可手动查询归属地、运营商、ASN 与时区", "Analyze IPv4/IPv6 and CIDR, with on-demand geolocation, ISP, ASN and timezone lookup"),
         category = ToolCategory.Converter,
         glyph = "IP",
         keywords = listOf("ip", "ipv4", "ipv6", "cidr", "子网"),

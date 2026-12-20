@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,9 +33,13 @@ import cn.wait.qraft.mobile.core.engines.ColorConverter
 import cn.wait.qraft.mobile.core.engines.EpochUnit
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.core.engines.CronParser
+import cn.wait.qraft.mobile.core.engines.IpGeoInfo
+import cn.wait.qraft.mobile.core.engines.IpGeoLookup
+import cn.wait.qraft.mobile.core.engines.extractGeoQuery
 import cn.wait.qraft.mobile.core.engines.Ipv4Calculator
 import cn.wait.qraft.mobile.core.engines.Ipv6Calculator
 import cn.wait.qraft.mobile.core.engines.JsonCsvEngine
+import kotlinx.coroutines.launch
 import cn.wait.qraft.mobile.core.engines.NumberBaseConverter
 import cn.wait.qraft.mobile.core.engines.TimestampEngine
 import cn.wait.qraft.mobile.core.engines.nowMillis
@@ -153,11 +158,107 @@ fun Ipv4ToolScreen() {
 @Composable
 fun IpParserToolScreen() {
     var input by remember { mutableStateOf("8.8.8.8/32") }
+    var geo by remember { mutableStateOf<IpGeoInfo?>(null) }
+    var geoBusy by remember { mutableStateOf(false) }
+    var geoError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val isV6 = input.contains(':')
     val v6 = remember(input) { if (input.isBlank() || !isV6) null else Ipv6Calculator.calculate(input) }
     val v4 = remember(input) { if (input.isBlank() || isV6) null else Ipv4Calculator.calculate(input) }
-    LabeledField(tr("IP / CIDR", "IP / CIDR"), input, { input = it }, "8.8.8.8/32 或 2001:db8::1/64")
-    InfoCard(tr("IP 解析完全离线，不申请网络权限；归属地查询不在当前版本范围。", "IP parsing is fully offline with no network permission; geolocation lookup is out of scope for this release."))
+
+    val lookupFailedText = tr("归属地查询失败", "Geolocation lookup failed")
+    val invalidIpText = tr("请输入合法的 IPv4 / IPv6 地址", "Enter a valid IPv4 / IPv6 address")
+
+    fun runLookup(ip: String?) {
+        if (geoBusy) return
+        geoBusy = true
+        geoError = null
+        scope.launch {
+            IpGeoLookup.lookup(ip)
+                .onSuccess {
+                    geo = it
+                    geoError = null
+                }
+                .onFailure {
+                    geo = null
+                    geoError = it.message ?: lookupFailedText
+                }
+            geoBusy = false
+        }
+    }
+
+    LabeledField(
+        tr("IP / CIDR", "IP / CIDR"),
+        input,
+        {
+            input = it
+            geo = null
+            geoError = null
+        },
+        "8.8.8.8/32 或 2001:db8::1/64",
+    )
+    InfoCard(
+        tr(
+            "地址解析完全离线。点击「查询归属地」时才会向白名单域名 ip-api.com 发送当前 IP（或查询本机公网 IP），不携带其它数据。",
+            "Address parsing is offline. Only tapping Lookup sends the current IP (or queries your public IP) to the whitelisted ip-api.com domain, with no other data.",
+        ),
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        PrimaryButton(
+            text = if (geoBusy) tr("查询中…", "Looking up…") else tr("查询归属地", "Lookup geo"),
+            onClick = {
+                val query = extractGeoQuery(input)
+                if (query == null) {
+                    geoError = invalidIpText
+                } else {
+                    runLookup(query)
+                }
+            },
+            enabled = !geoBusy,
+        )
+        SecondaryButton(
+            text = tr("本机公网 IP", "My public IP"),
+            onClick = { runLookup(null) },
+            enabled = !geoBusy,
+        )
+    }
+    geoError?.let { ErrorCard(it) }
+    geo?.let { info ->
+        val flag = info.flagEmoji()
+        ResultCard(
+            title = tr("归属地信息", "Geolocation"),
+            rows = buildList {
+                add(tr("IP", "IP") to (info.queryIp ?: "—"))
+                add(
+                    tr("国家 / 地区", "Country / Region") to listOfNotNull(
+                        flag,
+                        info.country,
+                        info.countryCode?.let { "($it)" },
+                    ).joinToString(" ").ifEmpty { "—" },
+                )
+                info.region?.let { add(tr("省 / 州", "Region") to it) }
+                info.city?.let { add(tr("城市", "City") to it) }
+                info.orgIsp?.let { add(tr("运营商 / ISP", "ISP") to it) }
+                info.asnNumber?.let { add("ASN" to "AS$it") }
+                info.asnOrg?.let { add(tr("AS 组织", "AS org") to it) }
+                info.timezone?.let { add(tr("时区", "Timezone") to it) }
+                info.postalCode?.let { add(tr("邮编", "Postal code") to it) }
+                if (info.latitude != null && info.longitude != null) {
+                    add(tr("坐标", "Coordinates") to "${info.latitude}, ${info.longitude}")
+                }
+                val traits = buildList {
+                    if (info.mobile) add(tr("移动网络", "mobile"))
+                    if (info.proxy) add(tr("代理", "proxy"))
+                    if (info.hosting) add(tr("数据中心/托管", "hosting"))
+                }
+                if (traits.isNotEmpty()) add(tr("网络特征", "Network traits") to traits.joinToString(" · "))
+                info.reverse?.let { add(tr("反向 DNS", "Reverse DNS") to it) }
+            },
+        )
+    }
     val info = v6?.getOrNull()
     if (info != null) {
         ResultCard(
