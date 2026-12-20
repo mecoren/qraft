@@ -335,8 +335,12 @@ pub struct ToolState {
     pub markdown_close_confirm: Option<usize>,
     /// 内联重命名标签：下标 + 输入模型。
     pub markdown_rename: Option<(usize, TextEdit)>,
-    /// Markdown 主区视图模式（源码 / 分屏 / 预览）。
+    /// Markdown 主区视图模式（源码 / 分屏 / 预览 / 富文本）。
     pub markdown_view_mode: documents::MarkdownViewMode,
+    /// Rich 模式按顺序保留的代码围栏语言。
+    pub markdown_rich_langs: Vec<String>,
+    /// Rich 模型归属的标签 id（临时切换标签做保存/关闭检查时防止错写）。
+    pub markdown_rich_tab: Option<u64>,
     /// Markdown 预览排版主题。
     pub markdown_theme: documents::MarkdownTheme,
     pub markdown_outline_open: bool,
@@ -505,6 +509,8 @@ impl ToolState {
             markdown_close_confirm: None,
             markdown_rename: None,
             markdown_view_mode: documents::MarkdownViewMode::Split,
+            markdown_rich_langs: Vec::new(),
+            markdown_rich_tab: None,
             markdown_theme: documents::MarkdownTheme::Qraft,
             markdown_outline_open: true,
             markdown_outline_list_open: true,

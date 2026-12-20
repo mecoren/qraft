@@ -1854,8 +1854,15 @@ impl QraftApp {
                     && self.overlay.is_none()
                     && self.current_tool == Some("markdown_editor") =>
             {
-                let placeholder = bi(self.lang, "粗体", "bold");
-                crate::tools::documents::markdown_wrap(self, "**", "**", placeholder);
+                let rich = self.tools.get("markdown_editor").is_some_and(|state| {
+                    state.markdown_view_mode == crate::tools::documents::MarkdownViewMode::Rich
+                });
+                if rich {
+                    crate::tools::documents::markdown_rich_toggle_mark(self, rune::Mark::Bold);
+                } else {
+                    let placeholder = bi(self.lang, "粗体", "bold");
+                    crate::tools::documents::markdown_wrap(self, "**", "**", placeholder);
+                }
                 true
             }
             Key::Command('1')
@@ -1864,7 +1871,17 @@ impl QraftApp {
                     && self.overlay.is_none()
                     && self.current_tool == Some("markdown_editor") =>
             {
-                crate::tools::documents::markdown_prefix(self, "# ");
+                let rich = self.tools.get("markdown_editor").is_some_and(|state| {
+                    state.markdown_view_mode == crate::tools::documents::MarkdownViewMode::Rich
+                });
+                if rich {
+                    crate::tools::documents::markdown_rich_toggle_block(
+                        self,
+                        rune::Block::Heading(1),
+                    );
+                } else {
+                    crate::tools::documents::markdown_prefix(self, "# ");
+                }
                 true
             }
             Key::Command('2')
@@ -1873,7 +1890,17 @@ impl QraftApp {
                     && self.overlay.is_none()
                     && self.current_tool == Some("markdown_editor") =>
             {
-                crate::tools::documents::markdown_prefix(self, "## ");
+                let rich = self.tools.get("markdown_editor").is_some_and(|state| {
+                    state.markdown_view_mode == crate::tools::documents::MarkdownViewMode::Rich
+                });
+                if rich {
+                    crate::tools::documents::markdown_rich_toggle_block(
+                        self,
+                        rune::Block::Heading(2),
+                    );
+                } else {
+                    crate::tools::documents::markdown_prefix(self, "## ");
+                }
                 true
             }
             Key::Command('w')
@@ -3376,6 +3403,21 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
         state.markdown_view_mode = crate::tools::documents::MarkdownViewMode::Preview;
         state.markdown_theme = crate::tools::documents::MarkdownTheme::Night;
         state.markdown_outline_open = false;
+    }),
+    ("markdown-wysiwyg", |app| {
+        let source = "# Qraft Rich Editor\n\n所见即所得的基础块：**粗体**、*斜体*、`行内代码` 与 [链接](https://qraft.dev)。\n\n> 引用块保留段落语义\n\n- 列表一\n- 列表二\n\n```rust\nfn main() {\n    println!(\"rich\");\n}\n```\n\n---\n\n编辑后自动同步回 Markdown 源码。\n";
+        markdown_scene(app, Some(source));
+        crate::tools::documents::set_markdown_view_mode(
+            app,
+            crate::tools::documents::MarkdownViewMode::Rich,
+        );
+    }),
+    ("markdown-task", |app| {
+        let source = "---\ntitle: Qraft 任务清单\nauthor: Qraft\n---\n\n# 发布检查\n\n> [!NOTE]\n> 任务框可直接在预览中勾选并写回源码。\n\n> [!WARNING]\n> 表格、公式与图片仍请使用源码/分屏。\n\n- [ ] 校验 install 包\n- [x] 更新四壳评分\n  - [ ] 补充截图矩阵\n\n## 结论\n\n全部完成后写入验收记录。\n";
+        markdown_scene(app, Some(source));
+        let state = app.tool_state("markdown_editor");
+        state.markdown_view_mode = crate::tools::documents::MarkdownViewMode::Preview;
+        state.markdown_outline_open = true;
     }),
     ("pdf", |app| {
         load_pdf_scene(app);
