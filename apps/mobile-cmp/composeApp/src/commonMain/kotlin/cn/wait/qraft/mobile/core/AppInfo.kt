@@ -2,7 +2,7 @@ package cn.wait.qraft.mobile.core
 
 /** 版本号唯一来源见 `apps/mobile-cmp/version.properties`，由 scripts/bump-version.sh 同步。 */
 object AppInfo {
-    const val VERSION_NAME = "1.7.0"
-    const val VERSION_CODE = 8
+    const val VERSION_NAME = "1.8.0"
+    const val VERSION_CODE = 9
     const val APPLICATION_ID = "cn.wait.qraft.mobile"
 }

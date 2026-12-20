@@ -5,14 +5,14 @@
 唯一来源：`version.properties`
 
 ```properties
-versionName=1.6.0
-versionCode=7
+versionName=1.8.0
+versionCode=9
 ```
 
 改版本：
 
 ```bash
-bash scripts/bump-version.sh 1.6.0
+bash scripts/bump-version.sh 1.8.0
 ```
 
 脚本会校验新版本高于当前版本、递增 `versionCode`，并同步 `AppInfo.kt`（关于页展示与构建内常量）。
@@ -46,12 +46,12 @@ workflow 先 `base64 -d` 到临时文件再生成 `keystore.properties`，结束
 
 ```bash
 bash scripts/check.sh     # JDK 自动解析 + 单测 + Debug APK + TODO/FIXME 扫描 + 目录对标 + 对标报告 + 脚本语法门禁
-bash scripts/changelog-section.sh 1.6.0 # 提取版本更新日志（缺失即失败）
+bash scripts/changelog-section.sh 1.8.0 # 提取版本更新日志（缺失即失败）
 bash scripts/release.sh   # 单测 + Debug + Release 通用/分 ABI APK/AAB + SHA256SUMS + RELEASE_NOTES + release-manifest + verify-release
-bash scripts/verify-release.sh release/v1.6.0   # 可单独复验版本/多 ABI/签名/体积/权限/清单
+bash scripts/verify-release.sh release/v1.8.0   # 可单独复验版本/多 ABI/签名/体积/权限/清单
 bash scripts/check-parity.sh                    # 移动端/桌面端目录 id、UI 入口与能力矩阵一致性
 bash scripts/parity-report.sh                   # 生成常态化对标报告 docs/PARITY_REPORT.md（--check 校验是否过期）
-bash scripts/promote-release.sh --version 1.6.0 --stage internal   # 灰度/正式发布推进记录（rollout.json）
+bash scripts/promote-release.sh --version 1.8.0 --stage internal   # 灰度/正式发布推进记录（rollout.json）
 bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / 温启动 / PSS 性能采样
 ```
 
@@ -78,14 +78,15 @@ bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / 温
 3. `SHA256SUMS` 校验通过（覆盖通用 APK、4 个分 ABI APK 与 AAB），发布清单为合法 JSON 且 versionName/versionCode/
    产物名/ABI/字节数/SHA-256 全部对齐。
 4. APK 不可调试、无未登记权限（仅允许 AndroidX 自动添加的
-   `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`，以及 IP 归属地显式查询所需 `android.permission.INTERNET`；
+   `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`、IP 归属地显式查询所需 `android.permission.INTERNET`
+   与自定义触感强度所需 `android.permission.VIBRATE`；
    APK 必须打包 `network_security_config`，明文白名单仅 `ip-api.com`），且分 ABI APK 只包含对应原生库、通用 APK 包含全部 ABI。
 5. 全部 APK v2 签名校验通过。
 6. 体积预算：通用 APK ≤ 10 MiB，分 ABI APK ≤ 8 MiB，AAB ≤ 12 MiB。
 
 验收清单：
 
-1. `testDebugUnitTest` 全绿（当前 197 项）。
+1. `testDebugUnitTest` 全绿（当前 201 项）。
 2. APK 安装后冷启动成功，首页、工具页、设置、深色模式、返回栈正常。
 3. 46 个工具按 `docs/PARITY.md` 抽检，关键路径可完成。
 4. `adb shell dumpsys package cn.wait.qraft.mobile | grep version` 与 `version.properties` 一致。
@@ -107,11 +108,11 @@ bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / 温
 每次推进/回滚都落盘到 `release/v<version>/rollout.json`：
 
 ```bash
-bash scripts/promote-release.sh --version 1.6.0 --stage internal     # 内测
-bash scripts/promote-release.sh --version 1.6.0 --stage closed       # 灰度 1（5%）
-bash scripts/promote-release.sh --version 1.6.0 --stage staged       # 灰度 2（20%）
-bash scripts/promote-release.sh --version 1.6.0 --stage production   # 全量（100%）
-bash scripts/promote-release.sh --version 1.6.0 --status             # 查看已记录阶段
+bash scripts/promote-release.sh --version 1.8.0 --stage internal     # 内测
+bash scripts/promote-release.sh --version 1.8.0 --stage closed       # 灰度 1（5%）
+bash scripts/promote-release.sh --version 1.8.0 --stage staged       # 灰度 2（20%）
+bash scripts/promote-release.sh --version 1.8.0 --stage production   # 全量（100%）
+bash scripts/promote-release.sh --version 1.8.0 --status             # 查看已记录阶段
 ```
 
 脚本在推进前自动跑 `verify-release.sh`，强制 `internal → closed → staged → production` 顺序，
@@ -133,7 +134,7 @@ bash scripts/promote-release.sh --version 1.6.0 --status             # 查看已
 - 每次发版前跑 `scripts/check.sh`（含 `check-parity.sh` 与 `parity-report.sh --check`）与 `scripts/release.sh`。
 - 对照 `docs/PARITY.md` 更新能力矩阵；新增工具必须同时更新桌面端 catalog id。
 - 常态化对标报告 `docs/PARITY_REPORT.md` 由 `scripts/parity-report.sh` 生成，包含目录一致性、能力矩阵 ✅/◐ 统计与保留差异、
-  单测规模、UI 依赖约束与发布产物清单；`check.sh` 会校验它未过期。
+  单测规模、UI 依赖约束与发布产物清单；其中源码扫描对 `Material` / `SaltUI` / 原生 `BasicTextField` 零容忍，`check.sh` 会校验它未过期。
 - 每季度复跑 `docs/PERF.md` 的采样命令，与上一次中位数对比；有设备时用 `scripts/perf-sample.sh` 输出标准表。
 - 依赖升级前查询 Maven Central `maven-metadata.xml`（当前核对日期 2026-12-20：Miuix 0.9.5-rc06、
   Compose MP 1.13.0、Kotlin 2.5.0、AGP 9.5.3、Gradle 9.9.4、BouncyCastle 1.87 均为最新稳定/候选版本）。

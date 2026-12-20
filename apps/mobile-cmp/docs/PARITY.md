@@ -1,6 +1,6 @@
 # Qraft Mobile ↔ 能力矩阵
 
-> 版本：1.7.0 · 46 个工具（与 `apps/desktop-tauri/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称）
+> 版本：1.8.0 · 46 个工具（与 `apps/desktop-tauri/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称）
 > 状态：✅ 完整 · ◐ 可用（有明确差异）· 每行给出证据位置。
 > 基线说明：仓库内无 Flutter 工程，移动端对标基线取桌面端工具目录与交互语义，视觉采用 Miuix OS4 原生设计语言。
 
@@ -80,20 +80,22 @@
 | json_array_table | ✅ | 表格预览、TSV/CSV | — |
 | color_converter | ✅ | HEX/RGB/HSL/HSV/CMYK、CSS 空格语法、148 个 CSS 命名色与名称反查、11 阶明暗色阶 | — |
 
-## 审计结论（2026-12-20，1.6.0）
+## 审计结论（2026-12-21，1.8.0）
 
 - 46/46 工具均有可运行实现，无占位页；目录 id/分类/双语名称与桌面端一致（`check-parity.sh` 48 个 id 含 settings/extensions）。
-- 197 项单元测试全绿（`--rerun-tasks`）；1.7.0 新增 `PngIndexedTest` 5、`IpGeoTest` 5、`PdfEditorTest` 5、
-  `DocxEditorTest` 6、`MarkdownDeepTest` 5，共 26 项。
-- 1.7.0 完成 Miuix OS4 原生视觉与卡片列表迁移；能力矩阵为 **46 ✅ / 0 ◐**：
+- 201 项单元测试全绿（`--rerun-tasks`）；1.8.0 新增设置边界、旧键兼容与外观枚举持久化 3 项，
+  并修复 `fontScale` / `contentScale` 为 `NaN` 时未回退默认值的问题。
+- 1.8.0 完成纯 Miuix 单栈收口：移除 SaltUI，接入 Miuix blur/glass/material/preference；首页搜索、`CodeArea`
+  与语法高亮编辑器全部改用 Miuix `TextField`；`parity-report.sh` 源码扫描确认 Material/SaltUI/原生 `BasicTextField` 零命中。
+- 1.7.0 完成剩余 5 个工具能力收口；能力矩阵保持 **46 ✅ / 0 ◐**：
   `png_compressor` 升级自适应调色板 Indexed PNG，`ip_parser` 增加显式白名单归属地查询，
   `pdf_editor` 支持表单填写与四类批注，`office_editor` 支持 docx 分页与段落编辑写回，
   `markdown_editor` 支持块级二维公式与六类 Mermaid 图表。
-- 交互骨架（首页、搜索、分类、收藏、最近、设置、关于、更新日志、深色模式、返回栈）与桌面端信息架构一致；
-  主题、卡片、顶栏与底栏均使用 Miuix 原生组件，芯片/底栏选中态带颜色过渡动画，Mermaid 图表带无障碍描述。
+- 交互骨架（首页、搜索、分类、收藏、最近、设置、主题设置、关于、更新日志、深色模式、返回栈）与桌面端信息架构一致；
+  主题、卡片、顶栏、底栏、图标与输入控件均使用 Miuix 原生组件，OS4 横向分页主页签与玻璃胶囊底栏保留 Miuix 动效，Mermaid 图表带无障碍描述。
 - 交互与性能：主题切换不重建内容树；搜索保留底栏；配置选项芯片自动换行不裁切；搜索索引首次搜索时惰性构建；
   格式化、比较、正则、哈希、Cron 等重计算在后台线程防抖执行；图片解码/转换/压缩与 Office/PDF 解析均在 IO/Default 线程。
 - 发版门禁：`scripts/check.sh`（单测 + Debug + TODO + 目录对标 + `parity-report --check` + 脚本语法）、`scripts/release.sh`
   （通用 + 4 分 ABI APK 与 AAB）、`scripts/verify-release.sh`（版本/多 ABI 原生库/签名/体积/权限/清单）、
-  `scripts/parity-report.sh`（生成 `docs/PARITY_REPORT.md`）、`scripts/promote-release.sh`（灰度推进与回滚记录）；
+  `scripts/parity-report.sh`（生成 `docs/PARITY_REPORT.md` 含源码 UI 依赖扫描）、`scripts/promote-release.sh`（灰度推进与回滚记录）；
   CI `mobile-cmp.yml` 走 `check.sh`、校验 tag ↔ version，并在 tag 构建通过后发布 GitHub Release。
