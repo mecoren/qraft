@@ -2,7 +2,34 @@
 
 > 目标：在 `apps/mobile-cmp` 交付可编译、可测试、可签名发布、可持续对标的移动端。
 > 技术栈固定为 Compose Multiplatform + Miuix + SaltUI，不引入其它 UI 框架。
-> 仓库内无 Flutter 工程，视觉/交互基线取桌面端工具目录与 Salt Player / SaltUI 设计语言。
+> 仓库内无 Flutter 工程，功能基线取桌面端工具目录与 PRD 契约，视觉基线取
+> `refproj/c001apk`（Miuix 原生设计语言）+ Salt Player / SaltUI 列表美学。
+
+## 1.7.0 迭代计划（2026-12-20）
+
+> 目标：在 1.6.0 的 41 ✅ / 5 ◐ 基础上，完成 c001apk 1:1 视觉迁移与剩余 5 个工具能力收口，
+> 依赖复核到最新稳定版，完成 1.7.0 全量门禁、签名发布与灰度/回滚演练。
+
+| 节点 | 交付物 | 验收条件 | 预估 | 状态 |
+| --- | --- | --- | --- | --- |
+| Y0 基线与依赖 | 分支 `feat/mobile-cmp-v1.7`；1.7.0 原子计划与账本；复核 Maven Central / Google Maven / Gradle 最新稳定版并升级可用依赖 | 基线 `check.sh` 通过；版本说明同步 | 0.3h | ✅ |
+| Y1 c001apk 视觉 1:1 迁移 | Miuix 原生明暗色板（暗底 `#101010`、`surfaceContainer` 卡片）、12dp 页面边距、46dp 搜索胶囊、顶部栏、Salt Player 风格分组卡片列表、浮动胶囊底栏、设置分组卡片、工具页 chrome 与按压/颜色过渡动效 | Debug 构建与全量单测通过；模拟器 540×1170 明/暗首页、设置、工具页截图无溢出遮挡 | 3h | ⏳ |
+| Y2 PNG 压缩器收口 | 自适应中位切分调色板（64/128/192/255 色）、Indexed PNG（PLTE/tRNS）编码、无损优化档位、批量队列与 ZIP 导出 | 新增 PNG 编解码单测全绿；`png_compressor` 升 ✅ | 2.5h | ⏳ |
+| Y3 IP 归属地查询 | 显式手动触发的 ip-api.com 离线/联网查询（白名单域名）、结果解析、Android 网络实现、权限与发布校验同步、隐私文案更新 | 解析单测全绿；`verify-release` 允许白名单权限；`ip_parser` 升 ✅ | 2h | ⏳ |
+| Y4 PDF 表单与批注 | AcroForm 填写写回、文本/便签/高亮/删除线叠加、另存副本、加密与损坏防护 | 新增 PDF 写回单测全绿；模拟器主路径走查；`pdf_editor` 升 ✅ | 3h | ⏳ |
+| Y5 Office 编辑收口 | docx 段落编辑与 XML 写回、docx 分页纸张渲染、xlsx 既有编辑/导出回归、旧格式转换指引 | 新增 docx 读写单测全绿；`office_editor` 升 ✅ | 2.5h | ⏳ |
+| Y6 Markdown 深度增强 | 块级公式二维排版（分式/根号/上下标/矩阵）、Mermaid 饼图/状态图/类图/ER 图预览、导出占位更新 | 新增解析/渲染单测全绿；`markdown_editor` 升 ✅ | 3h | ⏳ |
+| Y7 体验与性能 | 搜索/列表稳定性、启动路径检查、MainActivity 首帧、内存与 APK/ABI 体积回归；模拟器多屏走查 | `perf-sample.sh --rounds 3` 回填 `PERF.md`；冷启动/PSS 不劣于 1.6.0 | 1.5h | ⏳ |
+| Y8 1.7.0 发布 | 版本 1.7.0/8、双更新日志、README/PARITY/REPORT/RELEASE/PERF/PLAN 同步；`check.sh`×2、`release.sh`、`verify-release.sh`×2、灰度/回滚演练、逐节点提交并合并 `main` | 全部门禁退出 0；工作区干净 | 2.5h | ⏳ |
+
+### 1.7.0 验收 Oracle
+
+- `./gradlew :composeApp:testDebugUnitTest --rerun-tasks` 全绿（≥171 项，新增 Y2–Y6 用例）。
+- `bash scripts/check.sh` ×2 通过；`check-parity.sh` 与 `parity-report.sh --check` 通过。
+- 能力矩阵 46/46 工具为 ✅，或对不可消除的平台边界给出明确证据与说明。
+- `release.sh` 产出签名 1.7.0 通用 APK + 4 个分 ABI APK + AAB；`verify-release.sh` ×2 通过。
+- 模拟器 540×1170 明/暗首页、搜索、设置、PNG、IP、PDF、Office、Markdown 走查无溢出遮挡。
+- 性能采样回填 `docs/PERF.md`；逐节点提交并合并 `main`。
 
 ## 1.6.0 迭代计划（2026-12-20）
 
