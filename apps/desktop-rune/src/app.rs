@@ -267,6 +267,8 @@ pub struct QraftApp {
     pub tab_menu: Option<(u64, rune::PointerPress)>,
     /// Markdown 标签右键菜单（标签下标 + 指针位置）。
     pub markdown_tab_menu: Option<(usize, rune::PointerPress)>,
+    /// JSON 文档标签右键菜单（标签下标 + 指针位置）。
+    pub json_tab_menu: Option<(usize, rune::PointerPress)>,
     /// 编辑器文件夹树右键菜单：路径 + 是否目录 + 打开位置。
     pub editor_tree_menu: Option<(std::path::PathBuf, bool, rune::PointerPress)>,
     /// 树内新建 / 重命名的输入模态。
@@ -401,6 +403,7 @@ impl Default for QraftApp {
             sidebar_menu: None,
             tab_menu: None,
             markdown_tab_menu: None,
+            json_tab_menu: None,
             editor_tree_menu: None,
             tree_prompt: crate::tools::editor::TreePrompt::default(),
             tree_delete: None,
@@ -631,6 +634,7 @@ impl QraftApp {
         self.overlay = None;
         self.titlebar_menu = None;
         self.markdown_tab_menu = None;
+        self.json_tab_menu = None;
         self.prefs.push_recent(tool_id);
         self.prefs.save();
         self.tools.ensure(tool_id);
@@ -3032,6 +3036,71 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
                 }),
             )
             .on_close(|app: &mut QraftApp| app.tab_menu = None);
+        let trigger = menu.build(kit, &mut overlays);
+        overlays.push(trigger);
+    }
+    if let Some((index, press)) = app.json_tab_menu
+        && let Some(tool_id) = app.current_tool
+        && let Some(state) = app.tools.get(tool_id)
+        && let Some(doc) = state.docs.get(index)
+    {
+        let title = doc.title.clone();
+        let pinned = doc.pinned;
+        let display = if pinned {
+            format!("★ {title}")
+        } else {
+            title
+        };
+        let menu = rune_kit::context_menu("json-tab-menu", rune::el(), Some(press))
+            .label(display)
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "激活", "Activate"))
+                    .key("json-tab-activate")
+                    .on_select(move |app: &mut QraftApp| {
+                        app.json_tab_menu = None;
+                        if let Some(tool_id) = app.current_tool {
+                            app.tool_state(tool_id).switch_doc(index);
+                        }
+                    }),
+            )
+            .item(
+                rune_kit::MenuItem::new(bi(
+                    app.lang,
+                    if pinned { "取消固定" } else { "固定" },
+                    if pinned { "Unpin" } else { "Pin" },
+                ))
+                .key("json-tab-pin")
+                .checked(pinned)
+                .on_select(move |app: &mut QraftApp| {
+                    app.json_tab_menu = None;
+                    if let Some(tool_id) = app.current_tool {
+                        app.tool_state(tool_id).toggle_doc_pin(index);
+                    }
+                }),
+            )
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "重命名", "Rename"))
+                    .key("json-tab-rename")
+                    .on_select(move |app: &mut QraftApp| {
+                        app.json_tab_menu = None;
+                        if let Some(tool_id) = app.current_tool {
+                            app.tool_state(tool_id).start_doc_rename(index);
+                        }
+                    }),
+            )
+            .separator()
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "关闭", "Close"))
+                    .key("json-tab-close-menu")
+                    .danger(true)
+                    .on_select(move |app: &mut QraftApp| {
+                        app.json_tab_menu = None;
+                        if let Some(tool_id) = app.current_tool {
+                            app.tool_state(tool_id).request_close_doc(index);
+                        }
+                    }),
+            )
+            .on_close(|app: &mut QraftApp| app.json_tab_menu = None);
         let trigger = menu.build(kit, &mut overlays);
         overlays.push(trigger);
     }
