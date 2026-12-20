@@ -22,8 +22,8 @@
 | 温启动 TotalTime（3 轮） | 130 / 143 / 168 ms，中位数 143 ms | 同模拟器 1.7.0：145 / 135 / 128 ms（+8 ms / +5.9%，同一量级） |
 | 首页 TOTAL PSS | 41,210 KB（约 40.2 MiB） | 同模拟器 1.7.0：39,131 KB（+2,079 KB / +5.3%）；OS4 玻璃底栏与新增 blur/glass/material/preference 模块的开销；已关闭相邻主页签预组合（`beyondViewportPageCount = 0`） |
 | Release 通用 APK | 4,956,732 B（4.73 MiB） | 预算 10 MiB 内 |
-| 分 ABI APK | 见 `release/v1.8.0/release-manifest.json` | 各含对应 ABI 原生库，预算 8 MiB 内 |
-| Release AAB | 9,318,876 B（8.89 MiB） | 预算 12 MiB 内 |
+| 分 ABI APK | 4,904,445–4,907,320 B | 各含对应 ABI 原生库，预算 8 MiB 内 |
+| Release AAB | 9,318,133 B（8.89 MiB） | 预算 12 MiB 内 |
 | 引擎/状态/二进制单测 | 201 项通过 | 1.8.0 新增设置边界/旧键兼容/外观枚举持久化 3 项 |
 
 优化与变更：`HorizontalPager` 关闭相邻页面预组合，减少首屏组合与图形内存；OS4 玻璃顶底栏在

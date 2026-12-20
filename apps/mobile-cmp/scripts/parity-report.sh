@@ -69,8 +69,14 @@ fi
 UI_LIBS="$(grep -E '^[a-zA-Z0-9_-]+ = \{ module = "top\.yukonga\.miuix\.kmp:.*' "$VERSIONS_TOML" || true)"
 UI_LIB_COUNT="$(printf '%s\n' "$UI_LIBS" | sed '/^$/d' | wc -l | tr -d ' ')"
 FORBIDDEN_UI="$(grep -nE 'androidx\.compose\.material|com\.google\.android\.material|material3|salt-ui|saltui' "$BUILD_FILE" || true)"
-FORBIDDEN_UI_SRC="$(grep -rnE 'androidx\.compose\.material|com\.google\.android\.material|com\.moriafly|SaltUI|androidx\.compose\.foundation\.text\.BasicTextField' \
+FORBIDDEN_UI_SRC="$(grep -rnE 'androidx\.compose\.material|com\.google\.android\.material|com\.moriafly|io\.github\.moriafly|androidx\.compose\.foundation\.text\.BasicTextField' \
   composeApp/src --include='*.kt' || true)"
+if [[ -n "$FORBIDDEN_UI" || -n "$FORBIDDEN_UI_SRC" ]]; then
+  echo "发现被禁止的 UI 依赖或源码引用（仅允许 Miuix）：" >&2
+  [[ -n "$FORBIDDEN_UI" ]] && printf '%s\n' "$FORBIDDEN_UI" >&2
+  [[ -n "$FORBIDDEN_UI_SRC" ]] && printf '%s\n' "$FORBIDDEN_UI_SRC" >&2
+  exit 1
+fi
 
 RELEASE_ROW="由 \`scripts/release.sh\` 生成于 \`release/v<version>/\`（git 忽略，不入库），\`verify-release.sh\` 校验"
 

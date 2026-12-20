@@ -40,7 +40,5 @@
 
 - 允许的 UI 库仅 Miuix（top.yukonga.miuix.kmp）。
 - Material/第三方 UI 依赖声明扫描：✅ 未发现
-- Material/SaltUI/原生 BasicTextField 源码扫描：❌ 发现：
-composeApp/src/commonMain/kotlin/cn/wait/qraft/mobile/core/Changelog.kt:17:            LText("移除 SaltUI，接入 Miuix blur/glass/material/preference：OS4 玻璃顶底栏、浮动胶囊底栏与横向分页主页签", "Removed SaltUI and adopted Miuix blur/glass/material/preference: OS4 glass bars, floating capsule navigation and paged home tabs"),
-composeApp/src/commonMain/kotlin/cn/wait/qraft/mobile/core/Changelog.kt:19:            LText("首页搜索、CodeArea 与高亮编辑器全部改用 Miuix TextField；门禁扫描禁止 Material/SaltUI/BasicTextField", "Home search, CodeArea and syntax editor now use Miuix TextField; gate forbids Material/SaltUI/BasicTextField"),
+- Material/SaltUI/原生 BasicTextField 源码扫描：✅ 未发现
 - UI 库声明数：6
