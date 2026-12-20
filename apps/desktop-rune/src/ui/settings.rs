@@ -709,6 +709,7 @@ fn font_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &m
     };
 
     col()
+        .key("settings-font")
         .w_full()
         .gap(16.0)
         .child(section_heading(
@@ -852,6 +853,7 @@ fn general_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
     };
 
     col()
+        .key("settings-general")
         .w_full()
         .gap(16.0)
         .child(section_heading(
@@ -1163,6 +1165,7 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
     }
 
     col()
+        .key("settings-tools")
         .w_full()
         .gap(16.0)
         .child(section_heading(
@@ -1529,6 +1532,7 @@ fn shortcuts_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El
         list = list.child(control);
     }
     col()
+        .key("settings-shortcuts")
         .w_full()
         .gap(16.0)
         .child(section_heading(

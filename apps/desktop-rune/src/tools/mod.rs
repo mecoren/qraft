@@ -211,6 +211,8 @@ pub struct CompareOutput {
     pub blocks: Vec<CompareBlock>,
     /// 当前差异块下标。
     pub current: usize,
+    /// 归一化后的文本相似度（0.0–1.0，`similar::TextDiff::ratio`）。
+    pub similarity: f32,
     /// 行数超过阈值时为 true，UI 退回统一 diff 文本。
     pub degraded: bool,
     /// 生成补丁用的原始正文（A/B 归一化前的原文）。
@@ -374,6 +376,8 @@ pub struct ToolState {
     pub compare_last_persist: Option<std::time::Instant>,
     /// 文本比较的双栏视图数据。
     pub compare: Option<CompareOutput>,
+    /// 文本比较是否隐藏未变更行（对齐 Tauri 的隐藏未变更）。
+    pub compare_hide_unchanged: bool,
     /// 重复检测的结构化结果（结果表 / 统计 / 去重正文）。
     pub duplicates: Option<DuplicateTable>,
     /// 文件夹分析结构化报告（扫描/搜索）；文件模式或缺省为 None。
@@ -540,6 +544,7 @@ impl ToolState {
             compare_persist_fingerprint: 0,
             compare_last_persist: None,
             compare: None,
+            compare_hide_unchanged: false,
             duplicates: None,
             folder_report: None,
             folder_tab: 0,

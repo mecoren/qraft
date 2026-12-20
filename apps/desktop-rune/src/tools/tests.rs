@@ -1060,6 +1060,21 @@ fn text_compare_reports_changes() {
 }
 
 #[test]
+fn text_compare_computes_similarity() {
+    let values = std::collections::BTreeMap::new();
+    let compare =
+        super::run::build_compare("l1\nl2\nl3\nabcXYZdef\n---\nl1\nl2\nl3\nabc123def", &values)
+            .expect("compare");
+    assert!(
+        (compare.similarity - 0.75).abs() < 0.01,
+        "{}",
+        compare.similarity
+    );
+    let identical = super::run::build_compare("same\n---\nsame", &values).expect("compare");
+    assert!((identical.similarity - 1.0).abs() < 0.001);
+}
+
+#[test]
 fn xsd_validates() {
     let schema = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="a" type="xs:string"/></xs:schema>"#;
     let xml = "<a>hello</a>";
@@ -1181,6 +1196,82 @@ fn public_key_decoder_reads_pem() {
     let out = run_tool("public_key_decoder", pem, &[]);
     assert!(out.text.contains("RSA: true"));
     assert!(out.text.contains("2048 bits"));
+}
+
+#[test]
+fn certificate_decoder_accepts_hex_and_base64_der() {
+    use base64::Engine as _;
+    let pem = include_str!("../../tests/fixtures/cert.pem.txt");
+    let (_, parsed) = x509_parser::pem::parse_x509_pem(pem.as_bytes()).expect("pem");
+    let base64 = base64::engine::general_purpose::STANDARD.encode(&parsed.contents);
+    let decoded = run_tool("certificate_decoder", &base64, &[]);
+    assert!(decoded.text.contains("example.com"));
+    assert!(decoded.text.contains("PEM label: DER (base64)"));
+
+    let hex = hex::encode(&parsed.contents);
+    let decoded = run_tool("certificate_decoder", &hex, &[]);
+    assert!(decoded.text.contains("example.com"));
+    assert!(decoded.text.contains("PEM label: DER (hex)"));
+}
+
+#[test]
+fn public_key_decoder_reads_pkcs8_private_key_metadata() {
+    use base64::Engine as _;
+
+    fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
+        let mut out = vec![tag];
+        if content.len() < 128 {
+            out.push(content.len() as u8);
+        } else {
+            out.push(0x82);
+            out.push((content.len() >> 8) as u8);
+            out.push((content.len() & 0xff) as u8);
+        }
+        out.extend_from_slice(content);
+        out
+    }
+    fn sequence(parts: &[Vec<u8>]) -> Vec<u8> {
+        let content = parts.concat();
+        tlv(0x30, &content)
+    }
+    fn integer(value: &[u8]) -> Vec<u8> {
+        tlv(0x02, value)
+    }
+    fn oid(bytes: &[u8]) -> Vec<u8> {
+        tlv(0x06, bytes)
+    }
+
+    // 构造一个仅含版本/模数/指数的 PKCS#1 结构，再包进 PKCS#8（测试元数据解析，不涉及真实私钥）。
+    let mut modulus = vec![0x80];
+    modulus.extend(std::iter::repeat_n(0x00_u8, 31));
+    let pkcs1 = sequence(&[
+        integer(&[0]),
+        integer(&modulus),
+        integer(&[0x01, 0x00, 0x01]),
+    ]);
+    let rsa_oid = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+    let pkcs8 = sequence(&[integer(&[0]), sequence(&[oid(&rsa_oid)]), tlv(0x04, &pkcs1)]);
+    let base64 = base64::engine::general_purpose::STANDARD.encode(&pkcs8);
+    let out = run_tool("public_key_decoder", &base64, &[]);
+    assert!(out.text.contains("Private key (PKCS#8)"), "{}", out.text);
+    assert!(out.text.contains("Key type: RSA"), "{}", out.text);
+    assert!(out.text.contains("Key size: 256 bits"), "{}", out.text);
+    assert!(out.text.contains("Algorithm: 1.2.840.113549.1.1.1"));
+    assert!(!out.text.contains(&base64), "不得回显私钥材料");
+
+    let pem = format!("-----BEGIN PRIVATE KEY-----\n{base64}\n-----END PRIVATE KEY-----");
+    let out = run_tool("public_key_decoder", &pem, &[]);
+    assert!(out.text.contains("PEM label: PRIVATE KEY"));
+    assert!(out.text.contains("Private key (PKCS#8)"));
+
+    let encrypted =
+        "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----";
+    let error = run::execute("public_key_decoder", encrypted, &values(&[]), None)
+        .expect_err("encrypted key");
+    assert!(
+        error.contains("not supported") || error.contains("parse"),
+        "{error}"
+    );
 }
 
 #[test]

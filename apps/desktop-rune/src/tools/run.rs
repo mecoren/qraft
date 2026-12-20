@@ -2662,6 +2662,7 @@ pub fn build_compare(input: &str, values: &Values) -> Option<CompareOutput> {
         rows,
         blocks,
         current: 0,
+        similarity: diff.ratio(),
         degraded,
         original: a,
         modified: b,

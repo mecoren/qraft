@@ -602,6 +602,7 @@ fn config_row(
 
     let _ = app;
     row()
+        .key(format!("config-field-{}", field.key))
         .w_full()
         .min_h(28.0)
         .items_center()
@@ -2883,6 +2884,38 @@ fn json_scalar_preview(value: &serde_json::Value, _lang: Lang) -> String {
     }
 }
 
+type SpanRanges = Vec<(usize, usize)>;
+
+/// Replace 行的行内差异范围（字节）：去掉公共前后缀后的中间段；两侧都用于高亮。
+fn inline_change_spans(left: &str, right: &str) -> (SpanRanges, SpanRanges) {
+    let mut prefix = 0;
+    for (a, b) in left.chars().zip(right.chars()) {
+        if a == b {
+            prefix += a.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let left_tail: Vec<char> = left[prefix..].chars().rev().collect();
+    let right_tail: Vec<char> = right[prefix..].chars().rev().collect();
+    let mut suffix = 0;
+    for (a, b) in left_tail.iter().zip(right_tail.iter()) {
+        if a == b {
+            suffix += a.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let left_end = left.len().saturating_sub(suffix);
+    let right_end = right.len().saturating_sub(suffix);
+    let left_span = (prefix < left_end).then_some((prefix, left_end));
+    let right_span = (prefix < right_end).then_some((prefix, right_end));
+    (
+        left_span.into_iter().collect(),
+        right_span.into_iter().collect(),
+    )
+}
+
 /// 文本比较输出：等宽双栏行对齐视图（行号 + 变化底色 + 差异块导航/补丁导出）。
 fn compare_output_card(
     state: &ToolState,
@@ -2955,6 +2988,50 @@ fn compare_output_card(
             theme,
             |app: &mut QraftApp, tx| tools::copy_output(app, tx),
         ));
+    let hide_unchanged = state.compare_hide_unchanged;
+    actions = actions.child(
+        rune::el()
+            .key("compare-hide-unchanged")
+            .role("button")
+            .label(bi(lang, "隐藏未变更", "Hide unchanged").to_string())
+            .focusable(true)
+            .press_on_return()
+            .h(22.0)
+            .items_center()
+            .gap(4.0)
+            .px(6.0)
+            .radius(6.0)
+            .fill(if hide_unchanged {
+                theme.primary.alpha(0.14)
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .hover(ui::hover_fill(theme))
+            .press(ui::press_fill(theme))
+            .cursor(rune::Cursor::Pointer)
+            .on_press(|app: &mut QraftApp| {
+                let state = app.tool_state("text_compare");
+                state.compare_hide_unchanged = !state.compare_hide_unchanged;
+            })
+            .child(glyph(
+                &icons::EyeOff,
+                13.0,
+                if hide_unchanged {
+                    theme.primary
+                } else {
+                    theme.muted_foreground
+                },
+            ))
+            .child(
+                rune::text(bi(lang, "隐藏未变更", "Hide unchanged"))
+                    .font(ui::small())
+                    .color(if hide_unchanged {
+                        theme.foreground
+                    } else {
+                        theme.muted_foreground
+                    }),
+            ),
+    );
     if block_count > 0 {
         actions = actions.child(
             rune::text(format!(
@@ -2982,6 +3059,9 @@ fn compare_output_card(
 
     let mut list = col().w_full();
     for (index, line) in compare.rows.iter().enumerate() {
+        if hide_unchanged && line.kind == crate::tools::CompareKind::Equal {
+            continue;
+        }
         let in_current = current.is_some_and(|block| index >= block.first && index <= block.last);
         let left_fill = match line.kind {
             crate::tools::CompareKind::Delete | crate::tools::CompareKind::Replace => {
@@ -3003,10 +3083,36 @@ fn compare_output_card(
             }
             _ => rune::Color::TRANSPARENT,
         };
-        let cell = |no: Option<usize>, text: &str, fill: rune::Color, border: bool| {
+        let (left_spans, right_spans) = if line.kind == crate::tools::CompareKind::Replace {
+            inline_change_spans(&line.left, &line.right)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let cell = |no: Option<usize>,
+                    text: &str,
+                    fill: rune::Color,
+                    border: bool,
+                    spans: &[(usize, usize)]| {
             let mut item = row().h(18.0).min_w(0.0).grow(1.0).items_center().fill(fill);
             if border {
                 item = item.border_sides([0.0, 1.0, 0.0, 0.0], theme.border);
+            }
+            let mut content = rune::text(text.to_string())
+                .font(ui::code())
+                .color(theme.foreground)
+                .grow(1.0)
+                .truncate();
+            if !spans.is_empty() {
+                content = content.spans(
+                    spans
+                        .iter()
+                        .map(|&(start, end)| {
+                            rune::Span::new(start, end)
+                                .bg(theme.warning.alpha(0.4), 1.0)
+                                .color(theme.foreground)
+                        })
+                        .collect::<Vec<_>>(),
+                );
             }
             item.child(
                 rune::text(no.map_or_else(String::new, |no| no.to_string()))
@@ -3015,13 +3121,7 @@ fn compare_output_card(
                     .w(34.0)
                     .pr(6.0),
             )
-            .child(
-                rune::text(text.to_string())
-                    .font(ui::code())
-                    .color(theme.foreground)
-                    .grow(1.0)
-                    .truncate(),
-            )
+            .child(content)
             .pl(6.0)
         };
         list = list.child(
@@ -3030,8 +3130,14 @@ fn compare_output_card(
                 .w_full()
                 .min_w(0.0)
                 .items_center()
-                .child(cell(line.left_no, &line.left, left_fill, true))
-                .child(cell(line.right_no, &line.right, right_fill, false)),
+                .child(cell(line.left_no, &line.left, left_fill, true, &left_spans))
+                .child(cell(
+                    line.right_no,
+                    &line.right,
+                    right_fill,
+                    false,
+                    &right_spans,
+                )),
         );
     }
     let body = col()
@@ -3050,11 +3156,13 @@ fn compare_output_card(
         .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
         .child(
             rune::text(format!(
-                "{} {} · {} {}",
+                "{} {} · {} {} · {} {:.1}%",
                 compare.rows.len(),
                 bi(lang, "行", "rows"),
                 compare.blocks.len(),
-                bi(lang, "处差异", "changes")
+                bi(lang, "处差异", "changes"),
+                bi(lang, "相似度", "similarity"),
+                compare.similarity * 100.0
             ))
             .font(ui::small())
             .color(theme.muted_foreground),
@@ -5674,7 +5782,7 @@ fn is_image_name(name: &str) -> bool {
 
 #[cfg(test)]
 mod layout_tests {
-    use super::tool_body_metrics;
+    use super::{inline_change_spans, tool_body_metrics};
 
     #[test]
     fn narrow_window_caps_config_and_keeps_body_visible() {
@@ -5690,6 +5798,19 @@ mod layout_tests {
         assert!((config - 134.0).abs() < 0.01);
         assert!(config + body + 68.0 <= 800.01);
         assert!(body > 500.0);
+    }
+
+    #[test]
+    fn inline_change_spans_highlight_middle_difference() {
+        let (left, right) = inline_change_spans("abcXYZdef", "abc123def");
+        assert_eq!(left, vec![(3, 6)]);
+        assert_eq!(right, vec![(3, 6)]);
+        let (left, right) = inline_change_spans("same", "same");
+        assert_eq!(left.len(), 0);
+        assert_eq!(right.len(), 0);
+        let (left, right) = inline_change_spans("", "added");
+        assert_eq!(left.len(), 0);
+        assert_eq!(right, vec![(0, 5)]);
     }
 
     #[test]

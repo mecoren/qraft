@@ -1677,6 +1677,45 @@ fn settings_font_section_exposes_system_fonts_scale_and_weight() {
 }
 
 #[test]
+fn feature_search_field_hits_carry_tool_and_settings_anchors() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-search-fields-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut app = app::QraftApp::default();
+    let tool_hits = crate::ui::search::collect_hits(&app, "深展平", true);
+    assert!(tool_hits.iter().any(|hit| matches!(
+        hit.action,
+        crate::ui::search::HitAction::ToolField("json_array_table", "deep_flatten")
+    )));
+    let setting_hits = crate::ui::search::collect_hits(&app, "字号", true);
+    assert!(setting_hits.iter().any(|hit| matches!(
+        hit.action,
+        crate::ui::search::HitAction::SettingsField(
+            app::SettingsSection::Font,
+            "font-scale-control"
+        )
+    )));
+
+    crate::ui::search::run_hit(
+        &mut app,
+        crate::ui::search::HitAction::ToolField("json_array_table", "deep_flatten"),
+    );
+    assert_eq!(app.current_tool, Some("json_array_table"));
+    crate::ui::search::run_hit(
+        &mut app,
+        crate::ui::search::HitAction::SettingsField(
+            app::SettingsSection::Font,
+            "font-scale-control",
+        ),
+    );
+    assert_eq!(app.settings_section, app::SettingsSection::Font);
+    assert_eq!(app.overlay, Some(app::Overlay::Settings));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn office_ctrl_tab_cycles_document_tabs() {
     let dir = std::env::temp_dir().join(format!(
         "qraft-rune-office-tabs-keys-{}",
