@@ -1,5 +1,6 @@
 package cn.wait.qraft.mobile.core.engines
 
+import cn.wait.qraft.mobile.core.AppLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -16,14 +17,15 @@ actual object IpGeoLookup {
     private const val FIELDS =
         "status,message,query,country,countryCode,regionName,city,zip,lat,lon,timezone,isp,org,as,asname,reverse,mobile,proxy,hosting"
 
-    actual suspend fun lookup(ip: String?): Result<IpGeoInfo> = withContext(Dispatchers.IO) {
+    actual suspend fun lookup(ip: String?, language: AppLanguage): Result<IpGeoInfo> = withContext(Dispatchers.IO) {
         runCatching {
             val query = ip?.trim().orEmpty()
             if (query.isNotEmpty()) {
                 require(query.matches(Regex("[0-9A-Fa-f:.]+"))) { "IP 地址格式无效" }
             }
             val encoded = if (query.isEmpty()) "" else URLEncoder.encode(query, "UTF-8")
-            val url = URL("http://ip-api.com/json/$encoded?fields=$FIELDS&lang=zh-CN")
+            val lang = ipGeoLanguageParam(language)
+            val url = URL("http://ip-api.com/json/$encoded?fields=$FIELDS&lang=$lang")
             val connection = url.openConnection() as HttpURLConnection
             try {
                 connection.requestMethod = "GET"
