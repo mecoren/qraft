@@ -94,6 +94,15 @@ object PngOptimizer {
         return out.toByteArray()
     }
 
+    /** OxiPNG 风格无损优化档位（1/2/4/6）映射到 Deflate 压缩级别。 */
+    fun deflateLevelForLossless(level: Int): Int = when (level) {
+        1 -> 3
+        2 -> 6
+        4 -> 8
+        6 -> 9
+        else -> level.coerceIn(1, 9)
+    }
+
     /**
      * 均匀调色板量化；[profile] 0 = 3-3-2（256 色），1 = 2-2-2（64 色）。
      * [dither] 为 true 时使用 Floyd–Steinberg 误差扩散，保留透明通道。输入/输出均为 ARGB_8888 像素数组。

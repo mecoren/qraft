@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.Strings
 import cn.wait.qraft.mobile.core.engines.ImageMetadataEngine
+import cn.wait.qraft.mobile.core.engines.PngIndexedEncoder
 import cn.wait.qraft.mobile.core.engines.PngOptimizer
 import cn.wait.qraft.mobile.ui.components.LinearInput
 import cn.wait.qraft.mobile.ui.components.OptionChips
@@ -592,18 +593,48 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var lossy by remember { mutableStateOf(false) }
     var dither by remember { mutableStateOf(false) }
-    var palette by remember { mutableStateOf(0) }
+    val paletteOptions = listOf(64, 128, 192, 255)
+    var paletteIndex by remember { mutableStateOf(2) }
+    val losslessLevels = listOf(1, 2, 4, 6)
+    var losslessLevel by remember { mutableStateOf(2) }
     var output by remember { mutableStateOf<ByteArray?>(null) }
     var outputDim by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var colorCount by remember { mutableStateOf<Int?>(null) }
     var busy by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
+    var batchBusy by remember { mutableStateOf(false) }
+    var batchSummary by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    fun compressBitmap(
+        image: Bitmap,
+        quantize: Boolean,
+        colors: Int,
+        useDither: Boolean,
+        optimizeLevel: Int,
+    ): Pair<ByteArray, Int?> {
+        val pixels = IntArray(image.width * image.height)
+        image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+        val deflateLevel = PngOptimizer.deflateLevelForLossless(optimizeLevel)
+        return if (quantize) {
+            val indexed = PngIndexedEncoder.quantize(pixels, image.width, image.height, colors, useDither)
+            PngIndexedEncoder.encode(indexed, deflateLevel) to indexed.palette.size
+        } else {
+            PngOptimizer.encode(image.width, image.height, pixels, level = deflateLevel) to null
+        }
+    }
+
+    val saver = rememberSaveFile { ok ->
+        message = if (ok) strings.t("已导出", "Exported") else strings.t("已取消导出", "Export cancelled")
+    }
     val open = rememberOpenFile(onError = { error = it.message ?: strings.t("读取失败", "Read failed") }) { file ->
         if (file != null) {
             output = null
             outputDim = null
+            colorCount = null
+            batchSummary = null
             message = null
             loading = true
             scope.launch {
@@ -614,25 +645,88 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
             }
         }
     }
-    val saver = rememberSaveFile { ok ->
-        message = if (ok) strings.t("已导出", "Exported") else strings.t("已取消导出", "Export cancelled")
+    val openBatch = rememberOpenFiles(
+        mimeTypes = arrayOf("image/png"),
+        onError = { error = it.message ?: strings.t("读取失败", "Read failed") },
+    ) { files ->
+
+        val pngs = files.filter { it.name.lowercase().endsWith(".png") || it.mime == "image/png" }
+        if (pngs.isEmpty()) {
+            if (files.isNotEmpty()) error = strings.t("请选择 PNG 文件", "Pick PNG files")
+            return@rememberOpenFiles
+        }
+        batchBusy = true
+        message = null
+        val useLossy = lossy
+        val useDither = dither
+        val colors = paletteOptions[paletteIndex]
+        val level = losslessLevels[losslessLevel]
+        scope.launch {
+            val result = withContext(Dispatchers.Default) {
+                runCatching {
+                    val zipOut = ByteArrayOutputStream()
+                    var succeeded = 0
+                    var failed = 0
+                    ZipOutputStream(zipOut).use { zip ->
+                        pngs.forEachIndexed { index, file ->
+                            runCatching {
+                                val image = decodeSampled(file.bytes)
+                                val (bytes, _) = compressBitmap(image, useLossy, colors, useDither, level)
+                                image.recycle()
+                                val base = file.name.substringBeforeLast('.', "image").ifEmpty { "image" }
+                                zip.putNextEntry(ZipEntry("$base-qraft.png"))
+                                zip.write(bytes)
+                                zip.closeEntry()
+                            }.onSuccess { succeeded++ }.onFailure { failed++ }
+                        }
+                    }
+                    Triple(zipOut.toByteArray(), succeeded, failed)
+                }
+            }
+            result.onSuccess { (bytes, ok, failed) ->
+                batchSummary = ok to failed
+                error = if (ok == 0) strings.t("批量压缩失败", "Batch compression failed") else null
+                if (ok > 0) {
+                    saver.save("qraft-png-batch.zip", "application/zip", bytes)
+                }
+            }.onFailure { error = it.message ?: strings.t("批量压缩失败", "Batch compression failed") }
+            batchBusy = false
+        }
     }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Linear.Gutter)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        ) {
             PrimaryButton(
                 text = if (loading) strings.t("解码中…", "Decoding…") else strings.t("选择 PNG", "Pick PNG"),
-                onClick = { if (!loading) open() },
-                enabled = !loading,
+                onClick = { if (!loading && !batchBusy) open() },
+                enabled = !loading && !batchBusy,
+            )
+            SecondaryButton(
+                text = if (batchBusy) strings.t("批量中…", "Batching…") else strings.t("批量 ZIP", "Batch ZIP"),
+                onClick = { if (!batchBusy && !loading) openBatch() },
+                enabled = !batchBusy && !loading,
             )
         }
-        if (bitmap == null) {
+        if (bitmap == null && batchSummary == null) {
             Spacer(Modifier.height(10.dp))
             InfoCard(
                 strings.t(
-                    "自适应滤波 + Deflate 9 无损重编码，或 3-3-2 / 2-2-2 均匀调色板量化（可选 Floyd–Steinberg 抖动）；展示压缩前后体积与分辨率。",
-                    "Adaptive-filter + Deflate 9 lossless re-encode, or 3-3-2 / 2-2-2 palette quantization with optional Floyd–Steinberg dithering, with before/after sizes and dimensions.",
+                    "无损模式提供 1/2/4/6 优化档（自适应滤波 + Deflate）；量化模式使用自适应中位切分调色板（64/128/192/255 色）输出 Indexed PNG，可选 Floyd–Steinberg 抖动。批量选择多个 PNG 会逐项压缩并导出 ZIP。",
+                    "Lossless offers 1/2/4/6 levels (adaptive filters + Deflate); quantize uses a median-cut indexed palette (64/128/192/255 colors) with optional Floyd–Steinberg dithering. Multi-select PNGs compresses each file and exports a ZIP.",
                 ),
             )
+        }
+        batchSummary?.let { (ok, failed) ->
+            Spacer(Modifier.height(10.dp))
+            QraftCard(Modifier.fillMaxWidth()) {
+                Text(
+                    strings.t("批量结果：成功 $ok，失败 $failed", "Batch result: $ok succeeded, $failed failed"),
+                    style = Linear.Body,
+                    color = Linear.Ink,
+                )
+            }
         }
         bitmap?.let { image ->
             Spacer(Modifier.height(12.dp))
@@ -656,18 +750,32 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
                     OptionChips(
                         listOf(strings.t("无损重编码", "Lossless"), strings.t("调色板量化", "Quantize")),
                         if (lossy) 1 else 0,
-                        onSelect = { lossy = it == 1; output = null; outputDim = null; message = null },
+                        onSelect = { lossy = it == 1; output = null; outputDim = null; colorCount = null; message = null },
+                    )
+                }
+                ConfigLine(strings.t("优化档", "Level")) {
+                    OptionChips(
+                        losslessLevels.map { "L$it" },
+                        losslessLevel,
+                        onSelect = {
+                            losslessLevel = it
+                            output = null
+                            outputDim = null
+                            colorCount = null
+                            message = null
+                        },
                     )
                 }
                 if (lossy) {
                     ConfigLine(strings.t("调色板", "Palette")) {
                         OptionChips(
-                            listOf(strings.t("256 色 (3-3-2)", "256 colors (3-3-2)"), strings.t("64 色 (2-2-2)", "64 colors (2-2-2)")),
-                            palette,
+                            paletteOptions.map { strings.t("$it 色", "$it colors") },
+                            paletteIndex,
                             onSelect = {
-                                palette = it
+                                paletteIndex = it
                                 output = null
                                 outputDim = null
+                                colorCount = null
                                 message = null
                             },
                         )
@@ -677,6 +785,7 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
                             dither = it
                             output = null
                             outputDim = null
+                            colorCount = null
                             message = null
                         }
                     }
@@ -691,24 +800,16 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
                         message = null
                         val useLossy = lossy
                         val useDither = dither
-                        val usePalette = palette
+                        val useColors = paletteOptions[paletteIndex]
+                        val level = losslessLevels[losslessLevel]
                         scope.launch {
                             val result = withContext(Dispatchers.Default) {
-                                runCatching {
-                                    val pixels = IntArray(image.width * image.height)
-                                    image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
-                                    val encodedPixels = if (useLossy) {
-                                        PngOptimizer.quantize(pixels, image.width, image.height, useDither, usePalette)
-                                    } else {
-                                        pixels
-                                    }
-                                    val bytes = PngOptimizer.encode(image.width, image.height, encodedPixels)
-                                    bytes to (image.width to image.height)
-                                }
+                                runCatching { compressBitmap(image, useLossy, useColors, useDither, level) }
                             }
-                            result.onSuccess { (bytes, dim) ->
+                            result.onSuccess { (bytes, colors) ->
                                 output = bytes
-                                outputDim = dim
+                                outputDim = image.width to image.height
+                                colorCount = colors
                                 error = null
                             }.onFailure { error = it.message ?: strings.t("压缩失败", "Compression failed") }
                             busy = false
@@ -731,25 +832,32 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
                 Spacer(Modifier.height(12.dp))
                 val saved = if (original > 0) (100.0 * (original - compressed) / original) else 0.0
                 val dim = outputDim
+                val level = losslessLevels[losslessLevel]
+                val colors = paletteOptions[paletteIndex]
                 ResultCard(
                     strings.t("压缩结果", "Result"),
-                    listOf(
-                        strings.t("原始", "Original") to formatBytes(original),
-                        strings.t("压缩后", "Compressed") to formatBytes(compressed),
-                        strings.t("节省", "Saved") to if (saved >= 0) {
-                            String.format(Locale.US, "%.1f%%", saved)
-                        } else {
-                            strings.t("增大 ", "Grew ") + String.format(Locale.US, "%.1f%%", -saved)
-                        },
-                        strings.t("尺寸", "Dimensions") to if (dim != null) "${dim.first}×${dim.second}" else "—",
-                        strings.t("模式", "Mode") to when {
-                            !lossy -> strings.t("无损", "Lossless")
-                            else -> {
-                                val quant = if (palette == 1) strings.t("64 色量化", "64-color quantize") else strings.t("256 色量化", "256-color quantize")
-                                if (dither) quant + strings.t(" + 抖动", " + dither") else quant
-                            }
-                        },
-                    ),
+                    buildList {
+                        add(strings.t("原始", "Original") to formatBytes(original))
+                        add(strings.t("压缩后", "Compressed") to formatBytes(compressed))
+                        add(
+                            strings.t("节省", "Saved") to if (saved >= 0) {
+                                String.format(Locale.US, "%.1f%%", saved)
+                            } else {
+                                strings.t("增大 ", "Grew ") + String.format(Locale.US, "%.1f%%", -saved)
+                            },
+                        )
+                        add(strings.t("尺寸", "Dimensions") to if (dim != null) "${dim.first}×${dim.second}" else "—")
+                        add(
+                            strings.t("模式", "Mode") to when {
+                                !lossy -> strings.t("无损 L$level", "Lossless L$level")
+                                else -> {
+                                    val quant = strings.t("$colors 色索引 PNG", "$colors-color indexed PNG")
+                                    if (dither) quant + strings.t(" + 抖动", " + dither") else quant
+                                }
+                            },
+                        )
+                        colorCount?.let { add(strings.t("实际颜色", "Colors used") to it.toString()) }
+                    },
                 )
             }
         }
