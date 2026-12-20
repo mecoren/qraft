@@ -2,7 +2,6 @@ package cn.wait.qraft.mobile.ui.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,24 +22,41 @@ import cn.wait.qraft.mobile.core.QraftState
 import cn.wait.qraft.mobile.core.Screen
 import cn.wait.qraft.mobile.core.Strings
 import cn.wait.qraft.mobile.ui.components.DividerLine
-import cn.wait.qraft.mobile.ui.components.PageTopBar
-import cn.wait.qraft.mobile.ui.components.QIcon
-import cn.wait.qraft.mobile.ui.components.QIconKind
 import cn.wait.qraft.mobile.ui.components.QraftCard
+import cn.wait.qraft.mobile.ui.components.QraftIcons
+import cn.wait.qraft.mobile.ui.components.QraftScaffold
+import cn.wait.qraft.mobile.ui.components.QraftToolbarIconButton
+import cn.wait.qraft.mobile.ui.components.QraftTopBar
 import cn.wait.qraft.mobile.ui.theme.Linear
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
 fun AboutScreen(state: QraftState, strings: Strings) {
-    Column(Modifier.fillMaxSize().background(Linear.Canvas)) {
-        PageTopBar(
-            title = strings.t("关于", "About"),
-            onBack = { state.back() },
-            backDescription = strings.t("返回", "Back"),
-        )
+    QraftScaffold(
+        topBar = {
+            QraftTopBar(
+                title = strings.t("关于", "About"),
+                navigationIcon = {
+                    QraftToolbarIconButton(onClick = { state.back() }) {
+                        Icon(
+                            imageVector = QraftIcons.chevronBackward,
+                            contentDescription = strings.t("返回", "Back"),
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                },
+            )
+        },
+    ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = Linear.Gutter, end = Linear.Gutter, top = 8.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(
+                start = Linear.Gutter,
+                end = Linear.Gutter,
+                top = padding.calculateTopPadding() + 8.dp,
+                bottom = padding.calculateBottomPadding() + 28.dp,
+            ),
         ) {
             item {
                 Row(
@@ -52,11 +68,11 @@ fun AboutScreen(state: QraftState, strings: Strings) {
                         modifier = Modifier
                             .size(44.dp)
                             .clip(Linear.RowIconShape)
-                            .background(Linear.Surface2)
+                            .background(Linear.AccentSoft)
                             .border(1.dp, Linear.Hairline, Linear.RowIconShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("Q", style = Linear.Title, color = Linear.Ink)
+                        Text("Q", style = Linear.Title, color = Linear.AccentInk)
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Qraft", style = Linear.PageTitle, color = Linear.Ink)
@@ -78,48 +94,30 @@ fun AboutScreen(state: QraftState, strings: Strings) {
             }
 
             item {
-                QraftCard(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
-                    onClick = { state.open(Screen.Changelog) },
-                    contentPadding = PaddingValues(14.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                strings.t("更新日志", "Changelog"),
-                                style = Linear.Title,
-                                color = Linear.Ink,
-                            )
-                            Text(
-                                strings.t("查看各版本新增、修复与变更", "Browse what changed in each release"),
-                                style = Linear.Caption,
-                                color = Linear.Ink2,
-                            )
-                        }
-                        QIcon(QIconKind.ChevronRight, Linear.Ink3, size = 14.dp)
-                    }
+                PreferenceGroup(title = strings.t("关于应用", "About")) {
+                    BasicListItem(
+                        headlineText = strings.t("更新日志", "Changelog"),
+                        supportingText = strings.t("查看各版本新增、修复与变更", "Browse what changed in each release"),
+                        leadingImageVector = QraftIcons.document,
+                        onClick = { state.open(Screen.Changelog) },
+                    )
                 }
             }
 
             item {
-                AboutSectionLabel(strings.t("设计原则", "Design principles"))
-                Column(Modifier.fillMaxWidth()) {
+                PreferenceGroup(title = strings.t("设计原则", "Design principles")) {
                     PrincipleRow(
                         "01",
                         strings.t("本地优先", "Local-first"),
                         strings.t("无遥测、无账号，数据不离开设备", "No telemetry, no account, data stays on device"),
                     )
-                    DividerLine()
+                    DividerLine(startIndent = 16.dp)
                     PrincipleRow(
                         "02",
                         strings.t("纯函数工具引擎", "Pure tool engines"),
                         strings.t("相同输入得到相同输出，便于测试与复现", "Same input, same output — testable and reproducible"),
                     )
-                    DividerLine()
+                    DividerLine(startIndent = 16.dp)
                     PrincipleRow(
                         "03",
                         strings.t("双语与无障碍", "Bilingual & accessible"),
@@ -129,23 +127,22 @@ fun AboutScreen(state: QraftState, strings: Strings) {
             }
 
             item {
-                AboutSectionLabel(strings.t("开源许可", "Open source licenses"))
-                Column(Modifier.fillMaxWidth()) {
-                    LicenseRow("Compose Multiplatform", "JetBrains · Apache-2.0")
-                    DividerLine()
-                    LicenseRow("Miuix", "compose-miuix-ui · Apache-2.0")
-                    DividerLine()
-                    LicenseRow("SaltUI", "Moriafly · Apache-2.0")
-                    DividerLine()
-                    LicenseRow("PDFBox-Android", "Tom Roush · Apache-2.0（PDF 表单/批注）")
-                    DividerLine()
-                    LicenseRow("Kotlin & kotlinx", "JetBrains · Apache-2.0")
+                PreferenceGroup(title = strings.t("开源许可", "Open source licenses")) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        LicenseRow("Compose Multiplatform", "JetBrains · Apache-2.0")
+                        DividerLine()
+                        LicenseRow("Miuix", "compose-miuix-ui · Apache-2.0")
+                        DividerLine()
+                        LicenseRow("PDFBox-Android", "Tom Roush · Apache-2.0（PDF 表单/批注）")
+                        DividerLine()
+                        LicenseRow("Kotlin & kotlinx", "JetBrains · Apache-2.0")
+                    }
                 }
             }
 
             item {
                 QraftCard(
-                    modifier = Modifier.fillMaxWidth().padding(top = Linear.GroupGap),
+                    modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(14.dp),
                 ) {
                     Text(
@@ -163,19 +160,9 @@ fun AboutScreen(state: QraftState, strings: Strings) {
 }
 
 @Composable
-private fun AboutSectionLabel(text: String) {
-    Text(
-        text = text,
-        style = Linear.Meta,
-        color = Linear.Ink3,
-        modifier = Modifier.padding(top = Linear.GroupGap, bottom = 6.dp),
-    )
-}
-
-@Composable
 private fun PrincipleRow(index: String, title: String, body: String) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = Linear.RowV),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
@@ -194,7 +181,7 @@ private fun PrincipleRow(index: String, title: String, body: String) {
 @Composable
 private fun LicenseRow(name: String, license: String) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = Linear.RowV),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

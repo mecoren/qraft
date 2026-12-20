@@ -180,7 +180,7 @@ fun ClearAction(onClick: () -> Unit) {
     )
 }
 
-/** 唯一主按钮：indigo 胶囊，全屏最多一处；禁用时退回 surface-2。 */
+/** 唯一主按钮：Miuix 主色按钮，全屏最多一处。 */
 @Composable
 fun PrimaryButton(
     text: String,
@@ -188,24 +188,22 @@ fun PrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    Box(
-        modifier = modifier
-            .height(44.dp)
-            .clip(Linear.CapsuleShape)
-            .background(if (enabled) Linear.Accent else Linear.Surface2)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 20.dp),
-        contentAlignment = Alignment.Center,
+    top.yukonga.miuix.kmp.basic.Button(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        minHeight = 44.dp,
+        insideMargin = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.buttonColorsPrimary(),
     ) {
         Text(
             text = text,
             style = Linear.BodyMedium,
-            color = if (enabled) Linear.OnAccent else Linear.Ink3,
         )
     }
 }
 
-/** 次级按钮：描边胶囊，不占用 indigo；用于导出等辅助动作。 */
+/** 次级按钮：Miuix 默认按钮外观，用于取消、导出等辅助动作。 */
 @Composable
 fun SecondaryButton(
     text: String,
@@ -213,44 +211,39 @@ fun SecondaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    Box(
-        modifier = modifier
-            .height(44.dp)
-            .clip(Linear.CapsuleShape)
-            .background(Linear.Surface1)
-            .border(1.dp, Linear.Hairline, Linear.CapsuleShape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 20.dp),
-        contentAlignment = Alignment.Center,
+    top.yukonga.miuix.kmp.basic.Button(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        minHeight = 44.dp,
+        insideMargin = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.buttonColors(),
     ) {
         Text(
             text = text,
             style = Linear.BodyMedium,
-            color = if (enabled) Linear.Ink else Linear.Ink3,
         )
     }
 }
 
 @Composable
 fun ErrorCard(message: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 12.dp)
-            .clip(Linear.PanelShape)
-            .background(Linear.Surface1)
-            .border(1.dp, Linear.Hairline, Linear.PanelShape)
-            .padding(12.dp),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    QraftCard(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        contentPadding = PaddingValues(12.dp),
     ) {
-        Dot(Linear.Urgent)
-        Text(
-            text = message,
-            style = Linear.MetaRegular,
-            color = Linear.Ink,
-            modifier = Modifier.weight(1f),
-        )
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Dot(Linear.Urgent)
+            Text(
+                text = message,
+                style = Linear.MetaRegular,
+                color = Linear.Ink,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 

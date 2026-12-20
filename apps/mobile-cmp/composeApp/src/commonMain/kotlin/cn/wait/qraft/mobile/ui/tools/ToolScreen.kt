@@ -1,8 +1,8 @@
 package cn.wait.qraft.mobile.ui.tools
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -12,16 +12,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.QraftState
 import cn.wait.qraft.mobile.core.Strings
 import cn.wait.qraft.mobile.core.ToolSpec
@@ -29,98 +28,121 @@ import cn.wait.qraft.mobile.core.description
 import cn.wait.qraft.mobile.core.label
 import cn.wait.qraft.mobile.core.name
 import cn.wait.qraft.mobile.core.toolById
-import cn.wait.qraft.mobile.ui.components.IconAction
-import cn.wait.qraft.mobile.ui.components.PageTopBar
-import cn.wait.qraft.mobile.ui.components.QIconKind
 import cn.wait.qraft.mobile.ui.components.QraftCard
+import cn.wait.qraft.mobile.ui.components.QraftIcons
+import cn.wait.qraft.mobile.ui.components.QraftScaffold
+import cn.wait.qraft.mobile.ui.components.QraftToolbarIconButton
+import cn.wait.qraft.mobile.ui.components.QraftTopBar
 import cn.wait.qraft.mobile.ui.components.SmallPill
 import cn.wait.qraft.mobile.ui.components.ToolGlyph
 import cn.wait.qraft.mobile.ui.theme.Linear
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun ToolScreen(state: QraftState, strings: Strings, toolId: String) {
     val tool = toolById(toolId)
     if (tool == null) {
-        Column(Modifier.fillMaxSize().background(Linear.Canvas)) {
-            PageTopBar(
-                strings.t("工具不存在", "Tool not found"),
-                onBack = { state.back() },
-                backDescription = strings.t("返回", "Back"),
-            )
+        QraftScaffold(
+            topBar = {
+                QraftTopBar(
+                    title = strings.t("工具不存在", "Tool not found"),
+                    navigationIcon = {
+                        QraftToolbarIconButton(onClick = { state.back() }) {
+                            Icon(
+                                imageVector = QraftIcons.chevronBackward,
+                                contentDescription = strings.t("返回", "Back"),
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    },
+                )
+            },
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()), contentAlignment = Alignment.TopCenter) {
+                MissingTool(strings)
+            }
         }
         return
     }
     val favorite = tool.id in state.favorites
-    androidx.compose.foundation.layout.Box(
-        Modifier.fillMaxSize().background(Linear.Canvas),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        Column(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp).height(48.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            IconAction(QIconKind.Back, { state.back() }, strings.t("返回", "Back"), tint = Linear.Ink)
-            Text(
-                text = tool.name(state.settings.language),
-                style = Linear.Title.copy(fontSize = 17.sp),
-                color = Linear.Ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.Center,
+    QraftScaffold(
+        topBar = {
+            QraftTopBar(
+                title = tool.name(state.settings.language),
+                navigationIcon = {
+                    QraftToolbarIconButton(onClick = { state.back() }) {
+                        Icon(
+                            imageVector = QraftIcons.chevronBackward,
+                            contentDescription = strings.t("返回", "Back"),
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                },
+                actions = {
+                    QraftToolbarIconButton(onClick = { state.toggleFavorite(tool.id) }) {
+                        Icon(
+                            imageVector = if (favorite) QraftIcons.favoritesFill else QraftIcons.favorites,
+                            contentDescription = if (favorite) {
+                                strings.t("取消收藏", "Remove favorite")
+                            } else {
+                                strings.t("收藏", "Favorite")
+                            },
+                            modifier = Modifier.size(24.dp),
+                            tint = if (favorite) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onBackground,
+                        )
+                    }
+                },
             )
-            IconAction(
-                icon = QIconKind.Star,
-                onClick = { state.toggleFavorite(tool.id) },
-                contentDescription = if (favorite) strings.t("取消收藏", "Remove favorite") else strings.t("收藏", "Favorite"),
-                tint = if (favorite) Linear.Accent else Linear.Ink2,
-                filled = favorite,
-                selected = favorite,
-            )
-        }
-        QraftCard(
-            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp),
+        },
+    ) { padding ->
+        Box(
+            Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                ToolGlyph(tool, size = 44.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = strings.label(tool.category),
-                        style = Linear.MetaSmall,
-                        color = Linear.AccentInk,
-                    )
-                    Text(
-                        text = tool.description(state.settings.language),
-                        style = Linear.Subtitle,
-                        color = Linear.Ink2,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            Column(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
+                QraftCard(
+                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ToolGlyph(tool, size = 44.dp)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = strings.label(tool.category),
+                                style = Linear.MetaSmall,
+                                color = Linear.AccentInk,
+                            )
+                            Text(
+                                text = tool.description(state.settings.language),
+                                style = Linear.Subtitle,
+                                color = Linear.Ink2,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        SmallPill(strings.label(tool.category))
+                        if (tool.id == "ip_parser") {
+                            SmallPill(strings.t("按需联网", "On-demand network"))
+                        } else {
+                            SmallPill(strings.t("本地处理", "On-device"))
+                            SmallPill(strings.t("离线可用", "Offline"))
+                        }
+                    }
                 }
+                ToolHost(state, strings, tool)
             }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                SmallPill(strings.label(tool.category))
-                if (tool.id == "ip_parser") {
-                    SmallPill(strings.t("按需联网", "On-demand network"))
-                } else {
-                    SmallPill(strings.t("本地处理", "On-device"))
-                    SmallPill(strings.t("离线可用", "Offline"))
-                }
-            }
-        }
-        ToolHost(state, strings, tool)
         }
     }
 }

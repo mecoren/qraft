@@ -246,7 +246,7 @@
 ## 已知边界与后续项
 
 - 仓库缺少 Flutter 现网工程，无法执行像素级 A/B 对照或与 Flutter 做同机性能基准；当前基线为桌面端目录与
-  SaltUI/Salt Player 视觉语言。若后续提供 Flutter 源码/安装包，可补充逐屏对照与 A/B 性能采样。
+  Miuix OS4 原生设计语言（参考 `refproj/c001apk` 与 `refproj/Melox`）。若后续提供 Flutter 源码/安装包，可补充逐屏对照与 A/B 性能采样。
 - 重型能力仍为手机端精简实现：PDF 表单填写/批注、Office 分页渲染、Markdown Mermaid/KaTeX、PNG 优化算法、
   SQL/YAML/TOML 完整 AST 解析需后续版本投入。
 - 真机覆盖面：当前验证环境为 Android 模拟器（Pixel 10 Pro XL，Android 17 / API 37.1）；iOS 目标未在当前
