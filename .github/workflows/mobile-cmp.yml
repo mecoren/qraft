@@ -115,3 +115,9 @@ jobs:
             gh release create "$GITHUB_REF_NAME" "$OUT"/Qraft-* "$OUT/SHA256SUMS" "$OUT/release-manifest.json" \
               --title "Qraft Mobile ${GITHUB_REF_NAME}" --notes-file "$NOTES" --verify-tag
           fi
+
+      - name: Clean signing material
+        if: always()
+        run: |
+          rm -f keystore.properties keystore/qraft-release.jks
+          rmdir keystore 2>/dev/null || true

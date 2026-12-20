@@ -26,6 +26,9 @@ if [[ ! -s "$OUT/RELEASE_NOTES.md" ]]; then
   exit 1
 fi
 
+echo "== Android Lint"
+"$GRADLE" :composeApp:lintDebug --console=plain
+
 echo "== 单元测试"
 "$GRADLE" :composeApp:testDebugUnitTest --console=plain
 
