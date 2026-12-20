@@ -7,7 +7,7 @@
 use rune::{Curve, Cx, Easing, El, ScrollSpec, Span, Transition, col, row};
 use rune_kit::{Kit, ScrollBar as _, SegmentedControl, TextInput};
 
-use crate::app::{AboutTab, Page, QraftApp, SettingsSection};
+use crate::app::{AboutTab, Overlay, Page, QraftApp, SettingsSection};
 use crate::catalog::{self, icons};
 use crate::i18n::{Lang, bi};
 use crate::theme::Theme;
@@ -69,8 +69,12 @@ pub struct Hit {
 #[derive(Clone, Copy, Debug)]
 pub enum HitAction {
     Tool(&'static str),
+    /// 打开工具并滚动到指定配置字段锚点。
+    ToolField(&'static str, &'static str),
     Page(Page),
     Settings(SettingsSection),
+    /// 打开设置分区并滚动到字段锚点。
+    SettingsField(SettingsSection, &'static str),
     About(AboutTab),
     ToggleSidebar,
     ClearHistory,
@@ -268,6 +272,80 @@ pub fn collect_hits(app: &QraftApp, query: &str, feature_mode: bool) -> Vec<Hit>
                 ));
             }
         }
+        if !query.trim().is_empty() {
+            for (label, section, anchor) in [
+                (
+                    bi(
+                        lang,
+                        "外观模式 / 预设主题 / 自定义强调色",
+                        "Appearance / preset / custom accent",
+                    ),
+                    SettingsSection::Theme,
+                    "settings-theme",
+                ),
+                (
+                    bi(
+                        lang,
+                        "界面字体 / 代码字体 / 系统字体",
+                        "UI font / code font / system fonts",
+                    ),
+                    SettingsSection::Font,
+                    "settings-font",
+                ),
+                (
+                    bi(lang, "字号", "Font size"),
+                    SettingsSection::Font,
+                    "font-scale-control",
+                ),
+                (
+                    bi(lang, "字重", "Font weight"),
+                    SettingsSection::Font,
+                    "font-weight-control",
+                ),
+                (
+                    bi(
+                        lang,
+                        "界面语言 / 剪贴板智能检测 / 历史记录",
+                        "Language / clipboard detection / history",
+                    ),
+                    SettingsSection::General,
+                    "settings-general",
+                ),
+                (
+                    bi(
+                        lang,
+                        "编辑器行号 / 当前行高亮 / 自动换行 / 缩进",
+                        "Editor options",
+                    ),
+                    SettingsSection::Tools,
+                    "settings-editor",
+                ),
+                (
+                    bi(lang, "快捷键录制", "Shortcut recorder"),
+                    SettingsSection::Shortcuts,
+                    "settings-shortcuts",
+                ),
+            ] {
+                if let Some(score) = fuzzy_score(query, label) {
+                    hits.push((
+                        score - 45,
+                        Hit {
+                            icon: &icons::Settings,
+                            label: label.to_string(),
+                            description: Some(format!(
+                                "{} · {}",
+                                bi(lang, "设置", "Settings"),
+                                bi(lang, "字段", "field")
+                            )),
+                            hint: bi(lang, "设置", "Settings").to_string(),
+                            kind: HitKind::Settings,
+                            action: HitAction::SettingsField(section, anchor),
+                            highlight: Vec::new(),
+                        },
+                    ));
+                }
+            }
+        }
         for (label, tab) in [
             (bi(lang, "关于信息", "About info"), AboutTab::Info),
             (bi(lang, "更新日志", "Changelog"), AboutTab::Changelog),
@@ -311,7 +389,7 @@ pub fn collect_hits(app: &QraftApp, query: &str, feature_mode: bool) -> Vec<Hit>
                                 )),
                                 hint: catalog::category_label(entry.category, lang).to_string(),
                                 kind: HitKind::Tool,
-                                action: HitAction::Tool(entry.id),
+                                action: HitAction::ToolField(entry.id, spec.key),
                                 highlight: Vec::new(),
                             },
                         ));
@@ -449,11 +527,11 @@ pub fn search_hits(app: &QraftApp) -> Vec<Hit> {
 
 pub fn run_hit(app: &mut QraftApp, action: HitAction) {
     match action {
-        HitAction::Tool(id) => app.open_tool(id),
+        HitAction::Tool(id) | HitAction::ToolField(id, _) => app.open_tool(id),
         HitAction::Page(page) => app.open_page(page),
-        HitAction::Settings(section) => {
+        HitAction::Settings(section) | HitAction::SettingsField(section, _) => {
             app.settings_section = section;
-            app.open_overlay(crate::app::Overlay::Settings);
+            app.open_overlay(Overlay::Settings);
         }
         HitAction::About(tab) => {
             app.about_tab = tab;
@@ -498,9 +576,23 @@ pub fn run_hit(app: &mut QraftApp, action: HitAction) {
 
 /// 执行命中动作；打开历史页时同时把焦点交给选中行（方向键与 Enter 由历史页处理）。
 fn run_hit_tx(app: &mut QraftApp, action: HitAction, tx: &mut rune::Tx) {
-    if matches!(action, HitAction::Page(crate::app::Page::History)) {
-        app.open_history_page(tx);
-        return;
+    match action {
+        HitAction::Page(crate::app::Page::History) => {
+            app.open_history_page(tx);
+            return;
+        }
+        HitAction::ToolField(tool_id, field_key) => {
+            app.open_tool(tool_id);
+            tx.scroll_into_view(format!("config-field-{field_key}"));
+            return;
+        }
+        HitAction::SettingsField(section, anchor) => {
+            app.settings_section = section;
+            app.open_overlay(Overlay::Settings);
+            tx.scroll_into_view(anchor.to_string());
+            return;
+        }
+        _ => {}
     }
     run_hit(app, action);
 }

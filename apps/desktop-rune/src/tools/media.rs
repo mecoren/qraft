@@ -836,21 +836,40 @@ pub fn certificate(file: Option<&Path>, input: &str) -> Result<Outcome, String> 
     })
 }
 
-/// 公钥解码（PEM SPKI）。
+/// 公钥解码（SPKI 公钥，或 PKCS#8 / PKCS#1 / SEC1 私钥元数据；不输出私钥材料）。
 pub fn public_key(file: Option<&Path>, input: &str) -> Result<Outcome, String> {
     use x509_parser::prelude::*;
     use x509_parser::x509::SubjectPublicKeyInfo;
 
     let bytes = read_input(file, input)?;
     let (der, label) = pem_or_der(&bytes)?;
-    let (_, spki) = SubjectPublicKeyInfo::from_der(&der)
-        .map_err(|error| format!("public key parse failed: {error}"))?;
     let fingerprint = Sha256::digest(&der);
     let fingerprint = fingerprint
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<Vec<_>>()
         .join(":");
+    let (_, spki) = match SubjectPublicKeyInfo::from_der(&der) {
+        Ok(parsed) => parsed,
+        Err(spki_error) => {
+            let private = parse_private_key(&der, &label).map_err(|private_error| {
+                format!("public key parse failed: {spki_error}; {private_error}")
+            })?;
+            let lines = [
+                format!("PEM label: {label}"),
+                format!("Key kind: Private key ({})", private.format),
+                format!("Algorithm: {}", private.algorithm),
+                format!("Key type: {}", private.kind),
+                format!("Key size: {} bits", private.bits),
+                format!("SHA-256: {fingerprint}"),
+            ];
+            return Ok(Outcome {
+                text: lines.join("\n"),
+                status: Some(format!("{} B DER", der.len())),
+                preview: Preview::None,
+            });
+        }
+    };
     let algorithm = spki.algorithm.algorithm.to_id_string();
     let rsa = algorithm == "1.2.840.113549.1.1.1";
     let ec = algorithm == "1.2.840.10045.2.1";
@@ -862,6 +881,7 @@ pub fn public_key(file: Option<&Path>, input: &str) -> Result<Outcome, String> {
     };
     let lines = vec![
         format!("PEM label: {label}"),
+        "Key kind: Public key (SPKI)".to_string(),
         format!("Algorithm: {algorithm}"),
         format!("Key size: {bits} bits"),
         format!("RSA: {rsa}"),
@@ -878,45 +898,222 @@ pub fn public_key(file: Option<&Path>, input: &str) -> Result<Outcome, String> {
     })
 }
 
-/// RSA 公钥 DER 中模数的位数（SPKI 的 BIT STRING 内容）。
-fn rsa_modulus_bits(der: &[u8]) -> Option<usize> {
-    fn read_tlv(data: &[u8], pos: usize, tag: u8) -> Option<(usize, usize)> {
-        if *data.get(pos)? != tag {
+struct PrivateKeyMeta {
+    format: &'static str,
+    algorithm: String,
+    kind: &'static str,
+    bits: usize,
+}
+
+fn parse_private_key(der: &[u8], label: &str) -> Result<PrivateKeyMeta, String> {
+    let upper = label.trim().to_ascii_uppercase();
+    if upper.contains("ENCRYPTED") {
+        return Err("encrypted private keys are not supported".to_string());
+    }
+    if upper.contains("RSA PRIVATE KEY") {
+        return parse_pkcs1(der, "PKCS#1");
+    }
+    if upper.contains("EC PRIVATE KEY") {
+        return parse_sec1(der, "SEC1");
+    }
+    if upper != "PRIVATE KEY" && !upper.starts_with("DER") {
+        return Err(format!("unsupported PEM label: {label}"));
+    }
+    let children =
+        sequence_children(der).ok_or_else(|| "private key is not a DER sequence".to_string())?;
+    if children.len() >= 3
+        && children[0].0 == 0x02
+        && children[1].0 == 0x30
+        && children[2].0 == 0x04
+    {
+        let (algorithm, kind) = parse_algorithm_oid(children[1].1);
+        let inner = children[2].1;
+        let bits = match kind {
+            "RSA" => pkcs1_bits(inner).unwrap_or(inner.len() * 8),
+            "EC" => sec1_bits(inner).unwrap_or(inner.len() * 8),
+            "Ed25519" | "Ed448" => octet_bits(inner),
+            _ => inner.len() * 8,
+        };
+        return Ok(PrivateKeyMeta {
+            format: "PKCS#8",
+            algorithm,
+            kind,
+            bits,
+        });
+    }
+    if children.len() >= 9
+        && children[0].0 == 0x02
+        && children[1].0 == 0x02
+        && children[2].0 == 0x02
+    {
+        return parse_pkcs1(der, "PKCS#1");
+    }
+    if children.len() >= 2 && children[0].0 == 0x02 && children[1].0 == 0x04 {
+        return parse_sec1(der, "SEC1");
+    }
+    Err("unsupported or malformed private key".to_string())
+}
+
+fn parse_pkcs1(der: &[u8], format: &'static str) -> Result<PrivateKeyMeta, String> {
+    let children =
+        sequence_children(der).ok_or_else(|| "PKCS#1 key is not a DER sequence".to_string())?;
+    if children.len() < 2 || children[0].0 != 0x02 || children[1].0 != 0x02 {
+        return Err("PKCS#1 private key missing version/modulus".to_string());
+    }
+    let bits = unsigned_bits(children[1].1).unwrap_or(children[1].1.len() * 8);
+    Ok(PrivateKeyMeta {
+        format,
+        algorithm: "1.2.840.113549.1.1.1".to_string(),
+        kind: "RSA",
+        bits,
+    })
+}
+
+fn parse_sec1(der: &[u8], format: &'static str) -> Result<PrivateKeyMeta, String> {
+    let children =
+        sequence_children(der).ok_or_else(|| "EC key is not a DER sequence".to_string())?;
+    if children.len() < 2 || children[0].0 != 0x02 || children[1].0 != 0x04 {
+        return Err("SEC1 private key missing version/privateKey".to_string());
+    }
+    Ok(PrivateKeyMeta {
+        format,
+        algorithm: "1.2.840.10045.2.1".to_string(),
+        kind: "EC",
+        bits: children[1].1.len() * 8,
+    })
+}
+
+fn pkcs1_bits(der: &[u8]) -> Option<usize> {
+    let children = sequence_children(der)?;
+    if children.len() < 2 || children[0].0 != 0x02 || children[1].0 != 0x02 {
+        return None;
+    }
+    unsigned_bits(children[1].1)
+}
+
+fn sec1_bits(der: &[u8]) -> Option<usize> {
+    let children = sequence_children(der)?;
+    if children.len() < 2 || children[0].0 != 0x02 || children[1].0 != 0x04 {
+        return None;
+    }
+    Some(children[1].1.len() * 8)
+}
+
+fn octet_bits(inner: &[u8]) -> usize {
+    read_tlv(inner, 0, 0x04).map_or(inner.len() * 8, |(_, len)| len * 8)
+}
+
+fn parse_algorithm_oid(algorithm: &[u8]) -> (String, &'static str) {
+    let Some((start, len)) = read_tlv(algorithm, 0, 0x06) else {
+        return ("unknown".to_string(), "Unknown");
+    };
+    let oid = &algorithm[start..start + len];
+    match oid {
+        [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01] => {
+            ("1.2.840.113549.1.1.1".to_string(), "RSA")
+        }
+        [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01] => ("1.2.840.10045.2.1".to_string(), "EC"),
+        [0x2b, 0x65, 0x70] => ("1.3.101.112".to_string(), "Ed25519"),
+        [0x2b, 0x65, 0x71] => ("1.3.101.113".to_string(), "Ed448"),
+        _ => (hex::encode(oid), "Unknown"),
+    }
+}
+
+fn unsigned_bits(bytes: &[u8]) -> Option<usize> {
+    let first = bytes.iter().position(|&byte| byte != 0)?;
+    let leading = bytes[first].leading_zeros() as usize;
+    Some((bytes.len() - first) * 8 - leading)
+}
+
+fn read_tlv_any(data: &[u8], pos: usize) -> Option<(u8, usize, usize)> {
+    let tag = *data.get(pos)?;
+    let first = *data.get(pos + 1)?;
+    let (len_start, len) = if first & 0x80 == 0 {
+        (pos + 2, first as usize)
+    } else {
+        let count = (first & 0x7f) as usize;
+        if count == 0 || count > 4 {
             return None;
         }
-        let first = *data.get(pos + 1)?;
-        if first & 0x80 == 0 {
-            return Some((pos + 2, first as usize));
-        }
-        let count = (first & 0x7f) as usize;
-        let mut length = 0_usize;
+        let mut len = 0_usize;
         for offset in 0..count {
-            length = (length << 8) | usize::from(*data.get(pos + 2 + offset)?);
+            len = (len << 8) | usize::from(*data.get(pos + 2 + offset)?);
         }
-        Some((pos + 2 + count, length))
-    }
+        (pos + 2 + count, len)
+    };
+    let end = len_start.checked_add(len)?;
+    (end <= data.len()).then_some((tag, len_start, len))
+}
 
+fn read_tlv(data: &[u8], pos: usize, tag: u8) -> Option<(usize, usize)> {
+    let (found, start, len) = read_tlv_any(data, pos)?;
+    (found == tag).then_some((start, len))
+}
+
+fn sequence_children(der: &[u8]) -> Option<Vec<(u8, &[u8])>> {
+    let (start, len) = read_tlv(der, 0, 0x30)?;
+    tlv_children(&der[start..start + len])
+}
+
+fn tlv_children(data: &[u8]) -> Option<Vec<(u8, &[u8])>> {
+    let mut children = Vec::new();
+    let mut pos = 0;
+    while pos < data.len() {
+        let (tag, start, len) = read_tlv_any(data, pos)?;
+        children.push((tag, &data[start..start + len]));
+        pos = start + len;
+    }
+    Some(children)
+}
+
+/// RSA 公钥 DER 中模数的位数（SPKI 的 BIT STRING 内容）。
+fn rsa_modulus_bits(der: &[u8]) -> Option<usize> {
     let (sequence_start, _) = read_tlv(der, 0, 0x30)?;
     let (modulus_start, modulus_len) = read_tlv(der, sequence_start, 0x02)?;
-    let modulus = der.get(modulus_start..modulus_start + modulus_len)?;
-    let first_non_zero = modulus.iter().position(|byte| *byte != 0)?;
-    let significant = &modulus[first_non_zero..];
-    let top = *significant.first()?;
-    Some((significant.len() - 1) * 8 + (8 - top.leading_zeros() as usize))
+    unsigned_bits(&der[modulus_start..modulus_start + modulus_len])
 }
 
-/// PEM → DER；无 PEM 头时按原始 DER 处理。
 fn pem_or_der(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
-    if bytes.starts_with(b"-----BEGIN") {
+    let trimmed = bytes.trim_ascii_start();
+    if trimmed.starts_with(b"-----BEGIN") {
         let (_, pem) =
-            x509_parser::pem::parse_x509_pem(bytes).map_err(|error| error.to_string())?;
+            x509_parser::pem::parse_x509_pem(trimmed).map_err(|error| error.to_string())?;
         let label = pem.label.clone();
-        Ok((pem.contents, label))
-    } else {
-        Ok((bytes.to_vec(), "DER".to_string()))
+        return Ok((pem.contents, label));
     }
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            let hex_clean: String = trimmed
+                .strip_prefix("0x")
+                .or_else(|| trimmed.strip_prefix("0X"))
+                .unwrap_or(trimmed)
+                .chars()
+                .filter(|ch| !ch.is_whitespace() && *ch != ':')
+                .collect();
+            if hex_clean.len() >= 2
+                && hex_clean.len().is_multiple_of(2)
+                && hex_clean.chars().all(|ch| ch.is_ascii_hexdigit())
+                && let Ok(decoded) = hex::decode(&hex_clean)
+                && decoded.first() == Some(&0x30)
+            {
+                return Ok((decoded, "DER (hex)".to_string()));
+            }
+            let base64_clean: String = trimmed.chars().filter(|ch| !ch.is_whitespace()).collect();
+            if base64_clean.len() >= 4
+                && base64_clean
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '/' | '='))
+                && let Ok(decoded) =
+                    base64::engine::general_purpose::STANDARD.decode(base64_clean.as_bytes())
+                && decoded.first() == Some(&0x30)
+            {
+                return Ok((decoded, "DER (base64)".to_string()));
+            }
+        }
+    }
+    Ok((bytes.to_vec(), "DER".to_string()))
 }
-
 /// XML / XSD 校验：输入以单独一行 `---` 分隔（XML 在前，XSD 在后）。
 pub fn xsd(combined: &str) -> Result<Outcome, String> {
     use logic::xsd::ValidateOutcome;
