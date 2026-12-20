@@ -141,7 +141,7 @@ fun HomeScreen(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
                 userScrollEnabled = true,
-                beyondViewportPageCount = 1,
+                beyondViewportPageCount = 0,
                 overscrollEffect = null,
                 key = { tabs[it].name },
             ) { page ->
