@@ -13,6 +13,7 @@ okio = "3.18.2"
 bouncycastle = "1.87"
 junit = "4.13.2"
 zxing = "3.6.0"
+pdfboxAndroid = "2.0.27.0"
 documentfile = "1.1.0"
 desugarJdkLibs = "2.1.5"
 
@@ -30,6 +31,7 @@ bouncycastle = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "boun
 bouncycastle-pkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
 junit = { module = "junit:junit", version.ref = "junit" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+pdfbox-android = { module = "com.tom-roush:pdfbox-android", version.ref = "pdfboxAndroid" }
 documentfile = { module = "androidx.documentfile:documentfile", version.ref = "documentfile" }
 desugar-jdk-libs = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugarJdkLibs" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinxCoroutines" }

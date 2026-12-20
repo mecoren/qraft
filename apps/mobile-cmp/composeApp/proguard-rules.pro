@@ -13,3 +13,10 @@
 
 # kotlinx-datetime 0.9 的 JvmTimeZone.toString() 引用 JDK 实现细节，核心库脱糖在 R8 侧仅需忽略该类。
 -dontwarn java.time.zone.ZoneRulesProvider
+
+# PDFBox-Android 通过反射加载字体/颜色空间等可选实现。
+-keep class com.tom_roush.pdfbox.** { *; }
+-keep class com.tom_roush.fontbox.** { *; }
+-dontwarn com.tom_roush.**
+-dontwarn org.bouncycastle.**
+-dontwarn javax.annotation.**
