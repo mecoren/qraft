@@ -17,8 +17,8 @@
 | Z2 壳层与交互修复 | 修复详情页系统栏 inset 双重叠加；主题设置颜色选择取消语义、明暗预览双语文案；保持设置持久化与旧键兼容 | 编译通过；设置往返单测覆盖新增边界；模拟器走查无遮挡 | 1.5h | ✅ |
 | Z3 门禁与对标自动化 | `parity-report.sh` 增加源码 UI 依赖扫描；补设置边界单测；常态化对标报告重新生成 | `check.sh`、`check-parity.sh`、`parity-report.sh --check` 通过 | 1h | ✅ |
 | Z4 视觉与性能验证 | 模拟器安装 1.8.0 包，走查明/暗首页、搜索、设置、主题设置与工具页；3 轮冷/温启动与 PSS 采样回填 `PERF.md` | 截图无溢出遮挡；采样记录完整，同模拟器 A/B 冷启动优于 1.7.0，PSS +5.3% 如实登记 | 1.5h | ✅ |
-| Z5 1.8.0 正式发版 | 版本升至 1.8.0/9；`CHANGELOG.md` 与 `Changelog.kt` 双日志；README/PARITY/RELEASE/PLAN/报告同步；签名构建、产物校验、灰度推进与回滚演练 | `check.sh`×2、`release.sh`、`verify-release.sh`×2、灰度/回滚演练、全部脚本语法通过 | 2.5h | ⏳ |
-| Z6 交付验收 | 全门禁复跑×2；账本证据回填；逐阶段提交并合并 `main` | 工作区干净；`main` 包含全部提交；报告与账本一致 | 0.5h | ⏳ |
+| Z5 1.8.0 正式发版 | 版本升至 1.8.0/9；`CHANGELOG.md` 与 `Changelog.kt` 双日志；README/PARITY/RELEASE/PLAN/报告同步；签名构建、产物校验、灰度推进与回滚演练 | `check.sh`×2、`release.sh`、`verify-release.sh`×2、灰度/回滚演练、全部脚本语法通过 | 2.5h | ✅ |
+| Z6 交付验收 | 全门禁复跑×2；账本证据回填；逐阶段提交并合并 `main` | 工作区干净；`main` 包含全部提交；报告与账本一致 | 0.5h | ✅ |
 
 ### 1.8.0 验收 Oracle
 
@@ -28,6 +28,21 @@
 - 模拟器走查 1.8.0 release 包主要页面无溢出遮挡；`docs/PERF.md` 回填 3 轮采样。
 - `release.sh` 产出 1.8.0 通用 APK、4 个分 ABI APK 与 AAB；`verify-release.sh` ×2 通过；灰度/回滚脚本演练通过。
 - 仓库内无 Flutter 工程的边界继续如实登记，不宣称同源码像素/性能 A/B。
+
+### 1.8.0 交付结论（2026-12-21）
+
+- 纯 Miuix 单栈：移除 SaltUI，UI 依赖仅 6 个 `top.yukonga.miuix.kmp` 模块；首页搜索、`CodeArea`、语法高亮编辑器全部改用
+  Miuix `TextField`，源码扫描 `Material` / `SaltUI` / 原生 `BasicTextField` 零命中。
+- 质量门禁：201 项单测全绿（`--rerun-tasks`）；`check.sh` 连续通过；`check-parity.sh` 与 `parity-report.sh --check` 通过；
+  能力矩阵 **46 ✅ / 0 ◐**；新增设置边界、旧键兼容与外观枚举持久化用例，修复 `NaN` 缩放回退。
+- 走查：隔离模拟器 `PiggyTest_B`（540×1170 / 240dpi，API 37）安装 1.8.0 release 包，检查默认浅色与暗色首页、搜索 `json`
+  4 条结果、设置、主题设置与下拉弹层、Base64 输入 `hello` 输出 `aGVsbG8=`，无崩溃与溢出遮挡。
+- 性能：同模拟器 A/B 对照 1.7.0，冷启动中位 **1551 ms**（1.7.0 1592 ms，-2.6%），温启动中位 143 ms（同一量级），
+  首页 PSS 41,210 KB（+5.3%，OS4 玻璃底栏与新增模块开销，已关闭相邻页预组合；详见 `docs/PERF.md`）。
+- 发布：`release/v1.8.0/` 产出签名通用 APK 4,956,732 B（SHA-256 `62caade5…`）、4 个分 ABI APK（4,904,445–4,907,320 B）
+  与 AAB 9,318,133 B（SHA-256 `cdce4534…`）；`verify-release.sh` ×2 通过；`rollout.json` 完成
+  `internal → closed → staged → production` 记录，并在临时副本完成回滚演练（`rolled-back`）。
+- 边界：仓库内无 Flutter 工程，无法做同源码像素/同机性能 A/B；仅配置验证 Android 目标（minSdk 24 / targetSdk 37）。
 
 ## 1.7.0 迭代计划（2026-12-20）
 
