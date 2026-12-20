@@ -61,13 +61,14 @@ pub struct OfficeTab {
     pub status: Option<String>,
 }
 
-/// Markdown 主区视图模式（源码 / 分屏 / 预览）。
+/// Markdown 主区视图模式（源码 / 分屏 / 预览 / 基础所见即所得）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MarkdownViewMode {
     Edit,
     #[default]
     Split,
     Preview,
+    Rich,
 }
 
 impl MarkdownViewMode {
@@ -76,6 +77,7 @@ impl MarkdownViewMode {
             Self::Edit => "edit",
             Self::Split => "split",
             Self::Preview => "preview",
+            Self::Rich => "rich",
         }
     }
 
@@ -83,6 +85,7 @@ impl MarkdownViewMode {
         match value {
             "edit" => Self::Edit,
             "preview" => Self::Preview,
+            "rich" => Self::Rich,
             _ => Self::Split,
         }
     }
@@ -273,7 +276,10 @@ pub fn compute_markdown_stats(source: &str) -> MarkdownStats {
 pub fn markdown_outline(source: &str) -> Vec<MarkdownOutlineItem> {
     let mut items = Vec::new();
     let mut fence: Option<String> = None;
-    for (line_no, raw) in source.lines().enumerate() {
+    let (_, body) = crate::logic::markdown_ext::split_front_matter(source);
+    let line_offset = source[..source.len() - body.len()].matches('\n').count();
+    for (line_no, raw) in body.lines().enumerate() {
+        let line_no = line_no + line_offset;
         let trimmed = raw.trim_start();
         if let Some(marker) = fence.as_deref() {
             if trimmed.starts_with(marker) && trimmed[marker.len()..].trim().is_empty() {
@@ -1042,8 +1048,125 @@ fn push_markdown_draft(state: &mut ToolState, content: String, saved: String) ->
     state.markdown_tabs.len() - 1
 }
 
-/// 把活动 Markdown 字段写回当前标签快照。
+/// Rich 模式输入模型的固定键名（`state.texts`）。
+const MARKDOWN_RICH_KEY: &str = "markdown_rich";
+
+/// 把 Rich 模型序列化回 Markdown 源文本（仅当当前视图为 Rich 且模型归属活动标签）。
+fn sync_markdown_rich_text(state: &mut ToolState) {
+    if state.markdown_view_mode != MarkdownViewMode::Rich {
+        return;
+    }
+    let active_id = state
+        .markdown_tabs
+        .get(state.markdown_active_tab)
+        .map(|tab| tab.id);
+    if state.markdown_rich_tab != active_id {
+        return;
+    }
+    let Some(rich) = state.texts.get(MARKDOWN_RICH_KEY) else {
+        return;
+    };
+    let markdown = crate::logic::markdown_rich::rich_to_markdown(rich, &state.markdown_rich_langs);
+    if state.input.text != markdown {
+        state.input = TextEdit::new(markdown);
+    }
+}
+
+/// 从当前 Markdown 源构建 Rich 模型（不支持的语法返回原因）。
+fn build_markdown_rich(
+    state: &mut ToolState,
+) -> Result<(), crate::logic::markdown_rich::RichUnsupported> {
+    let doc = crate::logic::markdown_rich::markdown_to_rich(&state.input.text)?;
+    state.texts.insert(MARKDOWN_RICH_KEY, doc.edit);
+    state.markdown_rich_langs = doc.code_langs;
+    state.markdown_rich_tab = state
+        .markdown_tabs
+        .get(state.markdown_active_tab)
+        .map(|tab| tab.id);
+    Ok(())
+}
+
+/// 标签切换/打开/关闭后如有必要重建 Rich 模型；失败时回退到分屏并返回原因。
+fn refresh_markdown_rich_after_tab_change(
+    state: &mut ToolState,
+) -> Option<crate::logic::markdown_rich::RichUnsupported> {
+    if state.markdown_view_mode != MarkdownViewMode::Rich {
+        return None;
+    }
+    match build_markdown_rich(state) {
+        Ok(()) => None,
+        Err(reason) => {
+            state.markdown_view_mode = MarkdownViewMode::Split;
+            state.texts.remove(MARKDOWN_RICH_KEY);
+            state.markdown_rich_langs.clear();
+            state.markdown_rich_tab = None;
+            Some(reason)
+        }
+    }
+}
+
+/// Rich 编辑回调：实时把富文本同步回 Markdown 源并写回活动标签快照。
+pub fn sync_markdown_rich_on_change(app: &mut QraftApp) {
+    let Some(state) = app.tools.get_mut("markdown_editor") else {
+        return;
+    };
+    sync_markdown_rich_text(state);
+    stash_active_markdown_raw(state);
+}
+
+/// Rich 模式切换内联标记（粗体/斜体/删除线/行内代码）。
+pub fn markdown_rich_toggle_mark(app: &mut QraftApp, mark: rune::Mark) {
+    let Some(state) = app.tools.get_mut("markdown_editor") else {
+        return;
+    };
+    if state.markdown_view_mode != MarkdownViewMode::Rich {
+        return;
+    }
+    if let Some(rich) = state.texts.get_mut(MARKDOWN_RICH_KEY) {
+        rich.toggle_mark(mark);
+    }
+    sync_markdown_rich_text(state);
+    stash_active_markdown_raw(state);
+}
+
+/// Rich 模式切换段落块（标题/引用/列表/代码块/分隔线/正文）。
+pub fn markdown_rich_toggle_block(app: &mut QraftApp, block: rune::Block) {
+    let Some(state) = app.tools.get_mut("markdown_editor") else {
+        return;
+    };
+    if state.markdown_view_mode != MarkdownViewMode::Rich {
+        return;
+    }
+    if let Some(rich) = state.texts.get_mut(MARKDOWN_RICH_KEY) {
+        rich.toggle_block(block);
+    }
+    sync_markdown_rich_text(state);
+    stash_active_markdown_raw(state);
+}
+
+/// Rich 工具栏：当前选区是否带某内联标记。
+pub fn markdown_rich_has_mark(state: &ToolState, mark: &rune::Mark) -> bool {
+    state
+        .texts
+        .get(MARKDOWN_RICH_KEY)
+        .is_some_and(|rich| rich.has_mark(mark))
+}
+
+/// Rich 工具栏：当前段块。
+pub fn markdown_rich_active_block(state: &ToolState) -> rune::Block {
+    state
+        .texts
+        .get(MARKDOWN_RICH_KEY)
+        .map_or(rune::Block::Paragraph, rune::TextEdit::active_block)
+}
+
+/// 把活动 Markdown 字段写回当前标签快照（含 Rich 模型 → Markdown 同步）。
 fn stash_active_markdown(state: &mut ToolState) {
+    sync_markdown_rich_text(state);
+    stash_active_markdown_raw(state);
+}
+
+fn stash_active_markdown_raw(state: &mut ToolState) {
     if state.markdown_tabs.is_empty() {
         let index = push_markdown_draft(state, state.input.text.clone(), state.saved_text.clone());
         if let Some(tab) = state.markdown_tabs.get_mut(index) {
@@ -1146,6 +1269,7 @@ pub fn ensure_markdown_loaded(app: &mut QraftApp) {
             .unwrap_or(0);
         restore_markdown_tab(state, active);
     }
+    let _ = refresh_markdown_rich_after_tab_change(state);
 }
 
 /// 把当前工作区写入 `prefs.json#markdownWorkspace`（保留其它已发布字段）。
@@ -1280,7 +1404,7 @@ pub fn open_markdown(app: &mut QraftApp, path: PathBuf) {
         Ok(text) => {
             let mtime = file_mtime_ms(&path);
             let title = markdown_file_title(&path);
-            {
+            let rich_error = {
                 let state = app.tools.ensure("markdown_editor");
                 stash_active_markdown(state);
                 let existing = state.markdown_tabs.iter().position(|tab| {
@@ -1314,6 +1438,14 @@ pub fn open_markdown(app: &mut QraftApp, path: PathBuf) {
                 restore_markdown_tab(state, index);
                 state.error = None;
                 state.status = None;
+                refresh_markdown_rich_after_tab_change(state)
+            };
+            if let Some(reason) = rich_error {
+                let lang = app.lang;
+                app.notify_error(
+                    bi(lang, "富文本模式不可用", "Rich mode unavailable").to_string(),
+                    reason.label(lang).to_string(),
+                );
             }
             persist_markdown_workspace(app);
         }
@@ -1374,13 +1506,14 @@ pub fn new_markdown(app: &mut QraftApp) {
         stash_active_markdown(state);
         let index = push_markdown_draft(state, String::new(), String::new());
         restore_markdown_tab(state, index);
+        let _ = refresh_markdown_rich_after_tab_change(state);
     }
     persist_markdown_workspace(app);
 }
 
 /// 切换 Markdown 标签：保存当前快照并恢复目标标签。
 pub fn switch_markdown_tab(app: &mut QraftApp, index: usize) {
-    let switched = {
+    let (switched, rich_error) = {
         let Some(state) = app.tools.get_mut("markdown_editor") else {
             return;
         };
@@ -1395,8 +1528,15 @@ pub fn switch_markdown_tab(app: &mut QraftApp, index: usize) {
         }
         stash_active_markdown(state);
         restore_markdown_tab(state, index);
-        true
+        (true, refresh_markdown_rich_after_tab_change(state))
     };
+    if let Some(reason) = rich_error {
+        let lang = app.lang;
+        app.notify_error(
+            bi(lang, "富文本模式不可用", "Rich mode unavailable").to_string(),
+            reason.label(lang).to_string(),
+        );
+    }
     if switched {
         persist_markdown_workspace(app);
     }
@@ -1442,6 +1582,7 @@ pub fn request_close_markdown_tab(app: &mut QraftApp, index: usize) {
         restore_markdown_tab(state, index);
         stash_active_markdown(state);
         restore_markdown_tab(state, active);
+        let _ = refresh_markdown_rich_after_tab_change(state);
     }
     let pinned = state.markdown_tabs[index].pinned;
     let dirty = state.markdown_tabs[index].dirty();
@@ -1473,9 +1614,11 @@ fn close_markdown_tab_now(app: &mut QraftApp, index: usize) {
         if state.markdown_tabs.is_empty() {
             let blank = push_markdown_draft(state, String::new(), String::new());
             restore_markdown_tab(state, blank);
+            let _ = refresh_markdown_rich_after_tab_change(state);
         } else if was_active {
             let next = index.min(state.markdown_tabs.len() - 1);
             restore_markdown_tab(state, next);
+            let _ = refresh_markdown_rich_after_tab_change(state);
         } else if index < active {
             state.markdown_active_tab = active.saturating_sub(1);
         }
@@ -1629,10 +1772,70 @@ pub fn cancel_markdown_rename(app: &mut QraftApp) {
     }
 }
 
-/// 设置主区视图模式并持久化。
+/// 设置主区视图模式并持久化；进入 Rich 时构建富文本模型，不支持则保持原模式并提示。
 pub fn set_markdown_view_mode(app: &mut QraftApp, mode: MarkdownViewMode) {
-    if let Some(state) = app.tools.get_mut("markdown_editor") {
-        state.markdown_view_mode = mode;
+    let error = {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return;
+        };
+        if mode == MarkdownViewMode::Rich {
+            if state.markdown_view_mode == MarkdownViewMode::Rich {
+                return;
+            }
+            stash_active_markdown_raw(state);
+            match build_markdown_rich(state) {
+                Ok(()) => {
+                    state.markdown_view_mode = MarkdownViewMode::Rich;
+                    None
+                }
+                Err(reason) => Some(reason),
+            }
+        } else {
+            sync_markdown_rich_text(state);
+            stash_active_markdown_raw(state);
+            state.markdown_view_mode = mode;
+            state.texts.remove(MARKDOWN_RICH_KEY);
+            state.markdown_rich_langs.clear();
+            state.markdown_rich_tab = None;
+            None
+        }
+    };
+    if let Some(reason) = error {
+        let lang = app.lang;
+        app.notify_error(
+            bi(lang, "无法进入富文本模式", "Cannot open rich mode").to_string(),
+            format!(
+                "{} {}",
+                bi(lang, "暂不支持", "Not supported:"),
+                reason.label(lang)
+            ),
+        );
+        return;
+    }
+    persist_markdown_workspace(app);
+}
+
+/// 预览任务清单点击：把勾选状态回写源码（按预览第 n 个任务标记映射回原源码）。
+pub fn toggle_markdown_task(app: &mut QraftApp, preview_offset: usize, checked: bool) {
+    {
+        let lang = app.lang;
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return;
+        };
+        let source = state.input.text.clone();
+        let (_, preview) = crate::logic::markdown_ext::preview_markdown(&source, lang);
+        let Some(next) = crate::logic::markdown_ext::toggle_task_marker(
+            &source,
+            &preview,
+            preview_offset,
+            checked,
+        ) else {
+            return;
+        };
+        if next != source {
+            state.input.replace_text_recorded(next);
+            stash_active_markdown_raw(state);
+        }
     }
     persist_markdown_workspace(app);
 }
@@ -1661,7 +1864,7 @@ pub fn toggle_markdown_outline_list(app: &mut QraftApp) {
     persist_markdown_workspace(app);
 }
 
-/// 点击大纲项：源码光标跳到标题行并记录当前章节。
+/// 点击大纲项：源码光标跳到标题行；Rich 模式定位到对应标题段落。
 pub fn jump_markdown_outline(app: &mut QraftApp, index: usize) {
     let Some(state) = app.tools.get_mut("markdown_editor") else {
         return;
@@ -1670,6 +1873,21 @@ pub fn jump_markdown_outline(app: &mut QraftApp, index: usize) {
     let Some(item) = items.get(index) else {
         return;
     };
+    if state.markdown_view_mode == MarkdownViewMode::Rich
+        && let Some(rich) = state.texts.get_mut(MARKDOWN_RICH_KEY)
+    {
+        let heading = rich
+            .paragraphs()
+            .into_iter()
+            .filter(|paragraph| paragraph.block.is_heading())
+            .nth(index);
+        if let Some(paragraph) = heading {
+            let offset = paragraph.range.start.min(rich.text.len());
+            rich.set_selection(offset, offset);
+            state.markdown_active_outline = Some(index);
+            return;
+        }
+    }
     let offset = line_start_offset(&state.input.text, item.line);
     state.input.set_selection(offset, offset);
     state.markdown_active_outline = Some(index);

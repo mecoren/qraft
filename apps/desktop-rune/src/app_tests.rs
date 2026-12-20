@@ -2655,3 +2655,157 @@ fn editor_find_bar_shows_match_counter() {
     });
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn markdown_rich_mode_renders_edits_and_syncs_source() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-md-rich-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.update(|state, _| state.open_tool("markdown_editor"));
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        let doc = "# Hello\n\n**bold** text\n\n- item\n\n```rust\nfn main() {}\n```\n";
+        {
+            let state = app.tool_state("markdown_editor");
+            state.input = rune::TextEdit::new(doc);
+            state.markdown_tabs[0].text = rune::TextEdit::new(doc);
+            state.markdown_tabs[0].saved_text = doc.to_string();
+        }
+        crate::tools::documents::set_markdown_view_mode(
+            app,
+            crate::tools::documents::MarkdownViewMode::Rich,
+        );
+        let state = app.tool_state("markdown_editor");
+        assert_eq!(
+            state.markdown_view_mode,
+            crate::tools::documents::MarkdownViewMode::Rich
+        );
+        assert_eq!(state.markdown_rich_langs, vec!["rust".to_string()]);
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("markdown-rich-pane").is_some());
+    assert!(runtime.find("markdown-rich-editor").is_some());
+    runtime.update(|app, _| {
+        {
+            let state = app.tool_state("markdown_editor");
+            if let Some(rich) = state.texts.get_mut("markdown_rich") {
+                let start = rich.text.find("text").unwrap_or(0);
+                rich.set_selection(start, start + "text".len());
+            }
+        }
+        crate::tools::documents::markdown_rich_toggle_mark(app, rune::Mark::Bold);
+    });
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        let text = app.tool_state("markdown_editor").input.text.clone();
+        assert!(
+            text.contains("**text**"),
+            "rich edit should sync back: {text}"
+        );
+        crate::tools::documents::set_markdown_view_mode(
+            app,
+            crate::tools::documents::MarkdownViewMode::Split,
+        );
+        let state = app.tool_state("markdown_editor");
+        assert_eq!(
+            state.markdown_view_mode,
+            crate::tools::documents::MarkdownViewMode::Split
+        );
+        assert!(!state.texts.contains_key("markdown_rich"));
+        assert!(state.input.text.contains("**text**"));
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn markdown_rich_mode_falls_back_on_tables() {
+    let dir = std::env::temp_dir().join(format!(
+        "qraft-rune-md-rich-fallback-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.update(|state, _| state.open_tool("markdown_editor"));
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        let doc = "| a | b |\n| - | - |\n| 1 | 2 |\n";
+        {
+            let state = app.tool_state("markdown_editor");
+            state.input = rune::TextEdit::new(doc);
+            state.markdown_tabs[0].text = rune::TextEdit::new(doc);
+        }
+        crate::tools::documents::set_markdown_view_mode(
+            app,
+            crate::tools::documents::MarkdownViewMode::Rich,
+        );
+        let state = app.tool_state("markdown_editor");
+        assert_eq!(
+            state.markdown_view_mode,
+            crate::tools::documents::MarkdownViewMode::Split
+        );
+        assert!(!state.texts.contains_key("markdown_rich"));
+        assert!(state.error.is_none());
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("markdown-rich-pane").is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn markdown_preview_front_matter_alerts_and_task_toggle() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-md-task-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.update(|state, _| state.open_tool("markdown_editor"));
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        let doc = "---\ntitle: Demo\n---\n\n# Head\n\n> [!NOTE]\n> note body\n\n- [ ] task one\n";
+        {
+            let state = app.tool_state("markdown_editor");
+            state.input = rune::TextEdit::new(doc);
+            state.markdown_tabs[0].text = rune::TextEdit::new(doc);
+            state.markdown_tabs[0].saved_text = doc.to_string();
+        }
+        crate::tools::documents::set_markdown_view_mode(
+            app,
+            crate::tools::documents::MarkdownViewMode::Preview,
+        );
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("markdown-front-matter").is_some());
+    runtime.update(|app, _| {
+        let lang = app.lang;
+        let source = app.tool_state("markdown_editor").input.text.clone();
+        let (_, preview) = crate::logic::markdown_ext::preview_markdown(&source, lang);
+        let offsets = crate::logic::markdown_ext::task_marker_offsets(&preview);
+        assert_eq!(offsets.len(), 1);
+        crate::tools::documents::toggle_markdown_task(app, offsets[0], true);
+    });
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        let text = &app.tool_state("markdown_editor").input.text;
+        assert!(text.contains("- [x] task one"), "{text}");
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
