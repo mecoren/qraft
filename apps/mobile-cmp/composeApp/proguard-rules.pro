@@ -10,3 +10,6 @@
 # ZXing 通过反射访问部分实现
 -keep class com.google.zxing.** { *; }
 -dontwarn com.google.zxing.**
+
+# kotlinx-datetime 0.9 的 JvmTimeZone.toString() 引用 JDK 实现细节，核心库脱糖在 R8 侧仅需忽略该类。
+-dontwarn java.time.zone.ZoneRulesProvider

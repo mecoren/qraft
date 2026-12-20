@@ -1,6 +1,6 @@
 # Qraft Mobile ↔ 能力矩阵
 
-> 版本：1.5.0 · 46 个工具（与 `apps/desktop-tauri/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称）
+> 版本：1.6.0 · 46 个工具（与 `apps/desktop-tauri/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称）
 > 状态：✅ 完整 · ◐ 可用（有明确差异）· 每行给出证据位置。
 > 基线说明：仓库内无 Flutter 工程，移动端对标基线取桌面端工具目录与交互语义，视觉取
 > Salt Player / SaltUI 列表美学（SaltUI 主题/卡片 + Miuix 原生控件动效）。
@@ -81,17 +81,20 @@
 | json_array_table | ✅ | 表格预览、TSV/CSV | — |
 | color_converter | ✅ | HEX/RGB/HSL/HSV/CMYK、CSS 空格语法、148 个 CSS 命名色与名称反查、11 阶明暗色阶 | — |
 
-## 审计结论（2026-12-20，1.5.0）
+## 审计结论（2026-12-20，1.6.0）
 
 - 46/46 工具均有可运行实现，无占位页；目录 id/分类/双语名称与桌面端一致（`check-parity.sh` 48 个 id 含 settings/extensions）。
-- 123 项单元测试全绿；1.5.0 新增 `CapabilityUpgradeTest` 12 项，覆盖 HMAC 输出格式、OTP RFC 6238 向量、
-  JWT HS/RS/ES、HTML 全转义、正则扩展模式与代码生成、进制补码、时区、文件夹正则、JSON JMESPath/嗅探、
-  SQL 方言与 PNG 64 色调色板。
-- 1.5.0 将 `regex_tester`、`sql_formatter` 提升为完整能力，并补齐 `jwt_parser`、`hmac_generator`、`otp_generator`、
-  `html_codec`、`number_base_converter`、`timestamp_converter`、`image_converter` 的差异项；仍保留 11 个工具标记 ◐
-  （json/yaml/toml/png_compressor/image_metadata/text_compare/markdown/folder_analyzer/pdf/office/ip_parser），差异均记录在上表。
+- 171 项单元测试全绿（`--rerun-tasks`）；1.6.0 新增 `DiffWorkspaceTest` 8、`FolderInspectTest` 7、
+  `ImageMetadataDeepTest` 6、`JsonWorkspaceCapabilityTest` 8、`YamlFormatterDeepTest` 8、`TomlFormatterDeepTest` 6、
+  `MarkdownMathMermaidTest` 5，共 48 项。
+
+- 1.6.0 将 `text_compare`、`folder_analyzer`、`image_metadata`、`json_formatter`、`yaml_formatter`、`toml_formatter`
+  提升为完整能力，并补齐 Markdown 数学公式与 Mermaid 流程图/时序图预览；能力矩阵为 **41 ✅ / 5 ◐**。
+- 保留的 5 个 ◐ 工具与差异：`png_compressor`（非 OxiPNG/pngquant 等价）、`markdown_editor`（数学为 Unicode 线性排版、
+  Mermaid 仅 flowchart/sequenceDiagram）、`pdf_editor`（无表单填写/批注）、`office_editor`（无分页渲染/版式还原与 docx 写回）、
+  `ip_parser`（本地优先不联网，无归属地查询）。
 - 交互骨架（首页、搜索、分类、收藏、最近、设置、关于、更新日志、深色模式、返回栈）与桌面端信息架构一致；
-  主题/卡片使用 SaltUI，控件使用 Miuix 原生动效，自绘图标受限于“仅 Miuix 与 SaltUI 两套 UI 库”约束。
+  主题/卡片使用 SaltUI，控件使用 Miuix 原生动效，芯片/底栏选中态带颜色过渡动画，Mermaid 图表带无障碍描述。
 - 交互与性能：主题切换不重建内容树；搜索保留底栏；配置选项芯片自动换行不裁切；搜索索引首次搜索时惰性构建；
   格式化、比较、正则、哈希、Cron 等重计算在后台线程防抖执行；图片解码/转换/压缩与 Office/PDF 解析均在 IO/Default 线程。
 - 发版门禁：`scripts/check.sh`（单测 + Debug + TODO + 目录对标 + `parity-report --check` + 脚本语法）、`scripts/release.sh`

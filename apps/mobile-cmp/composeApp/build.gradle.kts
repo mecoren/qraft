@@ -50,6 +50,11 @@ kotlin {
     }
 }
 
+dependencies {
+    // kotlinx-datetime 0.9 在 JVM/Android 侧依赖 java.time，minSdk 24 需要核心库脱糖。
+    add("coreLibraryDesugaring", libs.desugar.jdk.libs)
+}
+
 android {
     namespace = "cn.wait.qraft.mobile"
     compileSdkVersion("android-37.2")
@@ -107,6 +112,7 @@ android {
     }
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
