@@ -31,6 +31,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import cn.wait.qraft.mobile.core.Strings
+import cn.wait.qraft.mobile.core.engines.DocxBlock
+import cn.wait.qraft.mobile.core.engines.DocxEditor
+import cn.wait.qraft.mobile.core.engines.DocxPageItem
 import cn.wait.qraft.mobile.core.engines.HtmlCodec
 import cn.wait.qraft.mobile.ui.components.LinearInput
 import cn.wait.qraft.mobile.ui.components.OptionChips
@@ -73,6 +76,7 @@ private data class OfficeDocument(
     val kind: String,
     val title: String,
     val text: String = "",
+    val docxBlocks: List<DocxBlock> = emptyList(),
     val slides: List<OfficeSlide> = emptyList(),
     val sheets: List<OfficeSheet> = emptyList(),
     val truncated: Boolean = false,
@@ -88,7 +92,15 @@ private data class CellEdit(
 private fun parseOfficeDocument(file: PickedFile, strings: Strings): OfficeDocument {
     val extension = file.name.substringAfterLast('.', "").lowercase()
     return when (extension) {
-        "docx" -> OfficeDocument("docx", file.name, text = extractDocx(file.bytes))
+        "docx" -> {
+            val blocks = DocxEditor.blocks(file.bytes)
+            OfficeDocument(
+                kind = "docx",
+                title = file.name,
+                text = DocxEditor.plainText(blocks),
+                docxBlocks = blocks,
+            )
+        }
         "pptx" -> OfficeDocument("pptx", file.name, slides = extractPptx(file.bytes))
         "xlsx" -> {
             val (sheets, truncated) = extractXlsxWorkbook(file.bytes)
@@ -112,6 +124,9 @@ fun OfficeToolScreenImpl(strings: Strings) {
     var busy by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<CellEdit?>(null) }
     var editValue by remember { mutableStateOf("") }
+    var officeBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var docxEdits by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var editingParagraph by remember { mutableStateOf<Int?>(null) }
     var saved by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val open = rememberOpenFile(onError = { error = it.message ?: strings.t("读取失败", "Read failed") }) { file ->
@@ -121,8 +136,11 @@ fun OfficeToolScreenImpl(strings: Strings) {
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { parseOfficeDocument(file, strings) } }
             result.onSuccess {
+                officeBytes = file.bytes
                 document = it
                 activeSheet = 0
+                docxEdits = emptyMap()
+                editingParagraph = null
                 saved = null
                 error = null
             }.onFailure { error = it.message ?: strings.t("解析 Office 文件失败", "Failed to parse Office file") }
@@ -213,6 +231,73 @@ fun OfficeToolScreenImpl(strings: Strings) {
                             }
                         }
                     }
+                    "docx" -> {
+                        val docxPages = remember(doc.docxBlocks, docxEdits) {
+                            DocxEditor.paginate(doc.docxBlocks, docxEdits)
+                        }
+                        Column(
+                            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                        ) {
+                            if (docxPages.isEmpty() || docxPages.all { it.items.isEmpty() }) {
+                                QraftCard(Modifier.fillMaxWidth()) {
+                                    Text(
+                                        strings.t("此文档没有可显示的正文。", "This document has no body text."),
+                                        style = Linear.Subtitle,
+                                        color = Linear.Ink2,
+                                    )
+                                }
+                            }
+                            docxPages.forEachIndexed { pageIndex, page ->
+                                QraftCard(
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                                    contentPadding = PaddingValues(16.dp),
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        page.items.forEach { item ->
+                                            when (item) {
+                                                is DocxPageItem.ParagraphItem -> {
+                                                    val style = when (item.heading) {
+                                                        1 -> Linear.PageTitle.copy(fontSize = 22.sp, lineHeight = 28.sp)
+                                                        2 -> Linear.Title.copy(fontSize = 19.sp, lineHeight = 25.sp)
+                                                        3 -> Linear.Title.copy(fontSize = 17.sp, lineHeight = 23.sp)
+                                                        else -> Linear.Body
+                                                    }
+                                                    Text(
+                                                        text = if (item.list) "• ${item.text}" else item.text,
+                                                        style = style,
+                                                        color = Linear.Ink,
+                                                        modifier = Modifier.clickable {
+                                                            editingParagraph = item.paragraphIndex
+                                                            editValue = item.text
+                                                        },
+                                                    )
+                                                }
+                                                is DocxPageItem.TableItem -> Column(
+                                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                ) {
+                                                    item.rows.forEachIndexed { rowIndex, row ->
+                                                        Text(
+                                                            text = row.joinToString("  |  "),
+                                                            style = if (rowIndex == 0) Linear.Meta else Linear.MetaRegular,
+                                                            color = if (rowIndex == 0) Linear.Ink else Linear.Ink2,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            "${pageIndex + 1} / ${docxPages.size}",
+                                            style = Linear.Caption,
+                                            color = Linear.Ink3,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     else -> QraftCard(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp),
                         contentPadding = PaddingValues(14.dp),
@@ -237,6 +322,24 @@ fun OfficeToolScreenImpl(strings: Strings) {
                         saver.save("$base-qraft.xlsx", XLSX_MIME, bytes)
                     })
                 }
+            } else if (doc.kind == "docx") {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    SecondaryButton(strings.t("导出 DOCX", "Export DOCX"), {
+                        val bytes = officeBytes ?: return@SecondaryButton
+                        scope.launch {
+                            val edited = withContext(Dispatchers.IO) {
+                                runCatching { DocxEditor.rewrite(bytes, docxEdits) }
+                            }
+                            edited.onSuccess { out ->
+                                val base = doc.title.substringBeforeLast('.', "document")
+                                saver.save("$base-qraft.docx", DOCX_MIME, out)
+                            }.onFailure { error = it.message ?: strings.t("导出 DOCX 失败", "DOCX export failed") }
+                        }
+                    })
+                }
             }
             if (doc.truncated) {
                 Text(
@@ -256,6 +359,10 @@ fun OfficeToolScreenImpl(strings: Strings) {
                         "${doc.sheets.size} sheets · ${doc.sheets.sumOf { it.rows.size }} rows",
                     )
                     "pptx" -> strings.t("${doc.slides.size} 页", "${doc.slides.size} slides")
+                    "docx" -> strings.t(
+                        "${doc.docxBlocks.count { it is DocxBlock.Paragraph }} 段 · 已编辑 ${docxEdits.size} 段",
+                        "${doc.docxBlocks.count { it is DocxBlock.Paragraph }} paragraphs · ${docxEdits.size} edited",
+                    )
                     else -> strings.t("${doc.text.length} 字符", "${doc.text.length} chars")
                 },
                 fontSize = 12.sp,
@@ -268,8 +375,8 @@ fun OfficeToolScreenImpl(strings: Strings) {
         } else {
             InfoCard(
                 strings.t(
-                    "docx 提取正文与表格、pptx 提取每页文字/备注/图片数、xlsx 支持多工作表与公式并保留公式导出；旧版 doc/xls/ppt 会提示转换。",
-                    "docx extracts text and tables, pptx extracts slide text/notes/image counts, and xlsx supports multiple sheets and formulas on export; legacy doc/xls/ppt shows a conversion hint.",
+                    "docx 分页纸张预览与段落编辑写回（保留段落/字体样式）、pptx 提取每页文字/备注/图片数、xlsx 支持多工作表与公式并保留公式导出；旧版 doc/xls/ppt 会提示转换。",
+                    "docx offers paginated paper preview and paragraph editing with style-preserving writeback, pptx extracts slide text/notes/image counts, and xlsx supports multiple sheets and formulas on export; legacy doc/xls/ppt shows a conversion hint.",
                 ),
             )
         }
@@ -323,6 +430,45 @@ fun OfficeToolScreenImpl(strings: Strings) {
                                 document = doc.copy(sheets = sheets)
                             }
                             editing = null
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    editingParagraph?.let { index ->
+        Dialog(onDismissRequest = { editingParagraph = null }) {
+            QraftCard(Modifier.fillMaxWidth()) {
+                Text(
+                    strings.t("编辑段落", "Edit paragraph"),
+                    style = Linear.Title,
+                    color = Linear.Ink,
+                )
+                Text(
+                    strings.t("保存后按段落写回 DOCX，保留段落属性与首个 run 样式。", "Saved back to the DOCX paragraph, keeping paragraph properties and the first run style."),
+                    style = Linear.Caption,
+                    color = Linear.Ink3,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                LinearInput(
+                    value = editValue,
+                    onValueChange = { editValue = it },
+                    singleLine = false,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ActionChip(strings.t("取消", "Cancel"), { editingParagraph = null })
+                    PrimaryButton(
+                        text = strings.t("保存", "Save"),
+                        onClick = {
+                            docxEdits = docxEdits + (index to editValue)
+                            editingParagraph = null
                         },
                     )
                 }
@@ -405,6 +551,7 @@ private fun columnName(index: Int): String {
 }
 
 private const val XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+private const val DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 private fun unzip(bytes: ByteArray): Map<String, ByteArray> {
     val result = mutableMapOf<String, ByteArray>()

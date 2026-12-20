@@ -353,7 +353,7 @@ val TOOL_CATALOG: List<ToolSpec> = listOf(
     ToolSpec(
         id = "office_editor",
         name = LText("Office 工具", "Office Viewer"),
-        description = LText("查看 docx 文本、xlsx 表格（可编辑导出）与 pptx 文本", "View docx text, xlsx sheets (editable export) and pptx text"),
+        description = LText("docx 分页预览与段落编辑导出、xlsx 表格编辑导出与 pptx 文本预览", "docx paginated preview with paragraph editing/export, xlsx sheet editing/export and pptx preview"),
         category = ToolCategory.Editor,
         glyph = "DOC",
         keywords = listOf("office", "word", "excel", "docx", "xlsx", "pptx", "文档", "表格"),
