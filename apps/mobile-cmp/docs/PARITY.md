@@ -66,7 +66,7 @@
 | folder_analyzer | ✅ | SAF 递归统计、文本行/词、文件名搜索与内容搜索（关键词/正则，100 条上限）；单文件检查模式：扩展名分类、魔数嗅探、NUL 二进制判定、BOM/UTF-8/GBK 解码、行/词/字符、SHA-256 与前 30 行预览（口径对齐桌面端 `folder_analyzer/file`） | 单次检查读取上限 64 MiB（与桌面端一致） |
 | text_editor | ✅ | 多标签、语法高亮（JSON/XML/Kotlin/JS/SQL/Markdown/YAML/TOML/自动）、查找替换、打开/另存、持久 URI 与草稿、全高滚动 | 无文件夹树、LSP 与文件历史 |
 | pdf_editor | ✅ | 阅读、翻页、缩放、导出副本；PDF 版本/页数/加密标记；PDFBox-Android 读写 AcroForm（文本/复选/单选/下拉/列表填写并刷新外观，CJK 退回 NeedAppearances）；文本/便签/高亮/删除线叠加批注（点按页面定位，可多页/移除）；逐项容错（越界页/非 WinAnsi 文本跳过并回报 errors） | 批注文本使用 Helvetica（非拉丁字符跳过并提示，与桌面 pdf-lib 口径一致）；加密 PDF 仅展示元数据；不提供自由手写签名 |
-| office_editor | ◐ | docx 正文与表格、pptx 标题/正文/备注/图片数、xlsx 多工作表与公式单元格编辑并多表导出 | 无分页渲染/版式还原与 docx 写回 |
+| office_editor | ✅ | docx 分页纸张预览（按显示宽度拍版、显式分页符、约 30 行/页）、段落点按编辑与 XML 写回（保留 `pPr`/首 `rPr`、OOXML 转义、索引对齐表格内段落）、表格预览；pptx 标题/正文/备注/图片数；xlsx 多工作表与公式单元格编辑并多表导出；旧版 doc/xls/ppt 转换指引 | 分页为近似拍版非 Word 版式引擎；仅支持段落文本编辑（不保留同段多 run 富文本差异） |
 
 ## 转换器
 
