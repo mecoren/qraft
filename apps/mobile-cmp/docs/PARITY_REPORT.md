@@ -1,7 +1,7 @@
 # Qraft Mobile 对标报告
 
 > 自动生成，请勿手改；运行 `bash scripts/parity-report.sh` 更新，`--check` 校验与当前状态一致。
-> 当前版本：1.8.1 (10)
+> 当前版本：1.9.0 (11)
 
 ## 目录与能力矩阵
 
@@ -10,7 +10,7 @@
 | 移动端目录 id | 48 |
 | 桌面端目录 id（tool-catalog.ts） | 48 |
 | 目录一致性 | ✅ 一致 |
-| 能力矩阵版本头 | > 版本：1.8.1 · 46 个工具（与 `apps/desktop-tauri/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称） |
+| 能力矩阵版本头 | > 版本：1.9.0 · 46 个工具（与 `apps/desktop-tauri/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称） |
 | 能力矩阵工具行 | 46 |
 | ✅ 完整 | 46 |
 | ◐ 可用（有明确差异） | 0 |
@@ -24,7 +24,7 @@
 | 项目 | 值 |
 | --- | --- |
 | 单元测试方法数 (@Test) | 207 |
-| 当前版本更新日志条目 | ✅ 已包含 [1.8.1] |
+| 当前版本更新日志条目 | ✅ 已包含 [1.9.0] |
 | 发布产物 | 由 `scripts/release.sh` 生成于 `release/v<version>/`（git 忽略，不入库），`verify-release.sh` 校验 |
 
 ## UI 依赖约束（仅 Miuix）

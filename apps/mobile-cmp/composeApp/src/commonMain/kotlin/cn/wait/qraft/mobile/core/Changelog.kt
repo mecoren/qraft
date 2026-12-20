@@ -10,6 +10,17 @@ data class ChangelogEntry(
 /** 应用内更新日志，与 `apps/mobile-cmp/CHANGELOG.md` 同源维护，中英文成对。 */
 val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "1.9.0",
+        date = "2026-12-21",
+        summary = LText("触感与预测返回真实接线、英文错误本地化与发布门禁加固", "Wired haptics and predictive back, localized errors and hardened release gates"),
+        changes = listOf(
+            LText("触感设置统一注入 Miuix 控件与自定义点击，支持关闭/系统/自定义强度与反向效果", "Haptics now apply to Miuix controls and custom clicks, honoring off/system/custom strength and reverse effects"),
+            LText("预测返回开关接入 PredictiveBackHandler 与手势进度转场，关闭时回退传统返回", "Predictive back now drives PredictiveBackHandler and gesture-progress transitions, falling back to legacy back when disabled"),
+            LText("英文界面引擎错误全部本地化，IP 归属地按界面语言请求；发布校验仅允许 ip-api.com 明文白名单", "English engine errors are localized, IP geolocation follows the interface language, and release checks allow only the ip-api.com cleartext whitelist"),
+            LText("版本升至 1.9.0 / 11，单测 201 → 207 项", "Version bumped to 1.9.0 / 11 with 207 unit tests"),
+        ),
+    ),
+    ChangelogEntry(
         version = "1.8.1",
         date = "2026-12-21",
         summary = LText("Android Lint 阻断修复、纯 Miuix 门禁加固与发布流程收口", "Android Lint fixes, stricter Miuix-only gate and release hardening"),

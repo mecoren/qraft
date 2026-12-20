@@ -2,6 +2,35 @@
 
 遵循 Keep a Changelog，版本号与 `version.properties` 同步。
 
+## [1.9.0] - 2026-12-21
+
+在 1.8.1 基础上把外观设置中的触感与预测返回真正接入运行时，补齐英文界面错误本地化与归属地语言参数，并强化发布网络白名单校验。
+
+### Added
+
+- 配置化触感：通过 `LocalHapticFeedback` 向全部 Miuix 控件注入统一实现，覆盖开关、自定义点击、工具栏按钮、弹窗按钮、列表项与工具动作；支持关闭、系统默认、自定义强度与反向效果，API < 26 自动回退系统反馈。
+- 预测返回：`predictiveBack` 开关接入 `PredictiveBackHandler`，手势进度驱动当前页位移/缩放/透明度，取消时复位；关闭时沿用传统 `BackHandler`。
+- 英文错误本地化：`localizeError` 覆盖全部固定引擎错误与动态模板，`ErrorCard` 与 Markdown 打开错误接入；新增源码级单测扫描引擎错误确保均有英文映射。
+- IP 归属地查询按界面语言传递 `lang=zh-CN` / `lang=en`。
+- `verify-release.sh` 新增源码网络白名单校验：仅允许 `ip-api.com` 明文域且 `base-config` 禁止明文。
+
+### Changed
+
+- 版本升至 1.9.0，versionCode 11；单测 201 → 207 项；能力矩阵保持 46 ✅ / 0 ◐。
+- README、能力矩阵、发布流程、性能采样与对标报告同步到 1.9.0。
+
+### Fixed
+
+- 修复设置页「预测返回手势」仅持久化、未影响返回处理的问题。
+- 修复关闭触感/自定义触感设置未覆盖 Miuix 控件与自定义点击的问题。
+- 修复英文界面下引擎错误与工具兜底错误仍显示中文的问题。
+
+### Known limitations
+
+- 仓库内无 Flutter 工程，无法执行同一源码 1:1 像素或同机 Flutter 性能 A/B。
+- 仅配置并验证 Android 目标（minSdk 24 / targetSdk 37）。
+- 平台边界与 1.8.x 相同：PDF 批注 Helvetica、Office 近似分页、Markdown 子集渲染、PNG 非极限压缩、栏模糊需 Android 13+。
+
 ## [1.8.1] - 2026-12-21
 
 1.8.0 的质量加固版本：修复 Android Lint 阻断，收紧纯 Miuix 与发布门禁，并补齐 Android 13 单色启动图标。
