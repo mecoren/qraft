@@ -19,7 +19,7 @@
 | 参考与基准审计 | 参考 opencode / opencode-rune / rune / CodeNomad / darkline 的 rune 用法与 UI/性能实践；以 Tauri 参考壳逐工具/壳层审计，核对并收口 9 项用户可见差异（见 §4），其余外围差异如实写入 README 边界 |
 | UI / 交互与健壮性 | 31 处主滚动视口加 `scroll_edge_fade`；页面级 `panic_boundary` + 整窗 `recover_panics_with` + `panic.log` 落盘与重试；关于页组件清单改为 Rune 壳专用（4 核心 + 52 依赖）；新增 `clipboard` 场景（53 场景） |
 | 截图矩阵 | 53/53 场景 ×1200×800 非空（135,704–590,222 B）；24/24 窄宽（900×640 / 800×600 × 12 场景）非空（126,553–352,626 B）；异步场景 `markdown-math` / PDF 四场景 / `office` 以 `--at 2 --settle --realtime` 补采并核对真实渲染 |
-| 生产交付 | 见 §6.3–§6.4（release 构建 / 便携包 / 真窗性能） |
+| 生产交付 | release 构建 `--locked --no-default-features` 退出 0（28m26s）→ exe **76,345,856 B（72.81 MiB）** sha256 `bf849287…c436`；干净 checkout @ `27940539` 打包 → 便携 zip **30,644,203 B（29.22 MiB）** sha256 `c25fa51e…cf2b` + SBOM **526 组件**，`verify-portable --require-clean` 连续两次 **5/5 OK**；真窗性能复测 3 轮中位 **33.1ms / 65.06MB / 0%**，三项预算全部满足（第 49 轮 idle 遗留关闭） |
 
 ## 2. 最新 dev 快照升级（`02ea4e24` → merge `38a46448`）
 
@@ -114,7 +114,13 @@ release --check: 静态接线通过（未编译）
 
 - release 构建：`cargo build --release --locked --no-default-features` 退出 0，耗时 **28m 26s**（fat LTO）；
   `qraft-rune.exe` **76,345,856 B（72.81 MiB）**，sha256 `bf84928788612796f318918d77625448f2a3f5d37d20be97dc07dc982f64c436`。
-- 便携包：待填。
+- 便携包（干净 worktree @ `27940539` 运行 `node scripts/package.mjs`）：
+  `dist/Qraft-0.3.8-Windows-Amd64-Rune-Portable.zip` **30,644,203 B（29.22 MiB）**，
+  sha256 `c25fa51ea634a4faaa0cc1827a986876319f0baa8232c5dca786846c1576cf2b`；
+  `verify-portable.mjs --require-clean` 连续两次 **5/5 OK**（SHA-256、4/4 条目无目录壳、exe FileVersion 0.3.8、
+  VERSION.txt 版本/git/rune 快照/rustc、SBOM 526 组件/serial 一致）。
+- SBOM：`dist/qraft-rune-sbom.cdx.json`，CycloneDX 1.5，**526 组件**（与 lock 包数一致）。
+- 打包后本文件与账本有文档回填提交（与往轮一致：包内 VERSION.txt / SBOM 记录打包提交 `27940539`）。
 - NSIS 安装器：本轮未重新打包（脚本与 40 扩展名 / ProgID 对账校验通过，便携包为完整复验对象）。
 
 ### 6.4 真窗性能
@@ -168,4 +174,4 @@ cd ../.. && node scripts/check-rune-parity.mjs --release --write
   无隐藏未变更/行内差异/折叠/相似度；全局搜索功能模式无工具区块锚点与设置字段级定位；设置仅 Linear 明暗外观。
 - 既有外部阻断项不变：编辑器 Minimap/吸顶/参考线/补全（`CodeEditor` 绘制钩子）、LSP、Office 版式还原、
   Markdown WYSIWYG、PDF CMap/CJK、仅 Windows x64 发布、签名/公证、NVDA/IME 真机等均未伪装完成。
-- release 构建与真窗性能读数见 §6.3–§6.4。
+- 本轮未重新打包 NSIS 安装器、未运行跨平台实机验证。
