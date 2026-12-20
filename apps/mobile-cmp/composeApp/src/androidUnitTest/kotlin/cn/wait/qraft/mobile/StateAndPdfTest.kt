@@ -1,9 +1,11 @@
 package cn.wait.qraft.mobile
 
 import cn.wait.qraft.mobile.core.AppLanguage
+import cn.wait.qraft.mobile.core.AppSettings
 import cn.wait.qraft.mobile.core.BottomBarStyle
 import cn.wait.qraft.mobile.core.HapticStrength
 import cn.wait.qraft.mobile.core.KeyValueStore
+import cn.wait.qraft.mobile.core.PaletteStyleOption
 import cn.wait.qraft.mobile.core.QraftState
 import cn.wait.qraft.mobile.core.ThemeMode
 import cn.wait.qraft.mobile.core.ThemeType
@@ -188,6 +190,79 @@ class QraftStateTest {
         assertTrue(legacy.settings.materialYou)
         val invalidSeed = QraftState(MemoryStore(mapOf("settings.customSeedColor" to "#zzz")))
         assertEquals("", invalidSeed.settings.customSeedColor)
+    }
+
+    @Test
+    fun invalidSettingsClampAndFallBackWithoutCrashing() {
+        val hostile = QraftState(
+            MemoryStore(
+                mapOf(
+                    "settings.theme" to "Neon",
+                    "settings.language" to "Klingon",
+                    "settings.themeType" to "Glass",
+                    "settings.paletteStyle" to "99",
+                    "settings.pureBlack" to "maybe",
+                    "settings.fontScale" to "9.5",
+                    "settings.contentScale" to "0.1",
+                    "settings.hapticStrength" to "Extreme",
+                    "settings.topBarStyle" to "Broken",
+                    "settings.bottomBarStyle" to "Broken",
+                ),
+            ),
+        ).settings
+        assertEquals(ThemeMode.System, hostile.themeMode)
+        assertEquals(AppLanguage.Zh, hostile.language)
+        assertEquals(ThemeType.Default, hostile.themeType)
+        assertEquals(PaletteStyleOption.entries.lastIndex, hostile.paletteStyle)
+        assertFalse(hostile.pureBlack)
+        assertEquals(AppSettings.MAX_SCALE, hostile.fontScale)
+        assertEquals(AppSettings.MIN_SCALE, hostile.contentScale)
+        assertEquals(HapticStrength.Medium, hostile.hapticStrength)
+        assertEquals(TopBarStyle.Os4, hostile.topBarStyle)
+        assertEquals(BottomBarStyle.Os4, hostile.bottomBarStyle)
+
+        val negativePalette = QraftState(MemoryStore(mapOf("settings.paletteStyle" to "-3"))).settings
+        assertEquals(0, negativePalette.paletteStyle)
+        val invalidScale = QraftState(MemoryStore(mapOf("settings.fontScale" to "NaN"))).settings
+        assertEquals(1f, invalidScale.fontScale)
+    }
+
+    @Test
+    fun legacyDynamicColorOnlyAppliesWhenNewKeyIsMissing() {
+        val legacyOnly = QraftState(MemoryStore(mapOf("settings.dynamicColor" to "true")))
+        assertTrue(legacyOnly.settings.materialYou)
+
+        val explicitNew = QraftState(
+            MemoryStore(
+                mapOf(
+                    "settings.dynamicColor" to "true",
+                    "settings.materialYou" to "false",
+                ),
+            ),
+        )
+        assertFalse(explicitNew.settings.materialYou)
+    }
+
+    @Test
+    fun everyAppearanceEnumRoundTripsThroughPersistence() {
+        val store = MemoryStore()
+        val state = QraftState(store)
+        ThemeType.entries.forEach { type ->
+            state.updateSettings { it.copy(themeType = type) }
+            assertEquals(type, QraftState(store).settings.themeType)
+        }
+        TopBarStyle.entries.forEach { style ->
+            state.updateSettings { it.copy(topBarStyle = style) }
+            assertEquals(style, QraftState(store).settings.topBarStyle)
+        }
+        BottomBarStyle.entries.forEach { style ->
+            state.updateSettings { it.copy(bottomBarStyle = style) }
+            assertEquals(style, QraftState(store).settings.bottomBarStyle)
+        }
+        HapticStrength.entries.forEach { strength ->
+            state.updateSettings { it.copy(hapticStrength = strength) }
+            assertEquals(strength, QraftState(store).settings.hapticStrength)
+        }
     }
 }
 

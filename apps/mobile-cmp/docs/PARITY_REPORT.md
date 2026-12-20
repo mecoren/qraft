@@ -23,7 +23,7 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 单元测试方法数 (@Test) | 198 |
+| 单元测试方法数 (@Test) | 201 |
 | 当前版本更新日志条目 | ✅ 已包含 [1.7.0] |
 | 发布产物 | 由 `scripts/release.sh` 生成于 `release/v<version>/`（git 忽略，不入库），`verify-release.sh` 校验 |
 
@@ -39,5 +39,6 @@
 | miuix-preference | top.yukonga.miuix.kmp:miuix-preference | miuix |
 
 - 允许的 UI 库仅 Miuix（top.yukonga.miuix.kmp）。
-- Material/第三方 UI 引用扫描：✅ 未发现
+- Material/第三方 UI 依赖声明扫描：✅ 未发现
+- Material/SaltUI/原生 BasicTextField 源码扫描：✅ 未发现
 - UI 库声明数：6

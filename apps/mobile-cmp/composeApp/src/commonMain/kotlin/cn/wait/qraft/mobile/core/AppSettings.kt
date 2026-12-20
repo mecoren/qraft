@@ -162,10 +162,12 @@ class SettingsRepository(private val store: KeyValueStore) {
         val pureBlack = store.getString(KEY_PURE_BLACK)?.toBooleanStrictOrNull() ?: false
         val dimImages = store.getString(KEY_DIM_IMAGES)?.toBooleanStrictOrNull() ?: true
         val blurBars = store.getString(KEY_BLUR_BARS)?.toBooleanStrictOrNull() ?: false
-        val fontScale = (store.getString(KEY_FONT_SCALE)?.toFloatOrNull() ?: 1f)
-            .coerceIn(AppSettings.MIN_SCALE, AppSettings.MAX_SCALE)
-        val contentScale = (store.getString(KEY_CONTENT_SCALE)?.toFloatOrNull() ?: 1f)
-            .coerceIn(AppSettings.MIN_SCALE, AppSettings.MAX_SCALE)
+        val fontScale = store.getString(KEY_FONT_SCALE)?.toFloatOrNull()
+            ?.takeIf { it.isFinite() }
+            ?.coerceIn(AppSettings.MIN_SCALE, AppSettings.MAX_SCALE) ?: 1f
+        val contentScale = store.getString(KEY_CONTENT_SCALE)?.toFloatOrNull()
+            ?.takeIf { it.isFinite() }
+            ?.coerceIn(AppSettings.MIN_SCALE, AppSettings.MAX_SCALE) ?: 1f
         val predictiveBack = store.getString(KEY_PREDICTIVE_BACK)?.toBooleanStrictOrNull() ?: true
         val hapticFeedback = store.getString(KEY_HAPTIC)?.toBooleanStrictOrNull() ?: true
         val customHaptics = store.getString(KEY_CUSTOM_HAPTICS)?.toBooleanStrictOrNull() ?: false
