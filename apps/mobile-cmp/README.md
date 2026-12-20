@@ -14,15 +14,15 @@ cd apps/mobile-cmp
 ./gradlew :composeApp:assembleRelease   # 需本地签名配置，见 docs/RELEASE.md
 bash scripts/check.sh                   # CI 等价门禁（JDK 自动解析 + 单测 + Debug + 目录对标 + 对标报告 + 脚本语法）
 bash scripts/check-parity.sh            # 与桌面端 tool-catalog 的 48 个 id / 实现入口/能力矩阵一致性
-bash scripts/changelog-section.sh 1.6.0 # 提取指定版本更新日志并校验存在
+bash scripts/changelog-section.sh 1.8.0 # 提取指定版本更新日志并校验存在
 bash scripts/release.sh                 # 单测 + Debug + Release 通用/分 ABI APK/AAB + SHA256 + 清单/说明 + 产物校验
 bash scripts/verify-release.sh          # 版本/多 ABI/签名/校验和/体积/权限/清单完整性校验
 bash scripts/parity-report.sh           # 生成常态化对标报告 docs/PARITY_REPORT.md
-bash scripts/promote-release.sh --version 1.6.0 --stage internal  # 灰度/正式推进与回滚记录
+bash scripts/promote-release.sh --version 1.8.0 --stage internal  # 灰度/正式推进与回滚记录
 bash scripts/perf-sample.sh             # 已连接设备上的冷启动 / 温启动 / PSS 采样（Markdown）
 ```
 
-当前版本 **1.7.0**：46 个工具、197 项引擎/状态/二进制单测；采用 Miuix OS4 顶栏与玻璃胶囊底部菜单、
+当前版本 **1.8.0**：46 个工具、201 项引擎/状态/二进制单测；采用纯 Miuix 单栈，OS4 顶栏与玻璃胶囊底部菜单、
 横向滑动主页签、主题设置页与原生组件，
 PNG 支持自适应调色板 Indexed PNG 与批量 ZIP，IP 解析器支持显式白名单归属地查询，PDF 支持表单填写与批注，
 Office 支持 docx 分页与段落编辑导出，Markdown 支持二维公式与六类 Mermaid 图表；能力矩阵 46 ✅ / 0 ◐。
@@ -39,7 +39,7 @@ JDK 17+）、Android SDK（compileSdk 37.2）、Gradle wrapper 9.9.4；AGP 9.5.3
 
 - Compose Multiplatform 1.13.0 / Kotlin 2.5.0 / AGP 9.5.3 / Gradle 9.9.4
 - Miuix UI 0.9.5-rc06（ui / icons-symbol / blur / glass / material / preference，OS4 顶栏、底栏、卡片与偏好项）
-- 无其它 UI 框架
+- 无其它 UI 框架；源码门禁禁止 Material、SaltUI 与原生 `BasicTextField`
 - kotlinx-coroutines 1.11.0 / kotlinx-serialization 1.13.0 / kotlinx-datetime 0.9.0 / Okio 3.18.2
 - AndroidX Activity Compose 1.13.1 / Core KTX 1.20.0 / DocumentFile 1.1.0 / ZXing 3.6.0 / desugar_jdk_libs 2.1.5
 - BouncyCastle 1.87（bcprov / bcpkix，加密私钥与证书扩展解析）

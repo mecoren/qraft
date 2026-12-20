@@ -13,9 +13,9 @@
 | 节点 | 交付物 | 验收条件 | 预估 | 状态 |
 | --- | --- | --- | --- | --- |
 | Z0 基线与计划 | 分支 `feat/mobile-cmp-v1.8`；1.8.0 原子计划与账本；复核未提交 Miuix OS4 改动 | 基线 `check.sh` 通过；198 项单测 `--rerun-tasks` 全绿 | 0.2h | ✅ |
-| Z1 纯 Miuix 单栈收口 | 首页搜索、`CodeArea`、语法高亮编辑器迁至 Miuix `TextField`；清理源码/文档 SaltUI 残留；源码 UI 组件白名单扫描零命中 | `Material` / `SaltUI` / `BasicTextField` 源码扫描零命中；`assembleDebug` 与单测通过 | 2h | ⏳ |
-| Z2 壳层与交互修复 | 修复详情页系统栏 inset 双重叠加；主题设置颜色选择取消语义、明暗预览双语文案；保持设置持久化与旧键兼容 | 编译通过；设置往返单测覆盖新增边界；模拟器走查无遮挡 | 1.5h | ⏳ |
-| Z3 门禁与对标自动化 | `parity-report.sh` 增加源码 UI 依赖扫描；补设置边界单测；常态化对标报告重新生成 | `check.sh`、`check-parity.sh`、`parity-report.sh --check` 通过 | 1h | ⏳ |
+| Z1 纯 Miuix 单栈收口 | 首页搜索、`CodeArea`、语法高亮编辑器迁至 Miuix `TextField`；清理源码/文档 SaltUI 残留；源码 UI 组件白名单扫描零命中 | `Material` / `SaltUI` / `BasicTextField` 源码扫描零命中；`assembleDebug` 与单测通过 | 2h | ✅ |
+| Z2 壳层与交互修复 | 修复详情页系统栏 inset 双重叠加；主题设置颜色选择取消语义、明暗预览双语文案；保持设置持久化与旧键兼容 | 编译通过；设置往返单测覆盖新增边界；模拟器走查无遮挡 | 1.5h | ✅ |
+| Z3 门禁与对标自动化 | `parity-report.sh` 增加源码 UI 依赖扫描；补设置边界单测；常态化对标报告重新生成 | `check.sh`、`check-parity.sh`、`parity-report.sh --check` 通过 | 1h | ✅ |
 | Z4 视觉与性能验证 | 模拟器安装 1.8.0 包，走查明/暗首页、搜索、设置、主题设置与工具页；3 轮冷/温启动与 PSS 采样回填 `PERF.md` | 截图无溢出遮挡；采样记录完整，指标不劣于 1.7.0 | 1.5h | ⏳ |
 | Z5 1.8.0 正式发版 | 版本升至 1.8.0/9；`CHANGELOG.md` 与 `Changelog.kt` 双日志；README/PARITY/RELEASE/PLAN/报告同步；签名构建、产物校验、灰度推进与回滚演练 | `check.sh`×2、`release.sh`、`verify-release.sh`×2、灰度/回滚演练、全部脚本语法通过 | 2.5h | ⏳ |
 | Z6 交付验收 | 全门禁复跑×2；账本证据回填；逐阶段提交并合并 `main` | 工作区干净；`main` 包含全部提交；报告与账本一致 | 0.5h | ⏳ |

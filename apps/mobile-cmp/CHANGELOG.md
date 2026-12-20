@@ -2,6 +2,37 @@
 
 遵循 Keep a Changelog，版本号与 `version.properties` 同步。
 
+## [1.8.0] - 2026-12-21
+
+在 1.7.0 基础上完成 Miuix OS4 全页面迁移与纯 Miuix 单栈收口：移除 SaltUI，接入 blur / glass / material / preference 模块，补齐主题设置页、OS4 玻璃顶/底栏与横向分页主页签；全部输入控件迁至 Miuix `TextField`，并强化源码级 UI 约束门禁。单元测试 198 → 201 项。
+
+### Added
+
+- Miuix OS4 壳层：`QraftScaffold` 页面级背景记录与 Android 13+ 渐变/整体模糊顶底栏（低版本与无着色器时降级纯色）、玻璃圆形工具栏按钮、`GlassNavigationBar` 浮动胶囊底栏、四个主页签 `HorizontalPager` 左右滑动。
+- 主题设置页：明暗预览卡、跟随系统、系统主题色（Material You）、20 种主题色与自定义 6 位种子色、9 种调色风格、纯黑背景、压暗图片、顶/底栏样式、栏背景模糊、字体/内容缩放滑块、预测返回、触感反馈/自定义触感/强度/兼容模式。
+- 外观设置持久化：沿用 `settings.*` 键并兼容旧 `settings.dynamicColor`；非法枚举、越界索引与 `NaN`/`Infinity` 缩放回退安全默认值。
+- 全部 UI 图标改用 Miuix 原生符号（`miuix-icons-symbol`），新增 `miuix-blur` / `miuix-glass` / `miuix-material` / `miuix-preference` 依赖。
+- 常态化门禁新增源码扫描：`Material`、`SaltUI`、原生 `BasicTextField` 零命中，Gradle UI 依赖白名单仅 `top.yukonga.miuix.kmp`。
+
+### Changed
+
+- 移除 SaltUI 依赖与主题适配；首页搜索、工具 `CodeArea` 与语法高亮编辑器全部改用 Miuix `TextField`，保留等宽字体、选区/组合输入与语法高亮。
+- 详情页系统栏 inset 统一由 `QraftScaffold` 处理，移除 `App.kt` 重复的底部/横向系统栏 padding。
+- 自定义主题色仅在确认 6 位十六进制值后生效，取消对话框不再误切到「自定义」；明暗预览标签随界面语言切换。
+- 版本升至 1.8.0，versionCode 9；单测 198 → 201 项（新增设置边界、旧键兼容与外观枚举持久化用例）；能力矩阵保持 46 ✅ / 0 ◐。
+
+### Fixed
+
+- 修复 Miuix 搜索框在快速连续输入时因外部状态回写竞态丢字符的问题，改为受控 `TextField` 同步。
+- 修复字体/内容缩放持久化读取 `NaN` 时未回退默认值的问题。
+- 修复从主题颜色下拉选择「自定义」后取消仍改变当前主题的问题。
+
+### Known limitations
+
+- 仓库内无 Flutter 工程，无法执行同一源码 1:1 像素或同机 Flutter 性能 A/B。
+- 仅配置并验证 Android 目标（minSdk 24 / targetSdk 37）。
+- 平台边界：PDF 批注文本使用 Helvetica（非拉丁字符跳过并提示）；Office 分页为近似排版；Markdown 公式/Mermaid 为常用子集原生渲染；PNG 非 OxiPNG/zopfli 极限体积；栏背景模糊需 Android 13+ 与运行时着色器。
+
 ## [1.7.0] - 2026-12-20
 
 在 1.6.0 基础上完成 c001apk/Miuix 原生视觉 1:1 迁移并收口最后 5 个 ◐ 工具（PNG 调色板、IP 归属地、PDF 表单/批注、Office docx 编辑分页、Markdown 二维公式与六类 Mermaid 图表），能力矩阵达到 46 ✅ / 0 ◐，单元测试 171 → 197 项。

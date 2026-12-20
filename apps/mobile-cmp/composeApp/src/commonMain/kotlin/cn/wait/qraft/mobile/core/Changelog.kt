@@ -10,6 +10,17 @@ data class ChangelogEntry(
 /** 应用内更新日志，与 `apps/mobile-cmp/CHANGELOG.md` 同源维护，中英文成对。 */
 val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "1.8.0",
+        date = "2026-12-21",
+        summary = LText("纯 Miuix 单栈收口：OS4 全页面、主题设置与输入组件统一", "Miuix-only stack: OS4 screens, theme settings and unified inputs"),
+        changes = listOf(
+            LText("移除 SaltUI，接入 Miuix blur/glass/material/preference：OS4 玻璃顶底栏、浮动胶囊底栏与横向分页主页签", "Removed SaltUI and adopted Miuix blur/glass/material/preference: OS4 glass bars, floating capsule navigation and paged home tabs"),
+            LText("新增主题设置页：明暗预览、20 种主题色/自定义种子色、9 种调色风格、纯黑、栏样式、模糊、字体/内容缩放与触感设置", "Added theme settings: light/dark previews, 20 colors/custom seed, 9 palette styles, pure black, bar styles, blur, font/content scale and haptics"),
+            LText("首页搜索、CodeArea 与高亮编辑器全部改用 Miuix TextField；门禁扫描禁止 Material/SaltUI/BasicTextField", "Home search, CodeArea and syntax editor now use Miuix TextField; gate forbids Material/SaltUI/BasicTextField"),
+            LText("修复搜索快速输入丢字符、NaN 缩放未回退与自定义颜色取消仍生效；单测 198 → 201", "Fixed dropped characters in fast search typing, NaN scale fallback and cancelled custom color applying; unit tests 198 → 201"),
+        ),
+    ),
+    ChangelogEntry(
         version = "1.7.0",
         date = "2026-12-20",
         summary = LText("Miuix 原生视觉 1:1 迁移、剩余工具全部收口与 46/46 完整能力矩阵", "Native Miuix visual migration, closure of all remaining tools and a full 46/46 capability matrix"),
