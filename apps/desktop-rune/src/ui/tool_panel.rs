@@ -3399,22 +3399,10 @@ fn compare_output_card(
     );
     if block_count > 0 {
         actions = actions.child(
-            rune::text(format!(
-                "{} {} / {}",
-                bi(lang, "差异", "Change"),
-                compare.current + 1,
-                block_count
-            ))
-            .font(ui::small())
-            .color(theme.muted_foreground)
-            .pr(4.0),
-        );
-    }
-    if let Some(status) = &state.status {
-        actions = actions.child(
-            rune::text(status.clone())
+            rune::text(format!("{}/{}", compare.current + 1, block_count))
                 .font(ui::small())
-                .color(theme.muted_foreground),
+                .color(theme.muted_foreground)
+                .help(bi(lang, "差异位置", "Change position").to_string()),
         );
     }
     let header = card_header(
@@ -3601,6 +3589,19 @@ fn compare_output_card(
         .scroll_edge_fade(16.0)
         .child(list)
         .scroll_bar_styled(ui::scroll_style(kit, theme));
+    let mut summary = format!(
+        "{} {} · {} {} · {} {:.1}%",
+        compare.rows.len(),
+        bi(lang, "行", "rows"),
+        compare.blocks.len(),
+        bi(lang, "处差异", "changes"),
+        bi(lang, "相似度", "similarity"),
+        compare.similarity * 100.0
+    );
+    if let Some(status) = &state.status {
+        summary.push_str(" · ");
+        summary.push_str(status);
+    }
     let stats_row = row()
         .w_full()
         .h(20.0)
@@ -3608,17 +3609,9 @@ fn compare_output_card(
         .px(8.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
         .child(
-            rune::text(format!(
-                "{} {} · {} {} · {} {:.1}%",
-                compare.rows.len(),
-                bi(lang, "行", "rows"),
-                compare.blocks.len(),
-                bi(lang, "处差异", "changes"),
-                bi(lang, "相似度", "similarity"),
-                compare.similarity * 100.0
-            ))
-            .font(ui::small())
-            .color(theme.muted_foreground),
+            rune::text(summary)
+                .font(ui::small())
+                .color(theme.muted_foreground),
         );
     col()
         .key("output-card")
