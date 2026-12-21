@@ -376,6 +376,12 @@ pub struct ToolState {
     pub markdown_loaded: bool,
     /// Markdown 源码查找/替换状态（复用编辑器 `FindOptions` 模型）。
     pub markdown_find: crate::tools::editor::FindOptions,
+    /// 磁盘内容已变化（与已保存正文不同）的 Markdown 标签 id 集合。
+    pub markdown_external: std::collections::BTreeSet<u64>,
+    /// 保存冲突待处理的 Markdown 标签 id（覆盖保存 / 重新载入 / 取消）。
+    pub markdown_conflict: Option<u64>,
+    /// 上次 Markdown 外部修改轮询时间（2s 节流）。
+    pub markdown_mtime_checked: Option<std::time::Instant>,
     /// 保存并关闭标签：等待保存完成的标签 id。
     pub markdown_close_after_save: Option<u64>,
     /// 自动持久化节流：上次指纹与写入时间。
@@ -548,6 +554,9 @@ impl ToolState {
             markdown_active_outline: None,
             markdown_loaded: false,
             markdown_find: crate::tools::editor::FindOptions::default(),
+            markdown_external: std::collections::BTreeSet::new(),
+            markdown_conflict: None,
+            markdown_mtime_checked: None,
             markdown_close_after_save: None,
             markdown_persist_fingerprint: 0,
             markdown_last_persist: None,

@@ -1385,6 +1385,239 @@ pub fn poll_markdown_autosave(app: &mut QraftApp) -> bool {
     true
 }
 
+/// 每帧轮询：按 2s 节流检查有路径 Markdown 标签的磁盘内容变化，标记外部修改。
+pub fn poll_markdown_external(app: &mut QraftApp) -> bool {
+    if rune::is_headless() {
+        return false;
+    }
+    let now = std::time::Instant::now();
+    let snapshot = {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return false;
+        };
+        if !state.markdown_loaded {
+            return false;
+        }
+        if state
+            .markdown_mtime_checked
+            .is_some_and(|last| now.duration_since(last) < std::time::Duration::from_secs(2))
+        {
+            return false;
+        }
+        state.markdown_mtime_checked = Some(now);
+        let active = state
+            .markdown_active_tab
+            .min(state.markdown_tabs.len().saturating_sub(1));
+        state
+            .markdown_tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, tab)| {
+                let path = tab.path.clone()?;
+                let saved = if index == active {
+                    state.saved_text.clone()
+                } else {
+                    tab.saved_text.clone()
+                };
+                Some((
+                    index,
+                    tab.id,
+                    path,
+                    tab.saved_mtime,
+                    saved,
+                    index == active,
+                    state.markdown_external.contains(&tab.id),
+                ))
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut results = Vec::new();
+    for (index, id, path, expected, saved, active, flagged) in snapshot {
+        let mtime = file_mtime_ms(&path);
+        if mtime == expected && flagged {
+            continue;
+        }
+        let changed = if mtime == expected && !flagged {
+            false
+        } else {
+            let metadata_len = std::fs::metadata(&path).map_or(0, |meta| meta.len());
+            if metadata_len > 8 * 1024 * 1024 {
+                mtime != expected
+            } else {
+                std::fs::read_to_string(&path).map_or(true, |disk| disk != saved)
+            }
+        };
+        results.push((index, id, mtime, changed, active));
+    }
+    let Some(state) = app.tools.get_mut("markdown_editor") else {
+        return false;
+    };
+    let mut changed_ui = false;
+    for (index, id, mtime, changed, active) in results {
+        if changed {
+            changed_ui |= state.markdown_external.insert(id);
+        } else {
+            changed_ui |= state.markdown_external.remove(&id);
+            if let Some(tab) = state.markdown_tabs.get_mut(index) {
+                tab.saved_mtime = mtime;
+            }
+            if active {
+                state.saved_mtime = mtime;
+            }
+        }
+    }
+    changed_ui
+}
+
+/// 重新从磁盘载入指定 Markdown 标签（放弃该标签内存草稿并清除外部修改/冲突态）。
+pub fn markdown_reload_external(app: &mut QraftApp, tab_id: u64) -> bool {
+    let lang = app.lang;
+    let target = {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return false;
+        };
+        if let Some(index) = state.markdown_tabs.iter().position(|tab| tab.id == tab_id) {
+            stash_active_markdown(state);
+            Some((index, state.markdown_tabs[index].path.clone()))
+        } else {
+            None
+        }
+    };
+    let Some((index, Some(path))) = target else {
+        return false;
+    };
+    let disk = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) => {
+            let message = format!("{}: {error}", bi(lang, "无法重新载入", "Cannot reload"));
+            if let Some(state) = app.tools.get_mut("markdown_editor") {
+                state.error = Some(message.clone());
+            }
+            app.notify_error(
+                bi(lang, "无法重新载入", "Cannot reload").to_string(),
+                message,
+            );
+            return false;
+        }
+    };
+    let mtime = file_mtime_ms(&path);
+    let rich_error = {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return false;
+        };
+        let active = state
+            .markdown_active_tab
+            .min(state.markdown_tabs.len().saturating_sub(1));
+        {
+            let Some(tab) = state.markdown_tabs.get_mut(index) else {
+                return false;
+            };
+            tab.text = TextEdit::new(disk.clone());
+            tab.saved_text.clone_from(&disk);
+            tab.saved_mtime = mtime;
+        }
+        if index == active {
+            state.input = TextEdit::new(disk.clone());
+            state.saved_text = disk;
+            state.saved_mtime = mtime;
+            state.file = Some(path.clone());
+            state.error = None;
+            state.markdown_active_outline = None;
+        }
+        state.markdown_external.remove(&tab_id);
+        if state.markdown_conflict == Some(tab_id) {
+            state.markdown_conflict = None;
+        }
+        state.markdown_close_after_save = None;
+        if index == active {
+            refresh_markdown_rich_after_tab_change(state)
+        } else {
+            None
+        }
+    };
+    app.markdown_close_pending = false;
+    app.close_requested = false;
+    if let Some(reason) = rich_error {
+        app.notify_error(
+            bi(lang, "富文本模式不可用", "Rich mode unavailable").to_string(),
+            reason.label(lang).to_string(),
+        );
+    }
+    persist_markdown_workspace(app);
+    app.notify(
+        bi(lang, "已重新载入", "Reloaded").to_string(),
+        path.display().to_string(),
+    );
+    true
+}
+
+/// 保留本地内容，接受当前磁盘 mtime 作为新基准（不再提示该次外部修改）。
+pub fn markdown_keep_local(app: &mut QraftApp, tab_id: u64) {
+    {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return;
+        };
+        let Some(index) = state.markdown_tabs.iter().position(|tab| tab.id == tab_id) else {
+            return;
+        };
+        let mtime = state.markdown_tabs[index]
+            .path
+            .as_ref()
+            .and_then(|path| file_mtime_ms(path));
+        let active = state
+            .markdown_active_tab
+            .min(state.markdown_tabs.len().saturating_sub(1));
+        if let Some(tab) = state.markdown_tabs.get_mut(index) {
+            tab.saved_mtime = mtime;
+        }
+        if index == active {
+            state.saved_mtime = mtime;
+        }
+        state.markdown_external.remove(&tab_id);
+        if state.markdown_conflict == Some(tab_id) {
+            state.markdown_conflict = None;
+        }
+    }
+    persist_markdown_workspace(app);
+}
+
+/// 取消保存冲突处理：关闭冲突条并结束挂起的保存/关闭流程。
+pub fn cancel_markdown_conflict(app: &mut QraftApp) {
+    if let Some(state) = app.tools.get_mut("markdown_editor") {
+        state.markdown_conflict = None;
+        state.markdown_close_after_save = None;
+    }
+    app.markdown_close_pending = false;
+    app.close_requested = false;
+}
+
+/// 冲突条「覆盖保存」：忽略磁盘基准，直接写入当前活动正文。
+pub fn markdown_overwrite_conflict(app: &mut QraftApp, tx: &mut Tx) {
+    let target = {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return;
+        };
+        let Some(tab_id) = state.markdown_conflict else {
+            return;
+        };
+        stash_active_markdown(state);
+        let Some(index) = state.markdown_tabs.iter().position(|tab| tab.id == tab_id) else {
+            state.markdown_conflict = None;
+            return;
+        };
+        (
+            tab_id,
+            state.markdown_tabs[index].path.clone(),
+            state.markdown_tabs[index].text.text.clone(),
+        )
+    };
+    let (tab_id, Some(path), text) = target else {
+        cancel_markdown_conflict(app);
+        return;
+    };
+    let _ = write_markdown_file(app, path, text, tab_id, tx, true);
+}
+
 /// 活动标签的显示标题（活动标签按当前正文实时派生自动标题）。
 pub fn markdown_tab_display_title(state: &ToolState, index: usize) -> String {
     let Some(tab) = state.markdown_tabs.get(index) else {
@@ -3776,7 +4009,7 @@ pub fn save_markdown(app: &mut QraftApp, tx: &mut Tx, save_as: bool) {
     };
     let (tab_id, text, current) = target;
     if !save_as && let Some(path) = current {
-        let _ = write_markdown_file(app, path, text, tab_id, tx);
+        let _ = write_markdown_file(app, path, text, tab_id, tx, false);
         return;
     }
     let default_name = current.as_ref().map_or_else(
@@ -3801,17 +4034,19 @@ pub fn save_markdown(app: &mut QraftApp, tx: &mut Tx, save_as: bool) {
             }
             return;
         };
-        let _ = write_markdown_file(app, path, text, tab_id, tx);
+        let _ = write_markdown_file(app, path, text, tab_id, tx, false);
     });
 }
 
 /// 写入指定标签对应的磁盘文件；成功后处理「保存并关闭」或窗口关闭后续。
+/// `force` 为 true 时跳过 mtime 冲突校验（冲突条「覆盖保存」）。
 fn write_markdown_file(
     app: &mut QraftApp,
     path: PathBuf,
     text: String,
     tab_id: u64,
     tx: &mut Tx,
+    force: bool,
 ) -> bool {
     let lang = app.lang;
     let display = path.display().to_string();
@@ -3835,20 +4070,11 @@ fn write_markdown_file(
             })
             && std::fs::read_to_string(&path).is_ok_and(|disk| disk != tab.saved_text)
     };
-    if conflict {
+    if conflict && !force {
         if let Some(state) = app.tools.get_mut("markdown_editor") {
-            state.error = Some(
-                bi(
-                    lang,
-                    "文件已在磁盘上修改，保存已取消；请重新打开文件载入最新内容",
-                    "File changed on disk; save cancelled. Reopen the file to load the latest content.",
-                )
-                .to_string(),
-            );
-            state.markdown_close_after_save = None;
+            state.markdown_conflict = Some(tab_id);
+            state.error = None;
         }
-        app.markdown_close_pending = false;
-        app.close_requested = false;
         return false;
     }
 
@@ -3877,6 +4103,10 @@ fn write_markdown_file(
                     state.saved_text = text;
                     state.saved_mtime = mtime;
                     state.error = None;
+                }
+                state.markdown_external.remove(&tab_id);
+                if state.markdown_conflict == Some(tab_id) {
+                    state.markdown_conflict = None;
                 }
                 true
             }
@@ -3939,7 +4169,7 @@ pub fn save_all_markdown(app: &mut QraftApp, tx: &mut Tx) {
     app.markdown_close_pending = false;
     let mut saved_count = 0_usize;
     for (id, path, text) in path_tabs {
-        if write_markdown_file(app, path, text, id, tx) {
+        if write_markdown_file(app, path, text, id, tx, false) {
             saved_count += 1;
         } else {
             app.markdown_close_pending = pending;
@@ -4006,7 +4236,7 @@ pub fn save_all_markdown_and_close(app: &mut QraftApp, tx: &mut Tx) {
     let pending = app.markdown_close_pending;
     app.markdown_close_pending = false;
     for (id, path, text) in path_tabs {
-        if !write_markdown_file(app, path, text, id, tx) {
+        if !write_markdown_file(app, path, text, id, tx, false) {
             app.markdown_close_pending = pending;
             return;
         }
@@ -5525,5 +5755,102 @@ mod tests {
         assert_eq!(state.markdown_view_mode, MarkdownViewMode::Split);
         close_markdown_find(&mut app);
         assert!(!app.tool_state("markdown_editor").markdown_find.open);
+    }
+
+    fn markdown_linked_tab(app: &mut QraftApp, path: &Path, text: &str) {
+        app.open_tool("markdown_editor");
+        let mtime = file_mtime_ms(path);
+        let state = app.tool_state("markdown_editor");
+        state.markdown_tabs = vec![MarkdownTab {
+            id: 1,
+            title: "doc.md".to_string(),
+            auto_title: None,
+            pinned: false,
+            path: Some(path.to_path_buf()),
+            text: TextEdit::new(text),
+            saved_text: text.to_string(),
+            saved_mtime: mtime,
+        }];
+        state.markdown_active_tab = 0;
+        state.markdown_next_id = 2;
+        state.input = TextEdit::new(text);
+        state.saved_text = text.to_string();
+        state.saved_mtime = mtime;
+        state.file = Some(path.to_path_buf());
+        state.markdown_mtime_checked = None;
+    }
+
+    #[test]
+    fn markdown_external_poll_reload_and_keep_local() {
+        let (mut app, dir) = markdown_app();
+        let path = dir.path().join("external.md");
+        std::fs::write(&path, "one").expect("write fixture");
+        markdown_linked_tab(&mut app, &path, "one");
+
+        std::fs::write(&path, "two").expect("external edit");
+        assert!(poll_markdown_external(&mut app));
+        assert!(
+            app.tool_state("markdown_editor")
+                .markdown_external
+                .contains(&1)
+        );
+        assert!(markdown_reload_external(&mut app, 1));
+        {
+            let state = app.tool_state("markdown_editor");
+            assert_eq!(state.input.text, "two");
+            assert_eq!(state.saved_text, "two");
+            assert!(state.markdown_external.is_empty());
+            assert_eq!(state.markdown_tabs[0].saved_text, "two");
+        }
+
+        std::fs::write(&path, "three").expect("external edit 2");
+        app.tool_state("markdown_editor").markdown_mtime_checked = None;
+        assert!(poll_markdown_external(&mut app));
+        app.tool_state("markdown_editor").input = TextEdit::new("local edit");
+        markdown_keep_local(&mut app, 1);
+        let state = app.tool_state("markdown_editor");
+        assert!(state.markdown_external.is_empty());
+        assert_eq!(state.input.text, "local edit");
+        assert_eq!(state.saved_mtime, file_mtime_ms(&path));
+        assert_ne!(state.input.text, state.saved_text);
+    }
+
+    #[test]
+    fn markdown_save_conflict_overwrites_or_reloads() {
+        let (mut app, dir) = markdown_app();
+        let path = dir.path().join("conflict.md");
+        std::fs::write(&path, "base").expect("write fixture");
+        markdown_linked_tab(&mut app, &path, "base");
+        std::fs::write(&path, "disk edit").expect("external edit");
+        {
+            let state = app.tool_state("markdown_editor");
+            state.input = TextEdit::new("local edit");
+            state.markdown_tabs[0].text = TextEdit::new("local edit");
+            state.saved_mtime = Some(0);
+            state.markdown_tabs[0].saved_mtime = Some(0);
+        }
+        let mut tx = Tx::default();
+        save_markdown(&mut app, &mut tx, false);
+        assert_eq!(app.tool_state("markdown_editor").markdown_conflict, Some(1));
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "disk edit");
+
+        markdown_overwrite_conflict(&mut app, &mut tx);
+        assert_eq!(app.tool_state("markdown_editor").markdown_conflict, None);
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "local edit");
+
+        // 再次外部改写后触发冲突，选择重新载入会用磁盘内容替换内存草稿。
+        std::fs::write(&path, "disk again").expect("external edit 2");
+        {
+            let state = app.tool_state("markdown_editor");
+            state.input = TextEdit::new("local again");
+            state.saved_mtime = Some(0);
+            state.markdown_tabs[0].saved_mtime = Some(0);
+        }
+        save_markdown(&mut app, &mut tx, false);
+        assert_eq!(app.tool_state("markdown_editor").markdown_conflict, Some(1));
+        assert!(markdown_reload_external(&mut app, 1));
+        let state = app.tool_state("markdown_editor");
+        assert_eq!(state.markdown_conflict, None);
+        assert_eq!(state.input.text, "disk again");
     }
 }
