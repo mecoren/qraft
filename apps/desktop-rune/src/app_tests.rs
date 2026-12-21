@@ -2159,7 +2159,7 @@ fn markdown_external_and_conflict_banners_render_actions() {
     let mut runtime = Runtime::new(
         app::QraftApp::default(),
         app::view,
-        (1200.0, 800.0),
+        (800.0, 600.0),
         Env::new(false, 1.0),
     );
     runtime.on_key = Some(app::QraftApp::on_key);
@@ -2176,6 +2176,16 @@ fn markdown_external_and_conflict_banners_render_actions() {
     assert!(runtime.find("markdown-external-banner").is_some());
     assert!(runtime.find("markdown-external-reload").is_some());
     assert!(runtime.find("markdown-external-keep").is_some());
+    let banner = runtime
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("markdown-external-banner"))
+        .expect("external banner geometry");
+    assert!(
+        banner.rect[0] + banner.rect[2] <= 800.5 && banner.rect[1] + banner.rect[3] <= 600.5,
+        "external banner must stay inside 800x600: {:?}",
+        banner.rect
+    );
 
     runtime.update(|state, _| {
         let tab_id = state.tool_state("markdown_editor").markdown_tabs[0].id;
@@ -2189,6 +2199,16 @@ fn markdown_external_and_conflict_banners_render_actions() {
     assert!(runtime.find("markdown-conflict-reload").is_some());
     assert!(runtime.find("markdown-conflict-cancel").is_some());
     assert!(runtime.find("markdown-external-banner").is_none());
+    let banner = runtime
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("markdown-conflict-banner"))
+        .expect("conflict banner geometry");
+    assert!(
+        banner.rect[0] + banner.rect[2] <= 800.5 && banner.rect[1] + banner.rect[3] <= 600.5,
+        "conflict banner must stay inside 800x600: {:?}",
+        banner.rect
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 

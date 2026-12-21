@@ -1732,15 +1732,26 @@ impl QraftApp {
                     }
                     Key::Tab if event.mods.shift => {
                         crate::tools::editor::completion_step(self, false);
+                        if let Some(selected) = self
+                            .editor
+                            .completion
+                            .items
+                            .get(self.editor.completion.selected)
+                            .map(|_| self.editor.completion.selected)
+                        {
+                            tx.scroll_into_view(format!("editor-completion-{selected}"));
+                        }
                         return true;
                     }
                     Key::Tab | Key::Enter => {
                         if crate::tools::editor::accept_completion(self) {
+                            tx.focus("text-editor-code", true);
                             return true;
                         }
                     }
                     Key::Escape => {
                         crate::tools::editor::close_completion(self);
+                        tx.focus("text-editor-code", true);
                         return true;
                     }
                     _ => {}
@@ -1908,6 +1919,7 @@ impl QraftApp {
                         .is_some_and(|state| state.markdown_find.open) =>
             {
                 crate::tools::documents::close_markdown_find(self);
+                tx.focus("markdown-source-editor", true);
                 true
             }
             Key::Escape
@@ -3530,6 +3542,10 @@ fn markdown_scene(app: &mut QraftApp, source: Option<&str>) {
     state.markdown_active_outline = None;
     state.markdown_view_mode = crate::tools::documents::MarkdownViewMode::Split;
     state.markdown_theme = crate::tools::documents::MarkdownTheme::Qraft;
+    state.markdown_find = crate::tools::editor::FindOptions::default();
+    state.markdown_external.clear();
+    state.markdown_conflict = None;
+    state.markdown_mtime_checked = None;
 }
 
 pub const SCENES: &[Scene] = &[
@@ -3667,6 +3683,56 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
         let state = app.tool_state("markdown_editor");
         state.markdown_view_mode = crate::tools::documents::MarkdownViewMode::Preview;
         state.markdown_outline_open = true;
+    }),
+    ("markdown-find", |app| {
+        let source = "# Markdown 查找替换\n\nalpha beta alpha gamma\n\n- alpha task\n- delta alpha\n\n`alpha` 在行内代码中同样命中。\n";
+        markdown_scene(app, Some(source));
+        {
+            let state = app.tool_state("markdown_editor");
+            state.markdown_find.open = true;
+            state.markdown_find.query = TextEdit::new("alpha");
+            state.markdown_find.replace = TextEdit::new("omega");
+            state.markdown_find.show_replace = true;
+        }
+        crate::tools::documents::markdown_find_step(app, true);
+    }),
+    ("markdown-external", |app| {
+        let source = "# 外部修改演示\n\n文件已在磁盘上被其他程序改写，可选择重新载入或保留本地内容。\n\n- 本地草稿仍保留\n- 磁盘版本未被覆盖\n";
+        markdown_scene(app, Some(source));
+        let root = std::env::temp_dir().join("qraft-rune-markdown-external-demo");
+        let _ = std::fs::create_dir_all(&root);
+        let path = root.join("external.md");
+        let _ = std::fs::write(&path, source);
+        let state = app.tool_state("markdown_editor");
+        state.markdown_tabs[0].path = Some(path.clone());
+        state.file = Some(path);
+        state.markdown_external.insert(1);
+    }),
+    ("markdown-conflict", |app| {
+        let source = "# 保存冲突演示\n\n本地草稿与磁盘版本不一致，保存前需要选择覆盖、重新载入或取消。\n\n- 磁盘快照保持不变\n- 覆盖保存会写入当前草稿\n";
+        markdown_scene(app, Some(source));
+        let root = std::env::temp_dir().join("qraft-rune-markdown-conflict-demo");
+        let _ = std::fs::create_dir_all(&root);
+        let path = root.join("conflict.md");
+        let _ = std::fs::write(&path, "# 磁盘版本\n");
+        let state = app.tool_state("markdown_editor");
+        state.markdown_tabs[0].path = Some(path.clone());
+        state.file = Some(path);
+        state.markdown_conflict = Some(1);
+    }),
+    ("editor-completion", |app| {
+        app.open_tool("text_editor");
+        let text = "let alphabet = 1;\nlet alpha = 2;\nlet alpine = 3;\nal";
+        {
+            let state = app.tool_state("text_editor");
+            state.input = TextEdit::new(text);
+            state.input.set_selection(text.len(), text.len());
+            state.input.focused = true;
+            if let Some(tab) = app.editor.tabs.first_mut() {
+                tab.text = text.to_string();
+            }
+        }
+        let _ = crate::tools::editor::open_completion(app);
     }),
     ("pdf", |app| {
         load_pdf_scene(app);

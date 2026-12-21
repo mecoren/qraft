@@ -224,6 +224,10 @@ for (const chord of parseReadmeChords(readme)) {
       covered = clickCovered;
     } else if (namedKeys.has(key)) {
       covered = true;
+    } else if (key === 'space') {
+      covered =
+        /Key::Command\(' '\)/.test(shortcutSource) ||
+        /Key::Text\(text\) if text == " "/.test(shortcutSource);
     } else {
       covered = commandKeys.has(key) || [...prefsChords].some((binding) => binding.endsWith(`+${key}`));
     }
