@@ -382,6 +382,29 @@ impl Prefs {
         serde_json::to_string_pretty(self)
     }
 
+    /// 从偏好导出 JSON 恢复偏好；要求存在 `version` 且不高于当前版本。
+    ///
+    /// # Errors
+    /// JSON 非法、缺少 `version` 或来自更高版本时返回可读错误。
+    pub fn from_export_json(text: &str) -> Result<Self, String> {
+        let value: serde_json::Value =
+            serde_json::from_str(text).map_err(|error| format!("invalid JSON: {error}"))?;
+        if value.get("version").is_none() {
+            return Err("missing version field".to_string());
+        }
+        let mut prefs: Self = serde_json::from_value(value)
+            .map_err(|error| format!("invalid preferences: {error}"))?;
+        if prefs.version > PREFS_VERSION {
+            return Err(format!(
+                "unsupported preferences version {} (max {PREFS_VERSION})",
+                prefs.version
+            ));
+        }
+        prefs.version = PREFS_VERSION;
+        prefs.migrate_shortcut_keys();
+        Ok(prefs)
+    }
+
     /// 记一次工具使用；置顶去重并截断到 `MAX_RECENTS`。
     pub fn push_recent(&mut self, tool_id: &str) {
         self.recents.retain(|id| id != tool_id);

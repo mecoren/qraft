@@ -3119,6 +3119,48 @@ fn prefs_export_json_roundtrips_user_preferences() {
 }
 
 #[test]
+fn prefs_import_json_validates_and_applies_preferences() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-prefs-import-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let imported = crate::prefs::Prefs {
+        language: "en-US".to_string(),
+        palette: "twilight".to_string(),
+        custom_accent: "#112233".to_string(),
+        font_weight: "semibold".to_string(),
+        favorites: vec!["json_formatter".to_string()],
+        ..crate::prefs::Prefs::default()
+    }
+    .export_json()
+    .expect("export");
+    let window = crate::prefs::WindowState {
+        x: 10,
+        y: 20,
+        width: 1200,
+        height: 800,
+        maximized: false,
+    };
+    let mut app = app::QraftApp::default();
+    app.prefs.window = Some(window);
+    app.import_prefs_json(&imported).expect("import");
+    assert_eq!(app.lang.code(), "en-US");
+    assert_eq!(app.palette, crate::theme::PaletteId::Twilight);
+    assert_eq!(app.prefs.favorites, vec!["json_formatter".to_string()]);
+    assert_eq!(app.prefs.window, Some(window), "窗口几何应保留当前值");
+    assert_eq!(app.prefs.shortcut("toggle_settings"), "mod+comma");
+
+    assert!(app.import_prefs_json("{not json").is_err());
+    assert!(app.import_prefs_json("{\"palette\":\"daylight\"}").is_err());
+    assert!(
+        app.import_prefs_json("{\"version\":999}").is_err(),
+        "未来版本必须拒绝"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn shell_exposes_navigation_tablist_and_alert_semantics() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-a11y-n5-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
