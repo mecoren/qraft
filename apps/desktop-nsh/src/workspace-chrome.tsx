@@ -79,6 +79,9 @@ export function TabStrip(props: {
   onRename?: (id: number) => void;
   onMove?: (id: number, direction: -1 | 1) => void;
   onReorder?: (id: number, targetIndex: number) => void;
+  /** 标签条尾部的「新建」按钮（多文档视图用）。 */
+  onNew?: () => void;
+  newTestID?: string;
 }) {
   const dragWidths: number[] = [];
   const responders = new Map<number, PanResponderInstance>();
@@ -250,6 +253,16 @@ export function TabStrip(props: {
           );
         }}
       </Each>
+      {props.onNew ? (
+        <Button
+          onPress={() => props.onNew?.()}
+          accessibilityLabel={t("新建")}
+          testID={props.newTestID ?? "tab-new"}
+          class="h-6 w-6 ml-1 flex-row items-center justify-center rounded-[6px] hover:bg-accent"
+        >
+          <Icon name="plus" size={13} />
+        </Button>
+      ) : null}
     </View>
   );
 }
