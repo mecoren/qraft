@@ -1586,6 +1586,10 @@ impl QraftApp {
                 self.editor.find.open = true;
                 tx.focus_when_shown("editor-find-input", true);
             }
+            "search" if self.overlay.is_none() && self.current_tool == Some("markdown_editor") => {
+                crate::tools::documents::open_markdown_find(self);
+                tx.focus_when_shown("markdown-find-input", true);
+            }
             "close_panel" => {
                 if !self.close_top_panel() {
                     return false;
@@ -1841,6 +1845,17 @@ impl QraftApp {
             }
             Key::Escape
                 if self.overlay.is_none()
+                    && self.current_tool == Some("markdown_editor")
+                    && self
+                        .tools
+                        .get("markdown_editor")
+                        .is_some_and(|state| state.markdown_find.open) =>
+            {
+                crate::tools::documents::close_markdown_find(self);
+                true
+            }
+            Key::Escape
+                if self.overlay.is_none()
                     && self.current_tool == Some("text_editor")
                     && self.editor.goto.open =>
             {
@@ -1892,6 +1907,17 @@ impl QraftApp {
                     self.editor.find.open = true;
                     tx.focus_when_shown("editor-find-input", true);
                 }
+                true
+            }
+            Key::Command('f')
+                if primary
+                    && !shift
+                    && self.prefs.shortcut_is_default("search")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("markdown_editor") =>
+            {
+                crate::tools::documents::open_markdown_find(self);
+                tx.focus_when_shown("markdown-find-input", true);
                 true
             }
             Key::Command('s')

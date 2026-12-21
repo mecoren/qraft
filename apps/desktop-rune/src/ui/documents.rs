@@ -2525,6 +2525,13 @@ fn markdown_body(
     if state.error.is_some() {
         content_height -= 40.0;
     }
+    if state.markdown_find.open {
+        content_height -= if state.markdown_find.show_replace {
+            82.0
+        } else {
+            40.0
+        };
+    }
     let source_height = (content_height - 29.0).max(140.0);
     let mut page = col()
         .key("markdown-editor")
@@ -2553,6 +2560,9 @@ fn markdown_body(
         &display_title,
         dirty,
     ));
+    if let Some(bar) = markdown_find_bar(state, theme, kit, lang) {
+        page = page.child(bar);
+    }
     if let Some(error) = &state.error {
         page = page.child(error_banner(error, theme));
     }
@@ -3491,7 +3501,290 @@ fn markdown_source_key(app: &mut QraftApp, event: &KeyEvent, _tx: &mut Tx) -> bo
     false
 }
 
-/// Markdown 源码面板：`rune-kit` `CodeEditor` 语法高亮与滚动 + 标题栏复制。
+/// Markdown 源码查找/替换条：查询/替换输入 + 选项 + 匹配计数 + 上一个/下一个 + 关闭。
+fn markdown_find_bar(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> Option<El> {
+    if !state.markdown_find.open {
+        return None;
+    }
+    let found = documents::markdown_find_matches(state);
+    let (count, invalid) = (found.as_ref().map_or(0, Vec::len), found.is_err());
+    let status = if invalid {
+        bi(lang, "正则无效", "Invalid regex").to_string()
+    } else if count == 0 {
+        "0 / 0".to_string()
+    } else {
+        let index = found
+            .as_ref()
+            .ok()
+            .and_then(|ranges| crate::tools::editor::current_match_index(ranges, state.input.focus))
+            .map_or(1, |index| index + 1);
+        format!("{index} / {count}")
+    };
+    let query = TextInput::new(&state.markdown_find.query)
+        .width(None)
+        .height(24.0)
+        .label(bi(lang, "在 Markdown 中查找", "Find in Markdown").to_string())
+        .placeholder(bi(lang, "查找", "Find").to_string())
+        .on_edit(|app: &mut QraftApp| &mut app.tool_state("markdown_editor").markdown_find.query)
+        .on_key_preview(|app: &mut QraftApp, event: &KeyEvent, _tx: &mut Tx| {
+            if matches!(event.key, Key::Escape) {
+                documents::close_markdown_find(app);
+                return true;
+            }
+            if matches!(event.key, Key::Enter) && event.mods.shift {
+                documents::markdown_find_step(app, false);
+                return true;
+            }
+            false
+        })
+        .on_submit(|app: &mut QraftApp, _tx: &mut Tx| {
+            documents::markdown_find_step(app, true);
+        })
+        .build(kit)
+        .key("markdown-find-input")
+        .grow(1.0)
+        .min_w(120.0);
+    let query_row = row()
+        .w_full()
+        .min_h(30.0)
+        .items_center()
+        .gap(6.0)
+        .px(8.0)
+        .child(glyph(&icons::Search, 13.0, theme.muted_foreground))
+        .child(query)
+        .child(markdown_find_toggle(
+            "markdown-find-case",
+            "Aa",
+            bi(lang, "区分大小写", "Match case"),
+            state.markdown_find.case_sensitive,
+            theme,
+            |app| {
+                let find = &mut app.tool_state("markdown_editor").markdown_find;
+                find.case_sensitive = !find.case_sensitive;
+            },
+        ))
+        .child(markdown_find_toggle(
+            "markdown-find-word",
+            bi(lang, "整词", "Word"),
+            bi(lang, "整词匹配", "Whole word"),
+            state.markdown_find.whole_word,
+            theme,
+            |app| {
+                let find = &mut app.tool_state("markdown_editor").markdown_find;
+                find.whole_word = !find.whole_word;
+            },
+        ))
+        .child(markdown_find_toggle(
+            "markdown-find-regex",
+            ".*",
+            bi(lang, "正则表达式", "Regular expression"),
+            state.markdown_find.regex,
+            theme,
+            |app| {
+                let find = &mut app.tool_state("markdown_editor").markdown_find;
+                find.regex = !find.regex;
+            },
+        ))
+        .child(markdown_find_toggle(
+            "markdown-find-replace-toggle",
+            bi(lang, "替换", "Replace"),
+            bi(lang, "显示替换输入", "Show replace field"),
+            state.markdown_find.show_replace,
+            theme,
+            |app| {
+                let find = &mut app.tool_state("markdown_editor").markdown_find;
+                find.show_replace = !find.show_replace;
+            },
+        ))
+        .child(
+            rune::text(status)
+                .key("markdown-find-status")
+                .font(ui::small())
+                .color(if invalid {
+                    theme.destructive
+                } else {
+                    theme.muted_foreground
+                })
+                .min_w(44.0),
+        )
+        .child(icon_button_tx(
+            "markdown-find-prev",
+            bi(lang, "上一个匹配", "Previous match"),
+            &icons::ChevronUp,
+            theme,
+            |app, _tx| documents::markdown_find_step(app, false),
+        ))
+        .child(icon_button_tx(
+            "markdown-find-next",
+            bi(lang, "下一个匹配", "Next match"),
+            &icons::ChevronDown,
+            theme,
+            |app, _tx| documents::markdown_find_step(app, true),
+        ))
+        .child(icon_button_tx(
+            "markdown-find-close",
+            bi(lang, "关闭查找", "Close find"),
+            &icons::X,
+            theme,
+            |app, _tx| documents::close_markdown_find(app),
+        ));
+    let mut bar = col()
+        .key("markdown-find-bar")
+        .w_full()
+        .gap(2.0)
+        .py(4.0)
+        .fill(theme.muted)
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+        .child(query_row);
+    if state.markdown_find.show_replace {
+        let mut replace_row = row()
+            .w_full()
+            .min_h(30.0)
+            .items_center()
+            .gap(6.0)
+            .px(8.0)
+            .child(glyph(&icons::Replace, 13.0, theme.muted_foreground))
+            .child(
+                TextInput::new(&state.markdown_find.replace)
+                    .width(None)
+                    .height(24.0)
+                    .label(bi(lang, "替换为", "Replace with").to_string())
+                    .placeholder(bi(lang, "替换为", "Replace with").to_string())
+                    .on_edit(|app: &mut QraftApp| {
+                        &mut app.tool_state("markdown_editor").markdown_find.replace
+                    })
+                    .on_key_preview(|app: &mut QraftApp, event: &KeyEvent, _tx: &mut Tx| {
+                        if matches!(event.key, Key::Escape) {
+                            documents::close_markdown_find(app);
+                            return true;
+                        }
+                        false
+                    })
+                    .build(kit)
+                    .key("markdown-find-replace")
+                    .grow(1.0)
+                    .min_w(120.0),
+            )
+            .child(markdown_find_button(
+                "markdown-replace-current",
+                bi(lang, "替换", "Replace"),
+                false,
+                theme,
+                |app| {
+                    let count = documents::markdown_replace_current(app);
+                    if count == 0 {
+                        // 没有选中命中时仅跳到下一个，保持静默。
+                    }
+                },
+            ))
+            .child(markdown_find_button(
+                "markdown-replace-all",
+                bi(lang, "全部替换", "Replace all"),
+                true,
+                theme,
+                |app| {
+                    let count = documents::markdown_replace_all(app);
+                    app.notify(
+                        bi(app.lang, "已替换", "Replaced").to_string(),
+                        format!("{count} {}", bi(app.lang, "处匹配", "occurrences")),
+                    );
+                },
+            ));
+        replace_row = replace_row.child(
+            rune::text(bi(
+                lang,
+                "正则替换支持 $1 / ${name} 捕获组",
+                "Regex replace supports $1 / ${name} captures",
+            ))
+            .font(ui::small())
+            .color(theme.muted_foreground)
+            .truncate(),
+        );
+        bar = bar.child(replace_row);
+    }
+    Some(bar)
+}
+
+fn markdown_find_toggle(
+    key: &'static str,
+    label: &'static str,
+    help: &'static str,
+    active: bool,
+    theme: &Theme,
+    action: impl Fn(&mut QraftApp) + 'static,
+) -> El {
+    rune::el()
+        .key(key)
+        .role("button")
+        .label(help.to_string())
+        .checked(active)
+        .focusable(true)
+        .press_on_return()
+        .h(22.0)
+        .px(6.0)
+        .center()
+        .radius(6.0)
+        .fill(if active { theme.accent } else { theme.muted })
+        .cursor(rune::Cursor::Pointer)
+        .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
+        .help(help.to_string())
+        .on_press(action)
+        .child(
+            rune::text(label.to_string())
+                .font(ui::small_medium())
+                .color(if active {
+                    theme.accent_foreground
+                } else {
+                    theme.muted_foreground
+                }),
+        )
+}
+
+fn markdown_find_button(
+    key: &'static str,
+    label: &'static str,
+    primary: bool,
+    theme: &Theme,
+    action: impl Fn(&mut QraftApp) + 'static,
+) -> El {
+    rune::el()
+        .key(key)
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .press_on_return()
+        .h(24.0)
+        .px(8.0)
+        .center()
+        .radius(6.0)
+        .fill(if primary { theme.primary } else { theme.card })
+        .cursor(rune::Cursor::Pointer)
+        .hover(if primary {
+            theme.primary.alpha(0.88)
+        } else {
+            ui::hover_fill(theme)
+        })
+        .press(if primary {
+            theme.primary.alpha(0.78)
+        } else {
+            ui::press_fill(theme)
+        })
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
+        .on_press(action)
+        .child(
+            rune::text(label.to_string())
+                .font(ui::small_medium())
+                .color(if primary {
+                    theme.primary_foreground
+                } else {
+                    theme.foreground
+                }),
+        )
+}
+
+/// Markdown 源码面板：`rune-kit` `CodeEditor` 语法高亮与滚动 + 标题栏复制/查找。
 fn markdown_source_pane(
     app: &QraftApp,
     state: &ToolState,
@@ -3501,7 +3794,7 @@ fn markdown_source_pane(
     display_title: &str,
     source_height: f32,
 ) -> El {
-    let spans = if state.input.text.len() <= 1_500_000 {
+    let mut spans = if state.input.text.len() <= 1_500_000 {
         rune_kit::syntax::SyntaxTheme::from_kit(kit).spans(
             &app.editor
                 .highlighter
@@ -3511,6 +3804,23 @@ fn markdown_source_pane(
     } else {
         Vec::new()
     };
+    if state.markdown_find.open
+        && !state.markdown_find.query.text.trim().is_empty()
+        && state.input.text.len() <= 1_500_000
+        && let Ok(ranges) = documents::markdown_find_matches(state)
+    {
+        let selection = (state.input.anchor != state.input.focus).then(|| {
+            (
+                state.input.anchor.min(state.input.focus),
+                state.input.anchor.max(state.input.focus),
+            )
+        });
+        let normal = theme.primary.alpha(if theme.light { 0.18 } else { 0.3 });
+        let active = theme.primary.alpha(if theme.light { 0.45 } else { 0.6 });
+        spans.extend(crate::tools::editor::match_highlight_spans(
+            &ranges, selection, normal, active, 5_000,
+        ));
+    }
     let source_area = rune_kit::CodeEditor::new(&state.input)
         .plain()
         .key("markdown-source-editor")
@@ -3545,13 +3855,24 @@ fn markdown_source_pane(
         .key("markdown-source-pane")
         .child(pane_header(
             title,
-            row().child(icon_button_tx(
-                "md-copy",
-                bi(lang, "复制源码", "Copy source"),
-                &icons::Copy,
-                theme,
-                documents::copy_markdown,
-            )),
+            row()
+                .child(icon_button_tx(
+                    "md-find",
+                    bi(lang, "查找 (Ctrl+F)", "Find (Ctrl+F)"),
+                    &icons::Search,
+                    theme,
+                    |app, tx| {
+                        documents::open_markdown_find(app);
+                        tx.focus_when_shown("markdown-find-input", true);
+                    },
+                ))
+                .child(icon_button_tx(
+                    "md-copy",
+                    bi(lang, "复制源码", "Copy source"),
+                    &icons::Copy,
+                    theme,
+                    documents::copy_markdown,
+                )),
             theme,
         ))
         .child(source_area)

@@ -2065,6 +2065,88 @@ fn markdown_workspace_tabs_outline_and_modes_render() {
 }
 
 #[test]
+fn markdown_find_shortcut_opens_bar_and_escape_closes() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-markdown-find-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.on_key = Some(app::QraftApp::on_key);
+    runtime.update(|state, _| state.open_tool("markdown_editor"));
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        let fs = state.tool_state("markdown_editor");
+        fs.input = rune::TextEdit::new("# Find\nalpha beta alpha\n");
+        fs.saved_text = fs.input.text.clone();
+        crate::tools::documents::set_markdown_view_mode(
+            state,
+            crate::tools::documents::MarkdownViewMode::Preview,
+        );
+    });
+    runtime.frame(0.0);
+
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Command('f'),
+        mods: rune::Mods {
+            cmd: true,
+            ctrl: true,
+            ..rune::Mods::default()
+        },
+    });
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("markdown-find-bar").is_some(),
+        "Ctrl+F should open the Markdown find bar"
+    );
+    assert!(
+        runtime.find("markdown-source-pane").is_some(),
+        "opening find from preview should reveal the source pane"
+    );
+    runtime.update(|state, _| {
+        let find = &mut state.tool_state("markdown_editor").markdown_find;
+        find.query = rune::TextEdit::new("alpha");
+        find.show_replace = true;
+        find.replace = rune::TextEdit::new("X");
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("markdown-find-status").is_some());
+    assert!(runtime.find("markdown-replace-all").is_some());
+    runtime.update(|state, _| {
+        assert_eq!(
+            crate::tools::documents::markdown_replace_all(state),
+            2,
+            "replace all should update both matches"
+        );
+    });
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        assert_eq!(
+            state.tool_state("markdown_editor").input.text,
+            "# Find\nX beta X\n"
+        );
+    });
+
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        assert!(
+            !state.tool_state("markdown_editor").markdown_find.open,
+            "Escape should close the find bar"
+        );
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn markdown_preview_virtualizes_long_documents() {
     use std::fmt::Write as _;
 
