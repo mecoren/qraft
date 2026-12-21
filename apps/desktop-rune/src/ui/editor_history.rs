@@ -83,7 +83,9 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> Option<El
                         .color(theme.muted_foreground),
                 );
             if selected {
-                row_el = row_el.fill(ui::active_fill(theme));
+                row_el = row_el
+                    .fill(ui::active_fill(theme))
+                    .border_sides([0.0, 0.0, 0.0, 2.0], theme.primary);
             } else {
                 row_el = ui::interactive_row(row_el, theme, 5.0);
             }

@@ -47,6 +47,7 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit) -> El {
             .clip_rounded(14.0)
             .fill(theme.card)
             .border(1.0, theme.border)
+            .border_sides([0.0, 0.0, 0.0, 3.0], color)
             .box_shadow(Shadow {
                 x: 0.0,
                 y: 10.0,

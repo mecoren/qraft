@@ -91,6 +91,8 @@ pub fn render(
     };
     let error_el = state.error.as_ref().map(|error| {
         row()
+            .role("alert")
+            .live_region(rune::LiveRegion::Assertive)
             .w_full()
             .items_center()
             .gap(8.0)
@@ -568,7 +570,9 @@ fn dropzone(
         .w_full()
         .items_center()
         .justify_center()
+        .fill(theme.card)
         .border(1.0, theme.border)
+        .border_dash(5.0, 4.0)
         .radius(14.0)
         .child(body)
 }
@@ -722,6 +726,7 @@ fn field_control(
             Some(
                 TextInput::new(model)
                     .width(Some(width))
+                    .label(label.to_string())
                     .placeholder(placeholder.to_string())
                     .on_edit(move |app: &mut QraftApp| app.tool_text_mut(tool_id, field_key))
                     .build(kit),
@@ -741,6 +746,7 @@ fn field_control(
             Some(
                 TextInput::new(model)
                     .width(Some(width))
+                    .label(label.to_string())
                     .placeholder(placeholder.to_string())
                     .secure()
                     .on_edit(move |app: &mut QraftApp| app.tool_text_mut(tool_id, field_key))
@@ -752,6 +758,7 @@ fn field_control(
             Some(
                 NumberField::new(number_state)
                     .width(Some(96.0))
+                    .label(label.to_string())
                     .range(min..=max)
                     .step(step)
                     .integer()
@@ -1919,6 +1926,7 @@ fn compare_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
             .key(format!("compare-tab-{index}"))
             .role("tab")
             .label(title.clone())
+            .checked(active)
             .focusable(true)
             .press_on_return()
             .h(24.0)
@@ -1960,7 +1968,9 @@ fn compare_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
             );
         }
         if active {
-            row_el = row_el.fill(theme.muted);
+            row_el = row_el
+                .fill(theme.muted)
+                .border_sides([0.0, 0.0, 2.0, 0.0], theme.primary);
         } else {
             row_el = ui::interactive_row(row_el, theme, 5.0);
         }
@@ -1976,6 +1986,8 @@ fn compare_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
     ));
     row()
         .key("compare-tabs")
+        .role("tablist")
+        .label(bi(lang, "文本比较标签", "Text comparison tabs").to_string())
         .w_full()
         .h(30.0)
         .items_center()
@@ -1995,7 +2007,9 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
             .key(format!("json-doc-{index}"))
             .role("tab")
             .label(title.clone())
+            .checked(active)
             .focusable(true)
+            .press_on_return()
             .h(24.0)
             .max_w(168.0)
             .min_w(56.0)
@@ -2040,7 +2054,9 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
             );
         }
         if active {
-            tab = tab.fill(theme.muted);
+            tab = tab
+                .fill(theme.muted)
+                .border_sides([0.0, 0.0, 2.0, 0.0], theme.primary);
         } else {
             tab = ui::interactive_row(tab, theme, 5.0);
         }
@@ -2067,6 +2083,8 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
     ));
     row()
         .key("json-doc-tabs")
+        .role("tablist")
+        .label(bi(lang, "JSON 文档标签", "JSON document tabs").to_string())
         .w_full()
         .h(30.0)
         .items_center()
@@ -4380,6 +4398,7 @@ fn text_processor_config(
         find = find.child(
             TextInput::new(model)
                 .width(Some(160.0))
+                .label(bi(lang, "查找文本", "Find text").to_string())
                 .placeholder(bi(lang, "查找文本", "Find text").to_string())
                 .on_edit(move |app: &mut QraftApp| app.tool_text_mut("json_minifier", "find"))
                 .build(kit),
@@ -4389,6 +4408,7 @@ fn text_processor_config(
         find = find.child(
             TextInput::new(model)
                 .width(Some(160.0))
+                .label(bi(lang, "替换为", "Replace with").to_string())
                 .placeholder(bi(lang, "替换为（支持 $1）", "Replace ($1 groups)").to_string())
                 .on_edit(move |app: &mut QraftApp| app.tool_text_mut("json_minifier", "replace"))
                 .build(kit),
@@ -4437,6 +4457,7 @@ fn text_processor_config(
         extras = extras.child(
             TextInput::new(model)
                 .width(Some(150.0))
+                .label(bi(lang, "删除包含关键字的行", "Remove lines containing").to_string())
                 .placeholder(bi(lang, "删除包含关键字的行", "Remove lines containing").to_string())
                 .on_edit(move |app: &mut QraftApp| app.tool_text_mut("json_minifier", "keyword"))
                 .build(kit),
@@ -4451,6 +4472,7 @@ fn text_processor_config(
         extras = extras.child(
             TextInput::new(model)
                 .width(Some(110.0))
+                .label(bi(lang, "行前缀", "Line prefix").to_string())
                 .placeholder(bi(lang, "行前缀", "Line prefix").to_string())
                 .on_edit(move |app: &mut QraftApp| app.tool_text_mut("json_minifier", "prefix"))
                 .build(kit),
@@ -5013,7 +5035,9 @@ fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &rune::Cx<Qra
             list_row = list_row.border_sides([0.0, 0.0, 0.0, 2.0], theme.accent);
         }
         if active {
-            list_row = list_row.fill(ui::active_fill(theme));
+            list_row = list_row
+                .fill(ui::active_fill(theme))
+                .border_sides([0.0, 0.0, 0.0, 2.0], theme.primary);
         } else {
             list_row = ui::interactive_row(list_row, theme, 4.0);
         }
@@ -5538,6 +5562,7 @@ fn editor_card(
                 .child(
                     TextInput::new(&app.editor.goto.input)
                         .width(Some(120.0))
+                        .label(bi(lang, "跳转到行号", "Go to line number").to_string())
                         .placeholder(format!("1–{line_total}"))
                         .autofocus()
                         .on_edit(|app: &mut QraftApp| &mut app.editor.goto.input)
@@ -5632,6 +5657,7 @@ fn editor_card(
             .child(
                 TextInput::new(&app.editor.find.query)
                     .width(None)
+                    .label(bi(lang, "查找", "Find").to_string())
                     .placeholder(bi(lang, "查找", "Find").to_string())
                     .on_edit(|app: &mut QraftApp| &mut app.editor.find.query)
                     .on_key_preview(|app: &mut QraftApp, event: &KeyEvent, _tx: &mut Tx| {
@@ -5680,6 +5706,7 @@ fn editor_card(
             find_row = find_row.child(
                 TextInput::new(&app.editor.find.replace)
                     .width(None)
+                    .label(bi(lang, "替换为", "Replace with").to_string())
                     .placeholder(bi(lang, "替换为", "Replace with").to_string())
                     .on_edit(|app: &mut QraftApp| &mut app.editor.find.replace)
                     .build(kit)

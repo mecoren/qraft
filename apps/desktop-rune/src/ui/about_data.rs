@@ -65,6 +65,12 @@ pub fn changelog(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
             )
             .child(glyph(chevron, 14.0, theme.muted_foreground));
         let mut card = col()
+            .key(format!("about-version-{index}"))
+            .role("button")
+            .label(format!("v{} — {summary}", version.version))
+            .checked(open)
+            .focusable(true)
+            .press_on_return()
             .w_full()
             .px(12.0)
             .py(10.0)

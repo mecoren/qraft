@@ -335,3 +335,19 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 
 - 外部可见中位 59ms、首帧中位 36ms（≤550ms 门禁）、RSS 中位 57.23MB（≤100MB 门禁）、空闲 CPU 0%（≤1% 门禁）、进程数 1；三项预算全部满足。
 - 首轮 external 2756ms 为新二进制 Defender 首扫；第 2/3 轮 43/59ms 与首帧 23/36ms 为稳定读数。
+
+## Rune 第 54 轮 release 性能（2026-12-21）
+
+> 命令：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/three-shell-perf.ps1 -Shell rune -Rounds 3 -IdleSeconds 10 -RuneExe apps/desktop-rune/target/release/qraft-rune.exe -JsonOut dist/rune-r54/rune-perf-r54.json -MaxSystemLoadPct 60`；
+> 代码基线：N1–N6 + 界面细节 + 偏好导入；release 构建 51m07s，exe **77,379,584 B（73.79 MiB）**，便携 zip **30,862,883 B（29.43 MiB）**，
+> `verify-portable --require-clean` 5/5；采样负载 29%→74%（超过 60% 阈值，读数仅作趋势，不作空载定稿）。
+
+| 轮次 | externalMs | firstFrameMs | rssTreeMb | idleCpuPct | 进程数 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2935（Defender 首扫） | 46.8 | 72.95 | 0 | 1 |
+| 2 | 58 | 31.7 | 71.49 | 0 | 1 |
+| 3 | 60 | 31 | 72.15 | 0 | 1 |
+| 中位 | **60** | **31.7** | **72.15** | **0** | 1 |
+
+- 外部可见中位 60ms、首帧中位 31.7ms（≤550ms 门禁）、RSS 中位 72.15MB（≤100MB 门禁）、空闲 CPU 0%（≤1% 门禁）、进程数 1；三项预算全部满足。
+- 首轮 external 2935ms 为新二进制 Defender 首扫；第 2/3 轮 58/60ms、首帧 31.7/31ms 为稳定读数。zip 较 Round 52（29.29 MiB）+0.14 MiB，仍高于 28MiB 目标，P4 维持 4.5 分。

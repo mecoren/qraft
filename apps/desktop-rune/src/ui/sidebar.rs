@@ -186,6 +186,8 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
 
     col()
         .key("sidebar")
+        .role("navigation")
+        .label(bi(lang, "侧栏导航", "Sidebar navigation").to_string())
         .w(width)
         .h_full()
         .min_h(0.0)
@@ -227,6 +229,7 @@ fn header(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
     let search = TextInput::new(&app.sidebar_query)
         .width(None)
         .height(30.0)
+        .label(bi(lang, "搜索工具", "Search tools").to_string())
         .text_style(ui::body())
         .placeholder(bi(lang, "搜索工具…", "Search tools…").to_string())
         .leading_icon(&icons::Search)
@@ -395,6 +398,8 @@ fn rail(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
 
     col()
         .key("sidebar")
+        .role("navigation")
+        .label(bi(lang, "侧栏导航", "Sidebar navigation").to_string())
         .w(width)
         .h_full()
         .min_h(0.0)
@@ -421,13 +426,21 @@ fn rail(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
         .child(footer)
 }
 
-/// 侧栏分组微标签：收藏 / 分类，弱化显示并留出上间距。
+/// 侧栏分组微标签：收藏 / 分类，弱化显示并留出上间距；右侧接发丝线收束视觉分组。
 fn section_label(label: &str, theme: &Theme) -> El {
-    row().w_full().px(10.0).pt(10.0).pb(2.0).child(
-        rune::text(label.to_string())
-            .font(ui::small())
-            .color(theme.ink_3),
-    )
+    row()
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .px(10.0)
+        .pt(10.0)
+        .pb(2.0)
+        .child(
+            rune::text(label.to_string())
+                .font(ui::small())
+                .color(theme.ink_3),
+        )
+        .child(rune::el().grow(1.0).h(1.0).fill(theme.sidebar_border))
 }
 
 fn category_row(
@@ -448,6 +461,7 @@ fn category_row(
         .key(format!("cat-{id}"))
         .role("button")
         .label(catalog::category_label(category, lang))
+        .expanded(expanded)
         .focusable(true)
         .press_on_return()
         .w_full()
@@ -481,6 +495,16 @@ fn category_row(
                 .color(theme.sidebar_foreground)
                 .grow(1.0),
         )
+        .child(
+            rune::text(
+                catalog::by_category(category)
+                    .filter(|entry| entry.id != "text_editor")
+                    .count()
+                    .to_string(),
+            )
+            .font(ui::code())
+            .color(theme.ink_3),
+        )
         .child(glyph(chevron, 14.0, theme.muted_foreground))
 }
 
@@ -505,7 +529,9 @@ fn nav_row(
         .hover(ui::hover_fill(theme))
         .press(ui::press_fill(theme));
     if active {
-        content = content.fill(theme.sidebar_accent);
+        content = content
+            .fill(theme.sidebar_accent)
+            .border_sides([0.0, 0.0, 0.0, 2.0], theme.primary);
     }
     let row = content
         .child(glyph(
@@ -531,12 +557,18 @@ fn nav_row(
                 })
                 .truncate(),
         );
-    row.key(key)
+    let row = row
+        .key(key)
         .role("button")
         .label(label.to_string())
         .help(label.to_string())
         .focusable(true)
-        .press_on_return()
+        .press_on_return();
+    if active {
+        row.current(rune::Current::Page)
+    } else {
+        row
+    }
 }
 
 fn footer_row(
@@ -563,7 +595,9 @@ fn footer_row(
         .hover(ui::hover_fill(theme))
         .press(ui::press_fill(theme));
     if active {
-        row = row.fill(theme.sidebar_accent);
+        row = row
+            .fill(theme.sidebar_accent)
+            .border_sides([0.0, 0.0, 0.0, 2.0], theme.primary);
     }
     let row = row
         .child(glyph(
@@ -588,12 +622,18 @@ fn footer_row(
                     theme.sidebar_foreground
                 }),
         );
-    row.key(key)
+    let row = row
+        .key(key)
         .role("button")
         .label(label.to_string())
         .help(label.to_string())
         .focusable(true)
-        .press_on_return()
+        .press_on_return();
+    if active {
+        row.current(rune::Current::Page)
+    } else {
+        row
+    }
 }
 
 /// 给工具行挂右键菜单入口（收藏 / 上移 / 下移，由 `app.rs` 挂载菜单）。
@@ -636,7 +676,9 @@ fn rail_icon(
             },
         ));
     if active {
-        button = button.fill(theme.sidebar_accent);
+        button = button
+            .fill(theme.sidebar_accent)
+            .current(rune::Current::Page);
     }
     button
 }

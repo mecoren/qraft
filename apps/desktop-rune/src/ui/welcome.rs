@@ -2,12 +2,49 @@
 
 use rune::{El, ScrollSpec, TextStyle, col, row};
 
-use crate::app::QraftApp;
+use crate::app::{Overlay, QraftApp};
 use crate::catalog::{self, Category, icons};
-use crate::i18n::Lang;
+use crate::i18n::{Lang, bi};
 use crate::theme::Theme;
 use crate::ui::{self, glyph};
 use rune_kit::{Kit, ScrollBar as _};
+
+/// 欢迎页快捷动作：带键帽提示的轻量胶囊按钮。
+fn quick_action(
+    key: &'static str,
+    icon: &'static rune::Icon,
+    label: &str,
+    shortcut: &str,
+    theme: &Theme,
+    action: impl Fn(&mut QraftApp) + 'static,
+) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(format!("{label} ({shortcut})"))
+        .help(shortcut.to_string())
+        .focusable(true)
+        .press_on_return()
+        .h(28.0)
+        .items_center()
+        .gap(8.0)
+        .px(10.0)
+        .radius(7.0)
+        .fill(theme.card)
+        .border(1.0, theme.border)
+        .cursor(rune::Cursor::Pointer)
+        .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
+        .on_press(action)
+        .child(glyph(icon, 13.0, theme.muted_foreground))
+        .child(
+            rune::text(label.to_string())
+                .font(ui::small_medium())
+                .color(theme.foreground),
+        )
+        .child(ui::keycap(shortcut, theme))
+}
 
 /// 列表行副标题：14pt ink-2，单行截断（规范 5.3）。
 fn subtitle_style() -> TextStyle {
@@ -95,6 +132,29 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
                     Category::ALL.len(),
                     if lang.is_zh() { "分类" } else { "categories" },
                     theme,
+                )),
+        )
+        .child(
+            row()
+                .items_center()
+                .flex_wrap()
+                .gap(8.0)
+                .mt(12.0)
+                .child(quick_action(
+                    "welcome-open-palette",
+                    &icons::Command,
+                    bi(lang, "命令面板", "Command palette"),
+                    "Ctrl+P",
+                    theme,
+                    |app: &mut QraftApp| app.open_overlay(Overlay::Palette),
+                ))
+                .child(quick_action(
+                    "welcome-open-search",
+                    &icons::Search,
+                    bi(lang, "全局搜索", "Global search"),
+                    "Ctrl+Shift+F",
+                    theme,
+                    |app: &mut QraftApp| app.open_overlay(Overlay::Search),
                 )),
         );
 
@@ -326,6 +386,7 @@ fn feedback_bar(lang: Lang, theme: &Theme) -> El {
         )
         .child(
             rune::el()
+                .key("welcome-suggest-idea")
                 .role("button")
                 .label(if lang.is_zh() {
                     "提出想法"

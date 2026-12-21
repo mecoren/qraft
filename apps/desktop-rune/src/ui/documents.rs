@@ -166,6 +166,7 @@ fn pdf_body(
                 TextInput::new(&state.pdf_range)
                     .width(Some(112.0))
                     .height(24.0)
+                    .label(bi(lang, "PDF 页码范围", "PDF page range").to_string())
                     .placeholder(bi(lang, "页码范围 1-3,5", "Pages 1-3,5").to_string())
                     .on_edit(|app: &mut QraftApp| &mut app.tool_state("pdf_editor").pdf_range)
                     .build(kit)
@@ -337,6 +338,7 @@ fn pdf_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
             .key(format!("pdf-tab-{index}"))
             .role("tab")
             .label(title)
+            .checked(active)
             .focusable(true)
             .press_on_return()
             .h(30.0)
@@ -365,6 +367,8 @@ fn pdf_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
     }
     row()
         .key("pdf-doc-tabs")
+        .role("tablist")
+        .label(bi(lang, "PDF 文档标签", "PDF document tabs").to_string())
         .w_full()
         .h(30.0)
         .items_center()
@@ -1676,6 +1680,7 @@ fn office_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
             .key(format!("office-tab-{index}"))
             .role("tab")
             .label(title.clone())
+            .checked(active)
             .focusable(true)
             .press_on_return()
             .h(30.0)
@@ -1766,6 +1771,8 @@ fn office_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
         .child(glyph(&icons::FolderOpen, 14.0, theme.muted_foreground));
     row()
         .key("office-doc-tabs")
+        .role("tablist")
+        .label(bi(lang, "Office 文档标签", "Office document tabs").to_string())
         .w_full()
         .h(30.0)
         .items_center()
@@ -1909,7 +1916,11 @@ fn sheet_body(
                     },
                     move |_: &QraftApp, row_index| {
                         let cells = &rows[row_index];
-                        let mut line = row().w(total_width).h(24.0);
+                        let mut line = row().w(total_width).h(24.0).fill(if row_index % 2 == 1 {
+                            theme_copy.muted.alpha(0.28)
+                        } else {
+                            rune::Color::TRANSPARENT
+                        });
                         let number = rune::el()
                             .key(format!("office-row-number-{row_index}"))
                             .w(row_number_width)
@@ -1941,16 +1952,17 @@ fn sheet_body(
                                         .truncate(),
                                 );
                             if editable {
-                                cell_el = cell_el.cursor(rune::Cursor::Pointer).on_press(
-                                    move |app: &mut QraftApp| {
+                                cell_el = cell_el
+                                    .cursor(rune::Cursor::Pointer)
+                                    .hover(theme_copy.primary.alpha(0.06))
+                                    .on_press(move |app: &mut QraftApp| {
                                         documents::begin_sheet_cell_edit(
                                             app,
                                             row_index,
                                             index,
                                             value.clone(),
                                         );
-                                    },
-                                );
+                                    });
                             }
                             if row_index == 0 {
                                 cell_el = cell_el.fill(theme_copy.muted);
@@ -2648,6 +2660,7 @@ fn markdown_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
             .key(format!("markdown-tab-{index}"))
             .role("tab")
             .label(title)
+            .checked(is_active)
             .focusable(true)
             .press_on_return()
             .h(30.0)
@@ -2693,6 +2706,8 @@ fn markdown_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
         .child(glyph(&icons::FilePlus, 14.0, theme.muted_foreground));
     row()
         .key("markdown-tabs")
+        .role("tablist")
+        .label(bi(lang, "Markdown 文档标签", "Markdown document tabs").to_string())
         .w_full()
         .h(30.0)
         .items_center()

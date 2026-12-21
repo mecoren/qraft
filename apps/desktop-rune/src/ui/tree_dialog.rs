@@ -40,6 +40,7 @@ fn prompt_modal(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
 
     let input = TextInput::new(&app.tree_prompt.input)
         .width(None)
+        .label(title.to_string())
         .placeholder(placeholder.to_string())
         .on_edit(|app: &mut QraftApp| &mut app.tree_prompt.input)
         .on_key(

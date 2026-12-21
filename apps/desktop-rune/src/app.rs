@@ -470,6 +470,30 @@ impl QraftApp {
         true
     }
 
+    /// 从本壳导出的 `prefs.json` 恢复偏好；保留当前窗口几何，避免窗口跳动。
+    ///
+    /// # Errors
+    /// JSON 非法、缺少 `version` 或版本高于当前支持版本时返回可读错误。
+    pub fn import_prefs_json(&mut self, text: &str) -> Result<(), String> {
+        let mut imported = Prefs::from_export_json(text)?;
+        imported.window = self.prefs.window;
+        imported.popout_window = self.prefs.popout_window;
+        let lang = Lang::from_code(&imported.language);
+        let palette = PaletteId::from_str(&imported.palette);
+        let accent = parse_accent(&imported.custom_accent);
+        self.lang = lang;
+        crate::i18n::install_rune_labels(lang);
+        self.palette = palette;
+        self.custom_accent = accent;
+        ui::set_font_weight(&imported.font_weight);
+        if let Some(handle) = &self.handle {
+            handle.set_color_scheme(color_scheme(palette));
+        }
+        self.prefs = imported;
+        self.prefs.save();
+        Ok(())
+    }
+
     /// 从 Tauri/GPUI 只读导入收藏、最近使用与主题；二次确认由设置页按钮控制。
     pub fn import_shell_prefs(&mut self) {
         let lang = self.lang;
@@ -702,6 +726,24 @@ impl QraftApp {
 
     pub fn close_overlay(&mut self) {
         self.overlay = None;
+    }
+
+    /// 更新下载/安装进行中禁止关闭更新模态，避免误触中断安装流程。
+    pub const fn update_modal_busy(&self) -> bool {
+        matches!(
+            self.update_download,
+            crate::update::UpdateDownload::Downloading(_)
+                | crate::update::UpdateDownload::Installing
+        )
+    }
+
+    /// 关闭更新模态；下载/安装进行中返回 `false` 且保持打开。
+    pub fn close_update_modal(&mut self) -> bool {
+        if self.update_modal_busy() {
+            return false;
+        }
+        self.update_modal = false;
+        true
     }
 
     /// 复制文本并提示（统一走 Toast，与 GPUI 版 70 处复制点一致）。
@@ -1564,7 +1606,7 @@ impl QraftApp {
             }
         }
         if self.update_modal {
-            self.update_modal = false;
+            self.close_update_modal();
             return true;
         }
         if self.overlay.is_some() {
@@ -1605,6 +1647,16 @@ impl QraftApp {
 
     /// 全局快捷键；返回 true 表示消费。
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        // 全局快捷键不响应按键连发；仅保留列表/历史的上下翻页方向键连发。
+        if tx.key_repeat()
+            && (event.mods.cmd
+                || event.mods.ctrl
+                || event.mods.alt
+                || event.mods.shift
+                || !matches!(event.key, Key::Up | Key::Down | Key::PageUp | Key::PageDown))
+        {
+            return false;
+        }
         if let Some(action) = self.custom_shortcut_action(event)
             && self.run_shortcut_action(action, tx)
         {
@@ -1746,7 +1798,7 @@ impl QraftApp {
                 true
             }
             Key::Escape if self.update_modal => {
-                self.update_modal = false;
+                self.close_update_modal();
                 true
             }
             Key::Escape if self.overlay.is_some() => {
