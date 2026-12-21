@@ -38,8 +38,7 @@ impl RunControl {
         Self { cancel, progress }
     }
 
-    /// 无取消需求的同步调用（测试 / 单次执行）。
-    #[cfg(test)]
+    /// 无取消需求的同步调用（测试 / headless 场景 / 单次执行）。
     pub fn detached() -> Self {
         Self::default()
     }

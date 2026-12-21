@@ -1359,7 +1359,7 @@ pub fn poll_markdown_autosave(app: &mut QraftApp) -> bool {
     }
     let now = std::time::Instant::now();
     let dirty = {
-        let Some(state) = app.tools.get("markdown_editor") else {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
             return false;
         };
         if !state.markdown_loaded {
@@ -1371,7 +1371,12 @@ pub fn poll_markdown_autosave(app: &mut QraftApp) -> bool {
         {
             return false;
         }
-        markdown_fingerprint(state) != state.markdown_persist_fingerprint
+        let dirty = markdown_fingerprint(state) != state.markdown_persist_fingerprint;
+        if !dirty {
+            // 干净态也推进节拍：空闲时不每帧对全文重算指纹（仅在 800ms 窗口后检查一次）。
+            state.markdown_last_persist = Some(now);
+        }
+        dirty
     };
     if !dirty {
         return false;
@@ -5108,6 +5113,29 @@ mod tests {
         assert_eq!(app.prefs.markdown_workspace.active_doc_id, Some(9));
         assert_eq!(app.prefs.markdown_workspace.docs.len(), 2);
         assert_eq!(app.prefs.markdown_workspace.docs[0].mtime_ms, Some(42));
+    }
+
+    #[test]
+    fn markdown_autosave_clean_check_advances_throttle_without_scanning() {
+        let (mut app, _dir) = markdown_app();
+        app.open_tool("markdown_editor");
+        {
+            let state = app.tool_state("markdown_editor");
+            state.markdown_last_persist = Some(
+                std::time::Instant::now()
+                    .checked_sub(std::time::Duration::from_secs(1))
+                    .expect("instant in the past"),
+            );
+            state.markdown_persist_fingerprint = markdown_fingerprint(state);
+        }
+        assert!(!poll_markdown_autosave(&mut app));
+        let last = app
+            .tool_state("markdown_editor")
+            .markdown_last_persist
+            .expect("clean check should advance throttle");
+        assert!(last.elapsed() < std::time::Duration::from_secs(1));
+        // 窗口内再次轮询直接返回。
+        assert!(!poll_markdown_autosave(&mut app));
     }
 
     #[test]

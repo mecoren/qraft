@@ -99,12 +99,12 @@ cargo run -- --script scripts/base64.json --frames 120 --every 30 --strip run.pn
 cargo run -- --tree tree.json --frames 1
 ```
 
-可用场景（共 60 个）：`welcome` `light` `dark` `base64` `json` `image` `large` `color` `qr` `qr-scan` `base64-file`
+可用场景（共 62 个）：`welcome` `light` `dark` `base64` `json` `image` `large` `color` `qr` `qr-scan` `base64-file`
 `markdown` `markdown-rich` `markdown-html` `markdown-math` `markdown-image` `markdown-tabs` `markdown-preview` `markdown-wysiwyg` `markdown-task`
 `pdf` `pdf-continuous` `pdf-form` `pdf-mark` `image-batch` `office` `office-slides` `office-sheet`
 `settings` `about` `update` `about-changelog` `about-components` `palette` `search` `duplicates` `textproc`
 `editor` `editor-fold` `editor-tabs` `editor-large` `editor-find` `editor-minimap` `editor-goto` `editor-tree` `editor-tree-menu` `editor-dirty` `editor-external`
-`search-text` `history` `extensions` `en` `titlebar-menu` `compare` `json-tree` `regex-table` `clipboard` `toast` `settings-tools` `json-repair`。
+`search-text` `history` `extensions` `en` `titlebar-menu` `compare` `json-tree` `regex-table` `clipboard` `toast` `settings-tools` `settings-general` `folder-file` `json-repair`。
 `pdf` / `office` 场景分别读取
 `QRAFT_RUNE_PDF_SAMPLE` / `QRAFT_RUNE_OFFICE_SAMPLE` 指向的样例文件。
 `markdown-math` 的 KaTeX 在位图/真实窗口中由后台线程渲染，截图需加 `--realtime`。

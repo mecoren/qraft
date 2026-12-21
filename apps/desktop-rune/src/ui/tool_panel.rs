@@ -2878,6 +2878,11 @@ fn push_json_node(
         );
     let copy_path = path.to_string();
     let copy_label = bi(lang, "复制 JSONPath", "Copy JSONPath").to_string();
+    if let Some(chip) = json_leaf_chip(value)
+        && let Some(text) = value.as_str()
+    {
+        row = row.child(json_leaf_chip_el(path, text.trim(), chip, theme, lang));
+    }
     row = row.child(
         rune::el()
             .key(format!("json-copy-{path}"))
@@ -2965,6 +2970,222 @@ fn json_scalar_preview(value: &serde_json::Value, _lang: Lang) -> String {
         }
         other => other.to_string(),
     }
+}
+
+/// JSON 叶子字符串的语义推断（对齐 Tauri `json-infer.ts`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JsonLeafChip {
+    Url,
+    Color,
+    Date,
+}
+
+/// 推断字符串叶子值：http(s) URL / 十六进制颜色 / ISO 8601 日期时间；只认确凿形态。
+fn json_leaf_chip(value: &serde_json::Value) -> Option<JsonLeafChip> {
+    let text = value.as_str()?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    if let Some(rest) = lower
+        .strip_prefix("http://")
+        .or_else(|| lower.strip_prefix("https://"))
+        && !rest.is_empty()
+        && !rest.chars().any(char::is_whitespace)
+    {
+        return Some(JsonLeafChip::Url);
+    }
+    if parse_json_hex_color(text).is_some() {
+        return Some(JsonLeafChip::Color);
+    }
+    if is_iso_datetime(text) {
+        return Some(JsonLeafChip::Date);
+    }
+    None
+}
+
+/// 解析 `#RGB/#RGBA/#RRGGBB/#RRGGBBAA` 为展示色块；仅用于预览，不改写原值。
+fn parse_json_hex_color(text: &str) -> Option<rune::Color> {
+    let body = text.strip_prefix('#')?;
+    if !matches!(body.len(), 3 | 4 | 6 | 8) || !body.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let expanded = match body.len() {
+        3 | 4 => body.chars().flat_map(|ch| [ch, ch]).collect::<String>(),
+        _ => body.to_string(),
+    };
+    rune::theme::hex(&format!("#{expanded}"))
+}
+
+/// ISO 8601 日期时间（要求带 `T` 时间部分；仅日期短横线串不推断，避免误报）。
+fn is_iso_datetime(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.len() < 16
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+    {
+        return false;
+    }
+    let digits = |range: std::ops::Range<usize>| {
+        bytes
+            .get(range)
+            .is_some_and(|slice| slice.iter().all(u8::is_ascii_digit))
+    };
+    if !digits(0..4) || !digits(5..7) || !digits(8..10) || !digits(11..13) || !digits(14..16) {
+        return false;
+    }
+    let mut rest = &text[16..];
+    if let Some(after) = rest.strip_prefix(':') {
+        if after.len() < 2 || !after.as_bytes()[..2].iter().all(u8::is_ascii_digit) {
+            return false;
+        }
+        rest = &after[2..];
+    }
+    if let Some(after) = rest.strip_prefix('.') {
+        let count = after.bytes().take_while(u8::is_ascii_digit).count();
+        if count == 0 || count > 9 {
+            return false;
+        }
+        rest = &after[count..];
+    }
+    if rest.is_empty() || rest == "Z" {
+        return true;
+    }
+    let tail = rest.as_bytes();
+    tail.len() == 6
+        && matches!(tail[0], b'+' | b'-')
+        && tail[1..3].iter().all(u8::is_ascii_digit)
+        && tail[3] == b':'
+        && tail[4..6].iter().all(u8::is_ascii_digit)
+}
+
+/// 叶子行尾的内容推断 chip：点击复制原值（与 Tauri `JsonTreeView` 同语义）。
+fn json_leaf_chip_el(path: &str, value: &str, chip: JsonLeafChip, theme: &Theme, lang: Lang) -> El {
+    let (label, tip) = match chip {
+        JsonLeafChip::Url => (bi(lang, "链接", "URL"), bi(lang, "复制链接", "Copy URL")),
+        JsonLeafChip::Color => (
+            bi(lang, "颜色", "Color"),
+            bi(lang, "复制颜色", "Copy color"),
+        ),
+        JsonLeafChip::Date => (bi(lang, "日期", "Date"), bi(lang, "复制日期", "Copy date")),
+    };
+    let copied = value.to_string();
+    let mut el = row()
+        .key(format!("json-chip-{path}"))
+        .role("button")
+        .label(format!("{tip} {value}"))
+        .focusable(true)
+        .press_on_return()
+        .help(tip.to_string())
+        .h(16.0)
+        .items_center()
+        .gap(3.0)
+        .px(4.0)
+        .radius(4.0)
+        .fill(theme.muted)
+        .border_sides([1.0, 1.0, 1.0, 1.0], theme.border)
+        .cursor(rune::Cursor::Pointer)
+        .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme))
+        .on_press(move |app: &mut QraftApp, tx: &mut Tx| {
+            app.copy_with_toast(tx, &copied, tip);
+        });
+    if chip == JsonLeafChip::Color
+        && let Some(color) = parse_json_hex_color(value)
+    {
+        el = el.child(
+            rune::el()
+                .size(10.0, 10.0)
+                .radius(2.0)
+                .fill(color)
+                .border_sides([1.0, 1.0, 1.0, 1.0], theme.border),
+        );
+    }
+    el.child(
+        rune::text(label)
+            .font(ui::small())
+            .color(theme.muted_foreground),
+    )
+}
+
+/// 行内（统一 diff）视图的一行：旧/新行号、标记、文本、底色类型与行内差异高亮。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InlineCompareRow {
+    row_index: usize,
+    old_no: Option<usize>,
+    new_no: Option<usize>,
+    marker: &'static str,
+    text: String,
+    kind: crate::tools::CompareKind,
+    spans: SpanRanges,
+}
+
+/// 把并排比较行展开成统一 diff 行（Replace 拆成删除行 + 新增行）；隐藏未变更与并排同口径。
+fn compare_inline_rows(
+    rows: &[crate::tools::CompareRow],
+    hide_unchanged: bool,
+) -> Vec<InlineCompareRow> {
+    let mut out = Vec::new();
+    for (row_index, row) in rows.iter().enumerate() {
+        match row.kind {
+            crate::tools::CompareKind::Equal => {
+                if hide_unchanged {
+                    continue;
+                }
+                out.push(InlineCompareRow {
+                    row_index,
+                    old_no: row.left_no,
+                    new_no: row.right_no,
+                    marker: " ",
+                    text: row.left.clone(),
+                    kind: row.kind,
+                    spans: Vec::new(),
+                });
+            }
+            crate::tools::CompareKind::Delete => out.push(InlineCompareRow {
+                row_index,
+                old_no: row.left_no,
+                new_no: None,
+                marker: "-",
+                text: row.left.clone(),
+                kind: row.kind,
+                spans: Vec::new(),
+            }),
+            crate::tools::CompareKind::Insert => out.push(InlineCompareRow {
+                row_index,
+                old_no: None,
+                new_no: row.right_no,
+                marker: "+",
+                text: row.right.clone(),
+                kind: row.kind,
+                spans: Vec::new(),
+            }),
+            crate::tools::CompareKind::Replace => {
+                let (left_spans, right_spans) = inline_change_spans(&row.left, &row.right);
+                out.push(InlineCompareRow {
+                    row_index,
+                    old_no: row.left_no,
+                    new_no: None,
+                    marker: "-",
+                    text: row.left.clone(),
+                    kind: crate::tools::CompareKind::Delete,
+                    spans: left_spans,
+                });
+                out.push(InlineCompareRow {
+                    row_index,
+                    old_no: None,
+                    new_no: row.right_no,
+                    marker: "+",
+                    text: row.right.clone(),
+                    kind: crate::tools::CompareKind::Insert,
+                    spans: right_spans,
+                });
+            }
+        }
+    }
+    out
 }
 
 type SpanRanges = Vec<(usize, usize)>;
@@ -3127,6 +3348,52 @@ fn compare_output_card(
             theme,
             |app: &mut QraftApp, tx| tools::copy_output(app, tx),
         ));
+    let inline = state.compare_inline;
+    actions = actions.child(
+        rune::el()
+            .key("compare-inline-toggle")
+            .role("button")
+            .label(bi(lang, "行内视图", "Inline view").to_string())
+            .checked(inline)
+            .focusable(true)
+            .press_on_return()
+            .help(bi(lang, "切换并排 / 行内视图", "Toggle side-by-side / inline").to_string())
+            .h(22.0)
+            .items_center()
+            .gap(4.0)
+            .px(6.0)
+            .radius(6.0)
+            .fill(if inline {
+                theme.primary.alpha(0.14)
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .hover(ui::hover_fill(theme))
+            .press(ui::press_fill(theme))
+            .cursor(rune::Cursor::Pointer)
+            .on_press(|app: &mut QraftApp| {
+                let state = app.tool_state("text_compare");
+                state.compare_inline = !state.compare_inline;
+            })
+            .child(glyph(
+                &icons::Columns2,
+                13.0,
+                if inline {
+                    theme.primary
+                } else {
+                    theme.muted_foreground
+                },
+            ))
+            .child(
+                rune::text(bi(lang, "行内视图", "Inline view"))
+                    .font(ui::small())
+                    .color(if inline {
+                        theme.foreground
+                    } else {
+                        theme.muted_foreground
+                    }),
+            ),
+    );
     let hide_unchanged = state.compare_hide_unchanged;
     actions = actions.child(
         rune::el()
@@ -3191,59 +3458,54 @@ fn compare_output_card(
         );
     }
     let header = card_header(
-        bi(lang, "双栏比较", "Side-by-side").to_string(),
+        if inline {
+            bi(lang, "行内比较", "Inline")
+        } else {
+            bi(lang, "双栏比较", "Side-by-side")
+        }
+        .to_string(),
         theme,
         actions,
     );
 
     let mut list = col().w_full();
-    for (index, line) in compare.rows.iter().enumerate() {
-        if hide_unchanged && line.kind == crate::tools::CompareKind::Equal {
-            continue;
-        }
-        let in_current = current.is_some_and(|block| index >= block.first && index <= block.last);
-        let left_fill = match line.kind {
-            crate::tools::CompareKind::Delete | crate::tools::CompareKind::Replace => {
-                if in_current {
-                    theme.diff_remove_emph
-                } else {
-                    theme.diff_remove_line
+    if inline {
+        for (index, line) in compare_inline_rows(&compare.rows, hide_unchanged)
+            .into_iter()
+            .enumerate()
+        {
+            let in_current = current
+                .is_some_and(|block| line.row_index >= block.first && line.row_index <= block.last);
+            let fill = match line.kind {
+                crate::tools::CompareKind::Delete => {
+                    if in_current {
+                        theme.diff_remove_emph
+                    } else {
+                        theme.diff_remove_line
+                    }
                 }
-            }
-            _ => rune::Color::TRANSPARENT,
-        };
-        let right_fill = match line.kind {
-            crate::tools::CompareKind::Insert | crate::tools::CompareKind::Replace => {
-                if in_current {
-                    theme.diff_add_emph
-                } else {
-                    theme.diff_add_line
+                crate::tools::CompareKind::Insert => {
+                    if in_current {
+                        theme.diff_add_emph
+                    } else {
+                        theme.diff_add_line
+                    }
                 }
-            }
-            _ => rune::Color::TRANSPARENT,
-        };
-        let (left_spans, right_spans) = if line.kind == crate::tools::CompareKind::Replace {
-            inline_change_spans(&line.left, &line.right)
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        let cell = |no: Option<usize>,
-                    text: &str,
-                    fill: rune::Color,
-                    border: bool,
-                    spans: &[(usize, usize)]| {
-            let mut item = row().h(18.0).min_w(0.0).grow(1.0).items_center().fill(fill);
-            if border {
-                item = item.border_sides([0.0, 1.0, 0.0, 0.0], theme.border);
-            }
-            let mut content = rune::text(text.to_string())
+                _ => rune::Color::TRANSPARENT,
+            };
+            let marker_color = match line.kind {
+                crate::tools::CompareKind::Delete => theme.destructive,
+                crate::tools::CompareKind::Insert => theme.success,
+                _ => theme.muted_foreground,
+            };
+            let mut content = rune::text(line.text)
                 .font(ui::code())
                 .color(theme.foreground)
                 .grow(1.0)
                 .truncate();
-            if !spans.is_empty() {
+            if !line.spans.is_empty() {
                 content = content.spans(
-                    spans
+                    line.spans
                         .iter()
                         .map(|&(start, end)| {
                             rune::Span::new(start, end)
@@ -3253,31 +3515,123 @@ fn compare_output_card(
                         .collect::<Vec<_>>(),
                 );
             }
-            item.child(
-                rune::text(no.map_or_else(String::new, |no| no.to_string()))
+            list = list.child(
+                row()
+                    .key(format!("compare-inline-row-{index}"))
+                    .w_full()
+                    .min_w(0.0)
+                    .h(18.0)
+                    .items_center()
+                    .fill(fill)
+                    .pl(6.0)
+                    .child(
+                        rune::text(line.old_no.map_or_else(String::new, |no| no.to_string()))
+                            .font(ui::code())
+                            .color(theme.muted_foreground)
+                            .w(34.0)
+                            .pr(4.0),
+                    )
+                    .child(
+                        rune::text(line.new_no.map_or_else(String::new, |no| no.to_string()))
+                            .font(ui::code())
+                            .color(theme.muted_foreground)
+                            .w(34.0)
+                            .pr(4.0),
+                    )
+                    .child(
+                        rune::text(line.marker.to_string())
+                            .font(ui::code())
+                            .color(marker_color)
+                            .w(14.0)
+                            .center(),
+                    )
+                    .child(content),
+            );
+        }
+    } else {
+        for (index, line) in compare.rows.iter().enumerate() {
+            if hide_unchanged && line.kind == crate::tools::CompareKind::Equal {
+                continue;
+            }
+            let in_current =
+                current.is_some_and(|block| index >= block.first && index <= block.last);
+            let left_fill = match line.kind {
+                crate::tools::CompareKind::Delete | crate::tools::CompareKind::Replace => {
+                    if in_current {
+                        theme.diff_remove_emph
+                    } else {
+                        theme.diff_remove_line
+                    }
+                }
+                _ => rune::Color::TRANSPARENT,
+            };
+            let right_fill = match line.kind {
+                crate::tools::CompareKind::Insert | crate::tools::CompareKind::Replace => {
+                    if in_current {
+                        theme.diff_add_emph
+                    } else {
+                        theme.diff_add_line
+                    }
+                }
+                _ => rune::Color::TRANSPARENT,
+            };
+            let (left_spans, right_spans) = if line.kind == crate::tools::CompareKind::Replace {
+                inline_change_spans(&line.left, &line.right)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let cell = |no: Option<usize>,
+                        text: &str,
+                        fill: rune::Color,
+                        border: bool,
+                        spans: &[(usize, usize)]| {
+                let mut item = row().h(18.0).min_w(0.0).grow(1.0).items_center().fill(fill);
+                if border {
+                    item = item.border_sides([0.0, 1.0, 0.0, 0.0], theme.border);
+                }
+                let mut content = rune::text(text.to_string())
                     .font(ui::code())
-                    .color(theme.muted_foreground)
-                    .w(34.0)
-                    .pr(6.0),
-            )
-            .child(content)
-            .pl(6.0)
-        };
-        list = list.child(
-            row()
-                .key(format!("compare-row-{index}"))
-                .w_full()
-                .min_w(0.0)
-                .items_center()
-                .child(cell(line.left_no, &line.left, left_fill, true, &left_spans))
-                .child(cell(
-                    line.right_no,
-                    &line.right,
-                    right_fill,
-                    false,
-                    &right_spans,
-                )),
-        );
+                    .color(theme.foreground)
+                    .grow(1.0)
+                    .truncate();
+                if !spans.is_empty() {
+                    content = content.spans(
+                        spans
+                            .iter()
+                            .map(|&(start, end)| {
+                                rune::Span::new(start, end)
+                                    .bg(theme.warning.alpha(0.4), 1.0)
+                                    .color(theme.foreground)
+                            })
+                            .collect::<Vec<_>>(),
+                    );
+                }
+                item.child(
+                    rune::text(no.map_or_else(String::new, |no| no.to_string()))
+                        .font(ui::code())
+                        .color(theme.muted_foreground)
+                        .w(34.0)
+                        .pr(6.0),
+                )
+                .child(content)
+                .pl(6.0)
+            };
+            list = list.child(
+                row()
+                    .key(format!("compare-row-{index}"))
+                    .w_full()
+                    .min_w(0.0)
+                    .items_center()
+                    .child(cell(line.left_no, &line.left, left_fill, true, &left_spans))
+                    .child(cell(
+                        line.right_no,
+                        &line.right,
+                        right_fill,
+                        false,
+                        &right_spans,
+                    )),
+            );
+        }
     }
     let body = col()
         .w_full()
@@ -6395,7 +6749,130 @@ fn is_image_name(name: &str) -> bool {
 
 #[cfg(test)]
 mod layout_tests {
-    use super::{inline_change_spans, tool_body_metrics};
+    use super::{
+        JsonLeafChip, compare_inline_rows, inline_change_spans, json_leaf_chip,
+        parse_json_hex_color, tool_body_metrics,
+    };
+
+    #[test]
+    fn json_leaf_chips_cover_url_color_and_iso_datetime() {
+        for value in [
+            "https://example.com/path?a=1",
+            "HTTP://EXAMPLE.COM",
+            "http://localhost:3000",
+        ] {
+            assert_eq!(
+                json_leaf_chip(&serde_json::json!(value)),
+                Some(JsonLeafChip::Url),
+                "{value}"
+            );
+        }
+        for value in ["#f80", "#F80A", "#ff8800", "#FF8800CC"] {
+            assert_eq!(
+                json_leaf_chip(&serde_json::json!(value)),
+                Some(JsonLeafChip::Color),
+                "{value}"
+            );
+            assert!(parse_json_hex_color(value).is_some(), "{value}");
+        }
+        for value in [
+            "2026-12-22T01:02",
+            "2026-12-22T01:02:03Z",
+            "2026-12-22T01:02:03.123456+08:00",
+            "2026-12-22T01:02:03-05:30",
+        ] {
+            assert_eq!(
+                json_leaf_chip(&serde_json::json!(value)),
+                Some(JsonLeafChip::Date),
+                "{value}"
+            );
+        }
+        for value in [
+            "notepad.exe",
+            "https://example.com/a b",
+            "https://",
+            "2026-12-22",
+            "2026-12-22 01:02:03",
+            "#gggggg",
+            "12345",
+        ] {
+            assert_eq!(json_leaf_chip(&serde_json::json!(value)), None, "{value}");
+        }
+        assert_eq!(json_leaf_chip(&serde_json::json!(42)), None);
+        assert_eq!(json_leaf_chip(&serde_json::json!(null)), None);
+    }
+
+    #[test]
+    fn compare_inline_rows_expand_replace_and_hide_unchanged() {
+        use crate::tools::{CompareKind, CompareRow};
+        let rows = vec![
+            CompareRow {
+                left_no: Some(1),
+                left: "same".to_string(),
+                right_no: Some(1),
+                right: "same".to_string(),
+                kind: CompareKind::Equal,
+            },
+            CompareRow {
+                left_no: Some(2),
+                left: "old".to_string(),
+                right_no: None,
+                right: String::new(),
+                kind: CompareKind::Delete,
+            },
+            CompareRow {
+                left_no: None,
+                left: String::new(),
+                right_no: Some(2),
+                right: "new".to_string(),
+                kind: CompareKind::Insert,
+            },
+            CompareRow {
+                left_no: Some(3),
+                left: "abcXYZ".to_string(),
+                right_no: Some(3),
+                right: "abc123".to_string(),
+                kind: CompareKind::Replace,
+            },
+        ];
+        let all = compare_inline_rows(&rows, false);
+        assert_eq!(all.len(), 5, "equal 1 + delete 1 + insert 1 + replace 2");
+        assert_eq!(
+            (
+                all[0].marker,
+                all[0].old_no,
+                all[0].new_no,
+                all[0].text.as_str()
+            ),
+            (" ", Some(1), Some(1), "same")
+        );
+        assert_eq!(
+            (
+                all[1].marker,
+                all[1].old_no,
+                all[1].text.as_str(),
+                all[1].kind
+            ),
+            ("-", Some(2), "old", CompareKind::Delete)
+        );
+        assert_eq!(
+            (
+                all[2].marker,
+                all[2].new_no,
+                all[2].text.as_str(),
+                all[2].kind
+            ),
+            ("+", Some(2), "new", CompareKind::Insert)
+        );
+        assert_eq!(all[3].spans, vec![(3, 6)], "removed segment highlighted");
+        assert_eq!(all[4].spans, vec![(3, 6)], "added segment highlighted");
+        assert_eq!(all[3].row_index, 3);
+        assert_eq!(all[4].row_index, 3);
+
+        let hidden = compare_inline_rows(&rows, true);
+        assert_eq!(hidden.len(), 4);
+        assert!(hidden.iter().all(|line| line.text != "same"));
+    }
 
     #[test]
     fn narrow_window_caps_config_and_keeps_body_visible() {

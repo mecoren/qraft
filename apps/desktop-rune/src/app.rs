@@ -4042,6 +4042,49 @@ alpha gamma
         app.overlay = Some(Overlay::Settings);
         app.settings_section = SettingsSection::Tools;
     }),
+    ("settings-general", |app| {
+        app.page = Page::Welcome;
+        app.overlay = Some(Overlay::Settings);
+        app.settings_section = SettingsSection::General;
+    }),
+    ("folder-file", |app| {
+        app.open_tool("folder_analyzer");
+        let root = std::env::temp_dir().join("qraft-rune-folder-file-demo");
+        let _ = std::fs::create_dir_all(&root);
+        let path = root.join("sample.rs");
+        let _ = std::fs::write(
+            &path,
+            "fn main() {\n    let message = \"Qraft folder inspect\";\n    println!(\"{message}\");\n}\n",
+        );
+        let values: std::collections::BTreeMap<&'static str, serde_json::Value> = [
+            ("mode", serde_json::json!("file")),
+            ("include_hidden", serde_json::json!(false)),
+        ]
+        .into_iter()
+        .collect();
+        let (outcome, report) = crate::tools::media::folder_analyze_with_report(
+            Some(&path),
+            &values,
+            &crate::tools::run::RunControl::detached(),
+        );
+        let preview = report
+            .as_ref()
+            .and_then(|report| report.file.as_ref())
+            .map(|file| file.preview.join("\n"))
+            .unwrap_or_default();
+        let state = app.tool_state("folder_analyzer");
+        state.set_value("mode", serde_json::json!("file"));
+        state.file = Some(path);
+        if let Ok(outcome) = outcome {
+            state.output_text.clone_from(&outcome.text);
+            state.output = TextEdit::new(outcome.text);
+            state.status = outcome.status;
+        }
+        state.folder_report = report;
+        if !preview.is_empty() {
+            state.texts.insert("folder_preview", TextEdit::new(preview));
+        }
+    }),
     ("json-repair", |app| {
         let lang = app.lang;
         app.open_tool("json_formatter");

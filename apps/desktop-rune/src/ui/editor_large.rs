@@ -496,6 +496,8 @@ fn lines_panel(
             },
         )
         .virtual_rows_version(version)
+        .virtual_row_heights(|_: &QraftApp, _| Some(large_file::ROW_HEIGHT))
+        .virtual_row_heights_version(version)
         .virtual_overscan(1.0, 0.5)
         .on_visible_rows(|app: &mut QraftApp, range| large_file::ensure_window(app, range));
 

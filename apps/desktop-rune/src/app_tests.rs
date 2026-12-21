@@ -291,7 +291,15 @@ fn json_tree_view_renders_nodes() {
         state.open_tool("json_formatter");
         let json = state.tool_state("json_formatter");
         json.set_value("view", serde_json::json!("tree"));
-        json.output_text = "{\"name\":\"qraft\",\"items\":[1,2]}".to_string();
+        json.output_text = r##"{
+            "name": "qraft",
+            "items": [1, 2],
+            "site": "https://example.com",
+            "bg": "#ff8800",
+            "created": "2026-12-22T01:02:03Z",
+            "plain": "notepad.exe"
+        }"##
+        .to_string();
         json.output = rune::TextEdit::new(json.output_text.clone());
     });
     runtime.frame(0.0);
@@ -302,6 +310,16 @@ fn json_tree_view_renders_nodes() {
     assert!(
         runtime.find("json-node-1").is_some(),
         "JSON tree children did not render"
+    );
+    for path in ["$.site", "$.bg", "$.created"] {
+        assert!(
+            runtime.find(&format!("json-chip-{path}")).is_some(),
+            "JSON leaf chip missing for {path}"
+        );
+    }
+    assert!(
+        runtime.find("json-chip-$.plain").is_none(),
+        "ordinary string must not show an inferred chip"
     );
     let _ = std::fs::remove_dir_all(dir);
 }

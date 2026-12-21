@@ -407,6 +407,8 @@ pub struct ToolState {
     pub compare: Option<CompareOutput>,
     /// 文本比较是否隐藏未变更行（对齐 Tauri 的隐藏未变更）。
     pub compare_hide_unchanged: bool,
+    /// 文本比较是否使用行内（统一 diff）视图；false 为并排双栏。
+    pub compare_inline: bool,
     /// 重复检测的结构化结果（结果表 / 统计 / 去重正文）。
     pub duplicates: Option<DuplicateTable>,
     /// 文件夹分析结构化报告（扫描/搜索）；文件模式或缺省为 None。
@@ -578,6 +580,7 @@ impl ToolState {
             compare_last_persist: None,
             compare: None,
             compare_hide_unchanged: false,
+            compare_inline: false,
             duplicates: None,
             folder_report: None,
             folder_tab: 0,

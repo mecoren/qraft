@@ -1412,6 +1412,8 @@ fn pdf_continuous_pane(
             },
         )
         .virtual_rows_version(version)
+        .virtual_row_heights(move |_: &QraftApp, _| Some(row_height))
+        .virtual_row_heights_version(version)
         .virtual_overscan(1.0, 0.5)
         .on_visible_rows(|app: &mut QraftApp, range| {
             let start = range.start;
