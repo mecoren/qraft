@@ -470,6 +470,30 @@ impl QraftApp {
         true
     }
 
+    /// 从本壳导出的 `prefs.json` 恢复偏好；保留当前窗口几何，避免窗口跳动。
+    ///
+    /// # Errors
+    /// JSON 非法、缺少 `version` 或版本高于当前支持版本时返回可读错误。
+    pub fn import_prefs_json(&mut self, text: &str) -> Result<(), String> {
+        let mut imported = Prefs::from_export_json(text)?;
+        imported.window = self.prefs.window;
+        imported.popout_window = self.prefs.popout_window;
+        let lang = Lang::from_code(&imported.language);
+        let palette = PaletteId::from_str(&imported.palette);
+        let accent = parse_accent(&imported.custom_accent);
+        self.lang = lang;
+        crate::i18n::install_rune_labels(lang);
+        self.palette = palette;
+        self.custom_accent = accent;
+        ui::set_font_weight(&imported.font_weight);
+        if let Some(handle) = &self.handle {
+            handle.set_color_scheme(color_scheme(palette));
+        }
+        self.prefs = imported;
+        self.prefs.save();
+        Ok(())
+    }
+
     /// 从 Tauri/GPUI 只读导入收藏、最近使用与主题；二次确认由设置页按钮控制。
     pub fn import_shell_prefs(&mut self) {
         let lang = self.lang;

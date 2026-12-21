@@ -1308,6 +1308,65 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                         ),
                 ))
                 .child(setting_row(
+                    bi(lang, "导入偏好 JSON", "Import preferences JSON"),
+                    "读取本壳导出的偏好备份并立即应用主题/字体/快捷键（保留当前窗口位置）",
+                    "Load a Qraft Rune preferences backup and apply theme/fonts/shortcuts immediately (window geometry is kept)",
+                    lang,
+                    theme,
+                    row()
+                        .key("settings-import-prefs-json")
+                        .role("button")
+                        .label(bi(lang, "导入偏好 JSON", "Import preferences JSON").to_string())
+                        .focusable(true)
+                        .press_on_return()
+                        .h(26.0)
+                        .items_center()
+                        .gap(6.0)
+                        .px(8.0)
+                        .radius(6.0)
+                        .fill(theme.muted)
+                        .border(1.0, theme.border)
+                        .hover(ui::hover_fill(theme))
+                        .press(ui::press_fill(theme))
+                        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
+                        .cursor(rune::Cursor::Pointer)
+                        .on_press(|app: &mut QraftApp, tx: &mut rune::Tx| {
+                            let options = FileDialogOptions {
+                                title: bi(app.lang, "导入偏好 JSON", "Import preferences JSON")
+                                    .to_string(),
+                                ..FileDialogOptions::default()
+                            }
+                            .filter("JSON", &["json"]);
+                            tx.open_file(options, |app: &mut QraftApp, result, tx| {
+                                if let Ok(Some(path)) = result {
+                                    match std::fs::read_to_string(&path)
+                                        .map_err(|error| error.to_string())
+                                        .and_then(|text| app.import_prefs_json(&text))
+                                    {
+                                        Ok(()) => {
+                                            app.apply_fonts(tx);
+                                            app.notify(
+                                                bi(app.lang, "已导入偏好", "Preferences imported")
+                                                    .to_string(),
+                                                path.display().to_string(),
+                                            );
+                                        }
+                                        Err(error) => app.notify_error(
+                                            bi(app.lang, "导入失败", "Import failed").to_string(),
+                                            error,
+                                        ),
+                                    }
+                                }
+                            });
+                        })
+                        .child(glyph(&icons::Upload, 12.0, theme.muted_foreground))
+                        .child(
+                            rune::text(bi(lang, "导入偏好 JSON", "Import preferences JSON"))
+                                .font(ui::small())
+                                .color(theme.foreground),
+                        ),
+                ))
+                .child(setting_row(
                     bi(lang, "导出偏好 JSON", "Export preferences JSON"),
                     "将收藏、最近、主题、字体、快捷键与工作区偏好导出为 JSON 备份文件",
                     "Export favorites, recents, theme, fonts, shortcuts and workspace preferences as a JSON backup",
