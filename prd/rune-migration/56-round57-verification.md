@@ -53,14 +53,14 @@
 - **JSON 树**：移除 `json_tree_card` 每帧 `collect_json_container_paths` 全树遍历与 BTreeSet 分配，展开全部改为点击时解析并计算路径。
 - **大文件只读视图**：虚拟列表显式 `virtual_row_heights` 固定行高，避免逐行测量。
 - **无头节点读数**（debug，`--snap --settle` 日志）：welcome 523 节点 / 880 字形；editor-large 431 节点 / 1803 字形；json-tree 327 节点 / 372 字形；compare-inline 248 节点 / 254 字形；folder-file 239 节点 / 415 字形。等待期无每帧文件 I/O；外部修改轮询 2s、popout 同步 80ms、自动保存 800ms 均节流。
-- **真窗性能**：3 轮（release exe，空闲 10s，负载 before 2% / after 4%）：external 中位 **77ms**、firstFrame 中位 **30.3ms**（≤550ms）、rssTree 中位 **71.42MB**（≤100MB）、idle CPU **0%**（≤1%）、单进程；原始读数 `dist/perf-2026-12-22-rune.json`。。
+- **真窗性能**：3 轮（release exe，空闲 10s，负载 before 2% / after 4%）：external 中位 **77ms**、firstFrame 中位 **30.3ms**（≤550ms）、rssTree 中位 **71.42MB**（≤100MB）、idle CPU **0%**（≤1%）、单进程；原始读数 `dist/perf-2026-12-22-rune.json`。独立复测（负载 1%→15%）中位 **78ms / 35.5ms / 71.74MB / 0%**（`dist/rune-r57/rune-perf-r57.json`），两项预算均满足。
 
 ## 5. 交付（D1）
 
 - 门禁：`check.sh` ×2 **603 passed / 0 failed / 2 ignored**（10.77s / 11.42s）；`check-rune-parity --release --write` 通过（报告 `prd/rune-migration/parity-report.md`）；`release.mjs --check` 通过；`check-rune-installer.mjs` OK。
 - 截图：65/65 宽 + 24/24 窄见 §3；截图留在本地 `%TEMP%`，不提交仓库。
 - Release 构建：`cargo build --release --locked --no-default-features` 退出 0（约 26 分钟；fat LTO）；exe 78,626,304 B / 74.98 MiB，sha256 `3db0605900764037a297ba26397f1f67e495da3661c5c98ca6ebe801b9255e57`，FileVersion 0.3.8；`fetch-rune-snapshot.sh --check`：`eae114dd07` + lock sha `b60b184d…`。
-- 便携包：`scripts/package.mjs` 生成 `dist/Qraft-0.3.8-Windows-Amd64-Rune-Portable.zip`（exe + README + VERSION.txt + SBOM）+ `.sha256`，`verify-portable.mjs --require-clean` 复验；`package-installer.ps1` 重建 `dist/Qraft-0.3.8-Windows-Amd64-Rune-Setup.exe` + `.sha256`；最终体积/SHA256 见 `dist/*.sha256`。
+- 便携包：`scripts/package.mjs` 生成 `dist/Qraft-0.3.8-Windows-Amd64-Rune-Portable.zip` **31,658,703 B（30.19 MiB）**（exe + README + VERSION.txt + SBOM 526 组件）+ `.sha256`；`verify-portable.mjs --require-clean` **5/5 OK**（SHA-256 / 条目 4/4 / FileVersion / VERSION / SBOM serial 全通过，最终 SHA-256 见 `dist/*.sha256`）；`package-installer.ps1` 重建 `dist/Qraft-0.3.8-Windows-Amd64-Rune-Setup.exe` **23,640,066 B（22.55 MiB ≤24MB）** + `.sha256`；`check-rune-installer.mjs` OK。
 - 最终状态：`main == origin/main` 且工作区干净（见最终交付回复/账本）。
 
 ## 6. 已知边界与遗留（如实登记）
@@ -68,3 +68,4 @@
 - 既有上游/外部边界（不因本轮改变）：完整 Office 版式还原、完整 TipTap WYSIWYG、编辑器 LSP/补全/hover/吸顶/缩进参考线、PDF 缩略图/CMap·CJK/表单外观流、Markdown 源码/预览查找与外部修改轮询、NVDA/IME 真机、Windows 签名/公证与 macOS/Linux 发布。
 - 视频转 GIF 依赖 Windows Media Foundation；非 Windows 明确报错。
 - 本轮新增的业务边界：JSON 树叶子推断只做展示增强与复制（不发起网络请求）；单文件解析复用 `qraft-core` 的 `folder_analyzer` `mode=file` 结果，预览只读；文本比较行内视图为统一 diff 静态行（输入编辑仍在左右输入框）。
+- 包体登记：便携 zip 31,658,703 B（30.19 MiB）超出 Round 55 书面 ≤30 MiB 软目标 0.19 MiB（exe 随上游快照 eae114dd07 增长至 74.98 MiB；`package.mjs`/`verify-portable` 无 zip 硬门禁，按既有口径不裁剪功能换体积，登记为后续包体优化项）；Setup 23,640,066 B（22.55 MiB）仍在 ≤24MB 预算内。
