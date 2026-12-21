@@ -2193,6 +2193,97 @@ fn markdown_external_and_conflict_banners_render_actions() {
 }
 
 #[test]
+fn editor_completion_bar_accepts_candidates_with_keyboard() {
+    let dir = std::env::temp_dir().join(format!(
+        "qraft-rune-editor-completion-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.on_key = Some(app::QraftApp::on_key);
+    runtime.update(|state, _| {
+        state.open_tool("text_editor");
+        let editor = state.tool_state("text_editor");
+        let text = "let alphabet = 1;\nlet alpha = 2;\nal";
+        editor.input = rune::TextEdit::new(text);
+        editor.input.set_selection(text.len(), text.len());
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-complete").is_some());
+
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Command(' '),
+        mods: rune::Mods {
+            cmd: true,
+            ctrl: true,
+            ..rune::Mods::default()
+        },
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-completion-bar").is_some());
+    assert!(runtime.find("editor-completion-0").is_some());
+    assert!(runtime.find("editor-completion-1").is_some());
+    assert!(runtime.find("editor-completion-close").is_some());
+
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Down,
+        mods: rune::Mods::default(),
+    });
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        assert!(
+            state
+                .tool_state("text_editor")
+                .input
+                .text
+                .ends_with("\nalphabet")
+        );
+        assert!(!state.editor.completion.open);
+    });
+    assert!(runtime.find("editor-completion-bar").is_none());
+
+    // 再次触发后 Esc 关闭但不改动正文。
+    runtime.update(|state, _| {
+        let editor = state.tool_state("text_editor");
+        let text = "let alphabet = 1;\nlet alpha = 2;\nal";
+        editor.input = rune::TextEdit::new(text);
+        editor.input.set_selection(text.len(), text.len());
+    });
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Command(' '),
+        mods: rune::Mods {
+            cmd: true,
+            ctrl: true,
+            ..rune::Mods::default()
+        },
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-completion-bar").is_some());
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        assert!(!state.editor.completion.open);
+        assert!(state.tool_state("text_editor").input.text.ends_with("\nal"));
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn markdown_preview_virtualizes_long_documents() {
     use std::fmt::Write as _;
 
