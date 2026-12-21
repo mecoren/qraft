@@ -20,7 +20,7 @@ path = "src/main.rs"
 [dependencies]
 # 唯一直接依赖：gpui-kit 把官方 gpui / gpui-base / gpui-component 钉在同一组版本上。
 # 不要直接依赖 gpui：升级时三者必须一起动。
-gpui = { package = "gpui-kit", version = "=1.0.0", features = ["syntect"] }
+gpui = { package = "gpui-kit", version = "=1.1.0", features = ["syntect"] }
 qraft-core = { path = "../../crates/qraft-core" }
 qraft-runtime = { path = "../../crates/qraft-runtime" }
 anyhow = "1"
@@ -135,7 +135,7 @@ windows-sys = { version = "0.59", features = [
 
 [dev-dependencies]
 # 同一包在测试构建里启用 test-support；正常二进制不受影响。
-gpui = { package = "gpui-kit", version = "=1.0.0", features = ["test-support", "syntect"] }
+gpui = { package = "gpui-kit", version = "=1.1.0", features = ["test-support", "syntect"] }
 tempfile = "3.10"
 
 [lints.clippy]
