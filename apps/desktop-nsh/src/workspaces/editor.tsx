@@ -11,6 +11,8 @@ import {
   Select,
   TextView,
   type DiffViewRef,
+  type EditorCompletionItem,
+  type EditorCompletionRequest,
   type EditorEdit,
   type EditorPosition,
   type EditorRef,
@@ -1126,6 +1128,48 @@ export function replaceInEditorTabs(
   return { replaced, error: false };
 }
 
+/* ------------------------------- 词级补全（当前文档标识符） ------------------------------- */
+
+const COMPLETION_MIN_PREFIX = 2;
+const COMPLETION_MAX_ITEMS = 50;
+const COMPLETION_SCAN_RADIUS = 100_000;
+
+/** 大文件只扫描光标前后各 10 万字符（与 GPUI 词级补全同口径）。 */
+function completionScanWindow(content: string, offset: number): string {
+  if (content.length <= COMPLETION_SCAN_RADIUS * 2) return content;
+  const start = Math.max(0, offset - COMPLETION_SCAN_RADIUS);
+  return content.slice(start, Math.min(content.length, offset + COMPLETION_SCAN_RADIUS));
+}
+
+/**
+ * 当前文档词级补全：标识符为 `[A-Za-z0-9_]`，前缀至少 2 字符；
+ * 候选为文档内以该前缀开头的更长词（去重，按长度再字典序，最多 50 条）。
+ */
+export function editorWordCompletions(
+  content: string,
+  query: string,
+  limit = COMPLETION_MAX_ITEMS,
+): EditorCompletionItem[] {
+  if (query.length < COMPLETION_MIN_PREFIX) return [];
+  const words = new Set<string>();
+  const matcher = /[A-Za-z0-9_]+/g;
+  let match: RegExpExecArray | null;
+  while ((match = matcher.exec(content)) !== null) {
+    const word = match[0];
+    if (word.length > query.length && word.startsWith(query)) words.add(word);
+  }
+  return Array.from(words)
+    .sort((a, b) => a.length - b.length || a.localeCompare(b))
+    .slice(0, limit)
+    .map((word) => ({
+      label: word,
+      kind: "text" as const,
+      insertText: word,
+      filterText: word,
+      sortText: `${String(word.length).padStart(4, "0")}${word}`,
+    }));
+}
+
 function setEditorCursor(line: number, col: number, selectionChars: number): void {
   const state = editorState();
   const doc = state.docs.find((item) => item.id === state.active);
@@ -1902,6 +1946,12 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
           onPress={toggleFind}
           testID="editor-toggle-find"
         />
+        <ActionButton
+          label={pick("补全", "Complete")}
+          icon="sparkles"
+          onPress={() => editorApi()?.showCompletions()}
+          testID="editor-complete"
+        />
         <ActionButton label={t("自动换行")} onPress={toggleWrap} />
         <If when={isMarkdownDoc()}>
           <ActionButton
@@ -2090,6 +2140,14 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                         readOnly={false}
                         tabSize={activeDoc().indent === "tab" ? 4 : Number(activeDoc().indent)}
                         hardTabs={activeDoc().indent === "tab"}
+                        completion
+                        onCompletionRequest={(event: EditorCompletionRequest) => {
+                          const doc = activeDoc();
+                          const window = completionScanWindow(doc.content, event.offset);
+                          const items = editorWordCompletions(window, event.query);
+                          // 工具栏触发时编辑器获取焦点在下一拍生效，延后一拍呈现候选。
+                          setTimeout(() => editorApi()?.presentCompletions(event.id, items), 0);
+                        }}
                         search={
                           state().findOpen && state().findQuery.trim() !== ""
                             ? { query: state().findQuery }

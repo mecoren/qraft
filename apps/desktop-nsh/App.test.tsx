@@ -1,6 +1,8 @@
 import { Qraft } from "qraft-native";
 import { expect, open, test } from "nsh/test";
 
+import { editorWordCompletions } from "./src/workspaces/editor";
+
 const DESKTOP = { width: 1200, height: 800, platform: "windows" as const };
 
 function fixtureUrl(name: string): string {
@@ -587,6 +589,18 @@ test("specialized converter views work", async () => {
   );
   await app.waitFor("id:jwt-status");
   await app.waitUntil(() => (app.texts().join(" ")).includes("Qraft"));
+});
+
+test("editor word completions filter and rank identifiers from the document", () => {
+  expect(editorWordCompletions("alphabet alpha\n al", "al").map((item) => item.label)).toEqual([
+    "alpha",
+    "alphabet",
+  ]);
+  expect(editorWordCompletions("alphabet", "a")).toEqual([]);
+  expect(
+    editorWordCompletions("foo bar foobar foo\nfoobar2", "fo").map((item) => item.label),
+  ).toEqual(["foo", "foobar", "foobar2"]);
+  expect(editorWordCompletions("alpha beta", "zz")).toEqual([]);
 });
 
 test("editor workspace status controls, tabs and reopen work", async () => {
