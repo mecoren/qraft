@@ -301,6 +301,8 @@ pub struct ToolState {
     pub pdf_overlay_seq: u64,
     /// 页面提取的页码范围输入（`1-3,5,8-`，空表示全部页）。
     pub pdf_range: TextEdit,
+    /// PDF 全文搜索输入。
+    pub pdf_find: TextEdit,
     /// 表单/标注写入状态（失败原因）。
     pub pdf_edit_status: Option<String>,
     /// 当前激活 PDF 的原始字节（渲染、保存与合并读内存，支持无路径新标签）。
@@ -488,6 +490,7 @@ impl ToolState {
             pdf_overlay_draft: None,
             pdf_overlay_seq: 0,
             pdf_range: TextEdit::new(""),
+            pdf_find: TextEdit::new(""),
             pdf_edit_status: None,
             pdf_bytes: Vec::new(),
             pdf_tabs: Vec::new(),

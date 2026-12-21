@@ -2809,3 +2809,121 @@ fn markdown_preview_front_matter_alerts_and_task_toggle() {
     });
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn pdf_search_zoom_and_office_views_render() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-doc-views-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        app.open_tool("pdf_editor");
+        let doc = crate::logic::pdf::PdfDoc {
+            page_count: 2,
+            info: crate::logic::pdf::PdfInfo::default(),
+            pages: vec![Ok("alpha beta".to_string()), Ok("gamma alpha".to_string())],
+            page_sizes: vec![(595.0, 842.0); 2],
+        };
+        let state = app.tool_state("pdf_editor");
+        state.document = Some(crate::tools::documents::LoadedDocument::Pdf(doc));
+        state.document_ext = "pdf".to_string();
+        state.page_index = 0;
+        state.pdf_zoom = 1.0;
+        state.pdf_find = rune::TextEdit::new("alpha");
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("pdf-search-input").is_some());
+    assert!(runtime.find("pdf-search-hit-0").is_some());
+    assert!(runtime.find("pdf-search-hit-1").is_some());
+    runtime.click("pdf-search-hit-1");
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        assert_eq!(app.tool_state("pdf_editor").page_index, 1);
+    });
+    runtime.click("pdf-zoom-in");
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        assert!((app.tool_state("pdf_editor").pdf_zoom - 1.25).abs() < 0.01);
+    });
+
+    runtime.update(|app, _| {
+        use crate::logic::office::{OfficeDoc, WordBlock, WordDoc};
+        app.open_tool("office_editor");
+        let doc = OfficeDoc::Word(WordDoc {
+            blocks: vec![
+                WordBlock::Heading {
+                    level: 1,
+                    text: "Outline Title".to_string(),
+                },
+                WordBlock::Paragraph("Body paragraph".to_string()),
+            ],
+            truncated: false,
+        });
+        let state = app.tool_state("office_editor");
+        state.document = Some(crate::tools::documents::LoadedDocument::Office(doc));
+        state.document_ext = "docx".to_string();
+        state.office_bytes = vec![1];
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("office-word-outline").is_some());
+    assert!(runtime.find("office-word-block-0").is_some());
+
+    runtime.update(|app, _| {
+        use crate::logic::office::{OfficeDoc, Slide, SlidesDoc};
+        let doc = OfficeDoc::Slides(SlidesDoc {
+            slides: vec![
+                Slide {
+                    title: "First".to_string(),
+                    lines: vec!["one".to_string()],
+                },
+                Slide {
+                    title: "Second".to_string(),
+                    lines: vec!["two".to_string()],
+                },
+            ],
+            truncated: false,
+        });
+        let state = app.tool_state("office_editor");
+        state.document = Some(crate::tools::documents::LoadedDocument::Office(doc));
+        state.document_ext = "pptx".to_string();
+        state.slide_index = 0;
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("office-slide-canvas").is_some());
+    runtime.click("office-slide-next");
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        assert_eq!(app.tool_state("office_editor").slide_index, 1);
+    });
+
+    runtime.update(|app, _| {
+        use crate::logic::office::{OfficeDoc, SheetData, Workbook};
+        let doc = OfficeDoc::Sheet(Workbook {
+            sheets: vec![SheetData {
+                name: "Data".to_string(),
+                rows: vec![
+                    vec!["A".to_string(), "B".to_string()],
+                    vec!["1".to_string(), "2".to_string()],
+                ],
+                total_rows: 2,
+                total_cols: 2,
+                truncated: false,
+            }],
+            truncated: false,
+        });
+        let state = app.tool_state("office_editor");
+        state.document = Some(crate::tools::documents::LoadedDocument::Office(doc));
+        state.document_ext = "xlsx".to_string();
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("office-sheet-header").is_some());
+    assert!(runtime.find("office-row-number-0").is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}

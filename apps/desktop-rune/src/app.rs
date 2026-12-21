@@ -3469,6 +3469,55 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
             app.set_file("office_editor", std::path::PathBuf::from(path));
         }
     }),
+    ("office-slides", |app| {
+        use crate::logic::office::{OfficeDoc, Slide, SlidesDoc};
+        app.open_tool("office_editor");
+        let doc = OfficeDoc::Slides(SlidesDoc {
+            slides: vec![
+                Slide {
+                    title: "Qraft 第 53 轮交付".to_string(),
+                    lines: vec![
+                        "Markdown 基础所见即所得".to_string(),
+                        "Office / PDF 阅读工作流".to_string(),
+                        "工具长尾与可访问性".to_string(),
+                    ],
+                },
+                Slide {
+                    title: "四壳评分同步".to_string(),
+                    lines: vec!["Rune 功能与 UI 对齐证据".to_string()],
+                },
+            ],
+            truncated: false,
+        });
+        let state = app.tool_state("office_editor");
+        state.document = Some(crate::tools::documents::LoadedDocument::Office(doc));
+        state.document_ext = "pptx".to_string();
+        state.slide_index = 0;
+    }),
+    ("office-sheet", |app| {
+        use crate::logic::office::{OfficeDoc, SheetData, Workbook};
+        app.open_tool("office_editor");
+        let rows: Vec<Vec<String>> = (1..=30)
+            .map(|row| {
+                (1..=8)
+                    .map(|column| format!("R{row}C{column}"))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let doc = OfficeDoc::Sheet(Workbook {
+            sheets: vec![SheetData {
+                name: "Metrics".to_string(),
+                total_rows: rows.len(),
+                total_cols: 8,
+                rows,
+                truncated: false,
+            }],
+            truncated: false,
+        });
+        let state = app.tool_state("office_editor");
+        state.document = Some(crate::tools::documents::LoadedDocument::Office(doc));
+        state.document_ext = "xlsx".to_string();
+    }),
     ("settings", |app| {
         app.page = Page::Welcome;
         app.overlay = Some(Overlay::Settings);

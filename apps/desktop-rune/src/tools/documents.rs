@@ -2166,6 +2166,82 @@ pub fn show_pdf_page(app: &mut QraftApp, index: usize) {
     }
 }
 
+/// PDF 全文搜索命中。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PdfSearchHit {
+    pub page: usize,
+    pub snippet: String,
+}
+
+/// 跨页全文搜索（大小写不敏感，最多 100 条，片段以命中为中心约 60 字符）。
+#[must_use]
+pub fn pdf_search_hits(doc: &pdf::PdfDoc, query: &str) -> Vec<PdfSearchHit> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let Ok(pattern) = regex::RegexBuilder::new(&regex::escape(query))
+        .case_insensitive(true)
+        .build()
+    else {
+        return Vec::new();
+    };
+    let mut hits = Vec::new();
+    for (page, text) in doc.pages.iter().enumerate() {
+        let Ok(text) = text else {
+            continue;
+        };
+        for found in pattern.find_iter(text) {
+            if hits.len() >= 100 {
+                return hits;
+            }
+            let mut start = found.start().saturating_sub(30);
+            while start < text.len() && !text.is_char_boundary(start) {
+                start += 1;
+            }
+            let mut end = found.end().saturating_add(30).min(text.len());
+            while end > start && !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            let snippet = text[start..end]
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            hits.push(PdfSearchHit { page, snippet });
+        }
+    }
+    hits
+}
+
+/// 连续页滚动时同步当前页（只更新页码与派生文本，不触发单页重渲染）。
+pub fn sync_pdf_visible_page(app: &mut QraftApp, index: usize) -> bool {
+    let Some(state) = app.tools.get_mut("pdf_editor") else {
+        return false;
+    };
+    if state.page_index == index {
+        return false;
+    }
+    let page_count = match state.document.as_ref() {
+        Some(LoadedDocument::Pdf(doc)) => doc.page_count,
+        _ => return false,
+    };
+    if page_count == 0 {
+        return false;
+    }
+    state.page_index = index.min(page_count - 1);
+    refresh_derived_text(state);
+    true
+}
+
+/// 按 25% 步进缩放（50%–300%）。
+pub fn step_pdf_zoom(app: &mut QraftApp, delta: f32) {
+    let Some(state) = app.tools.get("pdf_editor") else {
+        return;
+    };
+    let next = (state.pdf_zoom + delta).clamp(0.5, 3.0);
+    set_pdf_zoom(app, next);
+}
+
 /// 切换 PDF 渲染缩放并重绘（单页或连续页；连续页清空位图后由可视行按需重渲染）。
 pub fn set_pdf_zoom(app: &mut QraftApp, zoom: f32) {
     let (index, continuous) = {
@@ -3497,13 +3573,42 @@ pub fn export_office(app: &mut QraftApp, tx: &mut Tx) {
             }
         }
         office::OfficeDoc::Word(word) => {
-            match crate::logic::office_export::word_to_docx(&word.blocks) {
-                Ok(bytes) => ("docx", bytes),
-                Err(error) => {
-                    app.notify_error(bi(app.lang, "导出失败", "Export failed").to_string(), error);
-                    return;
+            let bytes = if state.office_bytes.is_empty() {
+                match crate::logic::office_export::word_to_docx(&word.blocks) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        app.notify_error(
+                            bi(app.lang, "导出失败", "Export failed").to_string(),
+                            error,
+                        );
+                        return;
+                    }
                 }
-            }
+            } else if state.office_edit_mode {
+                let paragraphs = state
+                    .input
+                    .text
+                    .lines()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>();
+                match crate::logic::office_edit::rewrite_docx_paragraphs(
+                    &state.office_bytes,
+                    &paragraphs,
+                ) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        app.notify_error(
+                            bi(app.lang, "导出失败", "Export failed").to_string(),
+                            error,
+                        );
+                        return;
+                    }
+                }
+            } else {
+                // 未编辑时原样导出原 DOCX，保留样式、图片、表格与版式结构。
+                state.office_bytes.clone()
+            };
+            ("docx", bytes)
         }
         other => ("txt", office::plain_text(other).into_bytes()),
     };
@@ -4941,5 +5046,39 @@ mod tests {
         assert!(!html.contains("<script"));
         assert!(html.contains("bold"));
         assert_eq!(html_to_plain("<p>Hello <b>world</b></p>"), "Hello world");
+    }
+
+    #[test]
+    fn pdf_search_hits_follow_pages_and_keep_cjk_boundaries() {
+        let doc = pdf::PdfDoc {
+            page_count: 2,
+            info: pdf::PdfInfo::default(),
+            pages: vec![
+                Ok("第一页 Alpha beta".to_string()),
+                Ok("gamma ALPHA 第二页".to_string()),
+            ],
+            page_sizes: vec![(595.0, 842.0); 2],
+        };
+        let hits = pdf_search_hits(&doc, "alpha");
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].page, 0);
+        assert!(hits[0].snippet.contains("Alpha"));
+        assert_eq!(hits[1].page, 1);
+        assert_eq!(pdf_search_hits(&doc, "   "), Vec::<PdfSearchHit>::new());
+        assert_eq!(pdf_search_hits(&doc, "不存在"), Vec::<PdfSearchHit>::new());
+    }
+
+    #[test]
+    fn pdf_zoom_step_clamps_to_25_percent_range() {
+        let (mut app, _dir) = markdown_app();
+        app.tool_state("pdf_editor").pdf_zoom = 1.0;
+        step_pdf_zoom(&mut app, 0.25);
+        assert!((app.tool_state("pdf_editor").pdf_zoom - 1.25).abs() < 0.01);
+        app.tool_state("pdf_editor").pdf_zoom = 2.9;
+        step_pdf_zoom(&mut app, 0.25);
+        assert!((app.tool_state("pdf_editor").pdf_zoom - 3.0).abs() < 0.01);
+        app.tool_state("pdf_editor").pdf_zoom = 0.6;
+        step_pdf_zoom(&mut app, -0.5);
+        assert!((app.tool_state("pdf_editor").pdf_zoom - 0.5).abs() < 0.01);
     }
 }
