@@ -3378,7 +3378,7 @@ fn markdown_rich_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang, h
 
 /// 左侧大纲面板：标题列表、折叠、点击定位源码行。
 fn markdown_outline_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
-    let items = documents::markdown_outline(&state.input.text);
+    let items = documents::markdown_outline_cached(state);
     let list_toggle_label = bi(
         lang,
         if state.markdown_outline_list_open {
@@ -4352,7 +4352,7 @@ fn markdown_front_matter_table(
 /// Markdown 状态栏：光标行列/当前章节 + 选区统计 + 字数/行数/阅读时间 + 编码/大小。
 fn markdown_status_bar(state: &ToolState, theme: &Theme, lang: Lang) -> El {
     let text = &state.input.text;
-    let summary_stats = documents::compute_markdown_stats(text);
+    let summary_stats = documents::markdown_stats_cached(state);
     let cursor = stats(&state.input);
     let selected = state.input.selected();
     let selection_stats =
@@ -4360,11 +4360,7 @@ fn markdown_status_bar(state: &ToolState, theme: &Theme, lang: Lang) -> El {
     let left = if state.markdown_view_mode == documents::MarkdownViewMode::Preview {
         let section = state
             .markdown_active_outline
-            .and_then(|index| {
-                documents::markdown_outline(text)
-                    .get(index)
-                    .map(|item| item.text.clone())
-            })
+            .and_then(|index| documents::markdown_outline_section(state, index))
             .unwrap_or_else(|| bi(lang, "预览", "Preview").to_string());
         rune::text(section)
             .font(ui::small())

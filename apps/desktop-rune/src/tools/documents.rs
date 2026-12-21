@@ -272,6 +272,64 @@ pub fn compute_markdown_stats(source: &str) -> MarkdownStats {
     }
 }
 
+/// Markdown 派生指标缓存（大纲与字数统计）；键为标签 id、文本修订号与长度。
+#[derive(Clone, Debug, Default)]
+pub struct MarkdownDerived {
+    pub key: Option<(u64, u64, usize)>,
+    pub outline: Vec<MarkdownOutlineItem>,
+    pub stats: MarkdownStats,
+}
+
+fn refresh_markdown_derived(state: &ToolState) {
+    let active_id = state
+        .markdown_tabs
+        .get(
+            state
+                .markdown_active_tab
+                .min(state.markdown_tabs.len().saturating_sub(1)),
+        )
+        .map_or(0, |tab| tab.id);
+    let key = (
+        active_id,
+        state.input.content_revision(),
+        state.input.text.len(),
+    );
+    let mut cache = state.markdown_derived.borrow_mut();
+    if cache.key != Some(key) {
+        cache.outline = markdown_outline(&state.input.text);
+        cache.stats = compute_markdown_stats(&state.input.text);
+        cache.key = Some(key);
+    }
+}
+
+/// 显式失效 Markdown 派生缓存（替换 `TextEdit` 实例而非经编辑修订时调用）。
+pub fn invalidate_markdown_derived(state: &mut ToolState) {
+    state.markdown_derived.get_mut().key = None;
+}
+
+/// 缓存版大纲（供 UI 每帧读取，文本未变时不重复解析）。
+pub fn markdown_outline_cached(state: &ToolState) -> Vec<MarkdownOutlineItem> {
+    refresh_markdown_derived(state);
+    state.markdown_derived.borrow().outline.clone()
+}
+
+/// 缓存版字数统计。
+pub fn markdown_stats_cached(state: &ToolState) -> MarkdownStats {
+    refresh_markdown_derived(state);
+    state.markdown_derived.borrow().stats
+}
+
+/// 缓存版大纲条目文本（仅克隆单个标题，供状态栏当前章节显示）。
+pub fn markdown_outline_section(state: &ToolState, index: usize) -> Option<String> {
+    refresh_markdown_derived(state);
+    state
+        .markdown_derived
+        .borrow()
+        .outline
+        .get(index)
+        .map(|item| item.text.clone())
+}
+
 /// 扫描源码中的 ATX 标题（跳过围栏代码块），返回大纲条目。
 pub fn markdown_outline(source: &str) -> Vec<MarkdownOutlineItem> {
     let mut items = Vec::new();
@@ -1069,6 +1127,7 @@ fn sync_markdown_rich_text(state: &mut ToolState) {
     let markdown = crate::logic::markdown_rich::rich_to_markdown(rich, &state.markdown_rich_langs);
     if state.input.text != markdown {
         state.input = TextEdit::new(markdown);
+        invalidate_markdown_derived(state);
     }
 }
 
@@ -1211,6 +1270,7 @@ fn restore_markdown_tab(state: &mut ToolState, index: usize) {
     state.markdown_active_tab = index;
     state.file = tab.path;
     state.input = tab.text;
+    invalidate_markdown_derived(state);
     state.saved_text = tab.saved_text;
     state.saved_mtime = tab.saved_mtime;
     state.error = None;
@@ -1518,6 +1578,7 @@ pub fn markdown_reload_external(app: &mut QraftApp, tab_id: u64) -> bool {
         }
         if index == active {
             state.input = TextEdit::new(disk.clone());
+            invalidate_markdown_derived(state);
             state.saved_text = disk;
             state.saved_mtime = mtime;
             state.file = Some(path.clone());
@@ -1943,6 +2004,7 @@ pub fn clear_markdown_active(app: &mut QraftApp) {
             .markdown_active_tab
             .min(state.markdown_tabs.len().saturating_sub(1));
         state.input = TextEdit::new("");
+        invalidate_markdown_derived(state);
         state.file = None;
         state.saved_text.clear();
         state.saved_mtime = None;
@@ -5741,6 +5803,50 @@ mod tests {
                 .expect("valid query")
                 .len(),
             2
+        );
+    }
+
+    #[test]
+    fn markdown_derived_cache_reuses_and_invalidates_on_revision() {
+        let (mut app, _dir) = markdown_app();
+        app.open_tool("markdown_editor");
+        {
+            let state = app.tool_state("markdown_editor");
+            state.input = TextEdit::new("# Alpha\nbeta gamma\n");
+            invalidate_markdown_derived(state);
+        }
+        let outline = markdown_outline_cached(app.tool_state("markdown_editor"));
+        assert_eq!(outline.len(), 1);
+        assert_eq!(outline[0].text, "Alpha");
+        let stats = markdown_stats_cached(app.tool_state("markdown_editor"));
+        assert_eq!(stats.words, 3);
+        let key = app
+            .tool_state("markdown_editor")
+            .markdown_derived
+            .borrow()
+            .key;
+        assert!(key.is_some());
+        // 同修订重复读取保持同一缓存键。
+        let _ = markdown_outline_cached(app.tool_state("markdown_editor"));
+        assert_eq!(
+            app.tool_state("markdown_editor")
+                .markdown_derived
+                .borrow()
+                .key,
+            key
+        );
+        // 同长度改写也必须因 TextEdit 修订号变化而刷新缓存。
+        app.tool_state("markdown_editor")
+            .input
+            .replace_text_recorded("# Gamma\nbeta gamma\n");
+        let outline = markdown_outline_cached(app.tool_state("markdown_editor"));
+        assert_eq!(outline[0].text, "Gamma");
+        assert_ne!(
+            app.tool_state("markdown_editor")
+                .markdown_derived
+                .borrow()
+                .key,
+            key
         );
     }
 
