@@ -681,7 +681,10 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
           </Btn>
         </View>
       </If>
-      <View class="h-10 shrink-0 w-full flex-row items-center gap-1.5 px-3 border-b border-border">
+      <View
+        class="min-h-10 shrink-0 w-full flex-row flex-wrap items-center gap-1.5 px-3 py-1 border-b border-border"
+        testID="compare-toolbar"
+      >
         {toggle(pick("忽略空白", "Ignore whitespace"), ignoreWsSig(), () => toggleOption("ws"), "compare-opt-ws")}
         {toggle(pick("忽略大小写", "Ignore case"), ignoreCaseSig(), () => toggleOption("case"), "compare-opt-case")}
         {toggle(pick("忽略换行符", "Ignore EOL"), ignoreEolSig(), () => toggleOption("eol"), "compare-opt-eol")}

@@ -123,7 +123,10 @@ export function TabStrip(props: {
     return created;
   };
   return (
-    <View class="h-[34px] shrink-0 w-full flex-row items-center gap-[2px] px-2 border-b border-border bg-muted">
+    <View
+      class="h-[34px] shrink-0 w-full flex-row items-center gap-[2px] px-2 border-b border-border bg-muted"
+      role="tablist"
+    >
       <Each of={props.tabs} key={(tab) => tab.id}>
         {(tab) => {
           const index = () => props.tabs.findIndex((item) => item.id === tab().id);
@@ -145,6 +148,8 @@ export function TabStrip(props: {
               onAuxClick={(event) => {
                 if (event.button === "middle") props.onClose?.(tab().id);
               }}
+              role="tab"
+              accessibilityState={{ selected: props.active === tab().id }}
               accessibilityLabel={tab().title}
               testID={`tab-item-${index()}`}
             >

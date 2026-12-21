@@ -715,7 +715,10 @@ fn font_segmented(
         .border_1()
         .border_color(theme.border)
         .bg(theme.secondary)
-        .aria_label(i18n::t(lang, title));
+        .aria_label(i18n::t(lang, title))
+        .accessibility_id(gpui::SharedString::from(format!(
+            "settings-font-group-{is_weight}"
+        )));
     for (value, key) in options {
         let active = current == *value;
         let value = *value;
@@ -723,6 +726,9 @@ fn font_segmented(
             div()
                 .id(gpui::SharedString::from(format!(
                     "font-opt-{is_weight}-{value}"
+                )))
+                .accessibility_id(gpui::SharedString::from(format!(
+                    "settings-font-{is_weight}-{value}"
                 )))
                 .flex()
                 .items_center()
@@ -806,7 +812,7 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         .child(count_text),
                 ),
         )
-        .child(Select::new(shell.font_ui_select()).small().w_full().accessibility_label(i18n::t(lang, "settings.font_ui_label")))
+        .child(Select::new(shell.font_ui_select()).small().w_full().accessibility_label(i18n::t(lang, "settings.font_ui_label")).accessibility_id("settings-font-ui"))
         // 代码字体
         .child(
             div()
@@ -827,7 +833,7 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         .child(i18n::t(lang, "settings.font_mono_note")),
                 ),
         )
-        .child(Select::new(shell.font_mono_select()).small().w_full().accessibility_label(i18n::t(lang, "settings.font_mono_label")))
+        .child(Select::new(shell.font_mono_select()).small().w_full().accessibility_label(i18n::t(lang, "settings.font_mono_label")).accessibility_id("settings-font-mono"))
         .child(
             div()
                 .text_size(px(12.))
