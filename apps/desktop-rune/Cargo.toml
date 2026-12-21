@@ -22,7 +22,8 @@ members = ["."]
 
 [dependencies]
 # Rune is pre-release: the workspace keeps one pinned local snapshot (upstream dev
-# c5cfdca44 → 7035a6d1d5, +584 commits: code-editor/markdown/text 性能批次与动效修复). 关闭默认特性里的 embedded-fonts（Inter 三档约 1.25 MB）：本壳在启动时
+# c5cfdca44 → 7035a6d1d5 → eae114dd07，2026-12-22 上游 dev 最新：code-editor/markdown/text 性能批次、
+# CPU-boot/SVG 缓存与动效/键盘/可访问性修复). 关闭默认特性里的 embedded-fonts（Inter 三档约 1.25 MB）：本壳在启动时
 # 注入系统字体栈（Segoe UI Variable Text / Microsoft YaHei UI / Cascadia Code），
 # 不依赖内嵌回退字体。其余默认特性按实际使用裁剪：不启用媒体/视频播放、PDF 预览、
 # 拼写检查与 web-browser（本壳自行解码图片与 PDF，编辑器不经 rune-spell）；

@@ -249,7 +249,7 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
 /// 清空历史的二段确认：首次只武装确认态，再次调用才清空内存列表并返回 `true`。
 /// 调用方在返回 `true` 时负责删除持久化的 history.jsonl 与提示。
 pub fn confirm_clear_history(app: &mut QraftApp) -> bool {
-    if app.history_confirm {
+    if !app.prefs.confirm_clear_history || app.history_confirm {
         app.history_rows.clear();
         app.history_selected = 0;
         app.history_confirm = false;

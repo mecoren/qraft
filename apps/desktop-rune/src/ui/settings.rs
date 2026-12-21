@@ -876,6 +876,37 @@ fn general_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
         bi(lang, "清空历史", "Clear history")
     };
 
+    let history_input = TextInput::new(&app.history_max_input)
+        .width(Some(120.0))
+        .height(30.0)
+        .label(bi(lang, "最大历史条数", "Max history entries").to_string())
+        .placeholder("200".to_string())
+        .invalid(app.history_max_invalid)
+        .on_change(|app: &mut QraftApp, _tx: &mut rune::Tx| {
+            let value = app.history_max_input.text.trim().to_string();
+            match value.parse::<u32>() {
+                Ok(max) if max <= 10_000 => {
+                    app.history_max_invalid = false;
+                    if app.prefs.history_max != max {
+                        app.prefs.history_max = max;
+                        app.prefs.save();
+                    }
+                }
+                _ => app.history_max_invalid = true,
+            }
+        })
+        .build(kit)
+        .key("settings-history-max");
+
+    let confirm_clear = Switch::new(app.prefs.confirm_clear_history)
+        .label(bi(lang, "清空历史前确认", "Confirm before clearing").to_string())
+        .hide_label()
+        .on_toggle(|app: &mut QraftApp| {
+            app.prefs.confirm_clear_history = !app.prefs.confirm_clear_history;
+            app.prefs.save();
+        })
+        .build(kit);
+
     col()
         .key("settings-general")
         .w_full()
@@ -910,9 +941,25 @@ fn general_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
                     smart,
                 ))
                 .child(setting_row(
+                    bi(lang, "最大历史条数", "Max history entries"),
+                    "历史页最多展示条数（0–10000）",
+                    "Maximum entries shown on the history page (0–10000)",
+                    lang,
+                    theme,
+                    history_input,
+                ))
+                .child(setting_row(
+                    bi(lang, "清空历史前确认", "Confirm before clearing"),
+                    "关闭后点击清空将立即删除 history.jsonl",
+                    "When off, clearing history deletes history.jsonl immediately",
+                    lang,
+                    theme,
+                    confirm_clear,
+                ))
+                .child(setting_row(
                     bi(lang, "历史记录", "History"),
-                    "每次执行写入 history.jsonl，最多保留最近 200 条展示",
-                    "Each run appends to history.jsonl; the page shows the latest 200",
+                    "每次执行写入 history.jsonl，按上方上限展示",
+                    "Each run appends to history.jsonl; shown up to the limit above",
                     lang,
                     theme,
                     row()
@@ -935,7 +982,7 @@ fn general_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
                         .press(theme.foreground.alpha(0.1))
                         .cursor(rune::Cursor::Pointer)
                         .on_press(|app: &mut QraftApp| {
-                            if app.history_confirm {
+                            if app.history_confirm || !app.prefs.confirm_clear_history {
                                 prefs::clear_history();
                                 app.history_confirm = false;
                                 app.notify_info(

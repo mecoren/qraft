@@ -926,6 +926,13 @@ fn timestamps_convert_both_ways() {
         &[("direction", json!("to_ts")), ("timezone", json!("UTC"))],
     );
     assert!(stamp.text.contains("Unix 秒: 0"));
+    // 自动识别（与 Tauri/核心工具同口径）：量级、ISO 8601 与 now，无需显式单位/方向。
+    let auto = run_tool("timestamp_converter", "1700000000", &[]);
+    assert!(auto.text.contains("2023-11-14"), "{}", auto.text);
+    let iso = run_tool("timestamp_converter", "2023-11-14T22:13:20Z", &[]);
+    assert!(iso.text.contains("Unix 秒: 1700000000"), "{}", iso.text);
+    let now = run_tool("timestamp_converter", "now", &[]);
+    assert!(now.text.contains("Unix 秒:"), "{}", now.text);
 }
 
 #[test]
@@ -1174,6 +1181,13 @@ fn image_tools_use_file_channel() {
 
     let metadata = run::execute("image_metadata", "", &values(&[]), Some(&path)).expect("metadata");
     assert!(metadata.text.contains("4 × 4") || metadata.text.contains("4 x 4"));
+    match &metadata.preview {
+        Preview::File { bytes, name, .. } => {
+            assert!(name.ends_with("sample.png"));
+            assert_eq!(*bytes, png);
+        }
+        other => panic!("expected source image preview, got {other:?}"),
+    }
 
     let converted = run::execute(
         "image_converter",

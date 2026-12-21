@@ -128,10 +128,22 @@ pub fn image_metadata(file: Option<&Path>, input: &str) -> Result<Outcome, Strin
         Some(bytes.len()),
         &labels,
     );
+    let status = format!("{} B", bytes.len());
+    let name = file_name(file);
+    let preview = if name.is_empty() {
+        Preview::None
+    } else {
+        Preview::File {
+            bytes,
+            name,
+            filter: "Image",
+            extensions: &["png", "jpg", "jpeg", "webp", "gif", "bmp"],
+        }
+    };
     Ok(Outcome {
         text,
-        status: Some(format!("{} B", bytes.len())),
-        preview: Preview::None,
+        status: Some(status),
+        preview,
     })
 }
 

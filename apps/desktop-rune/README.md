@@ -49,7 +49,7 @@ Qraft 桌面版，使用 [Rune](https://github.com/anomalyco/rune) + rune-kit �
 
 ## 构建
 
-Rune 为预发布框架，本包固定到上游 `dev` 的 `7035a6d1d582a24999c4c4215472be40a06324b4` 快照（2026-12-22 01:42 +1100，上游 `dev` 最新；相对第 51 轮记录的 `c5cfdca44` 前进 584 提交：code-editor/markdown/text 性能批次、CPU-boot/SVG 优化、动效与可访问性修复）：`Cargo.toml`
+Rune 为预发布框架，本包固定到上游 `dev` 的 `eae114dd072972eb044874d724580e3cdffb0250` 快照（2026-12-22 05:04 +1100，上游 `dev` 最新；相对第 51 轮记录的 `c5cfdca44` 前进至最新 dev：code-editor/markdown/text 性能批次、CPU-boot/SVG 缓存、键盘/可访问性与动效修复）：`Cargo.toml`
 指向仓库同级的 `.refs/rune`，CI/新机器用 `scripts/fetch-rune-snapshot.sh` 按该 commit 浅克隆。
 新快照的 GPU/窗口/布局/SVG 已收归第一方 crate（无 vendored 依赖补丁），`Cargo.toml` 只保留
 `sqlformat` 本地补丁；`Cargo.lock` 与快照 `Cargo.lock` 指纹一起入档保证可复现。
@@ -71,7 +71,7 @@ hinting 质量以及 `retained-paint` / `partial-damage` 跨帧复用与局部
 按控件拆分的 `menu`（标题栏/右键菜单）/ `shell-layout`（SplitPane）/ `extra-widgets`（快捷键录制器等）
 （不编入 chart / node-graph / timeline / table 等 studio 控件）。去字体后的 headless welcome 为
 503 布局节点 / 558 字形（2026-12-20 第 51 轮实测）；`Cargo.lock` 5228 行，与快照 `Cargo.lock`
-（sha256 `651ea02cdf6e7f1c5b2dd29d63a672071d24856e2283174640efe82a3bad7bab`）指纹一起入档保证可复现。release profile 使用 fat LTO 以满足便携 zip 体积预算。
+（sha256 `b60b184d326b36d35c06184cd1ba9e3850265bb608f4f01445e7130fdb1f2315`）指纹一起入档保证可复现。release profile 使用 fat LTO 以满足便携 zip 体积预算。
 
 本包的 `tooling` 特性（默认开启）把 rune 的 `--snap` / `--scene` / `--tree` / `--script` 编进二进制
 （约 3.5 MB）；`cargo test`、`check.sh` 与 `cargo run` 默认带它。**发布构建显式排除**：
