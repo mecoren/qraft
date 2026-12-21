@@ -1,6 +1,6 @@
 //! 全局浮层：命令面板、全局搜索、更新弹窗；设置 / 关于弹窗在 settings-sections.tsx。
 
-import { Scroll, Text, View, colorScheme, keymap, openUrl } from "nsh";
+import { Scroll, Text, View, colorScheme, keymap, openUrl, signal, type JSX } from "nsh";
 import { Button } from "nsh/base";
 
 import { displayDescription, displayName } from "./catalog";
@@ -36,10 +36,15 @@ import {
 import { PALETTE_WIDTH, SEARCH_WIDTH, UPDATE_WIDTH } from "./tokens";
 import { Btn, DialogFrame, Divider, Icon, SmallField } from "./ui";
 import {
+  EDITOR_SEARCH_BATCH,
+  editorSearchRanges,
+  replaceInEditorDoc,
   replaceInEditorTabs,
   revealEditorPosition,
-  searchEditorTabs,
+  searchEditorGroups,
   selectEditorTab,
+  type EditorSearchGroup,
+  type EditorSearchOptions,
 } from "./workspaces/editor";
 
 export function OverlayLayer() {
@@ -196,16 +201,85 @@ function PaletteModal() {
 
 /* ------------------------------- 全局搜索 ------------------------------- */
 
+/** 文本模式每次「加载更多」推进的命中行批次（按文件各自截断）。 */
+const searchBatchSig = signal(EDITOR_SEARCH_BATCH);
+
+function currentSearchOptions(): EditorSearchOptions {
+  return {
+    caseSensitive: shell().searchCase,
+    wholeWord: shell().searchWord,
+    regex: shell().searchRegex,
+  };
+}
+
+/** 结果行预览：命中片段以 warning 底色高亮（与搜索/替换共用匹配器）。 */
+function highlightedPreview(text: string, query: string): JSX.Element {
+  const ranges = editorSearchRanges(text, query, currentSearchOptions());
+  const segments: Array<{ text: string; match: boolean }> = [];
+  let from = 0;
+  for (const range of ranges) {
+    if (range.start > from) {
+      segments.push({ text: text.slice(from, range.start), match: false });
+    }
+    segments.push({ text: text.slice(range.start, range.end), match: true });
+    from = range.end;
+  }
+  if (from < text.length) segments.push({ text: text.slice(from), match: false });
+  return (
+    <View class="flex-row items-center min-w-0 overflow-hidden">
+      <If
+        when={segments.length > 0}
+        else={<Text class="text-[12px] font-mono text-muted-foreground truncate">{text}</Text>}
+      >
+        <Each
+          of={segments}
+          key={(seg, index) => `${index}-${seg.match ? "m" : "t"}-${seg.text.length}`}
+        >
+          {(seg) => {
+            const current = seg();
+            return (
+              <Text
+                class={
+                  current.match
+                    ? "text-[12px] font-mono text-foreground bg-warning/20 rounded-[2px] shrink-0"
+                    : "text-[12px] font-mono text-muted-foreground shrink-0"
+                }
+              >
+                {current.text}
+              </Text>
+            );
+          }}
+        </Each>
+      </If>
+    </View>
+  );
+}
+
 function SearchModal() {
   const hits = () => featureResults(shell().globalQuery);
-  const textSearch = () =>
-    searchEditorTabs(shell().globalQuery, {
-      caseSensitive: shell().searchCase,
-      wholeWord: shell().searchWord,
-      regex: shell().searchRegex,
-    });
-  const total = () =>
-    shell().searchMode === "feature" ? hits().length : textSearch().hits.length;
+  const textSearch = () => searchEditorGroups(shell().globalQuery, currentSearchOptions(), searchBatchSig());
+  const textFlat = () => textSearch().groups.flatMap((group) => group.matches);
+  const total = () => (shell().searchMode === "feature" ? hits().length : textSearch().total);
+  const onQuery = (value: string) => {
+    setGlobalQuery(value);
+    searchBatchSig.set(EDITOR_SEARCH_BATCH);
+  };
+  const onMode = (mode: "feature" | "text") => {
+    setSearchMode(mode);
+    searchBatchSig.set(EDITOR_SEARCH_BATCH);
+  };
+  const onToggleCase = () => {
+    toggleSearchCase();
+    searchBatchSig.set(EDITOR_SEARCH_BATCH);
+  };
+  const onToggleWord = () => {
+    toggleSearchWord();
+    searchBatchSig.set(EDITOR_SEARCH_BATCH);
+  };
+  const onToggleRegex = () => {
+    toggleSearchRegex();
+    searchBatchSig.set(EDITOR_SEARCH_BATCH);
+  };
   keymap.bind({
     up: () => moveSearchCursor(-1, total()),
     down: () => moveSearchCursor(1, total()),
@@ -238,18 +312,32 @@ function SearchModal() {
       const hit = hits()[index];
       if (hit) runHit(hit);
     } else {
-      const hit = textSearch().hits[index];
+      const hit = textFlat()[index];
       if (hit) jumpToHit(hit);
     }
   };
   const doReplaceAll = () => {
-    const outcome = replaceInEditorTabs(shell().globalQuery, shell().searchReplace, {
-      caseSensitive: shell().searchCase,
-      wholeWord: shell().searchWord,
-      regex: shell().searchRegex,
-    });
+    const outcome = replaceInEditorTabs(
+      shell().globalQuery,
+      shell().searchReplace,
+      currentSearchOptions(),
+    );
     if (outcome.error) return;
     toast("success", t("已替换 {{count}} 处").replace("{{count}}", String(outcome.replaced)));
+  };
+  const doReplaceFile = (group: EditorSearchGroup) => {
+    const outcome = replaceInEditorDoc(
+      group.docId,
+      shell().globalQuery,
+      shell().searchReplace,
+      currentSearchOptions(),
+    );
+    if (outcome.error) return;
+    if (outcome.replaced > 0) {
+      toast("success", t("已替换 {{count}} 处").replace("{{count}}", String(outcome.replaced)));
+    } else {
+      toast("info", pick("没有可替换的命中", "No matches to replace"));
+    }
   };
   const toggleChip = (props: {
     active: boolean;
@@ -284,7 +372,7 @@ function SearchModal() {
       <View class="p-3 shrink-0 flex-col gap-2">
         <SmallField
           value={shell().globalQuery}
-          onChange={setGlobalQuery}
+          onChange={onQuery}
           onSubmit={submit}
           placeholder={
             shell().searchMode === "feature"
@@ -298,7 +386,7 @@ function SearchModal() {
         <View class="flex-row items-center flex-wrap gap-2">
           <View class="flex-row items-center h-8 p-[2px] gap-[2px] rounded-[6px] border border-border bg-muted">
             <Btn
-              onPress={() => setSearchMode("feature")}
+              onPress={() => onMode("feature")}
               testID="search-mode-feature"
               classList={{
                 "bg-card border border-card-hover-border": shell().searchMode === "feature",
@@ -316,7 +404,7 @@ function SearchModal() {
               </Text>
             </Btn>
             <Btn
-              onPress={() => setSearchMode("text")}
+              onPress={() => onMode("text")}
               testID="search-mode-text"
               classList={{
                 "bg-card border border-card-hover-border": shell().searchMode === "text",
@@ -335,11 +423,11 @@ function SearchModal() {
             </Btn>
           </View>
           <Text class="text-[12px] text-muted-foreground" testID="search-count">
-            {`${total()} ${
-              shell().searchMode === "feature"
-                ? pick("项结果", "results")
-                : pick("处匹配", "matches")
-            }`}
+            {shell().searchMode === "feature"
+              ? `${total()} ${pick("项结果", "results")}`
+              : textSearch().loaded < total()
+                ? `${textSearch().loaded} / ${total()} ${pick("处匹配", "matches")}`
+                : `${total()} ${pick("处匹配", "matches")}`}
           </Text>
         </View>
         <If when={shell().searchMode === "text"}>
@@ -349,19 +437,19 @@ function SearchModal() {
                 active: shell().searchCase,
                 label: pick("区分大小写", "Case sensitive"),
                 testID: "search-opt-case",
-                onPress: toggleSearchCase,
+                onPress: onToggleCase,
               })}
               {toggleChip({
                 active: shell().searchWord,
                 label: pick("全词匹配", "Whole word"),
                 testID: "search-opt-word",
-                onPress: toggleSearchWord,
+                onPress: onToggleWord,
               })}
               {toggleChip({
                 active: shell().searchRegex,
                 label: pick("正则表达式", "Regex"),
                 testID: "search-opt-regex",
-                onPress: toggleSearchRegex,
+                onPress: onToggleRegex,
               })}
             </View>
             <View class="flex-row items-center gap-2">
@@ -438,7 +526,7 @@ function SearchModal() {
           </If>
           <If when={shell().searchMode === "text"}>
             <If
-              when={textSearch().hits.length > 0}
+              when={textSearch().groups.length > 0}
               else={
                 <Text class="text-[12px] text-muted-foreground px-3 py-5">
                   {shell().globalQuery === ""
@@ -448,34 +536,86 @@ function SearchModal() {
               }
             >
               <Each
-                of={textSearch().hits}
-                key={(hit) => `${hit.docId}-${hit.line}-${hit.col}`}
+                of={textSearch().groups}
+                key={(group) => `${group.docId}-${group.matches.length}`}
               >
-                {(hit, index) => {
-                  const current = hit();
-                  const rowIndex = index();
+                {(group) => {
+                  const g = group();
                   return (
-                    <View
-                      class={`w-full min-h-12 px-3 py-1 flex-row items-center gap-2 rounded-[6px] hover:bg-accent ${
-                        shell().searchCursor === rowIndex ? "bg-accent" : ""
-                      }`}
-                      onPress={() => jumpToHit(current)}
-                      accessibilityLabel={`${current.title} ${current.line}`}
-                      testID="search-text-hit"
-                    >
-                      <Icon name="file-text" size={16} />
-                      <View class="flex-1 min-w-0 flex-col gap-[1px]">
-                        <Text class="text-[13px] text-foreground truncate">
-                          {`${current.title} · L${current.line}:${current.col}`}
+                    <View class="w-full flex-col" testID="search-text-group">
+                      <View class="h-8 w-full flex-row items-center gap-2 px-3 bg-muted">
+                        <Icon name="file-text" size={14} color="ink-2" />
+                        <Text class="flex-1 min-w-0 text-[12px] font-medium text-foreground truncate">
+                          {g.title}
                         </Text>
-                        <Text class="text-[12px] font-mono text-muted-foreground truncate">
-                          {current.preview}
+                        <Btn
+                          variant="action"
+                          onPress={() => doReplaceFile(g)}
+                          disabled={shell().globalQuery === ""}
+                          class="h-[22px] px-1.5"
+                          testID={`search-replace-file-${g.docId}`}
+                          accessibilityLabel={pick("替换该文件", "Replace in this file")}
+                        >
+                          <Text class="text-[11px] text-muted-foreground">
+                            {pick("替换该文件", "Replace file")}
+                          </Text>
+                        </Btn>
+                        <Text
+                          class="text-[11px] text-muted-foreground tabular-nums"
+                          testID={`search-group-count-${g.docId}`}
+                        >
+                          {g.truncated ? `${g.matches.length}/${g.count}` : `${g.count}`}
                         </Text>
                       </View>
+                      <Each
+                        of={g.matches}
+                        key={(match) => `${match.docId}-${match.line}-${match.col}`}
+                      >
+                        {(match) => {
+                          const current = match();
+                          const flatIndex = () =>
+                            textFlat().findIndex(
+                              (item) =>
+                                item.docId === current.docId &&
+                                item.line === current.line &&
+                                item.col === current.col,
+                            );
+                          return (
+                            <View
+                              class={`w-full min-h-10 px-3 py-1 flex-row items-center gap-2 rounded-[6px] hover:bg-accent ${
+                                shell().searchCursor === flatIndex() ? "bg-accent" : ""
+                              }`}
+                              onPress={() => jumpToHit(current)}
+                              accessibilityLabel={`${current.title} ${current.line}`}
+                              testID="search-text-hit"
+                            >
+                              <Icon name="file-text" size={16} />
+                              <View class="flex-1 min-w-0 flex-col gap-[1px]">
+                                <Text class="text-[12px] font-mono text-muted-foreground truncate">
+                                  {`${current.title} · L${current.line}:${current.col}`}
+                                </Text>
+                                {highlightedPreview(current.preview, shell().globalQuery)}
+                              </View>
+                            </View>
+                          );
+                        }}
+                      </Each>
                     </View>
                   );
                 }}
               </Each>
+              <If when={textSearch().groups.some((group) => group.truncated)}>
+                <Btn
+                  variant="action"
+                  onPress={() => searchBatchSig.set(searchBatchSig() + EDITOR_SEARCH_BATCH)}
+                  class="h-8 w-full justify-center"
+                  testID="search-load-more"
+                >
+                  <Text class="text-[12px] text-muted-foreground">
+                    {`${pick("命中过多", "Too many hits")} · ${pick("加载更多", "Load more")} ${EDITOR_SEARCH_BATCH}`}
+                  </Text>
+                </Btn>
+              </If>
             </If>
           </If>
         </View>
