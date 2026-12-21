@@ -2147,6 +2147,52 @@ fn markdown_find_shortcut_opens_bar_and_escape_closes() {
 }
 
 #[test]
+fn markdown_external_and_conflict_banners_render_actions() {
+    let dir = std::env::temp_dir().join(format!(
+        "qraft-rune-markdown-banners-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.on_key = Some(app::QraftApp::on_key);
+    runtime.update(|state, _| state.open_tool("markdown_editor"));
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        let tab_id = state.tool_state("markdown_editor").markdown_tabs[0].id;
+        state
+            .tool_state("markdown_editor")
+            .markdown_external
+            .insert(tab_id);
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("markdown-external-banner").is_some());
+    assert!(runtime.find("markdown-external-reload").is_some());
+    assert!(runtime.find("markdown-external-keep").is_some());
+
+    runtime.update(|state, _| {
+        let tab_id = state.tool_state("markdown_editor").markdown_tabs[0].id;
+        let editor = state.tool_state("markdown_editor");
+        editor.markdown_external.clear();
+        editor.markdown_conflict = Some(tab_id);
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("markdown-conflict-banner").is_some());
+    assert!(runtime.find("markdown-conflict-overwrite").is_some());
+    assert!(runtime.find("markdown-conflict-reload").is_some());
+    assert!(runtime.find("markdown-conflict-cancel").is_some());
+    assert!(runtime.find("markdown-external-banner").is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn markdown_preview_virtualizes_long_documents() {
     use std::fmt::Write as _;
 

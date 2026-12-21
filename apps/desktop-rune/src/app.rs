@@ -4194,6 +4194,9 @@ fn poll(app: &mut QraftApp, seconds: f64, tx: &mut Tx) -> bool {
     if app.current_tool == Some("text_editor") && app.overlay.is_none() {
         changed |= crate::tools::editor::poll_external(app);
     }
+    if app.current_tool == Some("markdown_editor") && app.overlay.is_none() {
+        changed |= crate::tools::documents::poll_markdown_external(app);
+    }
     changed |= crate::tools::documents::poll_markdown_autosave(app);
     changed |= crate::tools::compare::poll_autosave(app);
     if !app.popout

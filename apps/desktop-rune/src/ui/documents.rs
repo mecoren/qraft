@@ -2532,6 +2532,14 @@ fn markdown_body(
             40.0
         };
     }
+    let active_id = state.markdown_tabs.get(active).map(|tab| tab.id);
+    let external_active = active_id.is_some_and(|id| state.markdown_external.contains(&id));
+    if state.markdown_conflict.is_some() {
+        content_height -= 42.0;
+    }
+    if external_active {
+        content_height -= 42.0;
+    }
     let source_height = (content_height - 29.0).max(140.0);
     let mut page = col()
         .key("markdown-editor")
@@ -2560,6 +2568,12 @@ fn markdown_body(
         &display_title,
         dirty,
     ));
+    if let Some(bar) = markdown_conflict_banner(state, theme, lang) {
+        page = page.child(bar);
+    }
+    if let Some(bar) = markdown_external_banner(state, theme, lang) {
+        page = page.child(bar);
+    }
     if let Some(bar) = markdown_find_bar(state, theme, kit, lang) {
         page = page.child(bar);
     }
@@ -2648,6 +2662,12 @@ fn markdown_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
                     .radius(3.0)
                     .fill(theme.primary)
                     .help(bi(lang, "未保存的更改", "Unsaved changes").to_string()),
+            );
+        }
+        if state.markdown_external.contains(&tab.id) {
+            inner = inner.child(
+                glyph(&icons::TriangleAlert, 11.0, theme.destructive)
+                    .help(bi(lang, "文件已在磁盘上修改", "File changed on disk").to_string()),
             );
         }
         inner = inner.child(
@@ -3499,6 +3519,132 @@ fn markdown_source_key(app: &mut QraftApp, event: &KeyEvent, _tx: &mut Tx) -> bo
         return true;
     }
     false
+}
+
+/// 保存冲突提示条：覆盖保存 / 重新载入 / 取消（对齐 Tauri `FileModifiedDialog` 语义）。
+fn markdown_conflict_banner(state: &ToolState, theme: &Theme, lang: Lang) -> Option<El> {
+    let tab_id = state.markdown_conflict?;
+    let index = state
+        .markdown_tabs
+        .iter()
+        .position(|tab| tab.id == tab_id)?;
+    let title = documents::markdown_tab_display_title(state, index);
+    Some(
+        row()
+            .key("markdown-conflict-banner")
+            .role("alert")
+            .w_full()
+            .min_h(34.0)
+            .items_center()
+            .gap(8.0)
+            .px(10.0)
+            .py(4.0)
+            .radius(6.0)
+            .fill(theme.destructive.alpha(0.10))
+            .border(1.0, theme.destructive.alpha(0.35))
+            .child(glyph(&icons::TriangleAlert, 14.0, theme.destructive))
+            .child(
+                rune::text(format!(
+                    "{} {title} — {}",
+                    bi(lang, "保存冲突：", "Save conflict:"),
+                    bi(
+                        lang,
+                        "文件已在磁盘上修改，请选择处理方式",
+                        "file changed on disk, choose how to continue"
+                    )
+                ))
+                .font(ui::small())
+                .color(theme.foreground)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+            )
+            .child(header_button_tx(
+                "markdown-conflict-overwrite",
+                bi(lang, "覆盖保存", "Overwrite"),
+                &icons::Save,
+                true,
+                theme,
+                documents::markdown_overwrite_conflict,
+            ))
+            .child(header_button(
+                "markdown-conflict-reload",
+                bi(lang, "重新载入", "Reload"),
+                &icons::RefreshCw,
+                true,
+                theme,
+                move |app| {
+                    documents::markdown_reload_external(app, tab_id);
+                },
+            ))
+            .child(header_button(
+                "markdown-conflict-cancel",
+                bi(lang, "取消", "Cancel"),
+                &icons::X,
+                true,
+                theme,
+                documents::cancel_markdown_conflict,
+            )),
+    )
+}
+
+/// 活动标签的外部修改提示条：重新载入 / 保留本地内容。
+fn markdown_external_banner(state: &ToolState, theme: &Theme, lang: Lang) -> Option<El> {
+    let active = state
+        .markdown_active_tab
+        .min(state.markdown_tabs.len().saturating_sub(1));
+    let tab = state.markdown_tabs.get(active)?;
+    if !state.markdown_external.contains(&tab.id) {
+        return None;
+    }
+    let tab_id = tab.id;
+    let title = documents::markdown_tab_display_title(state, active);
+    Some(
+        row()
+            .key("markdown-external-banner")
+            .role("alert")
+            .w_full()
+            .min_h(34.0)
+            .items_center()
+            .gap(8.0)
+            .px(10.0)
+            .py(4.0)
+            .radius(6.0)
+            .fill(theme.primary.alpha(0.08))
+            .border(1.0, theme.primary.alpha(0.28))
+            .child(glyph(&icons::CircleAlert, 14.0, theme.primary))
+            .child(
+                rune::text(format!(
+                    "{} {title}",
+                    bi(lang, "文件已在磁盘上修改：", "File changed on disk:")
+                ))
+                .font(ui::small())
+                .color(theme.foreground)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+            )
+            .child(header_button(
+                "markdown-external-reload",
+                bi(lang, "重新载入", "Reload"),
+                &icons::RefreshCw,
+                true,
+                theme,
+                move |app| {
+                    documents::markdown_reload_external(app, tab_id);
+                },
+            ))
+            .child(header_button(
+                "markdown-external-keep",
+                bi(lang, "保留本地", "Keep local"),
+                &icons::Check,
+                true,
+                theme,
+                move |app| {
+                    documents::markdown_keep_local(app, tab_id);
+                },
+            )),
+    )
 }
 
 /// Markdown 源码查找/替换条：查询/替换输入 + 选项 + 匹配计数 + 上一个/下一个 + 关闭。
