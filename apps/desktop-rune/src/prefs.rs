@@ -164,6 +164,10 @@ pub struct Prefs {
     pub json_history_pinned: Vec<String>,
     /// 图片批量队列（工具 id → 文件路径）；重启恢复为待处理。
     pub batch_queues: std::collections::BTreeMap<String, Vec<String>>,
+    /// 历史页最多展示条数（0–10000，对齐 Tauri `general.max_history`）。
+    pub history_max: u32,
+    /// 清空历史是否二段确认（对齐 Tauri `general.confirm_on_clear`）。
+    pub confirm_clear_history: bool,
 }
 
 impl Default for Prefs {
@@ -200,6 +204,8 @@ impl Default for Prefs {
             json_history: Vec::new(),
             json_history_pinned: Vec::new(),
             batch_queues: std::collections::BTreeMap::new(),
+            history_max: 200,
+            confirm_clear_history: true,
         }
     }
 }
@@ -979,6 +985,9 @@ mod tests {
         assert_eq!(prefs.markdown_workspace.theme, "qraft");
         assert_eq!(prefs.markdown_workspace.content_width, "narrow");
         assert!(prefs.markdown_workspace.outline_open);
+        assert_eq!(prefs.markdown_workspace.docs.len(), 0);
+        assert_eq!(prefs.history_max, 200);
+        assert!(prefs.confirm_clear_history);
         assert!(prefs.markdown_workspace.docs.is_empty());
         assert!(prefs.shortcuts.is_empty());
     }

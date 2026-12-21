@@ -1176,12 +1176,24 @@ fn toggle_chip(
         ))
 }
 
+/// 按搜索模式替换文本：正则模式支持 `$1`/`${name}` 捕获组，普通模式按字面量替换。
+fn replace_text(regex_mode: bool, matcher: &regex::Regex, text: &str, replacement: &str) -> String {
+    if regex_mode {
+        matcher.replace_all(text, replacement).into_owned()
+    } else {
+        matcher
+            .replace_all(text, regex::NoExpand(replacement))
+            .into_owned()
+    }
+}
+
 /// 仅替换指定编辑器标签内的全部匹配，返回替换次数。
 pub fn replace_in_tab(app: &mut QraftApp, tab_id: u64) -> usize {
     let Ok(Some(matcher)) = text_matcher(app) else {
         return 0;
     };
     let replacement = app.search_options.replace.text.clone();
+    let regex_mode = app.search_options.regex;
     let Some(index) = app.editor.tabs.iter().position(|tab| tab.id == tab_id) else {
         return 0;
     };
@@ -1197,9 +1209,7 @@ pub fn replace_in_tab(app: &mut QraftApp, tab_id: u64) -> usize {
     if count == 0 {
         return 0;
     }
-    let next = matcher
-        .replace_all(&text, regex::NoExpand(&replacement))
-        .into_owned();
+    let next = replace_text(regex_mode, &matcher, &text, &replacement);
     if index == active {
         app.tool_state("text_editor").input = rune::TextEdit::new(next);
     } else if let Some(tab) = app.editor.tabs.get_mut(index) {
@@ -1284,6 +1294,7 @@ pub fn replace_all(app: &mut QraftApp) -> usize {
         return 0;
     };
     let replacement = app.search_options.replace.text.clone();
+    let regex_mode = app.search_options.regex;
     let mut total = 0usize;
     let active = app.editor.active;
     let active_text = app
@@ -1300,9 +1311,7 @@ pub fn replace_all(app: &mut QraftApp) -> usize {
         if count == 0 {
             continue;
         }
-        let next = matcher
-            .replace_all(&text, regex::NoExpand(&replacement))
-            .into_owned();
+        let next = replace_text(regex_mode, &matcher, &text, &replacement);
         if index == active {
             app.tool_state("text_editor").input = rune::TextEdit::new(next);
         } else if let Some(tab) = app.editor.tabs.get_mut(index) {

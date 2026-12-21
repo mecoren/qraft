@@ -521,6 +521,31 @@ fn text_search_groups_highlights_and_replaces() {
 }
 
 #[test]
+fn text_search_regex_replace_expands_capture_groups() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-search-regex-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut app = app::QraftApp::default();
+    app.open_tool("text_editor");
+    app.tool_state("text_editor").input = rune::TextEdit::new("alpha=1 beta=2\n");
+    app.search_query = rune::TextEdit::new(r"(\w+)=(\d+)");
+    app.search_options.regex = true;
+    app.search_options.replace = rune::TextEdit::new("$2:$1");
+    assert_eq!(crate::ui::search::replace_all(&mut app), 2);
+    assert_eq!(app.tool_state("text_editor").input.text, "1:alpha 2:beta\n");
+
+    // 普通模式保持字面量（`$2` 不展开）。
+    app.tool_state("text_editor").input = rune::TextEdit::new("alpha alpha");
+    app.search_query = rune::TextEdit::new("alpha");
+    app.search_options.regex = false;
+    app.search_options.replace = rune::TextEdit::new("$2");
+    assert_eq!(crate::ui::search::replace_all(&mut app), 2);
+    assert_eq!(app.tool_state("text_editor").input.text, "$2 $2");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn palette_is_grouped_tools_then_actions() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-palette-tests-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
@@ -2433,6 +2458,35 @@ fn history_clear_requires_second_confirmation() {
     assert!(crate::ui::history::confirm_clear_history(&mut app));
     assert_eq!(app.history_rows.len(), 0);
     assert!(!app.history_confirm);
+}
+
+#[test]
+fn history_clear_skips_confirmation_when_disabled_and_respects_limit() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-history-prefs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    crate::prefs::append_history("base64_codec", "a", "b", 1);
+    crate::prefs::append_history("base64_codec", "c", "d", 1);
+    crate::prefs::append_history("base64_codec", "e", "f", 1);
+
+    let mut app = app::QraftApp {
+        prefs: crate::prefs::Prefs {
+            history_max: 2,
+            confirm_clear_history: false,
+            ..crate::prefs::Prefs::default()
+        },
+        ..app::QraftApp::default()
+    };
+    app.refresh_history();
+    assert_eq!(app.history_rows.len(), 2, "history_max should cap rows");
+    assert!(
+        crate::ui::history::confirm_clear_history(&mut app),
+        "disabled confirmation should clear immediately"
+    );
+    assert_eq!(app.history_rows.len(), 0);
+    assert!(!app.history_confirm);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

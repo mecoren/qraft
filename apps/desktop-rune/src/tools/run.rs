@@ -2020,12 +2020,15 @@ fn timestamp(input: &str, values: &Values, lang: Lang) -> Result<Outcome, String
     if input.trim().is_empty() {
         return ok("");
     }
-    let timezone = param_str(values, "timezone").trim();
-    if param_str(values, "direction") == "to_ts" {
-        let naive = NaiveDateTime::parse_from_str(input.trim(), "%Y-%m-%d %H:%M:%S")
+    let timezone = match param_str(values, "timezone").trim() {
+        "" => "local".to_string(),
+        value => value.to_string(),
+    };
+    if param_str(values, "direction") == "to_ts"
+        && let Ok(naive) = NaiveDateTime::parse_from_str(input.trim(), "%Y-%m-%d %H:%M:%S")
             .or_else(|_| NaiveDateTime::parse_from_str(input.trim(), "%Y-%m-%dT%H:%M:%S"))
-            .map_err(|error| format!("invalid date/time: {error}"))?;
-        let seconds = if timezone.is_empty() {
+    {
+        let seconds = if timezone == "local" {
             Local
                 .from_local_datetime(&naive)
                 .single()
@@ -2045,23 +2048,9 @@ fn timestamp(input: &str, values: &Values, lang: Lang) -> Result<Outcome, String
             seconds * 1000
         ));
     }
-    let unit = param_str(values, "unit");
-    let raw: i64 = input
-        .trim()
-        .parse()
-        .map_err(|_| "timestamp must be an integer".to_string())?;
-    let seconds = match unit {
-        "s" => raw,
-        "us" => raw / 1_000_000,
-        _ => raw / 1_000,
-    };
-    let timezone = if timezone.is_empty() {
-        "local".to_string()
-    } else {
-        timezone.to_string()
-    };
+    // 其余输入（数字/now/ISO 8601/日期串）交给核心工具按量级与格式自动识别，与 Tauri 同口径。
     let params = vec![("timezone", Value::String(timezone.clone()))];
-    let output = backend::run_text("timestamp_converter", &seconds.to_string(), &params)?;
+    let output = backend::run_text("timestamp_converter", input.trim(), &params)?;
     let text = timestamp_rows(output.extra.as_ref(), &timezone, lang).unwrap_or(output.text);
     Ok(Outcome {
         text,

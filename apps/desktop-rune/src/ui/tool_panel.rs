@@ -4216,6 +4216,48 @@ fn output_card(
             .child(status_bar(stats(&state.output), theme, lang));
     }
 
+    if tool_id == "image_metadata"
+        && let Preview::File { bytes, name, .. } = &state.preview
+        && is_image_name(name)
+        && let Some(image) = app
+            .image_cache
+            .as_ref()
+            .map(|cache| cache.load(bytes.clone()))
+    {
+        let area = TextArea::new(&state.output)
+            .plain()
+            .label("Output")
+            .width(None)
+            .rows(200)
+            .read_only(true)
+            .scroll_bar_styled(ui::scroll_style(kit, theme))
+            .on_edit(move |app: &mut QraftApp| app.tool_output_mut(tool_id))
+            .build(kit);
+        return col()
+            .key("output-card")
+            .h_full()
+            .min_h(0.0)
+            .w_full()
+            .child(header)
+            .child(
+                col()
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .padding(12.0)
+                    .gap(10.0)
+                    .child(
+                        rune::el()
+                            .w_full()
+                            .h(140.0)
+                            .radius(10.0)
+                            .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
+                    )
+                    .child(area.w_full().grow(1.0).min_h(0.0)),
+            )
+            .child(status_bar(stats(&state.output), theme, lang));
+    }
+
     let image = if let Preview::File { bytes, name, .. } = &state.preview {
         if is_image_name(name) {
             app.image_cache

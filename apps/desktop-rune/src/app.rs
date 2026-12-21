@@ -217,6 +217,9 @@ pub struct QraftApp {
     /// 设置页自定义强调色输入（`#RRGGBB`）。
     pub accent_input: TextEdit,
     pub accent_invalid: bool,
+    /// 设置页历史条数上限输入（0–10000）与非法态。
+    pub history_max_input: TextEdit,
+    pub history_max_invalid: bool,
     pub toasts: Vec<Toast>,
     pub next_toast: u64,
     pub next_toast_timer: u64,
@@ -356,6 +359,7 @@ impl Default for QraftApp {
             crate::theme::normalize_accent(&prefs.custom_accent)
                 .unwrap_or_else(|| prefs.custom_accent.clone()),
         );
+        let history_max_input = TextEdit::new(prefs.history_max.to_string());
         let shortcut_recorders = Prefs::SHORTCUT_ACTIONS
             .iter()
             .map(|(action, _, _)| {
@@ -385,6 +389,8 @@ impl Default for QraftApp {
             sidebar_query: TextEdit::new(""),
             accent_input,
             accent_invalid: false,
+            history_max_input,
+            history_max_invalid: false,
             toasts: Vec::new(),
             next_toast: 1,
             next_toast_timer: 1,
@@ -717,7 +723,7 @@ impl QraftApp {
 
     /// 重新读取历史（进入历史页 / 清空后）。
     pub fn refresh_history(&mut self) {
-        self.history_rows = crate::prefs::load_history(200);
+        self.history_rows = crate::prefs::load_history(self.prefs.history_max as usize);
         self.history_selected = 0;
         self.history_loaded = true;
     }
