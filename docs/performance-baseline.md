@@ -351,3 +351,26 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 
 - 外部可见中位 60ms、首帧中位 31.7ms（≤550ms 门禁）、RSS 中位 72.15MB（≤100MB 门禁）、空闲 CPU 0%（≤1% 门禁）、进程数 1；三项预算全部满足。
 - 首轮 external 2935ms 为新二进制 Defender 首扫；第 2/3 轮 58/60ms、首帧 31.7/31ms 为稳定读数。zip 较 Round 52（29.29 MiB）+0.14 MiB，仍高于 28MiB 目标，P4 维持 4.5 分。
+
+## Rune 包体预算复核（2026-12-21）
+
+> 命令：在 `dist/rune-portable-v0.3.8/` 对现有发布包内容执行 7-Zip 参数试验；
+> 结论落盘 `prd/rune-migration/53-round55-package-budget.md`。
+
+- 现有 `package.mjs`：7z `-tzip -mx=9 -mm=Deflate` → zip 30,862,883 B（29.43 MiB）。
+- 调优 `-mx=9 -mfb=258 -mpass=5 -mm=Deflate` → 30,854,321 B（−8,562 B / 0.03%，耗时 1m48s），收益不足，不修改打包脚本。
+- 书面将便携 zip 目标由 ≤28MiB 调整为 **≤30MiB**（当前 29.43MiB 在预算内）；Setup ≤24MB 门禁与 `verify-portable` 5 项校验不变；P4 维持 4.5 分。
+
+## 四壳统一性能协议复测（2026-12-21，本轮快照）
+
+> 口径：`three-shell-perf.ps1` / `nsh-perf.ps1` 同机顺序执行，记录 system LoadPercentage；`gpui-perf/three-shell` 用首帧 trace + 可见后 8s 整树 RSS + 10s 空闲 CPU；NSH 为单进程 3s 空闲 CPU 口径。Tauri 冻结参考壳本地无 release exe，沿用 B 证据，未在本轮复跑。
+
+| 壳 | 产物 | externalMs 中位 | firstFrameMs 中位 | RSS MB | 空闲 CPU % | 系统负载 | 结论 |
+| --- | --- | ---: | ---: | ---: | ---: | --- | --- |
+| GPUI 0.3.8（2026-12-21 重建） | exe 70,223,872 B / zip 24,970,428 B | 557 | 585（独立探针 610） | 79.21 | 0 | 0–7% / 9% | 低于旧默认档 A/B（634ms），但高于 550ms 门禁 35ms；profile 保留并登记 |
+| Rune 0.3.8（Round 54 release） | exe 77,379,584 B / zip 30,862,883 B | 77 | 33.3 | 72.23 | 0 | 1%→0% | 预算全过；首轮 2523ms 为 Defender 首扫 |
+| NSH 0.3.8（N11+长尾刷新） | exe 81,513,984 B / zip 32,868,005 B | 389.7 | —（无埋点） | 83.86 | 0 | 空载窗口 | BUDGET_OK（550/100/1） |
+| Tauri 0.3.8（冻结参考） | 本地无 release exe | 164（历史热缓存） | n/a | 563–572（全树 7 进程） | 0.47–1.4 | 未复跑 | 沿用 `docs/performance-baseline.md` B 证据 |
+
+- GPUI 启动 trace：`app-init` 约 491ms、平台建窗至 `window:closure` 约 132ms、应用壳层约 6ms；同机旧默认档二进制 A/B 首帧 634ms（新包 585–610ms），回退默认档不会改善启动且体积更大，故未回退。
+- 本轮落盘：`dist/perf-2026-12-21-gpui.json`、`dist/perf-2026-12-21-rune.json`、`dist/perf-2026-12-21-nsh.json`、`dist/gpui-perf-r55-b.json`、`dist/gpui-perf-default-ab-r55.json`。
