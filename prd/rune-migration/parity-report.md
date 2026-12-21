@@ -1,7 +1,7 @@
 # desktop-rune 对齐度报告
 
 > 由 `node scripts/check-rune-parity.mjs --write` 生成，勿手改。
-> 版本 0.3.8 · 校验结果：**通过** · 生成于 2026-12-21T20:25:43.662Z
+> 版本 0.3.8 · 校验结果：**通过** · 生成于 2026-12-21T23:07:44.912Z
 
 ## 1. 工具覆盖
 
@@ -57,6 +57,7 @@
 | `Shift+F7` | `f7` | 有 |
 | `Ctrl+Shift+U` | `u` | 有 |
 | `Ctrl+F` | `f` | 有 |
+| `Ctrl+Space` | `space` | 有 |
 | `Ctrl+G` | `g` | 有 |
 | `Ctrl+D` | `d` | 有 |
 | `Ctrl+Shift+L` | `l` | 有 |

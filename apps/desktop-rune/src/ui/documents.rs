@@ -2664,7 +2664,7 @@ fn markdown_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
                     .help(bi(lang, "未保存的更改", "Unsaved changes").to_string()),
             );
         }
-        if state.markdown_external.contains(&tab.id) {
+        if state.markdown_external.contains(&tab.id) || state.markdown_conflict == Some(tab.id) {
             inner = inner.child(
                 glyph(&icons::TriangleAlert, 11.0, theme.destructive)
                     .help(bi(lang, "文件已在磁盘上修改", "File changed on disk").to_string()),
@@ -3529,6 +3529,15 @@ fn markdown_conflict_banner(state: &ToolState, theme: &Theme, lang: Lang) -> Opt
         .iter()
         .position(|tab| tab.id == tab_id)?;
     let title = documents::markdown_tab_display_title(state, index);
+    let help = format!(
+        "{} {title} — {}",
+        bi(lang, "保存冲突：", "Save conflict:"),
+        bi(
+            lang,
+            "文件已在磁盘上修改，请选择处理方式",
+            "file changed on disk, choose how to continue"
+        )
+    );
     Some(
         row()
             .key("markdown-conflict-banner")
@@ -3545,19 +3554,15 @@ fn markdown_conflict_banner(state: &ToolState, theme: &Theme, lang: Lang) -> Opt
             .child(glyph(&icons::TriangleAlert, 14.0, theme.destructive))
             .child(
                 rune::text(format!(
-                    "{} {title} — {}",
-                    bi(lang, "保存冲突：", "Save conflict:"),
-                    bi(
-                        lang,
-                        "文件已在磁盘上修改，请选择处理方式",
-                        "file changed on disk, choose how to continue"
-                    )
+                    "{} {title}",
+                    bi(lang, "保存冲突：", "Save conflict:")
                 ))
                 .font(ui::small())
                 .color(theme.foreground)
                 .grow(1.0)
                 .min_w(0.0)
-                .truncate(),
+                .truncate()
+                .help(help),
             )
             .child(header_button_tx(
                 "markdown-conflict-overwrite",
@@ -3772,7 +3777,10 @@ fn markdown_find_bar(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) ->
             bi(lang, "关闭查找", "Close find"),
             &icons::X,
             theme,
-            |app, _tx| documents::close_markdown_find(app),
+            |app, tx| {
+                documents::close_markdown_find(app);
+                tx.focus("markdown-source-editor", true);
+            },
         ));
     let mut bar = col()
         .key("markdown-find-bar")

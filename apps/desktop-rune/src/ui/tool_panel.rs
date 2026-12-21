@@ -6561,8 +6561,9 @@ fn editor_completion_bar(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
                 .hover(ui::hover_fill(theme))
                 .press(ui::press_fill(theme))
                 .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
-                .on_press(move |app: &mut QraftApp| {
+                .on_press(move |app: &mut QraftApp, tx: &mut Tx| {
                     crate::tools::editor::accept_completion_at(app, index);
+                    tx.focus("text-editor-code", true);
                 })
                 .child(
                     rune::text(item.clone())
@@ -6624,7 +6625,10 @@ fn editor_completion_bar(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
                 .press(ui::press_fill(theme))
                 .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
                 .help(bi(lang, "关闭补全", "Close completions").to_string())
-                .on_press(|app: &mut QraftApp| crate::tools::editor::close_completion(app))
+                .on_press(|app: &mut QraftApp, tx: &mut Tx| {
+                    crate::tools::editor::close_completion(app);
+                    tx.focus("text-editor-code", true);
+                })
                 .child(glyph(&icons::X, 12.0, theme.muted_foreground)),
         )
 }
