@@ -107,13 +107,12 @@ fun QraftScaffold(
         ),
         topBar = {
             if (topBar != null) {
-                Box {
-                    val background = when {
-                        topBarColor != containerColor || backdrop == null -> Modifier.background(topBarColor)
-                        topBarStyle == TopBarStyle.Os4 -> backdrop.progressiveBlurModifier(RectangleShape)
-                        else -> backdrop.blurModifier(RectangleShape)
-                    }
-                    Box(Modifier.matchParentSize().then(background))
+                val background = when {
+                    topBarColor != containerColor || backdrop == null -> Modifier.background(topBarColor)
+                    topBarStyle == TopBarStyle.Os4 -> backdrop.progressiveBlurModifier(RectangleShape)
+                    else -> backdrop.blurModifier(RectangleShape)
+                }
+                val barContent: @Composable () -> Unit = {
                     CompositionLocalProvider(
                         LocalBarColor provides if (backdrop != null && topBarColor == containerColor) {
                             Color.Transparent
@@ -123,6 +122,14 @@ fun QraftScaffold(
                         LocalBarBackdrop provides backdrop,
                     ) {
                         CompactBar { topBar() }
+                    }
+                }
+                if (backdrop != null && topBarColor == containerColor && topBarStyle == TopBarStyle.Os4) {
+                    TopBarBlurBand(background, barContent)
+                } else {
+                    Box {
+                        Box(Modifier.matchParentSize().then(background))
+                        barContent()
                     }
                 }
             }
@@ -152,6 +159,33 @@ fun QraftScaffold(
             Modifier.fillMaxSize().then(backdrop?.recordModifier() ?: Modifier),
         ) {
             content(padding)
+        }
+    }
+}
+
+/**
+ * OS4 渐变模糊顶栏：模糊带向下多延展 [GlassTopAppBarDefaults.BandOverhang] 并渐隐，避免底边硬切。
+ */
+@Composable
+private fun TopBarBlurBand(
+    background: Modifier,
+    content: @Composable () -> Unit,
+) {
+    val overhang = with(LocalDensity.current) { GlassTopAppBarDefaults.BandOverhang.roundToPx() }
+    Layout(
+        modifier = Modifier.fillMaxWidth(),
+        content = {
+            Box(Modifier.fillMaxWidth().then(background))
+            Box(Modifier.fillMaxWidth()) { content() }
+        },
+    ) { measurables, constraints ->
+        val foreground = measurables[1].measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val width = constraints.constrainWidth(foreground.width)
+        val height = constraints.constrainHeight(foreground.height)
+        val band = measurables[0].measure(Constraints.fixed(width, height + overhang))
+        layout(width, height) {
+            band.placeRelative(0, 0)
+            foreground.placeRelative(0, 0)
         }
     }
 }

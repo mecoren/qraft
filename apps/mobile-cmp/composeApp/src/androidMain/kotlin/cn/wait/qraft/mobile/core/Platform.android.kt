@@ -21,6 +21,7 @@ import androidx.core.view.WindowCompat
 import cn.wait.qraft.mobile.AndroidRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 
 actual fun platformStore(): KeyValueStore = object : KeyValueStore {
     private val prefs = AndroidRuntime.appContext.getSharedPreferences("qraft_mobile", Context.MODE_PRIVATE)
@@ -80,7 +81,7 @@ actual fun PlatformAppearance(dark: Boolean) {
     }
 }
 
-actual fun barBlurSupported(): Boolean = Build.VERSION.SDK_INT >= 33
+actual fun barBlurSupported(): Boolean = Build.VERSION.SDK_INT >= 33 && isRuntimeShaderSupported()
 
 actual fun hapticCompatSupported(): Boolean = Build.VERSION.SDK_INT >= 29
 

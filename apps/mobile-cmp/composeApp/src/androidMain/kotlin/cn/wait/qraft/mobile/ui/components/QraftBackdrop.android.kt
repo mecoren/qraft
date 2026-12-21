@@ -4,6 +4,9 @@ import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
@@ -42,13 +45,26 @@ private class AndroidBarBackdrop(private val layer: LayerBackdrop) : QraftBarBac
     )
 
     @Composable
-    override fun progressiveBlurModifier(shape: Shape): Modifier = Modifier.progressiveTextureBlur(
-        backdrop = layer,
-        shape = shape,
-        blurRadius = GlassTopAppBarDefaults.ProgressiveBlurRadius.value,
-        gradient = ProgressiveBlur.Top.copy(curve = 0.5f),
-        colors = BlurDefaults.blurColors(
-            blendColors = listOf(BlendColorEntry(MiuixTheme.colorScheme.surface.copy(alpha = 0.3f))),
-        ),
-    )
+    override fun progressiveBlurModifier(shape: Shape): Modifier {
+        val surface = MiuixTheme.colorScheme.surface
+        val scrim = remember(surface) {
+            Brush.verticalGradient(
+                0f to surface.copy(alpha = 0.56f),
+                0.25f to surface.copy(alpha = 0.48f),
+                0.5f to surface.copy(alpha = 0.34f),
+                0.75f to surface.copy(alpha = 0.16f),
+                0.9f to surface.copy(alpha = 0.05f),
+                1f to Color.Transparent,
+            )
+        }
+        return Modifier.progressiveTextureBlur(
+            backdrop = layer,
+            shape = shape,
+            blurRadius = GlassTopAppBarDefaults.ProgressiveBlurRadius.value,
+            gradient = ProgressiveBlur.Top.copy(curve = 0.6f),
+        ).drawWithContent {
+            drawContent()
+            drawRect(brush = scrim)
+        }
+    }
 }
