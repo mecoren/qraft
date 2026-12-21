@@ -175,7 +175,7 @@ class QraftStateTest {
 
         val defaults = QraftState(MemoryStore()).settings
         assertFalse(defaults.materialYou)
-        assertFalse(defaults.blurBars)
+        assertTrue(defaults.blurBars)
         assertTrue(defaults.dimImages)
         assertTrue(defaults.predictiveBack)
         assertTrue(defaults.hapticFeedback)
@@ -190,6 +190,16 @@ class QraftStateTest {
         assertTrue(legacy.settings.materialYou)
         val invalidSeed = QraftState(MemoryStore(mapOf("settings.customSeedColor" to "#zzz")))
         assertEquals("", invalidSeed.settings.customSeedColor)
+    }
+
+    @Test
+    fun legacyBlurDefaultMigratesOnceThenRespectsUserChoice() {
+        val store = MemoryStore(mapOf("settings.blurBars" to "false"))
+        val upgraded = QraftState(store)
+        assertTrue(upgraded.settings.blurBars)
+
+        upgraded.updateSettings { it.copy(blurBars = false) }
+        assertFalse(QraftState(store).settings.blurBars)
     }
 
     @Test

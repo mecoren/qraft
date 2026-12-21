@@ -22,7 +22,7 @@ bash scripts/promote-release.sh --version 1.9.0 --stage internal  # 灰度/正�
 bash scripts/perf-sample.sh             # 已连接设备上的冷启动 / 温启动 / PSS 采样（Markdown）
 ```
 
-当前版本 **1.9.0**：46 个工具、207 项引擎/状态/二进制单测；采用纯 Miuix 单栈，OS4 顶栏与玻璃胶囊底部菜单、
+当前版本 **1.9.0**：46 个工具、208 项引擎/状态/二进制单测；采用纯 Miuix 单栈，OS4 顶栏与玻璃胶囊底部菜单、
 横向滑动主页签、主题设置页与原生组件，触感与预测返回设置完整接线，英文界面错误与归属地查询语言同步；
 PNG 支持自适应调色板 Indexed PNG 与批量 ZIP，IP 解析器支持显式白名单归属地查询，PDF 支持表单填写与批注，
 Office 支持 docx 分页与段落编辑导出，Markdown 支持二维公式与六类 Mermaid 图表；能力矩阵 46 ✅ / 0 ◐。

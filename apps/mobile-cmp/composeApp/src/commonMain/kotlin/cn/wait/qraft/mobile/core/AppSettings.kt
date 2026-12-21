@@ -110,7 +110,7 @@ data class AppSettings(
     val paletteStyle: Int = 0,
     val pureBlack: Boolean = false,
     val dimImages: Boolean = true,
-    val blurBars: Boolean = false,
+    val blurBars: Boolean = true,
     val fontScale: Float = 1f,
     val contentScale: Float = 1f,
     val predictiveBack: Boolean = true,
@@ -161,7 +161,12 @@ class SettingsRepository(private val store: KeyValueStore) {
             .coerceIn(0, PaletteStyleOption.entries.lastIndex)
         val pureBlack = store.getString(KEY_PURE_BLACK)?.toBooleanStrictOrNull() ?: false
         val dimImages = store.getString(KEY_DIM_IMAGES)?.toBooleanStrictOrNull() ?: true
-        val blurBars = store.getString(KEY_BLUR_BARS)?.toBooleanStrictOrNull() ?: false
+        // 栏模糊默认开启后，旧版本保存的 false 来自旧默认值，首次读取时按新默认升级。
+        val blurBars = if (store.getString(KEY_BLUR_BARS_SCHEMA) == "1") {
+            store.getString(KEY_BLUR_BARS)?.toBooleanStrictOrNull() ?: true
+        } else {
+            true
+        }
         val fontScale = store.getString(KEY_FONT_SCALE)?.toFloatOrNull()
             ?.takeIf { it.isFinite() }
             ?.coerceIn(AppSettings.MIN_SCALE, AppSettings.MAX_SCALE) ?: 1f
@@ -214,6 +219,7 @@ class SettingsRepository(private val store: KeyValueStore) {
         store.putString(KEY_PURE_BLACK, settings.pureBlack.toString())
         store.putString(KEY_DIM_IMAGES, settings.dimImages.toString())
         store.putString(KEY_BLUR_BARS, settings.blurBars.toString())
+        store.putString(KEY_BLUR_BARS_SCHEMA, "1")
         store.putString(KEY_FONT_SCALE, settings.fontScale.toString())
         store.putString(KEY_CONTENT_SCALE, settings.contentScale.toString())
         store.putString(KEY_PREDICTIVE_BACK, settings.predictiveBack.toString())
@@ -236,6 +242,7 @@ class SettingsRepository(private val store: KeyValueStore) {
         const val KEY_PURE_BLACK = "settings.pureBlack"
         const val KEY_DIM_IMAGES = "settings.dimImages"
         const val KEY_BLUR_BARS = "settings.blurBars"
+        const val KEY_BLUR_BARS_SCHEMA = "settings.blurBarsSchema"
         const val KEY_FONT_SCALE = "settings.fontScale"
         const val KEY_CONTENT_SCALE = "settings.contentScale"
         const val KEY_PREDICTIVE_BACK = "settings.predictiveBack"
