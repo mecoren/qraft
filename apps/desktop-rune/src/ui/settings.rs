@@ -1,6 +1,6 @@
 //! 设置浮层：主题 / 字体 / 通用 / 工具 / 快捷键。
 
-use rune::{Curve, Cx, Easing, El, ScrollSpec, Transition, col, row};
+use rune::{Curve, Cx, Easing, El, FileDialogOptions, ScrollSpec, Transition, col, row};
 use rune_kit::{
     Kit, ScrollBar as _, SegmentedControl, Select, ShortcutRecorder, ShortcutRecorderState, Switch,
     TextInput, shortcut_error_message,
@@ -105,6 +105,9 @@ pub fn render(
             .focusable(true)
             .press_on_return()
             .on_press(move |app: &mut QraftApp| app.settings_section = section);
+        if active {
+            item = item.current(rune::Current::Page);
+        }
         nav = nav.child(item);
     }
 
@@ -282,6 +285,7 @@ fn theme_card(
         .key(format!("palette-{}", palette.as_str()))
         .role("button")
         .label(label)
+        .checked(selected)
         .focusable(true)
         .press_on_return()
         .w_full()
@@ -421,6 +425,7 @@ fn theme_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
                         "{} {preset}",
                         bi(lang, "预设强调色", "Accent preset")
                     ))
+                    .checked(chosen)
                     .focusable(true)
                     .press_on_return()
                     .size(26.0, 26.0)
@@ -445,6 +450,7 @@ fn theme_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
         let input = TextInput::new(&app.accent_input)
             .width(Some(128.0))
             .height(30.0)
+            .label(bi(lang, "自定义强调色 HEX", "Custom accent HEX").to_string())
             .placeholder("#RRGGBB".to_string())
             .invalid(app.accent_invalid)
             .on_change(|app: &mut QraftApp, _tx: &mut rune::Tx| {
@@ -669,6 +675,7 @@ fn font_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &m
         .position(|value| *value == app.prefs.font_scale)
         .unwrap_or(1);
     let scale_picker = SegmentedControl::new(&scale_labels, Some(scale_current))
+        .label(bi(lang, "字号档位", "Font scale").to_string())
         .fit()
         .on_pick(|app: &mut QraftApp, index, _tx| {
             if let Some(value) = ["small", "standard", "large", "xlarge", "xxlarge"].get(index) {
@@ -690,6 +697,7 @@ fn font_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &m
         .position(|value| *value == app.prefs.font_weight)
         .unwrap_or(1);
     let weight_picker = SegmentedControl::new(&weight_labels, Some(weight_current))
+        .label(bi(lang, "字重档位", "Font weight").to_string())
         .fit()
         .on_pick(|app: &mut QraftApp, index, _tx| {
             if let Some(value) = ["light", "regular", "medium", "semibold", "bold"].get(index) {
@@ -829,6 +837,7 @@ fn general_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
         .position(|(code, _, _)| *code == app.prefs.language)
         .unwrap_or(0);
     let picker = SegmentedControl::new(&labels, Some(current))
+        .label(bi(lang, "界面语言", "Language").to_string())
         .fit()
         .on_pick(move |app: &mut QraftApp, index, _tx| {
             if let Some((code, _, _)) = languages.get(index) {
@@ -1207,7 +1216,7 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                 .w_full()
                 .gap(8.0)
                 .child(tool_group_heading(
-                    bi(lang, "跨壳导入", "Cross-shell import"),
+                    bi(lang, "数据备份与迁移", "Backup & migration"),
                     None,
                     theme,
                 ))
@@ -1281,6 +1290,71 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                             } else {
                                 theme.foreground
                             }),
+                        ),
+                ))
+                .child(setting_row(
+                    bi(lang, "导出偏好 JSON", "Export preferences JSON"),
+                    "将收藏、最近、主题、字体、快捷键与工作区偏好导出为 JSON 备份文件",
+                    "Export favorites, recents, theme, fonts, shortcuts and workspace preferences as a JSON backup",
+                    lang,
+                    theme,
+                    row()
+                        .key("settings-export-prefs")
+                        .role("button")
+                        .label(bi(lang, "导出偏好 JSON", "Export preferences JSON").to_string())
+                        .focusable(true)
+                        .press_on_return()
+                        .h(26.0)
+                        .items_center()
+                        .gap(6.0)
+                        .px(8.0)
+                        .radius(6.0)
+                        .fill(theme.muted)
+                        .border(1.0, theme.border)
+                        .hover(ui::hover_fill(theme))
+                        .press(ui::press_fill(theme))
+                        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
+                        .cursor(rune::Cursor::Pointer)
+                        .on_press(|app: &mut QraftApp, tx: &mut rune::Tx| {
+                            let payload = match app.prefs.export_json() {
+                                Ok(payload) => payload,
+                                Err(error) => {
+                                    app.notify_error(
+                                        bi(app.lang, "导出失败", "Export failed").to_string(),
+                                        error.to_string(),
+                                    );
+                                    return;
+                                }
+                            };
+                            let options = FileDialogOptions {
+                                title: bi(app.lang, "导出偏好 JSON", "Export preferences JSON")
+                                    .to_string(),
+                                file_name: Some("qraft-rune-prefs.json".to_string()),
+                                ..FileDialogOptions::default()
+                            }
+                            .filter("JSON", &["json"]);
+                            tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+                                if let Ok(Some(path)) = result {
+                                    if let Err(error) = std::fs::write(&path, &payload) {
+                                        app.notify_error(
+                                            bi(app.lang, "导出失败", "Export failed").to_string(),
+                                            error.to_string(),
+                                        );
+                                    } else {
+                                        app.notify(
+                                            bi(app.lang, "已导出偏好", "Preferences exported")
+                                                .to_string(),
+                                            path.display().to_string(),
+                                        );
+                                    }
+                                }
+                            });
+                        })
+                        .child(glyph(&icons::FileDown, 12.0, theme.muted_foreground))
+                        .child(
+                            rune::text(bi(lang, "导出偏好 JSON", "Export preferences JSON"))
+                                .font(ui::small())
+                                .color(theme.foreground),
                         ),
                 )),
         )

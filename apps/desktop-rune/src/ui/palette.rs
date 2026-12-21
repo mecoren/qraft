@@ -35,6 +35,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
 
     let input = TextInput::new(&app.palette_query)
         .width(None)
+        .label(bi(lang, "搜索命令", "Search commands").to_string())
         .placeholder(bi(lang, "搜索工具或操作…", "Search tools or commands…").to_string())
         .leading_icon(&crate::catalog::icons::Search)
         .on_edit(|app: &mut QraftApp| &mut app.palette_query)

@@ -235,6 +235,7 @@ fn search_bar(state: &LargeFileState, theme: &Theme, kit: &Kit, lang: Lang) -> E
     let input = TextInput::new(&state.search)
         .width(None)
         .height(22.0)
+        .label(bi(lang, "在文件中搜索", "Search in file").to_string())
         .placeholder(bi(lang, "在文件中搜索", "Search in file").to_string())
         .on_edit(|app: &mut QraftApp| {
             let index = app.editor.active;
@@ -530,6 +531,7 @@ fn footer(state: &LargeFileState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
     let goto = TextInput::new(&state.goto)
         .width(Some(72.0))
         .height(20.0)
+        .label(bi(lang, "跳转到行号", "Go to line").to_string())
         .placeholder(bi(lang, "行号", "Line").to_string())
         .on_edit(|app: &mut QraftApp| {
             let index = app.editor.active;

@@ -704,6 +704,24 @@ impl QraftApp {
         self.overlay = None;
     }
 
+    /// 更新下载/安装进行中禁止关闭更新模态，避免误触中断安装流程。
+    pub const fn update_modal_busy(&self) -> bool {
+        matches!(
+            self.update_download,
+            crate::update::UpdateDownload::Downloading(_)
+                | crate::update::UpdateDownload::Installing
+        )
+    }
+
+    /// 关闭更新模态；下载/安装进行中返回 `false` 且保持打开。
+    pub fn close_update_modal(&mut self) -> bool {
+        if self.update_modal_busy() {
+            return false;
+        }
+        self.update_modal = false;
+        true
+    }
+
     /// 复制文本并提示（统一走 Toast，与 GPUI 版 70 处复制点一致）。
     pub fn copy_with_toast(&mut self, tx: &mut Tx, text: &str, label: impl Into<String>) {
         tx.copy(text.to_string());
@@ -1564,7 +1582,7 @@ impl QraftApp {
             }
         }
         if self.update_modal {
-            self.update_modal = false;
+            self.close_update_modal();
             return true;
         }
         if self.overlay.is_some() {
@@ -1605,6 +1623,16 @@ impl QraftApp {
 
     /// 全局快捷键；返回 true 表示消费。
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        // 全局快捷键不响应按键连发；仅保留列表/历史的上下翻页方向键连发。
+        if tx.key_repeat()
+            && (event.mods.cmd
+                || event.mods.ctrl
+                || event.mods.alt
+                || event.mods.shift
+                || !matches!(event.key, Key::Up | Key::Down | Key::PageUp | Key::PageDown))
+        {
+            return false;
+        }
         if let Some(action) = self.custom_shortcut_action(event)
             && self.run_shortcut_action(action, tx)
         {
@@ -1746,7 +1774,7 @@ impl QraftApp {
                 true
             }
             Key::Escape if self.update_modal => {
-                self.update_modal = false;
+                self.close_update_modal();
                 true
             }
             Key::Escape if self.overlay.is_some() => {
