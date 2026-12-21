@@ -45,7 +45,16 @@ pub fn render(
         .into_iter()
         .filter(|spec| fields::shown(spec, state))
         .collect();
-    let picker = fields::file_picker(tool_id);
+    let picker = if tool_id == "folder_analyzer" && state.str_value("mode") == "file" {
+        Some(fields::FilePicker {
+            zh: "选择文件",
+            en: "Choose a file",
+            extensions: &[],
+            folder: false,
+        })
+    } else {
+        fields::file_picker(tool_id)
+    };
     let two_pane = fields::two_pane(tool_id);
 
     let (config_height, body_height) = tool_body_metrics(
@@ -3347,17 +3356,25 @@ fn folder_report_card(
                 .color(theme.muted_foreground),
         );
     }
-    let title = if report.mode == "search" {
+    let title = if report.mode == "file" {
+        bi(lang, "单文件解析", "File inspection")
+    } else if report.mode == "search" {
         bi(lang, "搜索结果", "Search results")
     } else {
         bi(lang, "扫描报告", "Scan report")
     };
     let header = card_header(title.to_string(), theme, actions);
 
-    let body = report.search.as_ref().map_or_else(
-        || folder_scan_body(state, report, theme, kit, lang),
-        |search| folder_search_body(search, theme, kit, lang),
-    );
+    let body = if report.mode == "file"
+        && let Some(file) = report.file.as_ref()
+    {
+        folder_file_body(state, file, theme, kit, lang)
+    } else {
+        report.search.as_ref().map_or_else(
+            || folder_scan_body(state, report, theme, kit, lang),
+            |search| folder_search_body(search, theme, kit, lang),
+        )
+    };
     col()
         .key("folder-report-card")
         .h_full()
@@ -3365,6 +3382,156 @@ fn folder_report_card(
         .w_full()
         .child(header)
         .child(body)
+}
+
+/// 单文件解析输出：键值详情 + SHA-256 复制 + 文本预览（只读 `CodeEditor`）。
+fn folder_file_body(
+    state: &ToolState,
+    file: &crate::tools::FolderFileReport,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+) -> El {
+    let category = match file.category.as_str() {
+        "code" => bi(lang, "代码", "Code"),
+        "document" => bi(lang, "文档", "Document"),
+        "image" => bi(lang, "图像", "Image"),
+        "video" => bi(lang, "视频", "Video"),
+        "audio" => bi(lang, "音频", "Audio"),
+        "archive" => bi(lang, "压缩包", "Archive"),
+        "binary" => bi(lang, "二进制", "Binary"),
+        _ => bi(lang, "其他", "Other"),
+    };
+    let type_value = file
+        .magic
+        .as_ref()
+        .filter(|magic| !magic.is_empty())
+        .map_or_else(
+            || category.to_string(),
+            |magic| format!("{category} (magic: {magic})"),
+        );
+    let size_value = format!(
+        "{} ({} B)",
+        crate::tools::media::format_bytes(file.size_bytes),
+        file.size_bytes
+    );
+    let mut rows_spec: Vec<(String, String, Option<String>)> = vec![
+        (
+            bi(lang, "路径", "Path").to_string(),
+            file.path.clone(),
+            None,
+        ),
+        (bi(lang, "类型", "Type").to_string(), type_value, None),
+        (bi(lang, "大小", "Size").to_string(), size_value, None),
+    ];
+    if file.is_text {
+        rows_spec.push((
+            bi(lang, "编码", "Encoding").to_string(),
+            file.encoding.clone().unwrap_or_else(|| "-".to_string()),
+            None,
+        ));
+        rows_spec.push((
+            bi(lang, "行数 / 词数 / 字符", "Lines / words / chars").to_string(),
+            format!(
+                "{} / {} / {}",
+                file.lines.unwrap_or(0),
+                file.words.unwrap_or(0),
+                file.chars.unwrap_or(0)
+            ),
+            None,
+        ));
+    }
+    rows_spec.push((
+        "SHA-256".to_string(),
+        file.sha256.clone(),
+        Some(file.sha256.clone()),
+    ));
+    let mut list = col().w_full().gap(4.0);
+    for (index, (label, value, copy)) in rows_spec.into_iter().enumerate() {
+        let mut row = row()
+            .key(format!("folder-inspect-row-{index}"))
+            .w_full()
+            .items_center()
+            .gap(12.0)
+            .child(
+                rune::text(label)
+                    .font(ui::small_medium())
+                    .color(theme.muted_foreground)
+                    .w(128.0),
+            )
+            .child(
+                rune::text(value)
+                    .font(ui::code())
+                    .color(theme.foreground)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .wrap(),
+            );
+        if let Some(sha) = copy {
+            let label = bi(lang, "复制 SHA-256", "Copy SHA-256").to_string();
+            let hint = label.clone();
+            row = row.child(
+                rune::el()
+                    .key("folder-inspect-copy-sha")
+                    .role("button")
+                    .label(label)
+                    .focusable(true)
+                    .press_on_return()
+                    .help(hint)
+                    .size(20.0, 18.0)
+                    .center()
+                    .radius(4.0)
+                    .cursor(rune::Cursor::Pointer)
+                    .hover(theme.foreground.alpha(0.08))
+                    .on_press(move |app: &mut QraftApp, tx: &mut Tx| {
+                        app.copy_with_toast(tx, &sha, "SHA-256");
+                    })
+                    .child(glyph(&icons::Copy, 11.0, theme.muted_foreground)),
+            );
+        }
+        list = list.child(row);
+    }
+    let preview = state.texts.get("folder_preview").map(|edit| {
+        rune_kit::CodeEditor::new(edit)
+            .plain()
+            .key("folder-inspect-preview")
+            .label(bi(lang, "内容预览", "Content preview").to_string())
+            .language_opt(
+                crate::tools::editor::language_for(Some(std::path::Path::new(&file.path)))
+                    .map(str::to_string),
+            )
+            .syntax_theme(rune_kit::syntax::SyntaxTheme::from_kit(kit))
+            .style(rune::TextStyle::new(13.0, 400.0).lh(20.0).mono())
+            .width(None)
+            .height(300.0)
+            .read_only(true)
+            .line_numbers(true)
+            .highlight_active_line(false)
+            .highlight_matching_brackets(false)
+            .scroll_bar_styled(ui::scroll_style(kit, theme))
+            .build(kit)
+    });
+    let mut body = col()
+        .key("folder-file-body")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(10.0)
+        .padding(12.0)
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(16.0)
+        .child(list);
+    if let Some(preview) = preview {
+        body = body
+            .child(rune::el().w_full().h(1.0).fill(theme.border))
+            .child(
+                rune::text(bi(lang, "内容预览", "Content preview"))
+                    .font(ui::small_medium())
+                    .color(theme.muted_foreground),
+            )
+            .child(preview);
+    }
+    body.scroll_bar_styled(ui::scroll_style(kit, theme))
 }
 
 fn folder_scan_body(

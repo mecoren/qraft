@@ -33,7 +33,8 @@ Qraft 桌面版，使用 [Rune](https://github.com/anomalyco/rune) + rune-kit �
 | `Ctrl+N` / `Ctrl+O`                    | 新建标签 / 打开文件                         |
 | `Ctrl+Shift+T`                         | 重开已关闭的标签                            |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab`          | 下一个 / 上一个标签                         |
-| `Alt+Left` / `Alt+Right`               | 位置历史后退 / 前进                         |
+| `Alt+Left` / `Alt+Right`               | 位置历史后退 / 前进（跳过已关闭标签）       |
+| `Alt+1`…`Alt+9`                        | 文本编辑器直达第 N 个标签（超出夹到末尾）   |
 | `F7` / `Shift+F7`                      | 文本比较上一处 / 下一处差异                 |
 | `Ctrl+Shift+U`                         | 循环字符命名风格                            |
 | `Ctrl+F`                               | 文本编辑器查找替换（自动聚焦输入）         |

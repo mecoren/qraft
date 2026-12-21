@@ -263,20 +263,36 @@ impl NavHistory {
         self.forward.clear();
     }
 
-    /// 后退一步；返回目标位置。
-    pub fn back(&mut self, current: NavEntry) -> Option<NavEntry> {
-        let target = self.back.pop()?;
-        self.forward.push(current);
-        self.last = Some(target.clone());
-        Some(target)
+    /// 后退一步并跳过 `exists` 判定失效的条目（已关闭标签）；失效条目直接丢弃。
+    pub fn back_where(
+        &mut self,
+        current: NavEntry,
+        exists: impl Fn(u64) -> bool,
+    ) -> Option<NavEntry> {
+        while let Some(target) = self.back.pop() {
+            if exists(target.tab_id) {
+                self.forward.push(current);
+                self.last = Some(target.clone());
+                return Some(target);
+            }
+        }
+        None
     }
 
-    /// 前进一步；返回目标位置。
-    pub fn forward(&mut self, current: NavEntry) -> Option<NavEntry> {
-        let target = self.forward.pop()?;
-        self.back.push(current);
-        self.last = Some(target.clone());
-        Some(target)
+    /// 前进一步并跳过失效条目（已关闭标签）；失效条目直接丢弃。
+    pub fn forward_where(
+        &mut self,
+        current: NavEntry,
+        exists: impl Fn(u64) -> bool,
+    ) -> Option<NavEntry> {
+        while let Some(target) = self.forward.pop() {
+            if exists(target.tab_id) {
+                self.back.push(current);
+                self.last = Some(target.clone());
+                return Some(target);
+            }
+        }
+        None
     }
 }
 
@@ -1597,27 +1613,46 @@ fn goto_nav(app: &mut QraftApp, entry: &NavEntry) {
     }
 }
 
-/// 位置历史后退（`Alt+←`）。
+/// 位置历史后退（`Alt+←`），自动跳过已关闭标签。
 pub fn nav_back(app: &mut QraftApp) -> bool {
     let Some(current) = nav_entry(app) else {
         return false;
     };
-    let Some(target) = app.editor.nav.back(current) else {
+    let open: std::collections::BTreeSet<u64> = app.editor.tabs.iter().map(|tab| tab.id).collect();
+    let Some(target) = app.editor.nav.back_where(current, |id| open.contains(&id)) else {
         return false;
     };
     goto_nav(app, &target);
     true
 }
 
-/// 位置历史前进（`Alt+→`）。
+/// 位置历史前进（`Alt+→`），自动跳过已关闭标签。
 pub fn nav_forward(app: &mut QraftApp) -> bool {
     let Some(current) = nav_entry(app) else {
         return false;
     };
-    let Some(target) = app.editor.nav.forward(current) else {
+    let open: std::collections::BTreeSet<u64> = app.editor.tabs.iter().map(|tab| tab.id).collect();
+    let Some(target) = app
+        .editor
+        .nav
+        .forward_where(current, |id| open.contains(&id))
+    else {
         return false;
     };
     goto_nav(app, &target);
+    true
+}
+
+/// `Alt+1..9` 直达第 N 个标签（1-based，超出标签数夹到末尾）；返回是否消费按键。
+pub fn select_tab_number(app: &mut QraftApp, number: usize) -> bool {
+    let count = app.editor.tabs.len();
+    if number == 0 || count == 0 {
+        return false;
+    }
+    let index = (number - 1).min(count - 1);
+    if index != app.editor.active {
+        switch(app, index);
+    }
     true
 }
 
@@ -4419,7 +4454,7 @@ mod tests {
             tab_id: 2,
             offset: 50,
         };
-        let back = nav.back(current.clone()).expect("back");
+        let back = nav.back_where(current.clone(), |_| true).expect("back");
         assert_eq!(
             back,
             NavEntry {
@@ -4427,14 +4462,51 @@ mod tests {
                 offset: 100
             }
         );
-        let forward = nav.forward(back).expect("forward");
+        let forward = nav.forward_where(back, |_| true).expect("forward");
         assert_eq!(forward, current);
         // 新位置清空前进栈。
         nav.push(NavEntry {
             tab_id: 3,
             offset: 1,
         });
-        assert!(nav.forward(current).is_none());
+        assert!(nav.forward_where(current, |_| true).is_none());
+    }
+
+    #[test]
+    fn nav_history_skips_closed_tabs() {
+        let mut nav = NavHistory::default();
+        nav.push(NavEntry {
+            tab_id: 1,
+            offset: 10,
+        });
+        nav.push(NavEntry {
+            tab_id: 2,
+            offset: 20,
+        });
+        nav.push(NavEntry {
+            tab_id: 3,
+            offset: 30,
+        });
+        let current = NavEntry {
+            tab_id: 3,
+            offset: 99,
+        };
+        // 标签 2 已关闭：后退应跳过它直达标签 1，前进栈仍能回到标签 3。
+        let back = nav.back_where(current.clone(), |id| id != 2).expect("back");
+        assert_eq!(
+            back,
+            NavEntry {
+                tab_id: 1,
+                offset: 10
+            }
+        );
+        let forward = nav.forward_where(back, |id| id != 2).expect("forward");
+        assert_eq!(forward, current);
+        // 所有条目都失效时返回 None，不误消费快捷键。
+        assert!(
+            nav.back_where(current, |_| false).is_none(),
+            "no open tab should not navigate"
+        );
     }
 
     #[test]

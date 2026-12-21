@@ -597,6 +597,31 @@ fn editor_tabs_switch_stash_and_close() {
 }
 
 #[test]
+fn editor_alt_digit_selects_tab_with_clamp() {
+    let dir = std::env::temp_dir().join(format!(
+        "qraft-rune-editor-alt-digit-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut app = app::QraftApp::default();
+    app.open_tool("text_editor");
+    crate::tools::editor::new_tab(&mut app);
+    crate::tools::editor::new_tab(&mut app);
+    assert_eq!(app.editor.tabs.len(), 3);
+    assert_eq!(app.editor.active, 2);
+
+    assert!(crate::tools::editor::select_tab_number(&mut app, 1));
+    assert_eq!(app.editor.active, 0, "Alt+1 应直达第 1 个标签");
+    assert!(crate::tools::editor::select_tab_number(&mut app, 9));
+    assert_eq!(app.editor.active, 2, "超出标签数应夹到最后一个标签");
+    assert!(!crate::tools::editor::select_tab_number(&mut app, 0));
+    assert_eq!(app.editor.active, 2, "非法序号不应切换标签");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn editor_close_right_and_close_saved_respect_pins_and_dirty() {
     let dir = std::env::temp_dir().join(format!(
         "qraft-rune-editor-close-right-{}",

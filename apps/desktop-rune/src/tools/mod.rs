@@ -192,7 +192,23 @@ pub struct FolderSearchReport {
     pub results: Vec<FolderSearchFile>,
 }
 
-/// 文件夹分析结构化报告（scan / search）；file 模式仍以文本结果展示。
+/// 单文件解析报告（`folder_analyzer` mode=file 的结构化字段）。
+#[derive(Clone, Debug, Default)]
+pub struct FolderFileReport {
+    pub path: String,
+    pub category: String,
+    pub magic: Option<String>,
+    pub size_bytes: u64,
+    pub is_text: bool,
+    pub encoding: Option<String>,
+    pub lines: Option<u64>,
+    pub words: Option<u64>,
+    pub chars: Option<u64>,
+    pub sha256: String,
+    pub preview: Vec<String>,
+}
+
+/// 文件夹分析结构化报告（scan / search / file）。
 #[derive(Clone, Debug, Default)]
 pub struct FolderReport {
     pub mode: String,
@@ -206,6 +222,7 @@ pub struct FolderReport {
     pub text_metrics: FolderTextMetrics,
     pub largest_files: Vec<FolderLargestFile>,
     pub search: Option<FolderSearchReport>,
+    pub file: Option<FolderFileReport>,
 }
 
 /// 文本比较的双栏视图数据。
@@ -990,6 +1007,12 @@ fn apply_result(
         state.running = false;
         state.cancel = None;
         state.progress.store(0, Ordering::Relaxed);
+        let folder_preview = folder_report.as_ref().and_then(|report| {
+            let file = (report.mode == "file")
+                .then_some(report.file.as_ref())
+                .flatten()?;
+            (!file.preview.is_empty()).then(|| file.preview.join("\n"))
+        });
         match result {
             Ok(outcome) => {
                 state.output_text.clone_from(&outcome.text);
@@ -999,6 +1022,11 @@ fn apply_result(
                 state.compare = compare;
                 state.duplicates = duplicates;
                 state.folder_report = folder_report;
+                if let Some(preview) = folder_preview {
+                    state.texts.insert("folder_preview", TextEdit::new(preview));
+                } else if tool_id == "folder_analyzer" {
+                    state.texts.remove("folder_preview");
+                }
                 state.error = None;
                 if tool_id == "json_formatter" && !state.input.text.trim().is_empty() {
                     app.prefs.push_json_history(&state.input.text);

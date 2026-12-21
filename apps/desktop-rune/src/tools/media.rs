@@ -329,7 +329,7 @@ pub fn folder_analyze_with_report(
         );
     };
     match param_str(values, "mode") {
-        "file" => (folder_inspect(root, values), None),
+        "file" => folder_inspect(root, values),
         "search" => match folder_search(root, values, control) {
             Ok((outcome, report)) => (Ok(outcome), Some(report)),
             Err(error) => (Err(error), None),
@@ -574,6 +574,7 @@ fn folder_scan(
             })
             .collect(),
         search: None,
+        file: None,
     };
     Ok((
         Outcome {
@@ -747,10 +748,45 @@ fn folder_search(
     ))
 }
 
+/// 从核心工具 `mode=file` 的 `extra` 解析结构化单文件报告。
+fn parse_file_report(extra: &Value) -> Option<crate::tools::FolderFileReport> {
+    let text = |key: &str| extra.get(key).and_then(Value::as_str).map(str::to_string);
+    let number = |key: &str| extra.get(key).and_then(Value::as_u64);
+    Some(crate::tools::FolderFileReport {
+        path: text("path")?,
+        category: text("category").unwrap_or_else(|| "other".to_string()),
+        magic: text("magic"),
+        size_bytes: number("size_bytes")?,
+        is_text: extra
+            .get("is_text")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        encoding: text("encoding"),
+        lines: number("lines"),
+        words: number("words"),
+        chars: number("chars"),
+        sha256: text("sha256")?,
+        preview: extra
+            .get("preview")
+            .and_then(Value::as_array)
+            .map(|lines| {
+                lines
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+    })
+}
+
 /// file：单文件解析（魔数/编码/行字数/SHA-256，复用 qraft-core 实现）。
-fn folder_inspect(path: &Path, values: &Values) -> Result<Outcome, String> {
+fn folder_inspect(path: &Path, values: &Values) -> (Result<Outcome, String>, Option<FolderReport>) {
     if !path.is_file() {
-        return Err("file mode requires a single file / 单文件模式需要选择文件".to_string());
+        return (
+            Err("file mode requires a single file / 单文件模式需要选择文件".to_string()),
+            None,
+        );
     }
     let mut params = std::collections::HashMap::new();
     params.insert("mode".to_string(), Value::String("file".to_string()));
@@ -758,25 +794,36 @@ fn folder_inspect(path: &Path, values: &Values) -> Result<Outcome, String> {
         "include_hidden".to_string(),
         Value::Bool(param_bool(values, "include_hidden")),
     );
-    let output = crate::tools::backend::run(
+    let output = match crate::tools::backend::run(
         "folder_analyzer",
         None,
         Some(&path.display().to_string()),
         params,
-    )?;
+    ) {
+        Ok(output) => output,
+        Err(error) => return (Err(error), None),
+    };
+    let file_report = output.extra.as_ref().and_then(parse_file_report);
     let mut text = output.text;
-    if let Some(extra) = output.extra {
+    if let Some(extra) = &output.extra {
         text.push_str("\n\n");
-        text.push_str(&serde_json::to_string_pretty(&extra).unwrap_or_else(|_| extra.to_string()));
+        text.push_str(&serde_json::to_string_pretty(extra).unwrap_or_else(|_| extra.to_string()));
     }
-    Ok(Outcome {
-        text,
-        status: Some(format!(
-            "{} B",
-            std::fs::metadata(path).map_or(0, |meta| meta.len())
-        )),
-        preview: Preview::None,
-    })
+    let size = std::fs::metadata(path).map_or(0, |meta| meta.len());
+    let report = file_report.map(|file| FolderReport {
+        mode: "file".to_string(),
+        root: path.display().to_string(),
+        file: Some(file),
+        ..FolderReport::default()
+    });
+    (
+        Ok(Outcome {
+            text,
+            status: Some(format!("{size} B")),
+            preview: Preview::None,
+        }),
+        report,
+    )
 }
 
 fn category_of(path: &Path) -> &'static str {
@@ -1635,6 +1682,37 @@ second line
         assert!(outcome.text.contains("a.txt:1:1"), "{}", outcome.text);
         assert!(outcome.text.contains("b.rs:1:4"), "{}", outcome.text);
         assert_eq!(outcome.status.as_deref(), Some("2 matches"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn folder_inspect_returns_structured_report_for_text_file() {
+        let dir =
+            std::env::temp_dir().join(format!("qraft-rune-folder-inspect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("sample.rs");
+        std::fs::write(&path, "fn main() {}\n").expect("file");
+        let values = Values::from([
+            ("mode", Value::from("file")),
+            ("include_hidden", Value::from(false)),
+        ]);
+        let (outcome, report) = folder_analyze_with_report(
+            Some(&path),
+            &values,
+            &crate::tools::run::RunControl::detached(),
+        );
+        let outcome = outcome.expect("inspect");
+        assert!(outcome.text.contains("sample.rs"), "{}", outcome.text);
+        let report = report.expect("structured report");
+        assert_eq!(report.mode, "file");
+        let file = report.file.expect("file report");
+        assert!(file.path.ends_with("sample.rs"), "{}", file.path);
+        assert_eq!(file.category, "code");
+        assert!(file.is_text);
+        assert_eq!(file.lines, Some(1));
+        assert_eq!(file.sha256.len(), 64);
+        assert!(file.preview.iter().any(|line| line.contains("fn main")));
         let _ = std::fs::remove_dir_all(dir);
     }
 

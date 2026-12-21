@@ -934,6 +934,11 @@ impl QraftApp {
         if tool_id == "text_editor" {
             crate::tools::editor::open_file(self, path.clone());
         }
+        if tool_id == "folder_analyzer" {
+            let mode = if path.is_file() { "file" } else { "scan" };
+            self.tool_state(tool_id)
+                .set_value("mode", serde_json::Value::String(mode.to_string()));
+        }
         self.tool_state(tool_id).file = Some(path);
         if tool_id == "hash_calculator" {
             self.tool_state(tool_id)
@@ -1983,6 +1988,18 @@ impl QraftApp {
                     crate::tools::documents::markdown_prefix(self, "## ");
                 }
                 true
+            }
+            Key::Command(digit @ '1'..='9')
+                if event.mods.alt
+                    && !event.mods.ctrl
+                    && !event.mods.cmd
+                    && !event.mods.shift
+                    && !event.mods.logo
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("text_editor") =>
+            {
+                let number = digit.to_digit(10).map_or(1, |value| value as usize);
+                crate::tools::editor::select_tab_number(self, number)
             }
             Key::Command('w')
                 if primary
