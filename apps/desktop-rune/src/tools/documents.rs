@@ -1231,6 +1231,7 @@ pub fn ensure_markdown_loaded(app: &mut QraftApp) {
     let prefs = app.prefs.markdown_workspace.clone();
     state.markdown_view_mode = MarkdownViewMode::from_id(&prefs.view_mode);
     state.markdown_theme = MarkdownTheme::from_id(&prefs.theme);
+    state.markdown_narrow = prefs.content_width != "adaptive";
     state.markdown_outline_open = prefs.outline_open;
     state.markdown_outline_list_open = prefs.outline_list_open;
     if prefs.docs.is_empty() {
@@ -1305,6 +1306,12 @@ pub fn persist_markdown_workspace(app: &mut QraftApp) {
         crate::prefs::MarkdownWorkspacePrefs {
             view_mode: state.markdown_view_mode.id().to_string(),
             theme: state.markdown_theme.id().to_string(),
+            content_width: if state.markdown_narrow {
+                "narrow"
+            } else {
+                "adaptive"
+            }
+            .to_string(),
             outline_open: state.markdown_outline_open,
             outline_list_open: state.markdown_outline_list_open,
             docs,
@@ -1321,6 +1328,7 @@ fn markdown_fingerprint(state: &ToolState) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     state.markdown_view_mode.id().hash(&mut hasher);
     state.markdown_theme.id().hash(&mut hasher);
+    state.markdown_narrow.hash(&mut hasher);
     state.markdown_outline_open.hash(&mut hasher);
     state.markdown_outline_list_open.hash(&mut hasher);
     state.markdown_active_tab.hash(&mut hasher);
@@ -1844,6 +1852,65 @@ pub fn toggle_markdown_task(app: &mut QraftApp, preview_offset: usize, checked: 
 pub fn set_markdown_theme(app: &mut QraftApp, theme: MarkdownTheme) {
     if let Some(state) = app.tools.get_mut("markdown_editor") {
         state.markdown_theme = theme;
+    }
+    persist_markdown_workspace(app);
+}
+
+/// 解析 Markdown 图片源为本地路径：接受本地相对/绝对路径与 `file://`。
+///
+/// 远程 `http(s)`/`data:`/`mailto:` 一律返回 `None`（预览按 alt 文本展示，不联网，
+/// 保持本地优先）；相对路径相对当前文档目录解析，无路径文档返回 `None`。
+pub fn markdown_image_path(src: &str, base_dir: Option<&Path>) -> Option<PathBuf> {
+    let trimmed = src.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("//")
+        || lower.starts_with("data:")
+        || lower.starts_with("mailto:")
+    {
+        return None;
+    }
+    let raw = trimmed.strip_prefix("file://").unwrap_or(trimmed);
+    let decoded = percent_decode(raw);
+    let path = PathBuf::from(&decoded);
+    if path.is_absolute() {
+        Some(path)
+    } else {
+        base_dir.map(|dir| dir.join(path))
+    }
+}
+
+/// 解码路径中的 `%XX` 转义（非法序列保持原样）。
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (
+                (bytes[index + 1] as char).to_digit(16),
+                (bytes[index + 2] as char).to_digit(16),
+            )
+        {
+            out.push((hi * 16 + lo) as u8);
+            index += 3;
+            continue;
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// 切换预览内容宽度（窄栏居中 ↔ 自适应铺满）并持久化。
+pub fn toggle_markdown_content_width(app: &mut QraftApp) {
+    if let Some(state) = app.tools.get_mut("markdown_editor") {
+        state.markdown_narrow = !state.markdown_narrow;
     }
     persist_markdown_workspace(app);
 }
@@ -4992,6 +5059,7 @@ mod tests {
         app.prefs.markdown_workspace = crate::prefs::MarkdownWorkspacePrefs {
             view_mode: "preview".to_string(),
             theme: "night".to_string(),
+            content_width: "adaptive".to_string(),
             outline_open: false,
             outline_list_open: true,
             docs: vec![
@@ -5026,6 +5094,7 @@ mod tests {
             assert_eq!(state.input.text, "two");
             assert_eq!(state.markdown_view_mode, MarkdownViewMode::Preview);
             assert_eq!(state.markdown_theme, MarkdownTheme::Night);
+            assert!(!state.markdown_narrow);
             assert!(!state.markdown_outline_open);
             assert!(state.markdown_tabs[0].pinned);
             assert_eq!(state.markdown_tabs[0].saved_mtime, Some(42));
@@ -5035,9 +5104,61 @@ mod tests {
         persist_markdown_workspace(&mut app);
         assert_eq!(app.prefs.markdown_workspace.view_mode, "preview");
         assert_eq!(app.prefs.markdown_workspace.theme, "night");
+        assert_eq!(app.prefs.markdown_workspace.content_width, "adaptive");
         assert_eq!(app.prefs.markdown_workspace.active_doc_id, Some(9));
         assert_eq!(app.prefs.markdown_workspace.docs.len(), 2);
         assert_eq!(app.prefs.markdown_workspace.docs[0].mtime_ms, Some(42));
+    }
+
+    #[test]
+    fn markdown_content_width_toggles_and_persists() {
+        let (mut app, _dir) = markdown_app();
+        app.open_tool("markdown_editor");
+        assert!(app.tool_state("markdown_editor").markdown_narrow);
+        toggle_markdown_content_width(&mut app);
+        assert!(!app.tool_state("markdown_editor").markdown_narrow);
+        assert_eq!(app.prefs.markdown_workspace.content_width, "adaptive");
+        toggle_markdown_content_width(&mut app);
+        assert!(app.tool_state("markdown_editor").markdown_narrow);
+        assert_eq!(app.prefs.markdown_workspace.content_width, "narrow");
+    }
+
+    #[test]
+    fn markdown_image_path_resolves_local_only() {
+        let base = Path::new("docs/assets");
+        assert_eq!(
+            markdown_image_path("img/a.png", Some(base)),
+            Some(PathBuf::from("docs/assets/img/a.png"))
+        );
+        assert_eq!(
+            markdown_image_path("a%20b.png", Some(base)),
+            Some(PathBuf::from("docs/assets/a b.png"))
+        );
+        assert_eq!(markdown_image_path("img/a.png", None), None);
+        assert_eq!(
+            markdown_image_path("https://example.com/a.png", Some(base)),
+            None
+        );
+        assert_eq!(
+            markdown_image_path("http://example.com/a.png", Some(base)),
+            None
+        );
+        assert_eq!(
+            markdown_image_path("//cdn.example.com/a.png", Some(base)),
+            None
+        );
+        assert_eq!(
+            markdown_image_path("data:image/png;base64,AAAA", Some(base)),
+            None
+        );
+        let absolute = std::env::temp_dir().join("qraft-md-image.png");
+        let absolute_text = absolute.to_string_lossy().into_owned();
+        assert_eq!(
+            markdown_image_path(&absolute_text, None),
+            Some(absolute.clone())
+        );
+        let file_url = format!("file://{}", absolute_text.replace('\\', "/"));
+        assert_eq!(markdown_image_path(&file_url, None), Some(absolute));
     }
 
     #[test]

@@ -3125,6 +3125,18 @@ fn markdown_toolbar(
         theme,
         documents::toggle_markdown_outline,
     );
+    let width_toggle = markdown_toggle_action(
+        "md-width-toggle",
+        if state.markdown_narrow {
+            bi(lang, "窄栏内容", "Narrow content")
+        } else {
+            bi(lang, "自适应宽度", "Adaptive width")
+        },
+        &icons::Scale,
+        state.markdown_narrow,
+        theme,
+        documents::toggle_markdown_content_width,
+    );
     let controls = row()
         .grow(1.0)
         .min_w(0.0)
@@ -3132,7 +3144,8 @@ fn markdown_toolbar(
         .gap(6.0)
         .child(view_control)
         .child(theme_select)
-        .child(outline_toggle);
+        .child(outline_toggle)
+        .child(width_toggle);
 
     let mut right = row().items_center().gap(6.0);
     if let Some(path) = &state.file {
@@ -3253,7 +3266,7 @@ fn markdown_content(
         .min(state.markdown_tabs.len().saturating_sub(1));
     let display_title = documents::markdown_tab_display_title(state, active);
     let source = markdown_source_pane(app, state, theme, kit, lang, &display_title, source_height);
-    let preview = markdown_preview_pane(state, theme, kit, lang);
+    let preview = markdown_preview_pane(app, state, theme, kit, lang);
     let split_min = if width < 760.0 { 180.0 } else { 320.0 };
     let main = match state.markdown_view_mode {
         documents::MarkdownViewMode::Edit => source,
@@ -3636,9 +3649,20 @@ fn markdown_preview_action(
         .child(glyph(icon, 13.0, muted))
 }
 
-/// 预览面板：按选中排版主题渲染 Markdown（Mermaid/KaTeX/白名单内联 HTML）。
-fn markdown_preview_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
+/// 预览面板：按选中排版主题渲染 Markdown（Mermaid/KaTeX/白名单内联 HTML/本地图片灯箱）。
+fn markdown_preview_pane(
+    app: &QraftApp,
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+) -> El {
     let markdown_text = state.input.text.clone();
+    let base_dir = state
+        .markdown_tabs
+        .get(state.markdown_active_tab)
+        .and_then(|tab| tab.path.as_ref())
+        .and_then(|path| path.parent().map(std::path::Path::to_path_buf));
     let (preview_kit, bg, fg, muted, border) =
         markdown_preview_style(kit, theme, state.markdown_theme);
     let preview_actions = row()
@@ -3713,12 +3737,55 @@ fn markdown_preview_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang
                 &entries, fg, muted, border, lang,
             ));
         }
+        let image_cache = app.image_cache.clone();
+        let markdown_images = app.markdown_images.clone();
+        let frame_base = base_dir.clone();
         content = content.child(
             Markdown::new(preview_source)
                 .key("markdown-preview")
                 .windowed(true)
                 .selectable(true)
                 .scroll_wide(true)
+                .missing_image(rune_kit::MissingImage::AltText)
+                .images(move |src| {
+                    let cache = image_cache.clone()?;
+                    let path = documents::markdown_image_path(src, base_dir.as_deref())?;
+                    let key = path.to_string_lossy().into_owned();
+                    let mut images = markdown_images.borrow_mut();
+                    if let Some(image) = images.get(&key) {
+                        return Some(image.clone());
+                    }
+                    if images.len() >= 64 {
+                        images.clear();
+                    }
+                    let image = cache.file(path, 360.0, 1.0);
+                    images.insert(key, image.clone());
+                    Some(image)
+                })
+                .image_frame(move |el, frame| {
+                    let image = frame.image.clone();
+                    let title = if frame.alt.is_empty() {
+                        frame.src.to_string()
+                    } else {
+                        frame.alt.to_string()
+                    };
+                    let src = frame.src.to_string();
+                    let el =
+                        el.key(format!("md-image:{src}"))
+                            .on_press(move |app: &mut QraftApp| {
+                                app.image_zoom.reset();
+                                app.markdown_image = Some(crate::app::MarkdownImagePreview {
+                                    title: title.clone(),
+                                    image: image.clone(),
+                                });
+                            });
+                    let mut menu = rune::ImageMenu::new(frame.image).address(src.clone());
+                    if let Some(path) = documents::markdown_image_path(&src, frame_base.as_deref())
+                    {
+                        menu = menu.file_name(src.clone()).save_path(path);
+                    }
+                    el.image_menu(menu)
+                })
                 .on_link_tx(|_app: &mut QraftApp, url: &str, tx: &mut Tx| {
                     if !url.starts_with('#') {
                         let _ = tx.open_url(url);
@@ -3732,6 +3799,11 @@ fn markdown_preview_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang
                 .style(rune_kit::MarkdownStyle::from_kit(&preview_kit))
                 .build(&preview_kit),
         );
+        let content = if state.markdown_narrow {
+            row().w_full().justify_center().child(content.max_w(760.0))
+        } else {
+            content
+        };
         col()
             .w_full()
             .grow(1.0)

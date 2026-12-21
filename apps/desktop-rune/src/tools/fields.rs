@@ -1517,6 +1517,17 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldDefault::Number(85.0),
             ),
             field(
+                "scale",
+                "缩放 (%)",
+                "Scale (%)",
+                FieldKind::Number {
+                    min: 10.0,
+                    max: 200.0,
+                    step: 5.0,
+                },
+                FieldDefault::Number(100.0),
+            ),
+            field(
                 "width",
                 "宽度 (px)",
                 "Width (px)",

@@ -35,6 +35,8 @@ pub struct MarkdownWorkspacePrefs {
     pub view_mode: String,
     /// `qraft` / `github` / `newsprint` / `pixyll` / `night`。
     pub theme: String,
+    /// `narrow` / `adaptive`（对齐 Tauri `contentWidth`，默认窄栏居中）。
+    pub content_width: String,
     pub outline_open: bool,
     pub outline_list_open: bool,
     pub docs: Vec<MarkdownDocPrefs>,
@@ -47,6 +49,7 @@ impl Default for MarkdownWorkspacePrefs {
         Self {
             view_mode: "split".to_string(),
             theme: "qraft".to_string(),
+            content_width: "narrow".to_string(),
             outline_open: true,
             outline_list_open: true,
             docs: Vec::new(),
@@ -974,6 +977,7 @@ mod tests {
         assert_eq!(prefs.editor_tab_size, 2);
         assert_eq!(prefs.markdown_workspace.view_mode, "split");
         assert_eq!(prefs.markdown_workspace.theme, "qraft");
+        assert_eq!(prefs.markdown_workspace.content_width, "narrow");
         assert!(prefs.markdown_workspace.outline_open);
         assert!(prefs.markdown_workspace.docs.is_empty());
         assert!(prefs.shortcuts.is_empty());

@@ -142,6 +142,17 @@ pub fn image_convert(file: Option<&Path>, values: &Values) -> Result<Outcome, St
     let (source_width, source_height) = (image.width(), image.height());
     let mut target_width = param_usize(values, "width");
     let mut target_height = param_usize(values, "height");
+    // 显式宽度/高度优先；未指定时按百分比缩放（默认 100% 保持原尺寸）。
+    if target_width == 0 && target_height == 0 {
+        let scale = values
+            .get("scale")
+            .and_then(Value::as_f64)
+            .map_or(100.0, |value| value.clamp(10.0, 200.0));
+        if (scale - 100.0).abs() > f64::EPSILON {
+            target_width = ((f64::from(source_width) * scale / 100.0).round() as usize).max(1);
+            target_height = ((f64::from(source_height) * scale / 100.0).round() as usize).max(1);
+        }
+    }
     if target_width > 0 || target_height > 0 {
         if target_width == 0 {
             target_width = ((f64::from(source_width) * target_height as f64
@@ -1538,6 +1549,42 @@ mod tests {
         let outcome = image_convert(Some(&path), &values).expect("convert");
         assert!(outcome.text.contains("4 × 2 → 2 × 1"), "{}", outcome.text);
         assert!(matches!(outcome.preview, Preview::File { .. }));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn image_convert_scales_by_percent_and_prefers_explicit_size() {
+        let dir =
+            std::env::temp_dir().join(format!("qraft-rune-image-scale-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("in.png");
+        tiny_png(&path);
+        let scaled = image_convert(
+            Some(&path),
+            &Values::from([
+                ("format", Value::from("png")),
+                ("scale", Value::from(50.0)),
+                ("width", Value::from(0)),
+                ("height", Value::from(0)),
+                ("quality", Value::from(90)),
+                ("background", Value::from("#ffffff")),
+            ]),
+        )
+        .expect("scale");
+        assert!(scaled.text.contains("4 × 2 → 2 × 1"), "{}", scaled.text);
+        let explicit = image_convert(
+            Some(&path),
+            &Values::from([
+                ("format", Value::from("png")),
+                ("scale", Value::from(50.0)),
+                ("width", Value::from(4)),
+                ("height", Value::from(0)),
+                ("quality", Value::from(90)),
+                ("background", Value::from("#ffffff")),
+            ]),
+        )
+        .expect("explicit width");
+        assert!(explicit.text.contains("4 × 2 → 4 × 2"), "{}", explicit.text);
         let _ = std::fs::remove_dir_all(dir);
     }
 

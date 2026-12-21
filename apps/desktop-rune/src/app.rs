@@ -154,6 +154,13 @@ pub enum ToastKind {
     Error,
 }
 
+/// Markdown 预览图片灯箱：点击预览中的本地图片打开。
+#[derive(Clone)]
+pub struct MarkdownImagePreview {
+    pub title: String,
+    pub image: rune::Image,
+}
+
 /// 一条 Toast。停留计时可被悬停暂停，暂停时长记在 `remaining`。
 pub struct Toast {
     pub id: u64,
@@ -242,8 +249,15 @@ pub struct QraftApp {
     pub reduced_motion: std::cell::Cell<bool>,
     /// 主题与 rune-kit 的派生缓存（避免每帧 30+ 次 token 查找与 Kit 分配）。
     pub theme_cache: std::cell::RefCell<Option<ThemeCache>>,
-    /// 图片解码缓存（二维码/图片预览），由  注入 waker。
-    pub image_cache: Option<ImageCache>,
+    /// 图片解码缓存（二维码/图片/PDF/预览），由 setup 注入 waker。
+    pub image_cache: Option<std::rc::Rc<ImageCache>>,
+    /// Markdown 预览本地图片的 Image 句柄缓存（保持解码中的句柄存活，避免每帧重复请求）。
+    pub markdown_images:
+        std::rc::Rc<std::cell::RefCell<std::collections::BTreeMap<String, rune::Image>>>,
+    /// Markdown 预览图片灯箱（点击本地图片打开；Esc/遮罩/关闭按钮退出）。
+    pub markdown_image: Option<MarkdownImagePreview>,
+    /// 图片灯箱的缩放/平移状态（rune-kit `ImageZoom`）。
+    pub image_zoom: rune_kit::ImageZoom,
     /// `KaTeX` 后台渲染完成通知（`rune-kit` math）。
     pub math_client: rune_kit::math::Client,
     /// 最近一次窗口位置/尺寸事件，关闭时写入 prefs。
@@ -391,6 +405,11 @@ impl Default for QraftApp {
             reduced_motion: std::cell::Cell::new(false),
             theme_cache: std::cell::RefCell::new(None),
             image_cache: None,
+            markdown_images: std::rc::Rc::new(std::cell::RefCell::new(
+                std::collections::BTreeMap::new(),
+            )),
+            markdown_image: None,
+            image_zoom: rune_kit::ImageZoom::new(),
             math_client: rune_kit::math::Client::default(),
             window_state: None,
             search_options: SearchOptions::default(),
@@ -1647,6 +1666,10 @@ impl QraftApp {
 
     /// 全局快捷键；返回 true 表示消费。
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        // 图片灯箱是模态：按键先由 rune-kit Preview 自身处理（缩放/Esc 关闭），不穿透到壳层。
+        if self.markdown_image.is_some() {
+            return false;
+        }
         // 全局快捷键不响应按键连发；仅保留列表/历史的上下翻页方向键连发。
         if tx.key_repeat()
             && (event.mods.cmd
@@ -2987,6 +3010,7 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         let has_path = tab_path.is_some();
         let close_id = tab_id;
         let others_id = tab_id;
+        let right_id = tab_id;
         let pin_id = tab_id;
         let save_id = tab_id;
         let copy_path = tab_path.clone();
@@ -3027,6 +3051,26 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
                         {
                             crate::tools::editor::close_others(app, index);
                         }
+                    }),
+            )
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "关闭右侧", "Close to the right"))
+                    .key("tab-close-right")
+                    .danger(true)
+                    .on_select(move |app: &mut QraftApp| {
+                        app.tab_menu = None;
+                        if let Some(index) = app.editor.tabs.iter().position(|t| t.id == right_id) {
+                            crate::tools::editor::close_right(app, index);
+                        }
+                    }),
+            )
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "关闭已保存", "Close saved"))
+                    .key("tab-close-saved")
+                    .danger(true)
+                    .on_select(|app: &mut QraftApp| {
+                        app.tab_menu = None;
+                        crate::tools::editor::close_saved(app);
                     }),
             )
             .item(
@@ -3284,6 +3328,35 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         overlays.push(trigger);
     }
     overlays.push(ui::toast::render(app, theme, kit));
+    if let Some(preview) = &app.markdown_image {
+        let natural = preview
+            .image
+            .intrinsic_size()
+            .or_else(|| preview.image.size().map(|[w, h]| [w as f32, h as f32]))
+            .unwrap_or([640.0, 400.0]);
+        let lightbox = rune_kit::Preview::new(
+            |app: &mut QraftApp| &mut app.image_zoom,
+            natural,
+            rune::el().pixels_fit(preview.image.pixels(), rune::SurfaceFit::Fit),
+        )
+        .label(preview.title.clone())
+        .labels(
+            bi(app.lang, "缩小", "Zoom out").to_string(),
+            bi(app.lang, "适应窗口", "Fit").to_string(),
+            bi(app.lang, "放大", "Zoom in").to_string(),
+            bi(app.lang, "关闭", "Close").to_string(),
+        )
+        .on_close(|app: &mut QraftApp, _tx| {
+            app.markdown_image = None;
+        })
+        .build(
+            &app.image_zoom,
+            kit,
+            [width, height],
+            app.reduced_motion.get(),
+        );
+        overlays.push(lightbox);
+    }
 
     // 悬停节拍统一为 Argus 规格（进入 167ms 减速、离开 100ms 减速）；元素自带的
     // hover_motion 优先，其余 hover 站点与 rune-kit 控件继承这里。
@@ -3394,6 +3467,25 @@ pub const SCENES: &[Scene] = &[
     ("markdown", |app| {
         let source = "# Qraft Markdown\n\n**粗体**、*斜体*、`行内代码` 与 [链接](https://qraft.dev)。\n\n- 任务一\n- 任务二\n\n| 名称 | 值 |\n| --- | --- |\n| 主题 | 7 套 |\n\n```rust\nfn main() {\n    println!(\"hello\");\n}\n```\n";
         markdown_scene(app, Some(source));
+    }),
+    ("markdown-image", |app| {
+        let source = "# 图片预览\n\n本地图片在预览中直接渲染，点击可打开灯箱缩放/平移（Esc 关闭）。\n\n![Qraft 示例图](demo.png)\n\n- 支持相对/绝对本地路径与 file://\n- 远程图片默认不联网，仅显示 alt 文本\n\n| 能力 | 状态 |\n| --- | --- |\n| 本地图片 | 已支持 |\n| 灯箱缩放 | 已支持 |\n";
+        markdown_scene(app, Some(source));
+        let root = std::env::temp_dir().join("qraft-rune-markdown-image-demo");
+        let _ = std::fs::create_dir_all(&root);
+        let png_path = root.join("demo.png");
+        let mut img = image::RgbaImage::new(320, 150);
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            let wave = x * 255 / 320;
+            let shade = 40 + (y * 80 / 150);
+            *px = image::Rgba([wave as u8, (120 + shade / 2) as u8, 235, 255]);
+        }
+        let _ = img.save(&png_path);
+        let md_path = root.join("demo.md");
+        let state = app.tool_state("markdown_editor");
+        state.markdown_tabs[0].path = Some(md_path.clone());
+        state.file = Some(md_path);
+        state.markdown_view_mode = crate::tools::documents::MarkdownViewMode::Preview;
     }),
     ("markdown-rich", |app| {
         let source = "# Mermaid + KaTeX\n\n```mermaid\ngraph TD\n  A[输入] --> B{校验}\n  B -->|通过| C[输出]\n  B -->|失败| D[报错]\n```\n\n$$\nE = mc^2\n$$\n";
@@ -3982,12 +4074,15 @@ fn launch_file() -> Option<std::path::PathBuf> {
 /// 注入图片缓存需要的 waker（窗口首帧前调用一次）。
 fn setup_images(app: &mut QraftApp, waker: Waker) {
     app.math_client.set_waker(waker.clone());
-    app.image_cache = Some(ImageCache::new(waker));
+    app.image_cache = Some(std::rc::Rc::new(ImageCache::new(waker)));
 }
 
 /// 每帧轮询：`KaTeX` 后台渲染、编辑器外部修改（2s 节流）与 popout 关闭回写。
-fn poll(app: &mut QraftApp, _seconds: f64, _tx: &mut Tx) -> bool {
+fn poll(app: &mut QraftApp, seconds: f64, tx: &mut Tx) -> bool {
     let mut changed = app.math_client.changed();
+    if app.markdown_image.is_some() {
+        changed |= app.image_zoom.poll(seconds, tx);
+    }
     changed |= app.sync_tool_state();
     // 启动期（文件关联/拖放）打开的大文件在窗口就绪后才启动行索引。
     changed |= crate::tools::large_file::resume_pending(app);
