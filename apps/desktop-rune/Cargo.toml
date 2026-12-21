@@ -186,7 +186,7 @@ debug = false
 
 [profile.release]
 # 新快照（3132d20）的首方布局/文本/渲染栈让 thin LTO 产物超出便携 zip 28 MiB 预算；
-# fat LTO 做全量跨 crate 内联与死代码消除，不牺牲运行时优化级别。
+# fat LTO 做全量跨 crate 内联与死代码消除，不牺牲运行时优化级别（Round 54 后 zip 预算按书面评估调整为 30MiB）。
 lto = "fat"
 codegen-units = 1
 # 与 GPUI/Argus 一致：发布二进制不保留符号，缩小 Defender 冷启动扫描量。
