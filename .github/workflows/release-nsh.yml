@@ -110,6 +110,18 @@ jobs:
         working-directory: ./apps/desktop-nsh
         run: nsh package --target windows --out .nsh/out
 
+      - name: Configure updater signing key
+        env:
+          NSH_UPDATER_SIGNING_KEY: ${{ secrets.NSH_UPDATER_SECRET_KEY }}
+        run: |
+          if [ -n "$NSH_UPDATER_SIGNING_KEY" ]; then
+            printf '%s' "$NSH_UPDATER_SIGNING_KEY" > "$RUNNER_TEMP/nsh-updater.secret"
+            chmod 600 "$RUNNER_TEMP/nsh-updater.secret"
+            echo "NSH_UPDATER_SECRET_KEY=$RUNNER_TEMP/nsh-updater.secret" >> "$GITHUB_ENV"
+          else
+            echo "NSH_UPDATER_SECRET_KEY 未配置：更新清单保持 unsigned" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Package portable
         env:
           RELEASE_BASE_URL: ${{ startsWith(github.ref, 'refs/tags/') && format('https://github.com/mecoren/qraft/releases/download/{0}', github.ref_name) || '' }}
