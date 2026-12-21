@@ -9,7 +9,7 @@ import { pick, t } from "../i18n";
 import { copyText } from "../tool-session";
 import { shell, toast } from "../state";
 import { Btn, Icon, SmallField } from "../ui";
-import { ToolHeader } from "../workspace-chrome";
+import { TabStrip, ToolHeader } from "../workspace-chrome";
 import {
   collectExpandablePaths,
   convertDatesToTimestamps,
@@ -80,6 +80,301 @@ const historySig = signal<HistoryItem[]>([]);
 const historyOpenSig = signal(false);
 const expandedSig = signal<Record<string, boolean>>({ $: true });
 const seqRef = { value: 0 };
+
+interface JsonDoc {
+  id: number;
+  title: string;
+  autoTitle: string | null;
+  pinned: boolean;
+  content: string;
+}
+
+interface JsonDocsState {
+  docs: JsonDoc[];
+  active: number | null;
+  closeConfirm: number | null;
+  rename: { id: number; value: string } | null;
+  hydrated: boolean;
+}
+
+const DOCS_PREF_KEY = "json_formatter_docs_v1";
+const TITLE_MAX = 32;
+const TITLE_MIN_CHARS = 3;
+const SAMPLE_JSON = '{"name":"Qraft","ok":true,"items":[1,2,3]}';
+
+let nextDocId = 1;
+
+function newDocId(): number {
+  nextDocId += 1;
+  return nextDocId;
+}
+
+function autoDocTitle(id: number): string {
+  return `json-${id}`;
+}
+
+const firstDoc: JsonDoc = {
+  id: 1,
+  title: "json-1",
+  autoTitle: "json-1",
+  pinned: false,
+  content: SAMPLE_JSON,
+};
+
+const docsState = signal<JsonDocsState>({
+  docs: [firstDoc],
+  active: firstDoc.id,
+  closeConfirm: null,
+  rename: null,
+  hydrated: false,
+});
+
+function displayDocs(docs: JsonDoc[]): JsonDoc[] {
+  return [...docs.filter((doc) => doc.pinned), ...docs.filter((doc) => !doc.pinned)];
+}
+
+function patchDocs(p: Partial<JsonDocsState>): void {
+  docsState.set({ ...docsState(), ...p });
+}
+
+/** 由内容首行派生标签标题（长度 4–32；不满足时回退自动命名）。 */
+function deriveTitle(content: string): string | null {
+  for (const line of content.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed) {
+      if (trimmed.length <= TITLE_MIN_CHARS) return null;
+      return trimmed.length > TITLE_MAX ? `${trimmed.slice(0, TITLE_MAX)}…` : trimmed;
+    }
+  }
+  return null;
+}
+
+function nextAutoNumber(docs: JsonDoc[]): number {
+  let max = 0;
+  for (const doc of docs) {
+    for (const name of [doc.title, doc.autoTitle]) {
+      const m = /^json-(\d+)$/.exec(name ?? "");
+      if (m) max = Math.max(max, Number(m[1]));
+    }
+  }
+  return max + 1;
+}
+
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function schedulePersist(): void {
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    void persistDocsNow();
+  }, 800);
+}
+
+async function persistDocsNow(): Promise<void> {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  if (!docsState().hydrated) return;
+  const state = docsState();
+  const value = {
+    docs: state.docs.map((doc) => ({
+      id: String(doc.id),
+      title: doc.title,
+      autoTitle: doc.autoTitle,
+      pinned: doc.pinned,
+      content: doc.content,
+    })),
+    activeDocId: state.active === null ? null : String(state.active),
+  };
+  try {
+    await api.request("prefs.save_tool", { key: DOCS_PREF_KEY, value });
+  } catch {
+    /* 文档持久化失败不阻塞编辑 */
+  }
+}
+
+let hydrateStarted = false;
+
+async function ensureDocsHydrated(): Promise<void> {
+  if (hydrateStarted) return;
+  hydrateStarted = true;
+  const before = docsState();
+  try {
+    const loaded = await api.request<{
+      docs?: Array<{
+        id?: string | number;
+        title?: string;
+        autoTitle?: string | null;
+        pinned?: boolean;
+        content?: string;
+      }>;
+      activeDocId?: string | null;
+    } | null>("prefs.load_tool", { key: DOCS_PREF_KEY });
+    const docs: JsonDoc[] = (loaded?.docs ?? [])
+      .filter((doc) => doc && (typeof doc.id === "string" || typeof doc.id === "number"))
+      .map((doc) => {
+        const parsed = Number.parseInt(String(doc.id), 10);
+        const id = Number.isFinite(parsed) ? parsed : newDocId();
+        if (id > nextDocId) nextDocId = id;
+        const title = typeof doc.title === "string" && doc.title ? doc.title : autoDocTitle(id);
+        return {
+          id,
+          title,
+          autoTitle: typeof doc.autoTitle === "string" && doc.autoTitle ? doc.autoTitle : null,
+          pinned: doc.pinned === true,
+          content: typeof doc.content === "string" ? doc.content : "",
+        };
+      });
+    const current = docsState();
+    const untouched =
+      current.docs === before.docs &&
+      current.active === before.active &&
+      current.docs.every(
+        (doc) => doc.content === (before.docs.find((item) => item.id === doc.id)?.content ?? doc.content),
+      );
+    if (untouched && docs.length > 0) {
+      const wanted = loaded?.activeDocId ? Number.parseInt(loaded.activeDocId, 10) : NaN;
+      const active = docs.find((doc) => doc.id === wanted)?.id ?? displayDocs(docs)[0]?.id ?? docs[0].id;
+      patchDocs({ hydrated: true, docs, active });
+      const doc = docs.find((item) => item.id === active);
+      if (doc) {
+        inputSig.set(doc.content);
+        void runFormat();
+      }
+    } else {
+      patchDocs({ hydrated: true });
+    }
+  } catch {
+    patchDocs({ hydrated: true });
+  }
+}
+
+/** 写入当前文档内容并派生标题 / 防抖持久化（输入与所有内容变换统一走这里）。 */
+function setActiveContent(text: string): void {
+  const state = docsState();
+  const id = state.active;
+  inputSig.set(text);
+  if (id === null) return;
+  const doc = state.docs.find((item) => item.id === id);
+  if (!doc) return;
+  const next: Partial<JsonDoc> = { content: text };
+  if (doc.autoTitle !== null) next.title = deriveTitle(text) ?? doc.autoTitle;
+  patchDocs({ docs: state.docs.map((item) => (item.id === id ? { ...item, ...next } : item)) });
+  schedulePersist();
+}
+
+function newJsonDoc(): void {
+  const state = docsState();
+  const auto = `json-${nextAutoNumber(state.docs)}`;
+  const doc: JsonDoc = { id: newDocId(), title: auto, autoTitle: auto, pinned: false, content: "" };
+  patchDocs({ docs: [...state.docs, doc], active: doc.id, closeConfirm: null, rename: null });
+  inputSig.set("");
+  outputSig.set("");
+  errorSig.set(null);
+  statsSig.set(null);
+  expandedSig.set({ $: true });
+  schedulePersist();
+}
+
+function selectJsonDoc(id: number): void {
+  if (docsState().active === id) return;
+  const doc = docsState().docs.find((item) => item.id === id);
+  if (!doc) return;
+  patchDocs({ active: id, closeConfirm: null });
+  inputSig.set(doc.content);
+  outputSig.set("");
+  errorSig.set(null);
+  statsSig.set(null);
+  expandedSig.set({ $: true });
+  void runFormat();
+  schedulePersist();
+}
+
+function requestCloseJsonDoc(id: number): void {
+  patchDocs({ closeConfirm: id, rename: null });
+}
+
+function confirmCloseJsonDoc(): void {
+  const state = docsState();
+  const id = state.closeConfirm;
+  if (id === null) return;
+  let docs = state.docs.filter((doc) => doc.id !== id);
+  let active = state.active;
+  if (docs.length === 0) {
+    const auto = "json-1";
+    const doc: JsonDoc = { id: newDocId(), title: auto, autoTitle: auto, pinned: false, content: "" };
+    docs = [doc];
+    active = doc.id;
+  } else if (active === id) {
+    const order = displayDocs(state.docs);
+    const index = order.findIndex((doc) => doc.id === id);
+    const remaining = displayDocs(docs);
+    active = remaining[Math.min(Math.max(index, 0), remaining.length - 1)]?.id ?? docs[0].id;
+  }
+  patchDocs({ docs, active, closeConfirm: null });
+  const doc = docs.find((item) => item.id === active);
+  inputSig.set(doc?.content ?? "");
+  outputSig.set("");
+  errorSig.set(null);
+  statsSig.set(null);
+  expandedSig.set({ $: true });
+  void runFormat();
+  schedulePersist();
+}
+
+function toggleJsonPin(id: number): void {
+  patchDocs({
+    docs: docsState().docs.map((doc) =>
+      doc.id === id ? { ...doc, pinned: !doc.pinned } : doc,
+    ),
+  });
+  schedulePersist();
+}
+
+function requestJsonRename(id: number): void {
+  const doc = docsState().docs.find((item) => item.id === id);
+  if (doc) patchDocs({ rename: { id, value: doc.title }, closeConfirm: null });
+}
+
+function confirmJsonRename(): void {
+  const rename = docsState().rename;
+  if (!rename) return;
+  const title = rename.value.trim();
+  if (title) {
+    patchDocs({
+      docs: docsState().docs.map((doc) =>
+        doc.id === rename.id ? { ...doc, title, autoTitle: null } : doc,
+      ),
+      rename: null,
+    });
+    schedulePersist();
+  } else {
+    patchDocs({ rename: null });
+  }
+}
+
+function moveJsonDoc(id: number, direction: -1 | 1): void {
+  const order = displayDocs(docsState().docs);
+  const index = order.findIndex((doc) => doc.id === id);
+  const target = index + direction;
+  if (index < 0 || target < 0 || target >= order.length) return;
+  if (order[index].pinned !== order[target].pinned) return;
+  [order[index], order[target]] = [order[target], order[index]];
+  patchDocs({ docs: order });
+  schedulePersist();
+}
+
+function reorderJsonDoc(id: number, targetIndex: number): void {
+  const order = displayDocs(docsState().docs);
+  const from = order.findIndex((doc) => doc.id === id);
+  if (from < 0 || targetIndex < 0 || targetIndex >= order.length || from === targetIndex) return;
+  if (order[from].pinned !== order[targetIndex].pinned) return;
+  const [moved] = order.splice(from, 1);
+  order.splice(targetIndex, 0, moved);
+  patchDocs({ docs: order });
+  schedulePersist();
+}
 
 function simpleRepair(raw: string): string {
   let text = raw
@@ -279,6 +574,10 @@ function JsonNode(props: { value: unknown; label?: string; path: string; depth: 
 
 export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
   effect(() => {
+    const timer = setTimeout(() => void ensureDocsHydrated(), 0);
+    return () => clearTimeout(timer);
+  });
+  effect(() => {
     inputSig();
     indentSig();
     useTabsSig();
@@ -302,7 +601,7 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
     if (!pending || pending.toolId !== "json_formatter") return;
     const timer = setTimeout(() => {
       const text = consumeHandoff("json_formatter");
-      if (text !== null) inputSig.set(text);
+      if (text !== null) setActiveContent(text);
     }, 0);
     return () => clearTimeout(timer);
   });
@@ -318,11 +617,17 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
     const repaired = simpleRepair(raw);
     try {
       const parsed = JSON.parse(repaired);
-      inputSig.set(JSON.stringify(parsed, null, 2));
+      setActiveContent(JSON.stringify(parsed, null, 2));
     } catch {
       errorSig.set(pick("无法自动修复该 JSON", "Unable to repair this JSON"));
     }
   };
+  const tabs = () =>
+    displayDocs(docsState().docs).map((doc) => ({
+      id: doc.id,
+      title: doc.title,
+      pinned: doc.pinned,
+    }));
   const saveHistory = () => {
     const text = inputSig().trim();
     if (!text) return;
@@ -376,7 +681,7 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
         errorSig.set(emptyMessage);
         return;
       }
-      inputSig.set(JSON.stringify(outcome.value, null, 2));
+      setActiveContent(JSON.stringify(outcome.value, null, 2));
       errorSig.set(null);
       toast("success", pick(`已转换 ${outcome.count} 项`, `Converted ${outcome.count} item(s)`));
     } catch (error) {
@@ -395,7 +700,7 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
   const fillFromClipboard = async () => {
     try {
       const text = await Clipboard.readText();
-      if (text) inputSig.set(text);
+      if (text) setActiveContent(text);
     } catch (error) {
       errorSig.set(error instanceof Error ? error.message : String(error));
     }
@@ -413,6 +718,76 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
   return (
     <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
       <ToolHeader entry={props.entry} />
+      <TabStrip
+        tabs={tabs()}
+        active={docsState().active ?? 0}
+        onSelect={selectJsonDoc}
+        onClose={requestCloseJsonDoc}
+        onTogglePin={toggleJsonPin}
+        onRename={requestJsonRename}
+        onMove={moveJsonDoc}
+        onReorder={reorderJsonDoc}
+        onNew={newJsonDoc}
+        newTestID="json-new-doc"
+      />
+      <If when={docsState().rename !== null}>
+        <View
+          class="h-10 shrink-0 w-full flex-row items-center gap-1.5 px-3 border-b border-border bg-muted"
+          testID="json-rename-bar"
+        >
+          <SmallField
+            value={docsState().rename?.value ?? ""}
+            onChange={(value) => {
+              const current = docsState().rename;
+              if (current) patchDocs({ rename: { id: current.id, value } });
+            }}
+            placeholder={t("文档名称")}
+            class="flex-1"
+            testID="json-rename-input"
+          />
+          <Btn variant="primary" onPress={confirmJsonRename} class="h-7" testID="json-rename-ok">
+            <Text class="text-[12px] text-primary-foreground">{t("确定")}</Text>
+          </Btn>
+          <Btn
+            onPress={() => patchDocs({ rename: null })}
+            class="h-7"
+            testID="json-rename-cancel"
+          >
+            <Text class="text-[12px] text-secondary-foreground">{t("取消")}</Text>
+          </Btn>
+        </View>
+      </If>
+      <If when={docsState().closeConfirm !== null}>
+        <View
+          class="h-10 shrink-0 w-full flex-row items-center gap-2 px-3 border-b border-border bg-secondary"
+          testID="json-close-confirm"
+        >
+          <Text class="flex-1 min-w-0 text-[12px] text-foreground truncate">
+            {(() => {
+              const target = docsState().docs.find((doc) => doc.id === docsState().closeConfirm);
+              return pick(
+                `关闭「${target?.title ?? ""}」？`,
+                `Close "${target?.title ?? ""}"?`,
+              );
+            })()}
+          </Text>
+          <Btn
+            variant="primary"
+            onPress={confirmCloseJsonDoc}
+            class="h-7"
+            testID="json-close-confirm-close"
+          >
+            <Text class="text-[12px] text-primary-foreground">{pick("关闭", "Close")}</Text>
+          </Btn>
+          <Btn
+            onPress={() => patchDocs({ closeConfirm: null })}
+            class="h-7"
+            testID="json-close-confirm-cancel"
+          >
+            <Text class="text-[12px] text-secondary-foreground">{t("取消")}</Text>
+          </Btn>
+        </View>
+      </If>
       <View class="shrink-0 w-full flex-row flex-wrap items-center gap-1.5 px-3 py-1.5 border-b border-border">
         <Btn
           variant="primary"
@@ -572,7 +947,7 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
                   <View
                     class="w-full h-7 flex-row items-center gap-2 px-1 rounded-[6px] hover:bg-accent"
                     onPress={() => {
-                      inputSig.set(item().text);
+                      setActiveContent(item().text);
                       historyOpenSig.set(false);
                     }}
                   >
@@ -612,7 +987,7 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
             <Input
               multiline
               value={inputSig()}
-              onChange={({ value }) => inputSig.set(value)}
+              onChange={({ value }) => setActiveContent(value)}
               placeholder={t("粘贴 JSON（或 XML / YAML / TOML / JSON5 / Properties / URL 参数）…")}
               testID="json-input"
               class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary"

@@ -14,8 +14,8 @@ import { consumeHandoffPayload, handoff } from "../handoff";
 import { pick, t } from "../i18n";
 import { toast, toastError } from "../state";
 import { copyText } from "../tool-session";
-import { Btn, Icon } from "../ui";
-import { ToolHeader } from "../workspace-chrome";
+import { Btn, Icon, SmallField } from "../ui";
+import { TabStrip, ToolHeader } from "../workspace-chrome";
 
 interface DiffRow {
   kind: "equal" | "delete" | "insert";
@@ -43,6 +43,377 @@ const diffSig = signal<CompareExtra | null>(null);
 const errorSig = signal<string | null>(null);
 const seqRef = { value: 0 };
 
+interface CompareDoc {
+  id: number;
+  title: string;
+  autoTitle: string | null;
+  pinned: boolean;
+  original: string;
+  modified: string;
+}
+
+interface CompareDocsState {
+  docs: CompareDoc[];
+  active: number | null;
+  closeConfirm: number | null;
+  rename: { id: number; value: string } | null;
+  hydrated: boolean;
+}
+
+interface CompareOptions {
+  ignoreWhitespace?: boolean;
+  ignoreCase?: boolean;
+  ignoreEol?: boolean;
+}
+
+const DOCS_PREF_KEY = "text_compare_docs_v1";
+const OPTIONS_PREF_KEY = "text_compare_options_v1";
+const TITLE_MAX = 32;
+const TITLE_MIN_CHARS = 3;
+
+let nextCompareDocId = 1;
+
+function newCompareDocId(): number {
+  nextCompareDocId += 1;
+  return nextCompareDocId;
+}
+
+const firstCompareDoc: CompareDoc = {
+  id: 1,
+  title: "compare-1",
+  autoTitle: "compare-1",
+  pinned: false,
+  original: "",
+  modified: "",
+};
+
+const compareDocsState = signal<CompareDocsState>({
+  docs: [firstCompareDoc],
+  active: firstCompareDoc.id,
+  closeConfirm: null,
+  rename: null,
+  hydrated: false,
+});
+
+function displayCompareDocs(docs: CompareDoc[]): CompareDoc[] {
+  return [...docs.filter((doc) => doc.pinned), ...docs.filter((doc) => !doc.pinned)];
+}
+
+function patchCompareDocs(p: Partial<CompareDocsState>): void {
+  compareDocsState.set({ ...compareDocsState(), ...p });
+}
+
+/** 由原始侧内容首行派生标签标题（长度 4–32；不满足时回退自动命名）。 */
+function deriveCompareTitle(content: string): string | null {
+  for (const line of content.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed) {
+      if (trimmed.length <= TITLE_MIN_CHARS) return null;
+      return trimmed.length > TITLE_MAX ? `${trimmed.slice(0, TITLE_MAX)}…` : trimmed;
+    }
+  }
+  return null;
+}
+
+function nextCompareAutoNumber(docs: CompareDoc[]): number {
+  let max = 0;
+  for (const doc of docs) {
+    for (const name of [doc.title, doc.autoTitle]) {
+      const m = /^compare-(\d+)$/.exec(name ?? "");
+      if (m) max = Math.max(max, Number(m[1]));
+    }
+  }
+  return max + 1;
+}
+
+let comparePersistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleComparePersist(): void {
+  if (comparePersistTimer) return;
+  comparePersistTimer = setTimeout(() => {
+    comparePersistTimer = null;
+    void persistCompareDocsNow();
+  }, 800);
+}
+
+async function persistCompareDocsNow(): Promise<void> {
+  if (comparePersistTimer) {
+    clearTimeout(comparePersistTimer);
+    comparePersistTimer = null;
+  }
+  if (!compareDocsState().hydrated) return;
+  const state = compareDocsState();
+  const value = {
+    docs: state.docs.map((doc) => ({
+      id: String(doc.id),
+      title: doc.title,
+      autoTitle: doc.autoTitle,
+      pinned: doc.pinned,
+      original: doc.original,
+      modified: doc.modified,
+    })),
+    activeDocId: state.active === null ? null : String(state.active),
+  };
+  try {
+    await api.request("prefs.save_tool", { key: DOCS_PREF_KEY, value });
+  } catch {
+    /* 文档持久化失败不阻塞编辑 */
+  }
+}
+
+function saveCompareOptions(): void {
+  const value = {
+    ignoreWhitespace: ignoreWsSig(),
+    ignoreCase: ignoreCaseSig(),
+    ignoreEol: ignoreEolSig(),
+  };
+  void api.request("prefs.save_tool", { key: OPTIONS_PREF_KEY, value }).catch(() => {});
+}
+
+let compareHydrateStarted = false;
+
+async function ensureCompareHydrated(): Promise<void> {
+  if (compareHydrateStarted) return;
+  compareHydrateStarted = true;
+  const before = compareDocsState();
+  const beforeOptions = {
+    ws: ignoreWsSig(),
+    cs: ignoreCaseSig(),
+    eol: ignoreEolSig(),
+  };
+  try {
+    const [loaded, options] = await Promise.all([
+      api.request<{
+        docs?: Array<{
+          id?: string | number;
+          title?: string;
+          autoTitle?: string | null;
+          pinned?: boolean;
+          original?: string;
+          modified?: string;
+        }>;
+        activeDocId?: string | null;
+      } | null>("prefs.load_tool", { key: DOCS_PREF_KEY }),
+      api.request<CompareOptions | null>("prefs.load_tool", { key: OPTIONS_PREF_KEY }),
+    ]);
+    const docs: CompareDoc[] = (loaded?.docs ?? [])
+      .filter((doc) => doc && (typeof doc.id === "string" || typeof doc.id === "number"))
+      .map((doc) => {
+        const parsed = Number.parseInt(String(doc.id), 10);
+        const id = Number.isFinite(parsed) ? parsed : newCompareDocId();
+        if (id > nextCompareDocId) nextCompareDocId = id;
+        const title = typeof doc.title === "string" && doc.title ? doc.title : "compare-1";
+        return {
+          id,
+          title,
+          autoTitle: typeof doc.autoTitle === "string" && doc.autoTitle ? doc.autoTitle : null,
+          pinned: doc.pinned === true,
+          original: typeof doc.original === "string" ? doc.original : "",
+          modified: typeof doc.modified === "string" ? doc.modified : "",
+        };
+      });
+    const current = compareDocsState();
+    const untouched =
+      current.docs === before.docs &&
+      current.active === before.active &&
+      current.docs.every(
+        (doc) =>
+          doc.original === (before.docs.find((item) => item.id === doc.id)?.original ?? doc.original) &&
+          doc.modified === (before.docs.find((item) => item.id === doc.id)?.modified ?? doc.modified),
+      );
+    if (untouched && docs.length > 0) {
+      const wanted = loaded?.activeDocId ? Number.parseInt(loaded.activeDocId, 10) : NaN;
+      const active =
+        docs.find((doc) => doc.id === wanted)?.id ?? displayCompareDocs(docs)[0]?.id ?? docs[0].id;
+      patchCompareDocs({ hydrated: true, docs, active });
+      const doc = docs.find((item) => item.id === active);
+      if (doc) {
+        leftSig.set(doc.original);
+        rightSig.set(doc.modified);
+        void runDiff();
+      }
+    } else {
+      patchCompareDocs({ hydrated: true });
+    }
+    if (options && typeof options === "object") {
+      if (ignoreWsSig() === beforeOptions.ws && typeof options.ignoreWhitespace === "boolean") {
+        ignoreWsSig.set(options.ignoreWhitespace);
+      }
+      if (ignoreCaseSig() === beforeOptions.cs && typeof options.ignoreCase === "boolean") {
+        ignoreCaseSig.set(options.ignoreCase);
+      }
+      if (ignoreEolSig() === beforeOptions.eol && typeof options.ignoreEol === "boolean") {
+        ignoreEolSig.set(options.ignoreEol);
+      }
+    }
+  } catch {
+    patchCompareDocs({ hydrated: true });
+  }
+}
+
+/** 写入当前文档单侧内容并派生标题 / 防抖持久化。 */
+function setActiveCompareSide(side: "left" | "right", next: string): void {
+  if (side === "left") leftSig.set(next);
+  else rightSig.set(next);
+  const state = compareDocsState();
+  const doc = state.docs.find((item) => item.id === state.active);
+  if (!doc) return;
+  const nextOriginal = side === "left" ? next : doc.original;
+  const patchDoc: Partial<CompareDoc> = side === "left" ? { original: next } : { modified: next };
+  if (doc.autoTitle !== null) {
+    patchDoc.title = deriveCompareTitle(nextOriginal) ?? doc.autoTitle;
+  }
+  patchCompareDocs({
+    docs: state.docs.map((item) => (item.id === doc.id ? { ...item, ...patchDoc } : item)),
+  });
+  scheduleComparePersist();
+}
+
+/** 两侧一起写回（差异块应用 / 交换操作）。 */
+function setActiveCompareSides(original: string, modified: string): void {
+  leftSig.set(original);
+  rightSig.set(modified);
+  const state = compareDocsState();
+  const doc = state.docs.find((item) => item.id === state.active);
+  if (!doc) return;
+  const patchDoc: Partial<CompareDoc> = { original, modified };
+  if (doc.autoTitle !== null) {
+    patchDoc.title = deriveCompareTitle(original) ?? doc.autoTitle;
+  }
+  patchCompareDocs({
+    docs: state.docs.map((item) => (item.id === doc.id ? { ...item, ...patchDoc } : item)),
+  });
+  scheduleComparePersist();
+}
+
+function newCompareDoc(): void {
+  const state = compareDocsState();
+  const auto = `compare-${nextCompareAutoNumber(state.docs)}`;
+  const doc: CompareDoc = {
+    id: newCompareDocId(),
+    title: auto,
+    autoTitle: auto,
+    pinned: false,
+    original: "",
+    modified: "",
+  };
+  patchCompareDocs({
+    docs: [...state.docs, doc],
+    active: doc.id,
+    closeConfirm: null,
+    rename: null,
+  });
+  leftSig.set("");
+  rightSig.set("");
+  diffSig.set(null);
+  errorSig.set(null);
+  scheduleComparePersist();
+}
+
+function selectCompareDoc(id: number): void {
+  if (compareDocsState().active === id) return;
+  const doc = compareDocsState().docs.find((item) => item.id === id);
+  if (!doc) return;
+  patchCompareDocs({ active: id, closeConfirm: null });
+  leftSig.set(doc.original);
+  rightSig.set(doc.modified);
+  diffSig.set(null);
+  errorSig.set(null);
+  void runDiff();
+  scheduleComparePersist();
+}
+
+function requestCloseCompareDoc(id: number): void {
+  patchCompareDocs({ closeConfirm: id, rename: null });
+}
+
+function confirmCloseCompareDoc(): void {
+  const state = compareDocsState();
+  const id = state.closeConfirm;
+  if (id === null) return;
+  let docs = state.docs.filter((doc) => doc.id !== id);
+  let active = state.active;
+  if (docs.length === 0) {
+    const auto = "compare-1";
+    const doc: CompareDoc = {
+      id: newCompareDocId(),
+      title: auto,
+      autoTitle: auto,
+      pinned: false,
+      original: "",
+      modified: "",
+    };
+    docs = [doc];
+    active = doc.id;
+  } else if (active === id) {
+    const order = displayCompareDocs(state.docs);
+    const index = order.findIndex((doc) => doc.id === id);
+    const remaining = displayCompareDocs(docs);
+    active = remaining[Math.min(Math.max(index, 0), remaining.length - 1)]?.id ?? docs[0].id;
+  }
+  patchCompareDocs({ docs, active, closeConfirm: null });
+  const doc = docs.find((item) => item.id === active);
+  leftSig.set(doc?.original ?? "");
+  rightSig.set(doc?.modified ?? "");
+  diffSig.set(null);
+  errorSig.set(null);
+  void runDiff();
+  scheduleComparePersist();
+}
+
+function toggleComparePin(id: number): void {
+  patchCompareDocs({
+    docs: compareDocsState().docs.map((doc) =>
+      doc.id === id ? { ...doc, pinned: !doc.pinned } : doc,
+    ),
+  });
+  scheduleComparePersist();
+}
+
+function requestCompareRename(id: number): void {
+  const doc = compareDocsState().docs.find((item) => item.id === id);
+  if (doc) patchCompareDocs({ rename: { id, value: doc.title }, closeConfirm: null });
+}
+
+function confirmCompareRename(): void {
+  const rename = compareDocsState().rename;
+  if (!rename) return;
+  const title = rename.value.trim();
+  if (title) {
+    patchCompareDocs({
+      docs: compareDocsState().docs.map((doc) =>
+        doc.id === rename.id ? { ...doc, title, autoTitle: null } : doc,
+      ),
+      rename: null,
+    });
+    scheduleComparePersist();
+  } else {
+    patchCompareDocs({ rename: null });
+  }
+}
+
+function moveCompareDoc(id: number, direction: -1 | 1): void {
+  const order = displayCompareDocs(compareDocsState().docs);
+  const index = order.findIndex((doc) => doc.id === id);
+  const target = index + direction;
+  if (index < 0 || target < 0 || target >= order.length) return;
+  if (order[index].pinned !== order[target].pinned) return;
+  [order[index], order[target]] = [order[target], order[index]];
+  patchCompareDocs({ docs: order });
+  scheduleComparePersist();
+}
+
+function reorderCompareDoc(id: number, targetIndex: number): void {
+  const order = displayCompareDocs(compareDocsState().docs);
+  const from = order.findIndex((doc) => doc.id === id);
+  if (from < 0 || targetIndex < 0 || targetIndex >= order.length || from === targetIndex) return;
+  if (order[from].pinned !== order[targetIndex].pinned) return;
+  const [moved] = order.splice(from, 1);
+  order.splice(targetIndex, 0, moved);
+  patchCompareDocs({ docs: order });
+  scheduleComparePersist();
+}
+
 function splitHandoff(text: string): [string, string] {
   if (text.includes("\n---\n")) {
     const [left, ...rest] = text.split("\n---\n");
@@ -67,8 +438,7 @@ async function openCompareFile(side: "left" | "right"): Promise<void> {
       maxBytes: 2 * 1024 * 1024,
       encoding: "",
     });
-    if (side === "left") leftSig.set(file.content);
-    else rightSig.set(file.content);
+    setActiveCompareSide(side, file.content);
   } catch (error) {
     toastError(error);
   }
@@ -127,6 +497,10 @@ async function runDiff(): Promise<void> {
 export function TextCompareView(props: { entry: api.CatalogEntry }) {
   let diffRef!: DiffViewRef;
   effect(() => {
+    const timer = setTimeout(() => void ensureCompareHydrated(), 0);
+    return () => clearTimeout(timer);
+  });
+  effect(() => {
     leftSig();
     rightSig();
     ignoreWsSig();
@@ -142,17 +516,28 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
       const payload = consumeHandoffPayload("text_compare");
       if (payload === null) return;
       if (payload.side === "left") {
-        leftSig.set(payload.text);
+        setActiveCompareSide("left", payload.text);
       } else if (payload.side === "right") {
-        rightSig.set(payload.text);
+        setActiveCompareSide("right", payload.text);
       } else {
         const [left, right] = splitHandoff(payload.text);
-        leftSig.set(left);
-        rightSig.set(right);
+        setActiveCompareSides(left, right);
       }
     }, 0);
     return () => clearTimeout(timer);
   });
+  const tabs = () =>
+    displayCompareDocs(compareDocsState().docs).map((doc) => ({
+      id: doc.id,
+      title: doc.title,
+      pinned: doc.pinned,
+    }));
+  const toggleOption = (kind: "ws" | "case" | "eol"): void => {
+    if (kind === "ws") ignoreWsSig.set(!ignoreWsSig());
+    else if (kind === "case") ignoreCaseSig.set(!ignoreCaseSig());
+    else ignoreEolSig.set(!ignoreEolSig());
+    saveCompareOptions();
+  };
   const extra = () => diffSig();
   const stats = () => extra()?.stats;
   const rows = () => extra()?.rows ?? [];
@@ -183,7 +568,7 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
   );
   const inputPanel = (side: "left" | "right") => {
     const value = () => (side === "left" ? leftSig() : rightSig());
-    const setValue = (next: string) => (side === "left" ? leftSig.set(next) : rightSig.set(next));
+    const setValue = (next: string) => setActiveCompareSide(side, next);
     return (
       <View class={`flex-1 min-h-0 min-w-0 flex-col ${side === "left" ? "border-b border-border" : ""}`}>
         <View class="h-7 shrink-0 w-full flex-row items-center gap-2 px-2 border-b border-input">
@@ -224,15 +609,85 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
   return (
     <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
       <ToolHeader entry={props.entry} />
+      <TabStrip
+        tabs={tabs()}
+        active={compareDocsState().active ?? 0}
+        onSelect={selectCompareDoc}
+        onClose={requestCloseCompareDoc}
+        onTogglePin={toggleComparePin}
+        onRename={requestCompareRename}
+        onMove={moveCompareDoc}
+        onReorder={reorderCompareDoc}
+        onNew={newCompareDoc}
+        newTestID="compare-new-doc"
+      />
+      <If when={compareDocsState().rename !== null}>
+        <View
+          class="h-10 shrink-0 w-full flex-row items-center gap-1.5 px-3 border-b border-border bg-muted"
+          testID="compare-rename-bar"
+        >
+          <SmallField
+            value={compareDocsState().rename?.value ?? ""}
+            onChange={(value) => {
+              const current = compareDocsState().rename;
+              if (current) patchCompareDocs({ rename: { id: current.id, value } });
+            }}
+            placeholder={t("文档名称")}
+            class="flex-1"
+            testID="compare-rename-input"
+          />
+          <Btn variant="primary" onPress={confirmCompareRename} class="h-7" testID="compare-rename-ok">
+            <Text class="text-[12px] text-primary-foreground">{t("确定")}</Text>
+          </Btn>
+          <Btn
+            onPress={() => patchCompareDocs({ rename: null })}
+            class="h-7"
+            testID="compare-rename-cancel"
+          >
+            <Text class="text-[12px] text-secondary-foreground">{t("取消")}</Text>
+          </Btn>
+        </View>
+      </If>
+      <If when={compareDocsState().closeConfirm !== null}>
+        <View
+          class="h-10 shrink-0 w-full flex-row items-center gap-2 px-3 border-b border-border bg-secondary"
+          testID="compare-close-confirm"
+        >
+          <Text class="flex-1 min-w-0 text-[12px] text-foreground truncate">
+            {(() => {
+              const target = compareDocsState().docs.find(
+                (doc) => doc.id === compareDocsState().closeConfirm,
+              );
+              return pick(
+                `关闭「${target?.title ?? ""}」？`,
+                `Close "${target?.title ?? ""}"?`,
+              );
+            })()}
+          </Text>
+          <Btn
+            variant="primary"
+            onPress={confirmCloseCompareDoc}
+            class="h-7"
+            testID="compare-close-confirm-close"
+          >
+            <Text class="text-[12px] text-primary-foreground">{pick("关闭", "Close")}</Text>
+          </Btn>
+          <Btn
+            onPress={() => patchCompareDocs({ closeConfirm: null })}
+            class="h-7"
+            testID="compare-close-confirm-cancel"
+          >
+            <Text class="text-[12px] text-secondary-foreground">{t("取消")}</Text>
+          </Btn>
+        </View>
+      </If>
       <View class="h-10 shrink-0 w-full flex-row items-center gap-1.5 px-3 border-b border-border">
-        {toggle(pick("忽略空白", "Ignore whitespace"), ignoreWsSig(), () => ignoreWsSig.set(!ignoreWsSig()), "compare-opt-ws")}
-        {toggle(pick("忽略大小写", "Ignore case"), ignoreCaseSig(), () => ignoreCaseSig.set(!ignoreCaseSig()), "compare-opt-case")}
-        {toggle(pick("忽略换行符", "Ignore EOL"), ignoreEolSig(), () => ignoreEolSig.set(!ignoreEolSig()), "compare-opt-eol")}
+        {toggle(pick("忽略空白", "Ignore whitespace"), ignoreWsSig(), () => toggleOption("ws"), "compare-opt-ws")}
+        {toggle(pick("忽略大小写", "Ignore case"), ignoreCaseSig(), () => toggleOption("case"), "compare-opt-case")}
+        {toggle(pick("忽略换行符", "Ignore EOL"), ignoreEolSig(), () => toggleOption("eol"), "compare-opt-eol")}
         <Btn
           onPress={() => {
-            const left = leftSig();
-            leftSig.set(rightSig());
-            rightSig.set(left);
+            setActiveCompareSides(rightSig(), leftSig());
           }}
           class="h-6 px-2 rounded-[6px] border border-border hover:bg-accent"
           testID="compare-swap"
@@ -372,8 +827,7 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
                 expandAll={!foldSig()}
                 contextLines={foldSig() ? 3 : undefined}
                 onChange={({ change }) => {
-                  leftSig.set(change.oldValue);
-                  rightSig.set(change.newValue);
+                  setActiveCompareSides(change.oldValue, change.newValue);
                 }}
                 renderHunkActions={(hunk) => (
                   <View class="flex-row items-center gap-1">
