@@ -504,6 +504,7 @@ const REGEX_MODES: &[Choice] = &[
     choice("replace", "替换", "Replace"),
     choice("explain", "解释", "Explain"),
     choice("tests", "单测", "Tests"),
+    choice("debug", "调试器", "Debugger"),
     choice("reference", "快速参考", "Quick reference"),
 ];
 
@@ -520,6 +521,18 @@ const REGEX_CODEGEN: &[Choice] = &[
 const JSON_VIEWS: &[Choice] = &[
     choice("text", "文本", "Text"),
     choice("tree", "树形", "Tree"),
+];
+
+/// JSON 转换为目标数据格式（与 Tauri `CONVERT_MENU_GROUPS` / GPUI `json_formats` 同组目标）。
+const JSON_TARGETS: &[Choice] = &[
+    choice("none", "不转换", "None"),
+    choice("yaml", "YAML", "YAML"),
+    choice("xml", "XML", "XML"),
+    choice("toml", "TOML", "TOML"),
+    choice("json5", "JSON5", "JSON5"),
+    choice("properties", "Properties", "Properties"),
+    choice("url", "URL 参数", "URL params"),
+    choice("csv", "CSV", "CSV"),
 ];
 
 /// 键排序档位（与 Tauri `SORT_MENU_GROUPS` 的 12 种模式一致；`none` 保持原键序）。
@@ -911,6 +924,13 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 "生成实体",
                 "Entity",
                 FieldKind::Select(ENTITY_LANGUAGES),
+                FieldDefault::Text("none"),
+            ),
+            field(
+                "target",
+                "转换为格式",
+                "Convert to",
+                FieldKind::Select(JSON_TARGETS),
                 FieldDefault::Text("none"),
             ),
             field(
