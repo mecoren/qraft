@@ -186,6 +186,8 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
 
     col()
         .key("sidebar")
+        .role("navigation")
+        .label(bi(lang, "侧栏导航", "Sidebar navigation").to_string())
         .w(width)
         .h_full()
         .min_h(0.0)
@@ -227,6 +229,7 @@ fn header(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
     let search = TextInput::new(&app.sidebar_query)
         .width(None)
         .height(30.0)
+        .label(bi(lang, "搜索工具", "Search tools").to_string())
         .text_style(ui::body())
         .placeholder(bi(lang, "搜索工具…", "Search tools…").to_string())
         .leading_icon(&icons::Search)
@@ -395,6 +398,8 @@ fn rail(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
 
     col()
         .key("sidebar")
+        .role("navigation")
+        .label(bi(lang, "侧栏导航", "Sidebar navigation").to_string())
         .w(width)
         .h_full()
         .min_h(0.0)
@@ -448,6 +453,7 @@ fn category_row(
         .key(format!("cat-{id}"))
         .role("button")
         .label(catalog::category_label(category, lang))
+        .expanded(expanded)
         .focusable(true)
         .press_on_return()
         .w_full()
@@ -531,12 +537,18 @@ fn nav_row(
                 })
                 .truncate(),
         );
-    row.key(key)
+    let row = row
+        .key(key)
         .role("button")
         .label(label.to_string())
         .help(label.to_string())
         .focusable(true)
-        .press_on_return()
+        .press_on_return();
+    if active {
+        row.current(rune::Current::Page)
+    } else {
+        row
+    }
 }
 
 fn footer_row(
@@ -588,12 +600,18 @@ fn footer_row(
                     theme.sidebar_foreground
                 }),
         );
-    row.key(key)
+    let row = row
+        .key(key)
         .role("button")
         .label(label.to_string())
         .help(label.to_string())
         .focusable(true)
-        .press_on_return()
+        .press_on_return();
+    if active {
+        row.current(rune::Current::Page)
+    } else {
+        row
+    }
 }
 
 /// 给工具行挂右键菜单入口（收藏 / 上移 / 下移，由 `app.rs` 挂载菜单）。
@@ -636,7 +654,9 @@ fn rail_icon(
             },
         ));
     if active {
-        button = button.fill(theme.sidebar_accent);
+        button = button
+            .fill(theme.sidebar_accent)
+            .current(rune::Current::Page);
     }
     button
 }

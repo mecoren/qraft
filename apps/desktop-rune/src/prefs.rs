@@ -374,6 +374,14 @@ impl Prefs {
         }
     }
 
+    /// 导出偏好 JSON（手动备份/跨壳迁移用）；不直接写盘。
+    ///
+    /// # Errors
+    /// 序列化失败时返回 `serde_json::Error`。
+    pub fn export_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string_pretty(self)
+    }
+
     /// 记一次工具使用；置顶去重并截断到 `MAX_RECENTS`。
     pub fn push_recent(&mut self, tool_id: &str) {
         self.recents.retain(|id| id != tool_id);

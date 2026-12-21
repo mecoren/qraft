@@ -1508,6 +1508,7 @@ fn settings_tools_render_single_scroll_two_column_grid() {
         "settings-favorites-empty",
         "settings-recents",
         "settings-import",
+        "settings-export-prefs",
         "settings-editor",
         "settings-all-tools",
     ] {
@@ -2996,6 +2997,249 @@ fn tool_long_tail_actions_render_and_operate() {
     runtime.frame(0.0);
     runtime.update(|state, _| {
         assert_eq!(state.tool_state("text_compare").second.text, "a\nb\nc\n");
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn update_modal_refuses_close_while_downloading_or_installing() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-update-busy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        state.update = crate::update::UpdateStatus::Available(crate::update::UpdateInfo {
+            version: "9.9.9".to_string(),
+            notes: None,
+            published: None,
+            url: Some(
+                "https://github.com/mecoren/qraft/releases/download/v9.9.9/app.exe".to_string(),
+            ),
+            signature: Some("sig".to_string()),
+        });
+        state.update_modal = true;
+        state.update_download = crate::update::UpdateDownload::Downloading(40);
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("update-close").is_some());
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    runtime.update(|state, _| assert!(state.update_modal, "下载期间 Escape 不应关闭更新模态"));
+    runtime.click("update-close");
+    runtime.frame(0.0);
+    runtime.update(|state, _| assert!(state.update_modal, "下载期间关闭按钮不应生效"));
+
+    runtime.update(|state, _| state.update_download = crate::update::UpdateDownload::Installing);
+    runtime.frame(0.0);
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    runtime.update(|state, _| assert!(state.update_modal, "安装期间 Escape 不应关闭更新模态"));
+
+    runtime.update(|state, _| state.update_download = crate::update::UpdateDownload::Idle);
+    runtime.frame(0.0);
+    runtime.click("update-close");
+    runtime.frame(0.0);
+    runtime.update(|state, _| assert!(!state.update_modal, "空闲时关闭按钮应关闭更新模态"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn global_shortcut_keys_ignore_auto_repeat() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-key-repeat-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.on_key = Some(app::QraftApp::on_key);
+    runtime.frame(0.0);
+    let palette_chord = rune::KeyEvent {
+        key: rune::Key::Command('p'),
+        mods: rune::Mods {
+            cmd: true,
+            ctrl: true,
+            ..rune::Mods::default()
+        },
+    };
+    runtime.repeat_key(palette_chord.clone());
+    runtime.frame(0.0);
+    runtime.update(|state, _| assert!(state.overlay.is_none(), "按键连发不应重复触发全局快捷键"));
+    runtime.key(palette_chord);
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        assert_eq!(
+            state.overlay,
+            Some(app::Overlay::Palette),
+            "正常按键应打开命令面板"
+        );
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn prefs_export_json_roundtrips_user_preferences() {
+    let mut prefs = crate::prefs::Prefs {
+        palette: "deep-sea".to_string(),
+        favorites: vec!["json_formatter".to_string(), "base64_codec".to_string()],
+        editor_minimap: false,
+        ..crate::prefs::Prefs::default()
+    };
+    prefs
+        .shortcuts
+        .insert("toggle_settings".to_string(), "mod+shift+s".to_string());
+    let exported = prefs.export_json().expect("prefs should serialize");
+    let value: serde_json::Value = serde_json::from_str(&exported).expect("valid json");
+    assert_eq!(value["palette"], "deep-sea");
+    assert_eq!(value["favorites"][1], "base64_codec");
+    assert_eq!(value["editorMinimap"], false);
+    let restored: crate::prefs::Prefs = serde_json::from_str(&exported).expect("roundtrip");
+    assert_eq!(restored.palette, prefs.palette);
+    assert_eq!(restored.favorites, prefs.favorites);
+    assert_eq!(restored.editor_minimap, prefs.editor_minimap);
+    assert_eq!(restored.shortcut("toggle_settings"), "mod+shift+s");
+}
+
+#[test]
+fn shell_exposes_navigation_tablist_and_alert_semantics() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-a11y-n5-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    let sidebar = runtime.accessibility_json().to_string();
+    assert!(
+        sidebar.contains("\"role\":\"navigation\""),
+        "sidebar should expose navigation: {sidebar}"
+    );
+    assert!(
+        sidebar.contains("\"name\":\"所有工具\""),
+        "active nav row should keep its label"
+    );
+    assert!(
+        sidebar.contains("\"current\""),
+        "active nav row should expose current state"
+    );
+
+    runtime.click("nav-about");
+    runtime.frame(0.0);
+    let about = runtime.accessibility_json().to_string();
+    assert!(
+        about.contains("\"role\":\"tab-list\""),
+        "about tabs should expose tablist: {about}"
+    );
+    assert!(
+        about.contains("\"name\":\"关于标签\""),
+        "tablist label should be exposed"
+    );
+    runtime.update(|state, _| state.close_overlay());
+    runtime.frame(0.0);
+
+    runtime.update(|state, _| {
+        state.open_tool("base64_codec");
+        state.tool_state("base64_codec").error = Some("测试错误".to_string());
+    });
+    runtime.frame(0.0);
+    let alert = runtime.accessibility_json().to_string();
+    assert!(
+        alert.contains("\"role\":\"alert\""),
+        "tool error banner should be an alert: {alert}"
+    );
+    assert!(
+        alert.contains("测试错误"),
+        "alert should keep the error text"
+    );
+
+    runtime.update(|state, _| {
+        state.open_tool("json_formatter");
+        let json = state.tool_state("json_formatter");
+        json.new_doc();
+        json.active_doc = 0;
+    });
+    runtime.frame(0.0);
+    let tabs = runtime.accessibility_json().to_string();
+    assert!(
+        tabs.contains("\"name\":\"JSON 文档标签\""),
+        "JSON tabs should be labelled"
+    );
+    runtime.update(|_, tx| tx.focus("json-doc-1", true));
+    runtime.frame(0.0);
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        assert_eq!(
+            state.tool_state("json_formatter").active_doc,
+            1,
+            "Enter on JSON tab should activate it"
+        );
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn about_changelog_cards_are_keyboard_activatable() {
+    let dir =
+        std::env::temp_dir().join(format!("qraft-rune-changelog-a11y-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.click("nav-about");
+    runtime.frame(0.0);
+    runtime.click("about-tab-更新日志");
+    runtime.frame(0.0);
+    assert!(runtime.find("about-version-0").is_some());
+    runtime.update(|_, tx| tx.focus("about-version-0", true));
+    runtime.frame(0.0);
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    runtime
+        .update(|state, _| assert_eq!(state.about_version_open, None, "Enter 应折叠已展开版本卡"));
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        assert_eq!(state.about_version_open, Some(0), "再次 Enter 应展开版本卡");
     });
     let _ = std::fs::remove_dir_all(dir);
 }

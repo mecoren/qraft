@@ -26,6 +26,7 @@ pub fn render(
     let (window_width, window_height) = cx.window_size();
     let width = (window_width - 32.0).clamp(320.0, 448.0);
     let max_height = (window_height - 32.0).max(0.0);
+    let busy = app.update_modal_busy();
 
     let detail = info.notes.clone().unwrap_or_default();
     let mut body = col()
@@ -224,14 +225,59 @@ pub fn render(
             actions = actions.child(releases_action(lang, theme));
         }
     }
-    actions = actions.child(modal_action(
-        "update-cancel",
-        bi(lang, "取消", "Cancel"),
-        theme.muted,
-        theme.foreground,
-        |app: &mut QraftApp, _tx: &mut rune::Tx| app.update_modal = false,
-    ));
+    if busy {
+        actions = actions.child(
+            rune::text(bi(
+                lang,
+                "正在下载或安装更新，完成后可关闭窗口",
+                "Update in progress; closing is disabled until it finishes",
+            ))
+            .font(ui::small())
+            .color(theme.muted_foreground),
+        );
+    } else {
+        actions = actions.child(modal_action(
+            "update-cancel",
+            bi(lang, "取消", "Cancel"),
+            theme.muted,
+            theme.foreground,
+            |app: &mut QraftApp, _tx: &mut rune::Tx| {
+                app.close_update_modal();
+            },
+        ));
+    }
     body = body.child(actions);
+
+    let mut close_button = rune::el()
+        .key("update-close")
+        .role("button")
+        .label(if busy {
+            bi(
+                lang,
+                "更新进行中，暂不可关闭",
+                "Update in progress, cannot close",
+            )
+        } else {
+            bi(lang, "关闭", "Close")
+        })
+        .focusable(true)
+        .autofocus()
+        .press_on_return()
+        .aria_disabled(busy)
+        .size(24.0, 24.0)
+        .center()
+        .radius(6.0)
+        .hover(theme.foreground.alpha(0.08))
+        .press(theme.foreground.alpha(0.14))
+        .help(bi(lang, "关闭", "Close"))
+        .child(glyph(&icons::X, 13.0, theme.muted_foreground));
+    if busy {
+        close_button = close_button.opacity(0.4).cursor(rune::Cursor::Default);
+    } else {
+        close_button = close_button.on_press(|app: &mut QraftApp| {
+            app.close_update_modal();
+        });
+    }
 
     let scrim = rune::el()
         .key("update-scrim")
@@ -244,7 +290,9 @@ pub fn render(
             Curve::tween(0.167, Easing::LINEAR),
             Curve::tween(0.167, Easing::LINEAR),
         )
-        .on_press(|app: &mut QraftApp| app.update_modal = false);
+        .on_press(|app: &mut QraftApp| {
+            app.close_update_modal();
+        });
     let surface = col()
         .key("update-modal")
         .w(width)
@@ -276,23 +324,7 @@ pub fn render(
                         .font(ui::body_medium())
                         .color(theme.foreground),
                 )
-                .child(
-                    rune::el()
-                        .key("update-close")
-                        .role("button")
-                        .label(bi(lang, "关闭", "Close"))
-                        .focusable(true)
-                        .autofocus()
-                        .press_on_return()
-                        .size(24.0, 24.0)
-                        .center()
-                        .radius(6.0)
-                        .hover(theme.foreground.alpha(0.08))
-                        .press(theme.foreground.alpha(0.14))
-                        .help(bi(lang, "关闭", "Close"))
-                        .on_press(|app: &mut QraftApp| app.update_modal = false)
-                        .child(glyph(&icons::X, 13.0, theme.muted_foreground)),
-                ),
+                .child(close_button),
         )
         .child(col().w_full().padding(16.0).gap(12.0).child(body));
     Some(
@@ -300,7 +332,9 @@ pub fn render(
             .key("update-overlay")
             .role("dialog")
             .label(bi(lang, "应用更新", "App update").to_string())
-            .modal(false, |app: &mut QraftApp| app.update_modal = false)
+            .modal(false, |app: &mut QraftApp| {
+                app.close_update_modal();
+            })
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()

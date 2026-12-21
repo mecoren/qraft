@@ -37,6 +37,8 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         (AboutTab::Components, "开源组件", "Components", &icons::Code),
     ];
     let mut nav = col()
+        .role("tablist")
+        .label(bi(lang, "关于标签", "About tabs").to_string())
         .w(176.0)
         .h_full()
         .shrink()
@@ -84,6 +86,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
             .key(format!("about-tab-{zh}"))
             .role("tab")
             .label(bi(lang, zh, en).to_string())
+            .checked(active)
             .focusable(true)
             .press_on_return()
             .on_press(move |app: &mut QraftApp| app.about_tab = tab);

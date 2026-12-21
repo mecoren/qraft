@@ -718,6 +718,7 @@ fn text_hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
         .key(format!("text-hit-{index}"))
         .role("button")
         .label(hit.label.clone())
+        .checked(selected)
         .focusable(true)
         .press_on_return()
         .w_full()
@@ -776,6 +777,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
     let text_page = app.search_page.min(text_pages.saturating_sub(1));
     let labels = [bi(lang, "功能", "Features"), bi(lang, "文本", "Text")];
     let mode = SegmentedControl::new(&labels, Some(usize::from(!app.search_feature_mode)))
+        .label(bi(lang, "搜索模式", "Search mode").to_string())
         .fit()
         .on_pick(|app: &mut QraftApp, index, _tx| {
             app.search_feature_mode = index == 0;
@@ -795,6 +797,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
     };
     let input = TextInput::new(&app.search_query)
         .width(None)
+        .label(bi(lang, "全局搜索", "Global search").to_string())
         .placeholder(placeholder.to_string())
         .leading_icon(&icons::Search)
         .on_edit(|app: &mut QraftApp| &mut app.search_query)
@@ -863,6 +866,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                     .child(
                         TextInput::new(&app.search_options.replace)
                             .width(None)
+                            .label(bi(lang, "替换为", "Replace with").to_string())
                             .placeholder(bi(lang, "替换为", "Replace with").to_string())
                             .on_edit(|app: &mut QraftApp| &mut app.search_options.replace)
                             .build(kit)
@@ -1074,6 +1078,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
             .child(pager_button(
                 "search-page-prev",
                 "‹",
+                bi(lang, "上一页", "Previous page"),
                 text_page > 0,
                 theme,
                 |app: &mut QraftApp| {
@@ -1089,6 +1094,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
             .child(pager_button(
                 "search-page-next",
                 "›",
+                bi(lang, "下一页", "Next page"),
                 text_page + 1 < text_pages,
                 theme,
                 move |app: &mut QraftApp| {
@@ -1237,6 +1243,7 @@ fn replace_file_button(tab_id: u64, theme: &Theme, lang: Lang) -> El {
 fn pager_button(
     key: &'static str,
     label: &'static str,
+    accessible_label: &'static str,
     enabled: bool,
     theme: &Theme,
     action: impl Fn(&mut QraftApp) + 'static,
@@ -1244,7 +1251,9 @@ fn pager_button(
     let mut button = row()
         .key(key)
         .role("button")
-        .label(label.to_string())
+        .label(accessible_label.to_string())
+        .help(accessible_label.to_string())
+        .aria_disabled(!enabled)
         .focusable(enabled)
         .press_on_return()
         .size(24.0, 22.0)
