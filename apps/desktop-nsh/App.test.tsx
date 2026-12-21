@@ -366,6 +366,13 @@ test("specialized json, regex, text and compare views work", async () => {
   await app.waitUntil(() => (app.value("id:json-input") ?? "").includes('"ts": "20'));
   await app.press("id:json-ts-to-timestamp");
   await app.waitUntil(() => (app.value("id:json-input") ?? "").includes("1700000000"));
+  await app.clear("id:json-input");
+  await app.type("id:json-input", '{"id":9007199254740993,"price":0.12345678901234567}');
+  await app.waitFor("id:json-precision-warning");
+  await app.waitUntil(() => (app.texts().join(" ")).includes("9007199254740993"));
+  await app.clear("id:json-input");
+  await app.type("id:json-input", '{"id":42}');
+  await app.waitUntil(() => app.count("id:json-precision-warning") === 0);
 
   await openPaletteTool(app, "正则", "regex_tester");
   await app.waitFor("id:regex-pattern");
@@ -843,6 +850,17 @@ test("text compare uses DiffView with layout and hunk controls", async () => {
   await app.waitFor("id:compare-stats");
   expect(app.shows("id:compare-open-left")).toBe(true);
   expect(app.shows("id:compare-export-patch")).toBe(true);
+  await app.waitFor("id:compare-use-left-0");
+  await app.press("id:compare-use-left-0");
+  await app.waitUntil(() => (app.value("id:compare-input-right") ?? "").includes("beta"));
+  await app.clear("id:compare-input-right");
+  await app.type("id:compare-input-right", "alpha\ngamma");
+  await app.waitFor("id:compare-use-right-0");
+  await app.press("id:compare-use-right-0");
+  await app.waitUntil(() => (app.value("id:compare-input-left") ?? "").includes("gamma"));
+  await app.clear("id:compare-input-left");
+  await app.type("id:compare-input-left", "alpha\nbeta");
+  await app.waitFor("id:compare-stats");
   await app.press("id:compare-fold");
   await app.press("id:compare-fold");
   await app.press("id:compare-layout-unified");

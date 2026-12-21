@@ -371,6 +371,36 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
                 lineHeight={18}
                 expandAll={!foldSig()}
                 contextLines={foldSig() ? 3 : undefined}
+                onChange={({ change }) => {
+                  leftSig.set(change.oldValue);
+                  rightSig.set(change.newValue);
+                }}
+                renderHunkActions={(hunk) => (
+                  <View class="flex-row items-center gap-1">
+                    <Btn
+                      variant="action"
+                      onPress={() => diffRef.revertHunk(hunk.index)}
+                      class="h-[22px] px-1.5"
+                      testID={`compare-use-left-${hunk.index}`}
+                      accessibilityLabel={pick("用左侧替换右侧", "Use left for right")}
+                    >
+                      <Text class="text-[11px] text-muted-foreground">
+                        {pick("← 用左侧", "← Use left")}
+                      </Text>
+                    </Btn>
+                    <Btn
+                      variant="action"
+                      onPress={() => diffRef.acceptHunk(hunk.index)}
+                      class="h-[22px] px-1.5"
+                      testID={`compare-use-right-${hunk.index}`}
+                      accessibilityLabel={pick("用右侧替换左侧", "Use right for left")}
+                    >
+                      <Text class="text-[11px] text-muted-foreground">
+                        {pick("用右侧 →", "Use right →")}
+                      </Text>
+                    </Btn>
+                  </View>
+                )}
                 class="flex-1 min-h-0 w-full"
               />
             </View>

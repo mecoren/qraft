@@ -164,3 +164,75 @@ export function collectExpandablePaths(value: unknown, path: string, out: Record
     }
   }
 }
+
+export interface JsonPrecisionIssue {
+  kind: "integer" | "decimal";
+  token: string;
+}
+
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+
+/**
+ * 扫描 JSON 源文本中的数值 token，返回可能因 IEEE-754 双精度转换丢失精度的项：
+ * 超出 ±(2^53-1) 的整数，或超过 15 位有效数字的小数/科学计数法。
+ */
+export function findJsonPrecisionIssues(input: string): JsonPrecisionIssue[] {
+  const issues: JsonPrecisionIssue[] = [];
+  let index = 0;
+  while (index < input.length) {
+    const ch = input[index];
+    if (ch === '"') {
+      index += 1;
+      while (index < input.length) {
+        if (input[index] === "\\") {
+          index += 2;
+          continue;
+        }
+        if (input[index] === '"') {
+          index += 1;
+          break;
+        }
+        index += 1;
+      }
+      continue;
+    }
+    if (ch === "-" || (ch !== undefined && ch >= "0" && ch <= "9")) {
+      const start = index;
+      if (input[index] === "-") index += 1;
+      while (index < input.length && input[index]! >= "0" && input[index]! <= "9") index += 1;
+      let hasFraction = false;
+      if (input[index] === ".") {
+        hasFraction = true;
+        index += 1;
+        while (index < input.length && input[index]! >= "0" && input[index]! <= "9") index += 1;
+      }
+      let hasExponent = false;
+      if (input[index] === "e" || input[index] === "E") {
+        hasExponent = true;
+        index += 1;
+        if (input[index] === "+" || input[index] === "-") index += 1;
+        while (index < input.length && input[index]! >= "0" && input[index]! <= "9") index += 1;
+      }
+      const token = input.slice(start, index);
+      if (!hasFraction && !hasExponent) {
+        if (token.length <= 309) {
+          try {
+            const value = BigInt(token);
+            if (value > MAX_SAFE_BIGINT || value < -MAX_SAFE_BIGINT) {
+              issues.push({ kind: "integer", token });
+            }
+          } catch {
+            /* 非数值 token：忽略 */
+          }
+        }
+      } else {
+        const mantissa = token.replace(/^[-+]/, "").split(/[eE]/)[0] ?? "";
+        const digits = mantissa.replace(".", "").replace(/^0+/, "");
+        if (digits.length > 15) issues.push({ kind: "decimal", token });
+      }
+      continue;
+    }
+    index += 1;
+  }
+  return issues;
+}

@@ -16,6 +16,7 @@ import {
   convertTimestampsToDates,
   escapeJsonString,
   expandNestedJson,
+  findJsonPrecisionIssues,
   unescapeJsonString,
 } from "./json-tools";
 
@@ -343,6 +344,7 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
     </View>
   );
   const output = () => outputSig();
+  const precisionIssues = () => findJsonPrecisionIssues(inputSig());
   const parsed = () => parseOutput();
   const escapeInput = () => {
     const raw = inputSig();
@@ -540,6 +542,14 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
       <If when={errorSig() !== null}>
         <Text class="shrink-0 text-[12px] text-destructive px-3 py-1 border-b border-border" testID="json-error">
           {errorSig() ?? ""}
+        </Text>
+      </If>
+      <If when={precisionIssues().length > 0}>
+        <Text class="shrink-0 text-[12px] text-warning px-3 py-1 border-b border-border" testID="json-precision-warning">
+          {`${pick("精度提示", "Precision notice")}: ${precisionIssues().length} ${pick(
+            "处大整数/高精度小数格式化后可能丢失精度",
+            "large integer/high-precision value(s) may lose precision after formatting",
+          )} (${precisionIssues().slice(0, 3).map((issue) => issue.token).join(", ")})`}
         </Text>
       </If>
       <If when={historyOpenSig()}>
