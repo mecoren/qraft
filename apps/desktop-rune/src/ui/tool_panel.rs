@@ -3067,6 +3067,7 @@ fn json_leaf_chip_el(path: &str, value: &str, chip: JsonLeafChip, theme: &Theme,
         .cursor(rune::Cursor::Pointer)
         .hover(ui::hover_fill(theme))
         .press(ui::press_fill(theme))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .on_press(move |app: &mut QraftApp, tx: &mut Tx| {
             app.copy_with_toast(tx, &copied, tip);
         });
@@ -3344,6 +3345,7 @@ fn compare_output_card(
             })
             .hover(ui::hover_fill(theme))
             .press(ui::press_fill(theme))
+            .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
             .cursor(rune::Cursor::Pointer)
             .on_press(|app: &mut QraftApp| {
                 let state = app.tool_state("text_compare");
@@ -3379,6 +3381,7 @@ fn compare_output_card(
             })
             .hover(ui::hover_fill(theme))
             .press(ui::press_fill(theme))
+            .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
             .cursor(rune::Cursor::Pointer)
             .on_press(|app: &mut QraftApp| {
                 let state = app.tool_state("text_compare");
