@@ -387,3 +387,13 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 - GPUI 升级 gpui-kit 1.1.0 后 external 中位 557→528ms、firstFrame 585→466ms、RSS 79.21→69.1MB；`check-gpui-budgets --strict` 通过（exe 70.63MB ≤90 / zip 25.13MB ≤32）。
 - NSH bundle 657.5 KB js / 740.3 KB bytecode；Qraft.exe 81,513,984→81,452,032 B，便携 zip 32,868,005→32,857,711 B；`check-nsh-release-assets --dir dist/nsh` PASS。
 - 本轮落盘：`dist/perf-2026-12-22-gpui.json`、`dist/perf-2026-12-22-nsh.json`。
+
+## 第 57 轮 Rune release 性能复测（2026-12-22）
+
+> 口径同前：`three-shell-perf.ps1 -Shell rune -Rounds 3 -IdleSeconds 10`（external→主窗口 / firstFrame 启动 trace / 可见后 8s 整树 RSS / 10s 空闲 CPU）。
+
+| 壳 | 产物 | externalMs 中位 | firstFrameMs 中位 | RSS MB | 空闲 CPU % | 系统负载 | 结论 |
+| --- | --- | ---: | ---: | ---: | ---: | --- | --- |
+| Rune 0.3.8（第 57 轮 eae114dd07 重建） | exe 78,626,304 B / zip 31,658,703 B / Setup 23,640,066 B | 77（147/60/77） | 30.3（30.3/28.3/33.7） | 71.42（71.55/70.96/71.42） | 0 | 2%→4% | 预算全过（≤550ms/≤100MB/≤1%）；首轮 147ms 为 Defender 冷扫；独立复测中位 78ms / 35.5ms / 71.74MB / 0%（负载 1%→15%） |
+
+- 本轮落盘：`dist/perf-2026-12-22-rune.json`、`dist/rune-r57/rune-perf-r57.json`。

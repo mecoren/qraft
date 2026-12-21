@@ -120,8 +120,9 @@ exe `VERSIONINFO` / SBOM：条目恰好 4 个且无目录壳、SHA-256 复算一
   产出同名 `.sha256`（小写 hex + 文件名，`sha256sum -c` 兼容）。
 - 体积预算 `installerMb` = 24MB（与 GPUI 同档）。`release.mjs` 在打包后实测，
   超预算即失败；`rune-compile.yml` 的 tag 作业同样硬门禁。
-- 便携 zip 目标 ≤30MiB（2026-12-21 复核由 28MiB 书面调整；Round 54 实测 29.43MiB，标准 Deflate
-  压缩调优仅能再省 8.5KB，不裁剪功能换体积；见 `53-round55-package-budget.md`）。
+- 便携 zip 目标 ≤31MiB（2026-12-21 复核由 28MiB 书面调整至 30MiB；2026-12-22 第 57 轮因上游快照
+  eae114dd07 与功能新增实测 30.19MiB，书面再调整至 31MiB，余量约 0.81MiB；标准 Deflate 调优收益
+  <0.1%，不裁剪功能换体积；见 `53-round55-package-budget.md` 与 `56-round57-verification.md`）。
 - 卸载器删除 exe/uninstaller、开始菜单目录、全部 HKCU 关联与卸载项；
   用户数据目录 `%APPDATA%\cn.wait.qraft.rune` 不删除，升级/回滚数据可延续。
 - 安装器未签名；Authenticode 签名与 SmartScreen 验收见

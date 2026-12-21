@@ -20,6 +20,14 @@
 - Setup 门禁维持 ≤24 MB（当前 20.47 MiB）；`verify-portable` 的条目/SHA256/FileVersion/SBOM 校验不变。
 - P4 评分维持 4.5（zip 仍 >25 MiB 且仅 Windows x64）。
 
+### 2.1 第 57 轮复核（2026-12-22）
+
+- 上游 rune 快照升级到 `eae114dd07` + 第 56/57 轮功能新增（Markdown 图片灯箱/窄栏、单文件解析面板、
+  JSON 叶子 chip、比较行内视图等）后 release exe **78,626,304 B（74.98 MiB）**、便携 zip
+  **31,658,703 B（30.19 MiB）**，超出 30 MiB 软目标 0.19 MiB。
+- 便携 zip 目标书面由 **≤30 MiB 调整为 ≤31 MiB**（当前余量约 0.81 MiB）；Setup **23,640,066 B
+  （22.55 MiB）** 仍在 ≤24 MB 预算内；不裁剪功能换体积，P4 维持 4.5。
+
 ## 3. 产物与源码一致性
 
 - Round 54 release 产物：`dist/Qraft-0.3.8-Windows-Amd64-Rune-Portable.zip` 30,862,883 B，

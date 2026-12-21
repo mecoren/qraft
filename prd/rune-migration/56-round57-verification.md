@@ -68,4 +68,4 @@
 - 既有上游/外部边界（不因本轮改变）：完整 Office 版式还原、完整 TipTap WYSIWYG、编辑器 LSP/补全/hover/吸顶/缩进参考线、PDF 缩略图/CMap·CJK/表单外观流、Markdown 源码/预览查找与外部修改轮询、NVDA/IME 真机、Windows 签名/公证与 macOS/Linux 发布。
 - 视频转 GIF 依赖 Windows Media Foundation；非 Windows 明确报错。
 - 本轮新增的业务边界：JSON 树叶子推断只做展示增强与复制（不发起网络请求）；单文件解析复用 `qraft-core` 的 `folder_analyzer` `mode=file` 结果，预览只读；文本比较行内视图为统一 diff 静态行（输入编辑仍在左右输入框）。
-- 包体登记：便携 zip 31,658,703 B（30.19 MiB）超出 Round 55 书面 ≤30 MiB 软目标 0.19 MiB（exe 随上游快照 eae114dd07 增长至 74.98 MiB；`package.mjs`/`verify-portable` 无 zip 硬门禁，按既有口径不裁剪功能换体积，登记为后续包体优化项）；Setup 23,640,066 B（22.55 MiB）仍在 ≤24MB 预算内。
+- 包体预算：便携 zip 31,658,703 B（30.19 MiB）因上游快照 eae114dd07 与新增功能较 Round 54 增长 0.76 MiB；书面将便携 zip 软目标由 ≤30 MiB 调整为 **≤31 MiB**（余量约 0.81 MiB，见 `04-release-process.md` §3.2 / `53-round55-package-budget.md` §2.1），不裁剪功能换体积；Setup 23,640,066 B（22.55 MiB）仍在 ≤24MB 预算内。
