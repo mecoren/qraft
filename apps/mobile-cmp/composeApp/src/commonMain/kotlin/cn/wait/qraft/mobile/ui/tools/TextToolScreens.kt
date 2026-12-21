@@ -589,7 +589,12 @@ fun MarkdownToolScreen() {
     var message by remember { mutableStateOf<String?>(null) }
     val strings = cn.wait.qraft.mobile.core.LocalStrings.current
     val open = rememberTextOpener(
-        onError = { message = it.message ?: strings.t("打开失败", "Open failed") },
+        onError = {
+            message = cn.wait.qraft.mobile.core.localizeError(
+                it.message ?: strings.t("打开失败", "Open failed"),
+                strings.language,
+            )
+        },
     ) { name, text ->
         input = text
         message = strings.t("已打开 $name", "Opened $name")

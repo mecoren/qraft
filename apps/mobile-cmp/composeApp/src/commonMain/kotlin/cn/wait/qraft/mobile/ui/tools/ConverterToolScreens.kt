@@ -162,6 +162,7 @@ fun IpParserToolScreen() {
     var geoBusy by remember { mutableStateOf(false) }
     var geoError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val language = cn.wait.qraft.mobile.core.LocalStrings.current.language
     val isV6 = input.contains(':')
     val v6 = remember(input) { if (input.isBlank() || !isV6) null else Ipv6Calculator.calculate(input) }
     val v4 = remember(input) { if (input.isBlank() || isV6) null else Ipv4Calculator.calculate(input) }
@@ -174,7 +175,7 @@ fun IpParserToolScreen() {
         geoBusy = true
         geoError = null
         scope.launch {
-            IpGeoLookup.lookup(ip)
+            IpGeoLookup.lookup(ip, language)
                 .onSuccess {
                     geo = it
                     geoError = null

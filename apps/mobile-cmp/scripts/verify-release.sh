@@ -32,6 +32,18 @@ grep -q "const val VERSION_CODE = $CODE" \
 bash "$ROOT/scripts/changelog-section.sh" "$VERSION" > /dev/null \
   || fail "CHANGELOG.md 缺少版本 $VERSION 的条目"
 
+echo "== 本地优先网络白名单"
+NETWORK_SECURITY="composeApp/src/androidMain/res/xml/network_security_config.xml"
+[[ -f "$NETWORK_SECURITY" ]] || fail "缺少 network_security_config.xml"
+WHITELIST_DOMAINS="$(grep -oE '<domain[^>]*>[^<]+</domain>' "$NETWORK_SECURITY" \
+  | sed -E 's/.*>([^<]+)<.*/\1/' | sed '/^$/d' | sort -u | paste -sd, -)"
+[[ "$WHITELIST_DOMAINS" == "ip-api.com" ]] \
+  || fail "network_security_config 明文白名单必须且只能是 ip-api.com（当前：${WHITELIST_DOMAINS:-空}）"
+grep -q '<domain-config cleartextTrafficPermitted="true">' "$NETWORK_SECURITY" \
+  || fail "network_security_config 缺少 ip-api.com 明文 domain-config"
+grep -q '<base-config cleartextTrafficPermitted="false" />' "$NETWORK_SECURITY" \
+  || fail "network_security_config 必须保持 base-config 禁止明文流量"
+
 echo "== 校验和"
 (cd "$OUT" && sha256sum -c SHA256SUMS) || fail "SHA256SUMS 校验失败"
 for abi in "${ABIS[@]}"; do

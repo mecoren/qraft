@@ -242,9 +242,10 @@ fun QraftToolbarIconButton(
 ) {
     val style = LocalAppSettings.current.topBarStyle
     val spacedModifier = modifier.padding(horizontal = 4.dp)
+    val performClick = rememberQraftClick(enabled = enabled, onClick = onClick)
     if (style != TopBarStyle.Os4) {
         IconButton(
-            onClick = onClick,
+            onClick = performClick,
             modifier = spacedModifier,
             enabled = enabled,
             content = content,
@@ -257,7 +258,7 @@ fun QraftToolbarIconButton(
     val fill = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 1f)
     if (!enabled) {
         IconButton(
-            onClick = onClick,
+            onClick = performClick,
             modifier = spacedModifier.glassShadow(shape, ToolbarButtonShadow, 0.38f),
             enabled = false,
             backgroundColor = fill,
@@ -269,7 +270,7 @@ fun QraftToolbarIconButton(
         return
     }
     GlassIconButton(
-        onClick = onClick,
+        onClick = performClick,
         modifier = spacedModifier.glassShadow(shape, ToolbarButtonShadow, 1f),
         inheritTopBarMaterial = false,
         backdrop = backdrop,

@@ -11,8 +11,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import cn.wait.qraft.mobile.core.HomeTab
 import cn.wait.qraft.mobile.core.LocalStrings
 import cn.wait.qraft.mobile.core.QraftState
@@ -33,11 +37,14 @@ import cn.wait.qraft.mobile.ui.tools.ToolScreen
 fun App() {
     val state = remember { QraftState(platformStore()) }
     val strings = remember(state.settings.language) { Strings(state.settings.language) }
+    var backProgress by remember { mutableStateOf(0f) }
 
     QraftTheme(state.settings) {
         CompositionLocalProvider(LocalStrings provides strings) {
             cn.wait.qraft.mobile.core.PlatformBackHandler(
                 enabled = state.screens.size > 1 || state.activeTab != HomeTab.Home,
+                predictiveBack = state.settings.predictiveBack,
+                onBackProgress = { backProgress = it.coerceIn(0f, 1f) },
             ) {
                 if (state.screens.size > 1) {
                     state.back()
@@ -52,6 +59,13 @@ fun App() {
             ) {
                 AnimatedContent(
                     targetState = state.current,
+                    modifier = Modifier.graphicsLayer {
+                        val progress = backProgress
+                        translationX = progress * size.width * 0.12f
+                        scaleX = 1f - progress * 0.02f
+                        scaleY = 1f - progress * 0.02f
+                        alpha = 1f - progress * 0.08f
+                    },
                     transitionSpec = {
                         (slideInHorizontally { it / 5 } + fadeIn()) togetherWith
                             (slideOutHorizontally { -it / 8 } + fadeOut())

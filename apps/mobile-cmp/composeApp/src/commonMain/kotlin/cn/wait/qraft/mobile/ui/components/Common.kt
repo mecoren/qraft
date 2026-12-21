@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -225,7 +223,7 @@ fun SwitchRow(
     hint: String? = null,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().clickable { onCheckedChange(!checked) }.padding(vertical = 10.dp),
+        modifier = modifier.fillMaxWidth().qraftClickable { onCheckedChange(!checked) }.padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -267,7 +265,7 @@ fun OptionChips(
                     .height(34.dp)
                     .clip(Linear.CapsuleShape)
                     .background(background)
-                    .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(index) })
+                    .qraftSelectable(selected = selected, role = Role.RadioButton) { onSelect(index) }
                     .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -409,7 +407,7 @@ fun IconAction(
         modifier = modifier
             .size(44.dp)
             .clip(Linear.ChipShape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .qraftClickable(role = Role.Button, onClick = onClick)
             .semantics {
                 this.contentDescription = contentDescription
                 if (selected != null) this.selected = selected
@@ -433,7 +431,7 @@ fun CopyTextButton(text: String, modifier: Modifier = Modifier, label: String = 
     Row(
         modifier = modifier
             .clip(Linear.ChipShape)
-            .clickable(enabled = text.isNotEmpty(), role = Role.Button) {
+            .qraftClickable(enabled = text.isNotEmpty(), role = Role.Button) {
                 clipboard.setText(AnnotatedString(text))
                 copied = true
             }

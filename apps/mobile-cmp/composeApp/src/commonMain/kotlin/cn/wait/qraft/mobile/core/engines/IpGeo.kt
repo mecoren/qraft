@@ -1,5 +1,6 @@
 package cn.wait.qraft.mobile.core.engines
 
+import cn.wait.qraft.mobile.core.AppLanguage
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -97,7 +98,11 @@ fun extractGeoQuery(raw: String): String? {
     return ip
 }
 
+/** ip-api.com 的 `lang` 参数：中文界面请求中文地名，英文界面请求英文。 */
+fun ipGeoLanguageParam(language: AppLanguage): String =
+    if (language == AppLanguage.En) "en" else "zh-CN"
+
 /** 跨平台按需查询入口；仅 Android 实现真实请求（域名白名单 ip-api.com）。 */
 expect object IpGeoLookup {
-    suspend fun lookup(ip: String?): Result<IpGeoInfo>
+    suspend fun lookup(ip: String?, language: AppLanguage): Result<IpGeoInfo>
 }

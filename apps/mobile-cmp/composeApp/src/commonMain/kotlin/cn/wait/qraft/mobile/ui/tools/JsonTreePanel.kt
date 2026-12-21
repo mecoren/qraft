@@ -1,7 +1,6 @@
 package cn.wait.qraft.mobile.ui.tools
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.ui.components.QIcon
 import cn.wait.qraft.mobile.ui.components.QIconKind
 import cn.wait.qraft.mobile.ui.components.QraftCard
+import cn.wait.qraft.mobile.ui.components.qraftClickable
 import cn.wait.qraft.mobile.ui.theme.Linear
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -208,7 +208,7 @@ fun JsonTreePanel(value: JsonElement, modifier: Modifier = Modifier) {
                     color = Linear.AccentInk,
                     modifier = Modifier
                         .clip(Linear.ChipShape)
-                        .clickable(role = Role.Button) { expanded = allPaths.toSet() }
+                        .qraftClickable(role = Role.Button) { expanded = allPaths.toSet() }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                 )
                 Text(
@@ -217,7 +217,7 @@ fun JsonTreePanel(value: JsonElement, modifier: Modifier = Modifier) {
                     color = Linear.AccentInk,
                     modifier = Modifier
                         .clip(Linear.ChipShape)
-                        .clickable(role = Role.Button) { expanded = emptySet() }
+                        .qraftClickable(role = Role.Button) { expanded = emptySet() }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                 )
             }
@@ -236,7 +236,7 @@ fun JsonTreePanel(value: JsonElement, modifier: Modifier = Modifier) {
                         .fillMaxWidth()
                         .then(
                             if (row.isContainer) {
-                                Modifier.clickable(role = Role.Button) { toggle(row.path) }
+                                Modifier.qraftClickable(role = Role.Button) { toggle(row.path) }
                             } else {
                                 Modifier
                             },

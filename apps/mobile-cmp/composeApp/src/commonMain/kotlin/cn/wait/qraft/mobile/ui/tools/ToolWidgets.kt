@@ -2,7 +2,6 @@ package cn.wait.qraft.mobile.ui.tools
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,8 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,11 +32,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import cn.wait.qraft.mobile.core.LocalStrings
+import cn.wait.qraft.mobile.core.localizeError
 import cn.wait.qraft.mobile.ui.components.CodeArea
 import cn.wait.qraft.mobile.ui.components.LinearInput
 import cn.wait.qraft.mobile.ui.components.QIcon
 import cn.wait.qraft.mobile.ui.components.QIconKind
 import cn.wait.qraft.mobile.ui.components.QraftCard
+import cn.wait.qraft.mobile.ui.components.qraftClickable
+import cn.wait.qraft.mobile.ui.components.qraftSelectable
+import cn.wait.qraft.mobile.ui.components.qraftToggleable
+import cn.wait.qraft.mobile.ui.components.rememberQraftClick
 import cn.wait.qraft.mobile.ui.theme.Linear
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
@@ -146,7 +148,7 @@ fun CopyAction(text: String) {
     Row(
         modifier = Modifier
             .clip(Linear.ChipShape)
-            .clickable(enabled = text.isNotEmpty(), role = Role.Button) {
+            .qraftClickable(enabled = text.isNotEmpty(), role = Role.Button) {
                 clipboard.setText(AnnotatedString(text))
                 copied = true
             }
@@ -174,7 +176,7 @@ fun ClearAction(onClick: () -> Unit) {
         size = 16.dp,
         modifier = Modifier
             .clip(Linear.ChipShape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .qraftClickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description }
             .padding(8.dp),
     )
@@ -188,8 +190,9 @@ fun PrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val performClick = rememberQraftClick(enabled = enabled, onClick = onClick)
     top.yukonga.miuix.kmp.basic.Button(
-        onClick = onClick,
+        onClick = performClick,
         modifier = modifier,
         enabled = enabled,
         minHeight = 44.dp,
@@ -211,8 +214,9 @@ fun SecondaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val performClick = rememberQraftClick(enabled = enabled, onClick = onClick)
     top.yukonga.miuix.kmp.basic.Button(
-        onClick = onClick,
+        onClick = performClick,
         modifier = modifier,
         enabled = enabled,
         minHeight = 44.dp,
@@ -228,6 +232,7 @@ fun SecondaryButton(
 
 @Composable
 fun ErrorCard(message: String) {
+    val localized = localizeError(message, LocalStrings.current.language)
     QraftCard(
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
         contentPadding = PaddingValues(12.dp),
@@ -238,7 +243,7 @@ fun ErrorCard(message: String) {
         ) {
             Dot(Linear.Urgent)
             Text(
-                text = message,
+                text = localized,
                 style = Linear.MetaRegular,
                 color = Linear.Ink,
                 modifier = Modifier.weight(1f),
@@ -322,7 +327,7 @@ fun ToggleLine(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .qraftToggleable(value = checked, role = Role.Switch, onValueChange = onChange)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -353,7 +358,7 @@ fun ActionChip(
             .clip(Linear.ChipShape)
             .background(if (selected) Linear.Surface2 else Color.Transparent)
             .border(1.dp, if (selected) Linear.HairlineStrong else Linear.Hairline, Linear.ChipShape)
-            .selectable(selected = selected, role = Role.Button, onClick = onClick)
+            .qraftSelectable(selected = selected, role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
