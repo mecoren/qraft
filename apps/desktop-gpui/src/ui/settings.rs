@@ -695,6 +695,81 @@ fn theme_section(shell: &QraftShell, _window: &Window, cx: &Context<QraftShell>)
     )
 }
 
+/// 字号 / 字重档位分段控件（Linear 分段样式；点击即写入 prefs 并热更新）。
+fn font_segmented(
+    lang: Lang,
+    title: &'static str,
+    current: &str,
+    options: &[(&'static str, &'static str)],
+    is_weight: bool,
+    cx: &Context<QraftShell>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let mut group = div()
+        .id(gpui::SharedString::from(format!("font-group-{is_weight}")))
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .p(px(2.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.secondary)
+        .aria_label(i18n::t(lang, title));
+    for (value, key) in options {
+        let active = current == *value;
+        let value = *value;
+        group = group.child(
+            div()
+                .id(gpui::SharedString::from(format!(
+                    "font-opt-{is_weight}-{value}"
+                )))
+                .flex()
+                .items_center()
+                .justify_center()
+                .h(px(26.))
+                .px(px(12.))
+                .rounded(px(6.))
+                .when(active, |this| this.bg(theme.popover))
+                .text_size(px(12.))
+                .font_weight(if active {
+                    gpui::FontWeight::MEDIUM
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
+                .text_color(if active {
+                    theme.foreground
+                } else {
+                    theme.muted_foreground
+                })
+                .when(!active, |this| {
+                    this.hover(move |style| style.text_color(theme.foreground))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if is_weight {
+                        this.set_fonts(None, None, None, Some(value.to_string()), cx);
+                    } else {
+                        this.set_fonts(None, None, Some(value.to_string()), None, cx);
+                    }
+                }))
+                .child(i18n::t(lang, key)),
+        );
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(
+            div()
+                .text_size(px(13.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme.muted_foreground)
+                .child(i18n::t(lang, title)),
+        )
+        .child(group)
+        .into_any_element()
+}
+
 #[allow(clippy::too_many_lines)]
 fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
@@ -759,7 +834,37 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "settings.font_mono_hint")),
         )
-        // 固定类型尺度预览：字号 / 字重 / 行高不随设置偏移。
+        // 字号档位（Tauri 同款 5 档）
+        .child(font_segmented(
+            lang,
+            "settings.font_size_label",
+            shell.font_scale(),
+            &[
+                ("small", "settings.font_size_xs"),
+                ("standard", "settings.font_size_standard"),
+                ("large", "settings.font_size_l"),
+                ("xlarge", "settings.font_size_xl"),
+                ("xxlarge", "settings.font_size_xxl"),
+            ],
+            false,
+            cx,
+        ))
+        // 字重档位（Tauri 同款 5 档）
+        .child(font_segmented(
+            lang,
+            "settings.font_weight_label",
+            shell.font_weight(),
+            &[
+                ("light", "settings.font_weight_light"),
+                ("regular", "settings.font_weight_regular"),
+                ("medium", "settings.font_weight_medium"),
+                ("semibold", "settings.font_weight_semibold"),
+                ("bold", "settings.font_weight_bold"),
+            ],
+            true,
+            cx,
+        ))
+        // 类型尺度预览：字族 / 字号 / 字重 / 行高。
         .child(
             div()
                 .flex()
@@ -835,9 +940,9 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         Some("type"),
         i18n::t(lang, "settings.font_title"),
         if is_en {
-            "Families are selectable; sizes, weights and line heights follow the fixed type scale"
+            "Families, size and weight are selectable; line heights follow the fixed type scale"
         } else {
-            "字族可换；字号、字重与行高遵循固定类型尺度，不随设置偏移"
+            "字族、字号与字重可换；行高遵循固定类型尺度"
         },
         content,
         shell.settings_highlight(),
