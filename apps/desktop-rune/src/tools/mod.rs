@@ -376,6 +376,8 @@ pub struct ToolState {
     pub markdown_loaded: bool,
     /// Markdown 源码查找/替换状态（复用编辑器 `FindOptions` 模型）。
     pub markdown_find: crate::tools::editor::FindOptions,
+    /// Markdown 派生指标缓存（大纲 + 统计，按标签 id / 文本修订号失效）。
+    pub markdown_derived: std::cell::RefCell<documents::MarkdownDerived>,
     /// 磁盘内容已变化（与已保存正文不同）的 Markdown 标签 id 集合。
     pub markdown_external: std::collections::BTreeSet<u64>,
     /// 保存冲突待处理的 Markdown 标签 id（覆盖保存 / 重新载入 / 取消）。
@@ -554,6 +556,7 @@ impl ToolState {
             markdown_active_outline: None,
             markdown_loaded: false,
             markdown_find: crate::tools::editor::FindOptions::default(),
+            markdown_derived: std::cell::RefCell::new(documents::MarkdownDerived::default()),
             markdown_external: std::collections::BTreeSet::new(),
             markdown_conflict: None,
             markdown_mtime_checked: None,
