@@ -28,7 +28,7 @@ pub fn set_ui_rem_size(rem: f32) {
     UI_REM_SIZE.store(rem.to_bits(), Ordering::Relaxed);
 }
 
-fn ui_font_weight() -> FontWeight {
+pub fn ui_font_weight() -> FontWeight {
     let bits = UI_FONT_WEIGHT.load(Ordering::Relaxed);
     if bits == 0 {
         FontWeight::NORMAL
