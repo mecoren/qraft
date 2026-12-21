@@ -371,6 +371,16 @@ impl Default for GotoLine {
     }
 }
 
+/// 词级补全弹层状态（候选列表 + 当前前缀范围）。
+#[derive(Default)]
+pub struct CompletionState {
+    pub open: bool,
+    pub items: Vec<String>,
+    pub selected: usize,
+    pub prefix_start: usize,
+    pub prefix: String,
+}
+
 /// 文档缩略图（Minimap）单桶：`indent` / `width` 均为 0–1 归一化值。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MinimapBucket {
@@ -405,6 +415,8 @@ pub struct EditorWorkspace {
     pub find: FindOptions,
     /// `Ctrl+G` 跳转行浮层。
     pub goto: GotoLine,
+    /// 词级补全弹层（`Ctrl+Space` / 工具栏触发）。
+    pub completion: CompletionState,
     /// `CodeEditor` 布局/滚动句柄（缩略图视口高亮与跳转行定位）。
     pub layout: rune_kit::CodeLayoutHandle,
     pub highlighter: Highlighter,
@@ -450,6 +462,7 @@ impl Default for EditorWorkspace {
             restored: false,
             find: FindOptions::default(),
             goto: GotoLine::default(),
+            completion: CompletionState::default(),
             layout: rune_kit::CodeLayoutHandle::new(),
             highlighter: Highlighter::builtin(),
             sidebar_visible: true,
@@ -613,6 +626,7 @@ pub fn ensure_restored(app: &mut QraftApp) {
 
 /// 把活动标签快照装入 `ToolState`（恢复/切换共用）。
 fn load_active_into_state(app: &mut QraftApp) {
+    app.editor.completion = CompletionState::default();
     let Some(tab) = app.editor.tabs.get(app.editor.active) else {
         return;
     };
@@ -1449,6 +1463,7 @@ pub fn open_large(app: &mut QraftApp, path: PathBuf) {
         .position(|tab| tab.path.as_deref() == Some(path.as_path()))
     {
         app.editor.active = index;
+        app.editor.completion = CompletionState::default();
         app.editor.external_change = None;
         let state = app.tool_state("text_editor");
         state.input = TextEdit::new("");
@@ -1481,6 +1496,7 @@ pub fn open_large(app: &mut QraftApp, path: PathBuf) {
         large: Some(crate::tools::large_file::LargeFileState::default()),
     });
     app.editor.active = app.editor.tabs.len() - 1;
+    app.editor.completion = CompletionState::default();
     let state = app.tool_state("text_editor");
     state.input = TextEdit::new("");
     state.file = Some(path.clone());
@@ -1499,6 +1515,7 @@ pub fn open_loaded(app: &mut QraftApp, path: PathBuf, loaded: LoadedText) {
     {
         record_nav(app);
         app.editor.active = index;
+        app.editor.completion = CompletionState::default();
         app.editor.external_change = None;
         let text = app.editor.tabs[index].text.clone();
         let path = app.editor.tabs[index].path.clone();
@@ -1509,6 +1526,7 @@ pub fn open_loaded(app: &mut QraftApp, path: PathBuf, loaded: LoadedText) {
         return;
     }
     record_nav(app);
+    app.editor.completion = CompletionState::default();
     let id = app.editor.alloc_id();
     let indent = default_indent(app);
     let text = loaded.text.clone();
@@ -1537,6 +1555,7 @@ pub fn tab_overflow_visible(count: usize) -> bool {
 pub fn new_tab(app: &mut QraftApp) {
     stash_active(app);
     record_nav(app);
+    app.editor.completion = CompletionState::default();
     let index = app.editor.tabs.len() + 1;
     let id = app.editor.alloc_id();
     let indent = default_indent(app);
@@ -1558,6 +1577,7 @@ pub fn switch(app: &mut QraftApp, index: usize) {
     stash_active(app);
     record_nav(app);
     app.editor.active = index;
+    app.editor.completion = CompletionState::default();
     app.editor.external_change = None;
     let text = app.editor.tabs[index].text.clone();
     let path = app.editor.tabs[index].path.clone();
@@ -2882,6 +2902,260 @@ pub fn replace_all(app: &mut QraftApp) -> usize {
 /// 按扩展名取语法高亮语言（rune-kit 的命名）。
 pub fn language_for(path: Option<&Path>) -> Option<&'static str> {
     rune_kit::syntax::lang_for_path(path?.to_str()?)
+}
+
+/// 单次补全最多返回的候选数（与 GPUI/NSH 同口径）。
+pub const COMPLETION_MAX_ITEMS: usize = 50;
+/// 触发补全所需的最小前缀字符数。
+pub const COMPLETION_MIN_PREFIX: usize = 2;
+/// 大文件只扫描光标前后各 10 万字符。
+const COMPLETION_SCAN_RADIUS: usize = 100_000;
+
+fn is_completion_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+/// 返回光标前标识符前缀的起始字节与文本；光标不在标识符上时返回 `None`。
+#[must_use]
+pub fn completion_prefix_at(text: &str, caret: usize) -> Option<(usize, &str)> {
+    let mut end = caret.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let before = &text[..end];
+    let mut start = end;
+    for (index, ch) in before.char_indices().rev() {
+        if !is_completion_word_char(ch) {
+            break;
+        }
+        start = index;
+    }
+    (start < end).then_some((start, &text[start..end]))
+}
+
+fn completion_scan_window(text: &str, caret: usize) -> &str {
+    if text.len() <= COMPLETION_SCAN_RADIUS * 2 {
+        return text;
+    }
+    let before = &text[..caret];
+    let start = before
+        .char_indices()
+        .rev()
+        .nth(COMPLETION_SCAN_RADIUS)
+        .map_or(0, |(index, _)| index);
+    let after = &text[caret..];
+    let end = after
+        .char_indices()
+        .nth(COMPLETION_SCAN_RADIUS)
+        .map_or(text.len(), |(index, _)| caret + index);
+    &text[start..end]
+}
+
+fn push_completion_word(
+    unique: &mut std::collections::HashSet<String>,
+    current: &mut String,
+    prefix: &str,
+    prefix_chars: usize,
+) {
+    if current.chars().count() > prefix_chars && current.starts_with(prefix) && current != prefix {
+        unique.insert(current.clone());
+    }
+    current.clear();
+}
+
+/// 当前文档词级补全：标识符含字母数字/下划线，前缀至少 2 字符，
+/// 候选按长度再字典序排序并截断到 `limit`（大文件只扫描光标附近窗口）。
+#[must_use]
+pub fn word_completions(text: &str, caret: usize, limit: usize) -> Vec<String> {
+    let caret = caret.min(text.len());
+    let Some((_, prefix)) = completion_prefix_at(text, caret) else {
+        return Vec::new();
+    };
+    let prefix_chars = prefix.chars().count();
+    if prefix_chars < COMPLETION_MIN_PREFIX {
+        return Vec::new();
+    }
+    let window = completion_scan_window(text, caret);
+    let mut unique = std::collections::HashSet::new();
+    let mut current = String::new();
+    for ch in window.chars() {
+        if is_completion_word_char(ch) {
+            current.push(ch);
+        } else {
+            push_completion_word(&mut unique, &mut current, prefix, prefix_chars);
+        }
+    }
+    push_completion_word(&mut unique, &mut current, prefix, prefix_chars);
+    let mut words: Vec<String> = unique.into_iter().collect();
+    words.sort_by(|a, b| {
+        a.chars()
+            .count()
+            .cmp(&b.chars().count())
+            .then_with(|| a.cmp(b))
+    });
+    words.truncate(limit);
+    words
+}
+
+/// 打开词级补全；没有候选时给出提示并返回 `false`。
+pub fn open_completion(app: &mut QraftApp) -> bool {
+    if app
+        .editor
+        .active_tab()
+        .is_some_and(|tab| tab.large.is_some())
+    {
+        notify_read_only(app);
+        return false;
+    }
+    let Some((prefix_start, prefix, items)) = ({
+        let Some(state) = app.tools.get("text_editor") else {
+            return false;
+        };
+        let caret = state.input.focus.min(state.input.text.len());
+        let items = word_completions(&state.input.text, caret, COMPLETION_MAX_ITEMS);
+        let Some((start, prefix)) = completion_prefix_at(&state.input.text, caret) else {
+            app.editor.completion = CompletionState::default();
+            return false;
+        };
+        if prefix.chars().count() < COMPLETION_MIN_PREFIX || items.is_empty() {
+            None
+        } else {
+            Some((start, prefix.to_string(), items))
+        }
+    }) else {
+        app.editor.completion = CompletionState::default();
+        app.notify(
+            bi(app.lang, "没有补全建议", "No completions").to_string(),
+            bi(
+                app.lang,
+                "输入至少 2 个标识符字符后再试",
+                "Type at least 2 identifier characters and try again",
+            )
+            .to_string(),
+        );
+        return false;
+    };
+    app.editor.completion = CompletionState {
+        open: true,
+        items,
+        selected: 0,
+        prefix_start,
+        prefix,
+    };
+    true
+}
+
+/// 关闭词级补全。
+pub fn close_completion(app: &mut QraftApp) {
+    app.editor.completion = CompletionState::default();
+}
+
+/// 文本变化后刷新候选；前缀失效或无候选时自动关闭。
+pub fn refresh_completion(app: &mut QraftApp) {
+    if !app.editor.completion.open {
+        return;
+    }
+    let snapshot = {
+        let Some(state) = app.tools.get("text_editor") else {
+            return;
+        };
+        let caret = state.input.focus.min(state.input.text.len());
+        match completion_prefix_at(&state.input.text, caret) {
+            Some((start, prefix)) if prefix.chars().count() >= COMPLETION_MIN_PREFIX => {
+                let items = word_completions(&state.input.text, caret, COMPLETION_MAX_ITEMS);
+                Some((start, prefix.to_string(), items))
+            }
+            _ => None,
+        }
+    };
+    let Some((prefix_start, prefix, items)) = snapshot.filter(|(_, _, items)| !items.is_empty())
+    else {
+        close_completion(app);
+        return;
+    };
+    let previous = app
+        .editor
+        .completion
+        .items
+        .get(app.editor.completion.selected)
+        .cloned();
+    let selected = previous
+        .and_then(|word| items.iter().position(|item| *item == word))
+        .unwrap_or(0);
+    app.editor.completion = CompletionState {
+        open: true,
+        items,
+        selected,
+        prefix_start,
+        prefix,
+    };
+}
+
+/// 上下移动候选选择；返回是否消费。
+pub fn completion_step(app: &mut QraftApp, forward: bool) -> bool {
+    let completion = &mut app.editor.completion;
+    if !completion.open || completion.items.is_empty() {
+        return false;
+    }
+    let len = completion.items.len();
+    completion.selected = if forward {
+        (completion.selected + 1) % len
+    } else {
+        (completion.selected + len - 1) % len
+    };
+    true
+}
+
+/// 接受当前选中的补全候选并替换前缀。
+pub fn accept_completion(app: &mut QraftApp) -> bool {
+    let prepared = {
+        if !app.editor.completion.open {
+            return false;
+        }
+        let completion = &app.editor.completion;
+        let Some(item) = completion.items.get(completion.selected).cloned() else {
+            return false;
+        };
+        let Some(state) = app.tools.get("text_editor") else {
+            return false;
+        };
+        let start = completion.prefix_start;
+        let end = state.input.focus.min(state.input.text.len());
+        if start > end || state.input.text.get(start..end) != Some(completion.prefix.as_str()) {
+            None
+        } else {
+            Some((start, end, item))
+        }
+    };
+    let Some((start, end, item)) = prepared else {
+        close_completion(app);
+        return false;
+    };
+    let text = {
+        let state = app.tool_state("text_editor");
+        let mut next =
+            String::with_capacity(state.input.text.len() + item.len().saturating_sub(end - start));
+        next.push_str(&state.input.text[..start]);
+        next.push_str(&item);
+        next.push_str(&state.input.text[end..]);
+        state.input.replace_text_recorded(next);
+        let caret = start + item.len();
+        state.input.set_selection(caret, caret);
+        state.input.focused = true;
+        state.input.text.clone()
+    };
+    app.editor.stash(&text);
+    close_completion(app);
+    true
+}
+
+/// 点击候选：选中并立即接受。
+pub fn accept_completion_at(app: &mut QraftApp, index: usize) -> bool {
+    if index >= app.editor.completion.items.len() {
+        return false;
+    }
+    app.editor.completion.selected = index;
+    accept_completion(app)
 }
 
 /// 命名风格（与 Tauri `naming-convention.ts` 的 7 种一致）。
@@ -4693,5 +4967,72 @@ mod history_tests {
         assert_eq!(current_match_index(&ranges, 22), Some(2));
         assert_eq!(current_match_index(&ranges, 99), Some(2));
         assert_eq!(current_match_index(&[], 0), None);
+    }
+
+    #[test]
+    fn word_completions_prefix_sort_limit_and_unicode_boundaries() {
+        assert_eq!(
+            completion_prefix_at("let foo_bar", 11),
+            Some((4, "foo_bar"))
+        );
+        assert_eq!(completion_prefix_at("let foo_bar", 4), None);
+        let text = "alphabet alpha\n al";
+        assert_eq!(
+            word_completions(text, text.len(), 50),
+            vec!["alpha", "alphabet"]
+        );
+        assert_eq!(word_completions("alpha", 1, 50), Vec::<String>::new());
+        assert_eq!(word_completions("alpha", 5, 50), Vec::<String>::new());
+        assert_eq!(
+            word_completions("foo bar foobar foo\nfoobar2", 3, 50),
+            vec!["foobar", "foobar2"]
+        );
+        assert_eq!(
+            word_completions("foo bar foobar\nfoo", 18, 1),
+            vec!["foobar"]
+        );
+        let mut prefix_text = "中文 alpha ".to_string();
+        prefix_text.push_str("alp");
+        assert_eq!(
+            word_completions(&prefix_text, prefix_text.len(), 50),
+            vec!["alpha"]
+        );
+    }
+
+    #[test]
+    fn completion_accepts_selected_candidate_and_replaces_prefix() {
+        let dir = temp_dir("completion");
+        crate::prefs::set_test_data_dir(dir.clone());
+        let mut app = crate::app::QraftApp {
+            prefs: crate::prefs::Prefs::default(),
+            ..crate::app::QraftApp::default()
+        };
+        app.open_tool("text_editor");
+        {
+            let state = app.tool_state("text_editor");
+            let text = "let alphabet = 1;\nlet alpha = 2;\nal";
+            state.input = TextEdit::new(text);
+            state.input.set_selection(text.len(), text.len());
+        }
+        assert!(open_completion(&mut app));
+        assert_eq!(
+            app.editor.completion.items,
+            vec!["alpha".to_string(), "alphabet".to_string()]
+        );
+        assert!(completion_step(&mut app, true));
+        assert_eq!(app.editor.completion.selected, 1);
+        assert!(accept_completion(&mut app));
+        let (text, focus) = {
+            let state = app.tool_state("text_editor");
+            (state.input.text.clone(), state.input.focus)
+        };
+        assert!(text.ends_with("\nalphabet"));
+        assert_eq!(focus, text.len());
+        assert!(!app.editor.completion.open);
+        assert_eq!(
+            app.editor.active_tab().map(|tab| tab.text.as_str()),
+            Some(text.as_str())
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

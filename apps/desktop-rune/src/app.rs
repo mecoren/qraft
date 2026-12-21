@@ -1700,6 +1700,62 @@ impl QraftApp {
         {
             return true;
         }
+        if self.overlay.is_none() && self.current_tool == Some("text_editor") {
+            let primary_mod = event.mods.cmd || event.mods.ctrl;
+            if self.editor.completion.open {
+                match event.key {
+                    Key::Up => {
+                        crate::tools::editor::completion_step(self, false);
+                        if let Some(selected) = self
+                            .editor
+                            .completion
+                            .items
+                            .get(self.editor.completion.selected)
+                            .map(|_| self.editor.completion.selected)
+                        {
+                            tx.scroll_into_view(format!("editor-completion-{selected}"));
+                        }
+                        return true;
+                    }
+                    Key::Down => {
+                        crate::tools::editor::completion_step(self, true);
+                        if let Some(selected) = self
+                            .editor
+                            .completion
+                            .items
+                            .get(self.editor.completion.selected)
+                            .map(|_| self.editor.completion.selected)
+                        {
+                            tx.scroll_into_view(format!("editor-completion-{selected}"));
+                        }
+                        return true;
+                    }
+                    Key::Tab if event.mods.shift => {
+                        crate::tools::editor::completion_step(self, false);
+                        return true;
+                    }
+                    Key::Tab | Key::Enter => {
+                        if crate::tools::editor::accept_completion(self) {
+                            return true;
+                        }
+                    }
+                    Key::Escape => {
+                        crate::tools::editor::close_completion(self);
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+            let completion_chord = primary_mod
+                && !event.mods.alt
+                && !event.mods.shift
+                && (matches!(event.key, Key::Command(' '))
+                    || matches!(&event.key, Key::Text(text) if text == " "));
+            if completion_chord {
+                let _ = crate::tools::editor::open_completion(self);
+                return true;
+            }
+        }
 
         let primary = event.mods.cmd;
         let shift = event.mods.shift;

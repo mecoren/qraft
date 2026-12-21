@@ -5986,9 +5986,10 @@ fn editor_card(
                 app.editor.find.open = true;
             },
         ));
-    // 只读视图不提供保存 / 全部保存 / 另存为 / 重开入口（Tauri 同口径）。
+    // 只读视图不提供补全 / 保存 / 全部保存 / 另存为 / 重开入口（Tauri 同口径）。
     if !is_large {
         actions = actions
+            .child(editor_completion_action(theme, lang))
             .child(icon_action_tx(
                 &icons::Save,
                 bi(lang, "保存", "Save"),
@@ -6304,6 +6305,9 @@ fn editor_card(
         find_area = Some(find_row);
         content_height = (content_height - 38.0).max(100.0);
     }
+    if app.editor.completion.open {
+        content_height = (content_height - 34.0).max(100.0);
+    }
 
     let text = &state.input.text;
     let language = crate::tools::editor::active_language(app);
@@ -6388,6 +6392,9 @@ fn editor_card(
         .on_key(editor_key)
         .on_input_press(editor_press)
         .on_edit(|app: &mut QraftApp| &mut app.tool_state("text_editor").input)
+        .on_change(|app: &mut QraftApp, _tx: &mut Tx| {
+            crate::tools::editor::refresh_completion(app);
+        })
         .build(kit);
 
     let show_minimap = app.prefs.editor_minimap
@@ -6525,8 +6532,101 @@ fn editor_card(
     if let Some(finder) = find_area {
         card = card.child(finder);
     }
+    if app.editor.completion.open {
+        card = card.child(editor_completion_bar(app, theme, lang));
+    }
     card.child(editor_area)
         .child(editor_status_bar(app, state, theme, kit, lang, layers))
+}
+
+/// 编辑器词级补全条：候选水平滚动列表 + 当前序号 + 关闭按钮。
+fn editor_completion_bar(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
+    let completion = &app.editor.completion;
+    let mut items = row().items_center().gap(2.0);
+    for (index, item) in completion.items.iter().enumerate() {
+        let selected = index == completion.selected;
+        items = items.child(
+            row()
+                .key(format!("editor-completion-{index}"))
+                .role("button")
+                .label(item.clone())
+                .focusable(true)
+                .press_on_return()
+                .h(22.0)
+                .px(7.0)
+                .center()
+                .radius(5.0)
+                .fill(if selected { theme.accent } else { theme.card })
+                .cursor(rune::Cursor::Pointer)
+                .hover(ui::hover_fill(theme))
+                .press(ui::press_fill(theme))
+                .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
+                .on_press(move |app: &mut QraftApp| {
+                    crate::tools::editor::accept_completion_at(app, index);
+                })
+                .child(
+                    rune::text(item.clone())
+                        .font(ui::code())
+                        .color(if selected {
+                            theme.accent_foreground
+                        } else {
+                            theme.foreground
+                        }),
+                ),
+        );
+    }
+    let count = format!("{}/{}", completion.selected + 1, completion.items.len());
+    row()
+        .key("editor-completion-bar")
+        .role("listbox")
+        .label(bi(lang, "补全候选", "Completion suggestions").to_string())
+        .w_full()
+        .h(32.0)
+        .items_center()
+        .gap(6.0)
+        .px(8.0)
+        .py(3.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+        .fill(theme.muted)
+        .child(glyph(&icons::Sparkles, 13.0, theme.primary))
+        .child(
+            rune::text(bi(lang, "补全", "Complete"))
+                .font(ui::small_medium())
+                .color(theme.foreground),
+        )
+        .child(
+            row()
+                .key("editor-completion-items")
+                .grow(1.0)
+                .min_w(0.0)
+                .h(24.0)
+                .items_center()
+                .scroll_x()
+                .child(items),
+        )
+        .child(
+            rune::text(count)
+                .font(ui::small())
+                .color(theme.muted_foreground),
+        )
+        .child(
+            rune::el()
+                .key("editor-completion-close")
+                .role("button")
+                .label(bi(lang, "关闭补全", "Close completions").to_string())
+                .focusable(true)
+                .press_on_return()
+                .size(20.0, 20.0)
+                .center()
+                .radius(5.0)
+                .cursor(rune::Cursor::Pointer)
+                .hover(ui::hover_fill(theme))
+                .press(ui::press_fill(theme))
+                .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
+                .help(bi(lang, "关闭补全", "Close completions").to_string())
+                .on_press(|app: &mut QraftApp| crate::tools::editor::close_completion(app))
+                .child(glyph(&icons::X, 12.0, theme.muted_foreground)),
+        )
 }
 
 /// 右侧文档缩略图：按 96 个采样桶渲染缩进/行宽条带，当前视口所在桶高亮，点击跳转到桶首行。
@@ -6676,6 +6776,28 @@ fn current_editor_text(app: &QraftApp) -> String {
 
 fn active_tab_path(app: &QraftApp) -> Option<&std::path::Path> {
     app.editor.active_tab().and_then(|tab| tab.path.as_deref())
+}
+
+fn editor_completion_action(theme: &Theme, lang: Lang) -> El {
+    let label = bi(lang, "补全 (Ctrl+Space)", "Complete (Ctrl+Space)");
+    rune::el()
+        .key("editor-complete")
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .press_on_return()
+        .help(label.to_string())
+        .size(22.0, 20.0)
+        .center()
+        .radius(6.0)
+        .cursor(rune::Cursor::Pointer)
+        .hover(theme.foreground.alpha(0.06))
+        .press(theme.foreground.alpha(0.12))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
+        .on_press(|app: &mut QraftApp| {
+            let _ = crate::tools::editor::open_completion(app);
+        })
+        .child(glyph(&icons::Sparkles, 13.0, theme.muted_foreground))
 }
 
 fn find_toggle(
