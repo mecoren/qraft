@@ -924,11 +924,31 @@ export interface EditorTextHit {
   preview: string;
 }
 
+/** 单文件分组内的命中行（含首个命中区间，供行内高亮切片）。 */
+export interface EditorSearchMatch extends EditorTextHit {
+  matchStart: number;
+  matchEnd: number;
+}
+
+/** 按打开标签分组的文本搜索结果（count 为真实命中行数，matches 受批次上限截断）。 */
+export interface EditorSearchGroup {
+  docId: number;
+  title: string;
+  path: string | null;
+  count: number;
+  matches: EditorSearchMatch[];
+  truncated: boolean;
+}
+
 export interface EditorSearchOptions {
   caseSensitive: boolean;
   wholeWord: boolean;
   regex: boolean;
 }
+
+/** 单个文件每次渲染的命中行批次（与 Tauri `MATCH_BATCH_SIZE` 同口径）。 */
+export const EDITOR_SEARCH_BATCH = 50;
+const MAX_SEARCH_PREVIEW_CHARS = 300;
 
 function buildEditorSearch(query: string, opts: EditorSearchOptions): RegExp | null {
   if (query === "") return null;
@@ -941,34 +961,145 @@ function buildEditorSearch(query: string, opts: EditorSearchOptions): RegExp | n
   }
 }
 
-/** 搜索所有打开标签的文本内容（最多 100 条命中；正则非法时 error=true）。 */
+function buildEditorSearchMatch(
+  doc: { id: number; title: string; path: string | null },
+  rawLine: string,
+  lineIndex: number,
+  hitStart: number,
+  hitLen: number,
+): EditorSearchMatch {
+  let preview = rawLine;
+  let matchStart = hitStart;
+  if (rawLine.length > MAX_SEARCH_PREVIEW_CHARS) {
+    const start = Math.max(0, hitStart - Math.floor((MAX_SEARCH_PREVIEW_CHARS - hitLen) / 2));
+    preview = rawLine.slice(start, start + MAX_SEARCH_PREVIEW_CHARS);
+    matchStart = hitStart - start;
+  }
+  return {
+    docId: doc.id,
+    title: doc.title,
+    path: doc.path,
+    line: lineIndex + 1,
+    col: hitStart + 1,
+    preview,
+    matchStart,
+    matchEnd: Math.min(preview.length, matchStart + hitLen),
+  };
+}
+
+/**
+ * 搜索所有打开标签（按文件分组；每文件最多返回 limit 条命中行）。
+ * `count` 为真实命中行数（一行内多处只计 1 行），`truncated` 表示 matches 被批次上限截断。
+ */
+export function searchEditorGroups(
+  query: string,
+  opts: EditorSearchOptions,
+  limit = EDITOR_SEARCH_BATCH,
+): { groups: EditorSearchGroup[]; total: number; loaded: number; error: boolean } {
+  const matcher = buildEditorSearch(query, opts);
+  if (!matcher) return { groups: [], total: 0, loaded: 0, error: query !== "" };
+  const groups: EditorSearchGroup[] = [];
+  let total = 0;
+  let loaded = 0;
+  for (const doc of editorState().docs) {
+    const lines = doc.content.split("\n");
+    const matches: EditorSearchMatch[] = [];
+    let count = 0;
+    for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+      const line = lines[lineIndex] ?? "";
+      matcher.lastIndex = 0;
+      let first: RegExpExecArray | null = null;
+      let match: RegExpExecArray | null;
+      while ((match = matcher.exec(line)) !== null) {
+        if (!first) first = match;
+        if (match[0].length === 0) matcher.lastIndex += 1;
+      }
+      if (!first) continue;
+      count += 1;
+      if (matches.length < limit) {
+        matches.push(buildEditorSearchMatch(doc, line, lineIndex, first.index, first[0].length));
+      }
+    }
+    if (count > 0) {
+      total += count;
+      loaded += matches.length;
+      groups.push({
+        docId: doc.id,
+        title: doc.title,
+        path: doc.path,
+        count,
+        matches,
+        truncated: matches.length < count,
+      });
+    }
+  }
+  return { groups, total, loaded, error: false };
+}
+
+/** 行内命中区间（供搜索结果的预览行高亮；与搜索/替换同匹配器）。 */
+export function editorSearchRanges(
+  line: string,
+  query: string,
+  opts: EditorSearchOptions,
+): Array<{ start: number; end: number }> {
+  const matcher = buildEditorSearch(query, opts);
+  if (!matcher) return [];
+  const ranges: Array<{ start: number; end: number }> = [];
+  matcher.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = matcher.exec(line)) !== null) {
+    if (match[0].length > 0) ranges.push({ start: match.index, end: match.index + match[0].length });
+    if (match[0].length === 0) matcher.lastIndex += 1;
+  }
+  return ranges;
+}
+
+/** 搜索所有打开标签的文本内容（扁平命中；正则非法时 error=true）。 */
 export function searchEditorTabs(
   query: string,
   opts: EditorSearchOptions,
 ): { hits: EditorTextHit[]; error: boolean } {
-  const matcher = buildEditorSearch(query, opts);
-  if (!matcher) return { hits: [], error: query !== "" };
+  const { groups, error } = searchEditorGroups(query, opts);
   const hits: EditorTextHit[] = [];
-  for (const doc of editorState().docs) {
-    const lines = doc.content.split("\n");
-    for (let lineIndex = 0; lineIndex < lines.length && hits.length < 100; lineIndex += 1) {
-      const line = lines[lineIndex] ?? "";
-      matcher.lastIndex = 0;
-      let match: RegExpExecArray | null;
-      while ((match = matcher.exec(line)) !== null && hits.length < 100) {
-        hits.push({
-          docId: doc.id,
-          title: doc.title,
-          path: doc.path,
-          line: lineIndex + 1,
-          col: match.index + 1,
-          preview: line.trim().slice(0, 120),
-        });
-        if (match[0].length === 0) matcher.lastIndex += 1;
-      }
+  for (const group of groups) {
+    for (const match of group.matches) {
+      hits.push({
+        docId: match.docId,
+        title: match.title,
+        path: match.path,
+        line: match.line,
+        col: match.col,
+        preview: match.preview,
+      });
     }
   }
-  return { hits, error: false };
+  return { hits, error };
+}
+
+/** 在单个打开标签内替换全部匹配（逐文件替换；大文件只读标签不参与）。 */
+export function replaceInEditorDoc(
+  docId: number,
+  query: string,
+  replacement: string,
+  opts: EditorSearchOptions,
+): { replaced: number; error: boolean } {
+  const matcher = buildEditorSearch(query, opts);
+  if (!matcher) return { replaced: 0, error: query !== "" };
+  const state = editorState();
+  const doc = state.docs.find((item) => item.id === docId);
+  if (!doc || doc.largeFile) return { replaced: 0, error: false };
+  let replaced = 0;
+  matcher.lastIndex = 0;
+  const next = doc.content.replace(matcher, () => {
+    replaced += 1;
+    return replacement;
+  });
+  if (replaced === 0 || next === doc.content) return { replaced: 0, error: false };
+  patch({
+    docs: state.docs.map((item) => (item.id === docId ? { ...item, content: next } : item)),
+  });
+  void persistNow();
+  return { replaced, error: false };
 }
 
 /** 在所有打开标签中替换全部匹配（返回替换次数；正则非法时 error=true）。 */
