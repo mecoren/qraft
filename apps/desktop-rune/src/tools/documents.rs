@@ -4071,6 +4071,214 @@ pub fn export_markdown_html(app: &mut QraftApp, tx: &mut Tx) {
     });
 }
 
+/// Markdown 源码查找匹配器；空查询返回 `None`，非法正则返回错误。
+pub fn markdown_matcher(state: &ToolState) -> Result<Option<regex::Regex>, String> {
+    let query = state.markdown_find.query.text.trim();
+    if query.is_empty() {
+        return Ok(None);
+    }
+    let mut pattern = if state.markdown_find.regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    if state.markdown_find.whole_word {
+        pattern = format!(r"\b(?:{pattern})\b");
+    }
+    regex::RegexBuilder::new(&pattern)
+        .case_insensitive(!state.markdown_find.case_sensitive)
+        .build()
+        .map(Some)
+        .map_err(|error| error.to_string())
+}
+
+/// Markdown 源码全部查找命中（字节范围）。
+pub fn markdown_find_matches(state: &ToolState) -> Result<Vec<(usize, usize)>, String> {
+    let Some(matcher) = markdown_matcher(state)? else {
+        return Ok(Vec::new());
+    };
+    Ok(matcher
+        .find_iter(&state.input.text)
+        .map(|found| (found.start(), found.end()))
+        .collect())
+}
+
+/// 打开 Markdown 源码查找条；预览/富文本模式下切到分屏保证源码与命中可见。
+pub fn open_markdown_find(app: &mut QraftApp) {
+    let should_split = app.tools.get("markdown_editor").is_some_and(|state| {
+        matches!(
+            state.markdown_view_mode,
+            MarkdownViewMode::Preview | MarkdownViewMode::Rich
+        )
+    });
+    if should_split {
+        set_markdown_view_mode(app, MarkdownViewMode::Split);
+    }
+    if let Some(state) = app.tools.get_mut("markdown_editor") {
+        state.markdown_find.open = true;
+    }
+}
+
+/// 关闭 Markdown 源码查找条。
+pub fn close_markdown_find(app: &mut QraftApp) {
+    if let Some(state) = app.tools.get_mut("markdown_editor") {
+        state.markdown_find.open = false;
+    }
+}
+
+/// 下一个 / 上一个命中在区间列表中的下标；当前选区正好命中时按环步进。
+fn next_match_index(
+    ranges: &[(usize, usize)],
+    selection: Option<(usize, usize)>,
+    caret: usize,
+    forward: bool,
+) -> usize {
+    if let Some(selected) = selection
+        && let Some(index) = ranges.iter().position(|range| *range == selected)
+    {
+        return if forward {
+            (index + 1) % ranges.len()
+        } else {
+            (index + ranges.len() - 1) % ranges.len()
+        };
+    }
+    if forward {
+        ranges
+            .iter()
+            .position(|&(start, _)| start >= caret)
+            .unwrap_or(0)
+    } else {
+        ranges
+            .iter()
+            .rposition(|&(_, end)| end <= caret)
+            .unwrap_or(ranges.len() - 1)
+    }
+}
+
+/// 跳到下一个 / 上一个 Markdown 源码命中并选中（预览/富文本自动切分屏）。
+pub fn markdown_find_step(app: &mut QraftApp, forward: bool) {
+    let (ranges, selection, caret) = {
+        let Some(state) = app.tools.get("markdown_editor") else {
+            return;
+        };
+        match markdown_find_matches(state) {
+            Ok(ranges) if !ranges.is_empty() => {
+                let selection = if state.input.anchor == state.input.focus {
+                    None
+                } else {
+                    Some((
+                        state.input.anchor.min(state.input.focus),
+                        state.input.anchor.max(state.input.focus),
+                    ))
+                };
+                (ranges, selection, state.input.focus)
+            }
+            _ => return,
+        }
+    };
+    let index = next_match_index(&ranges, selection, caret, forward);
+    let (start, end) = ranges[index];
+    let Some(state) = app.tools.get_mut("markdown_editor") else {
+        return;
+    };
+    state.input.set_selection(start, end);
+    state.input.focused = true;
+    state.markdown_active_outline = None;
+}
+
+/// 替换当前选区（必须正好是一个命中；否则先跳到下一个命中）。
+pub fn markdown_replace_current(app: &mut QraftApp) -> usize {
+    let prepared = {
+        let Some(state) = app.tools.get("markdown_editor") else {
+            return 0;
+        };
+        let Ok(Some(matcher)) = markdown_matcher(state) else {
+            return 0;
+        };
+        let Ok(ranges) = markdown_find_matches(state) else {
+            return 0;
+        };
+        let selection = (
+            state.input.anchor.min(state.input.focus),
+            state.input.anchor.max(state.input.focus),
+        );
+        if state.input.anchor == state.input.focus || !ranges.contains(&selection) {
+            None
+        } else {
+            let selected = state.input.text.get(selection.0..selection.1).unwrap_or("");
+            let replacement = state.markdown_find.replace.text.clone();
+            let inserted = if state.markdown_find.regex {
+                matcher.replace(selected, replacement.as_str()).into_owned()
+            } else {
+                replacement
+            };
+            let mut next = String::with_capacity(
+                state.input.text.len() + inserted.len().saturating_sub(selected.len()),
+            );
+            next.push_str(&state.input.text[..selection.0]);
+            next.push_str(&inserted);
+            next.push_str(&state.input.text[selection.1..]);
+            Some((next, selection.0 + inserted.len()))
+        }
+    };
+    let Some((next, caret)) = prepared else {
+        markdown_find_step(app, true);
+        return 0;
+    };
+    {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return 0;
+        };
+        state.input.replace_text_recorded(next);
+        state.input.set_selection(caret, caret);
+        state.input.focused = true;
+        state.markdown_active_outline = None;
+        stash_active_markdown_raw(state);
+    }
+    persist_markdown_workspace(app);
+    1
+}
+
+/// 替换 Markdown 源码全部命中；正则模式支持 `$1`/`${name}` 捕获组。
+pub fn markdown_replace_all(app: &mut QraftApp) -> usize {
+    let prepared = {
+        let Some(state) = app.tools.get("markdown_editor") else {
+            return 0;
+        };
+        let Ok(Some(matcher)) = markdown_matcher(state) else {
+            return 0;
+        };
+        let text = state.input.text.clone();
+        let count = matcher.find_iter(&text).count();
+        if count == 0 {
+            return 0;
+        }
+        let replacement = state.markdown_find.replace.text.clone();
+        let next = if state.markdown_find.regex {
+            matcher
+                .replace_all(&text, replacement.as_str())
+                .into_owned()
+        } else {
+            matcher
+                .replace_all(&text, regex::NoExpand(&replacement))
+                .into_owned()
+        };
+        (next, count)
+    };
+    let (next, count) = prepared;
+    {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return 0;
+        };
+        state.input.replace_text_recorded(next);
+        state.input.set_selection(0, 0);
+        state.markdown_active_outline = None;
+        stash_active_markdown_raw(state);
+    }
+    persist_markdown_workspace(app);
+    count
+}
+
 /// 解析 Markdown 预览块（仅测试使用；视图改由 rune-kit Markdown 渲染）。
 #[cfg(test)]
 #[must_use]
@@ -4090,9 +4298,11 @@ pub fn markdown_wrap(app: &mut QraftApp, left: &str, right: &str, placeholder: &
     let end = boundary(&edit.text, end);
     let selected = edit.text.get(start..end).unwrap_or_default().to_string();
     let (inserted, selection) = wrap_text(&selected, left, right, placeholder);
-    edit.text.replace_range(start..end, &inserted);
-    edit.anchor = start + selection.0;
-    edit.focus = start + selection.1;
+    let mut next = edit.text.clone();
+    next.replace_range(start..end, &inserted);
+    edit.replace_text_recorded(next);
+    edit.set_selection(start + selection.0, start + selection.1);
+    edit.focused = true;
 }
 
 /// 给选区覆盖的每一行加前缀；无选区时只处理光标所在行。
@@ -4125,9 +4335,12 @@ pub fn markdown_prefix(app: &mut QraftApp, prefix: &str) {
         inserted.push_str(prefix);
         inserted.push_str(line);
     }
-    edit.text.replace_range(line_start..line_end, &inserted);
-    edit.anchor = line_start + cursor_line + cursor_shift;
-    edit.focus = edit.anchor;
+    let mut next = edit.text.clone();
+    next.replace_range(line_start..line_end, &inserted);
+    edit.replace_text_recorded(next);
+    let caret = line_start + cursor_line + cursor_shift;
+    edit.set_selection(caret, caret);
+    edit.focused = true;
 }
 
 /// 在光标处插入模板。
@@ -4137,9 +4350,12 @@ pub fn markdown_insert(app: &mut QraftApp, template: &str) {
     };
     let edit = &mut state.input;
     let at = boundary(&edit.text, edit.focus.min(edit.text.len()));
-    edit.text.insert_str(at, template);
-    edit.anchor = at + template.len();
-    edit.focus = edit.anchor;
+    let mut next = edit.text.clone();
+    next.insert_str(at, template);
+    edit.replace_text_recorded(next);
+    let caret = at + template.len();
+    edit.set_selection(caret, caret);
+    edit.focused = true;
 }
 
 fn wrap_text(
@@ -5229,5 +5445,85 @@ mod tests {
         app.tool_state("pdf_editor").pdf_zoom = 0.6;
         step_pdf_zoom(&mut app, -0.5);
         assert!((app.tool_state("pdf_editor").pdf_zoom - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn markdown_find_matches_step_replace_and_supports_regex_captures() {
+        let (mut app, _dir) = markdown_app();
+        app.open_tool("markdown_editor");
+        {
+            let state = app.tool_state("markdown_editor");
+            state.input = TextEdit::new("alpha alpha\nBeta alpha");
+            state.saved_text = state.input.text.clone();
+            state.markdown_find.open = true;
+            state.markdown_find.query = TextEdit::new("alpha");
+            state.markdown_find.replace = TextEdit::new("X");
+        }
+        let ranges = markdown_find_matches(app.tool_state("markdown_editor")).expect("valid query");
+        assert_eq!(ranges, vec![(0, 5), (6, 11), (17, 22)]);
+        let ranges = ranges.as_slice();
+        assert_eq!(next_match_index(ranges, None, 0, true), 0);
+        assert_eq!(next_match_index(ranges, Some((0, 5)), 5, true), 1);
+        assert_eq!(next_match_index(ranges, Some((0, 5)), 5, false), 2);
+        assert_eq!(next_match_index(ranges, Some((17, 22)), 22, true), 0);
+
+        markdown_find_step(&mut app, true);
+        assert_eq!(app.tool_state("markdown_editor").input.selected(), "alpha");
+        markdown_find_step(&mut app, true);
+        assert_eq!(app.tool_state("markdown_editor").input.range(), (6, 11));
+        assert_eq!(markdown_replace_current(&mut app), 1);
+        assert_eq!(
+            app.tool_state("markdown_editor").input.text,
+            "alpha X\nBeta alpha"
+        );
+
+        {
+            let state = app.tool_state("markdown_editor");
+            state.markdown_find.query = TextEdit::new(r"(\w+) (\w+)");
+            state.markdown_find.replace = TextEdit::new("$2-$1");
+            state.markdown_find.regex = true;
+        }
+        assert_eq!(markdown_replace_all(&mut app), 2);
+        assert_eq!(
+            app.tool_state("markdown_editor").input.text,
+            "X-alpha\nalpha-Beta"
+        );
+
+        // 整词 + 区分大小写只命中完整单词。
+        {
+            let state = app.tool_state("markdown_editor");
+            state.markdown_find.query = TextEdit::new("ALPHA");
+            state.markdown_find.regex = false;
+            state.markdown_find.whole_word = true;
+            state.markdown_find.case_sensitive = true;
+        }
+        assert_eq!(
+            markdown_find_matches(app.tool_state("markdown_editor")).expect("valid query"),
+            Vec::<(usize, usize)>::new()
+        );
+        {
+            let state = app.tool_state("markdown_editor");
+            state.markdown_find.query = TextEdit::new("alpha");
+            state.markdown_find.case_sensitive = false;
+        }
+        assert_eq!(
+            markdown_find_matches(app.tool_state("markdown_editor"))
+                .expect("valid query")
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn markdown_open_find_switches_preview_and_rich_to_split() {
+        let (mut app, _dir) = markdown_app();
+        app.open_tool("markdown_editor");
+        set_markdown_view_mode(&mut app, MarkdownViewMode::Preview);
+        open_markdown_find(&mut app);
+        let state = app.tool_state("markdown_editor");
+        assert!(state.markdown_find.open);
+        assert_eq!(state.markdown_view_mode, MarkdownViewMode::Split);
+        close_markdown_find(&mut app);
+        assert!(!app.tool_state("markdown_editor").markdown_find.open);
     }
 }
