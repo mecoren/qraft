@@ -18,7 +18,7 @@
 | P3 门禁与测试 | 交互/本地化/IP 参数单测；`verify-release.sh` 校验源码白名单仅 `ip-api.com`；刷新对标报告 | 单测全绿；`check.sh` 与 `parity-report --check` 通过 | 0.8h | ✅ |
 | P4 1.9.0 发版 | 版本 1.9.0/11；双更新日志；README/PARITY/RELEASE/PERF/PLAN 同步；签名产物与灰度回滚 | `release.sh`、`verify-release.sh`×2、`rollout.json` 全流程通过 | 1.5h | ✅ |
 | P5 设备走查与性能 | 隔离模拟器走查中英文、触感、返回与主路径；3 轮性能采样 | 无崩溃/溢出；冷/温启动与 PSS 回填 `PERF.md` | 1.0h | ✅ |
-| P6 复验合并 | 全量复验×2、账本回填、合并 `main` | 全部门禁退出 0；工作区干净；`main` 包含全部提交 | 0.5h | 🔄 |
+| P6 复验合并 | 全量复验×2、账本回填、合并 `main` | 全部门禁退出 0；工作区干净；`main` 包含全部提交 | 0.5h | ✅ |
 
 ### 1.9.0 验收 Oracle
 
