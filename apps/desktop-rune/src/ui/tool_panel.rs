@@ -437,7 +437,15 @@ fn choose_file_button(
                 tx.open_file(options, callback);
             }
         })
-        .child(glyph(&icons::FolderOpen, 13.0, theme.muted_foreground))
+        .child(glyph(
+            if picker.folder {
+                &icons::FolderOpen
+            } else {
+                &icons::FileText
+            },
+            13.0,
+            theme.muted_foreground,
+        ))
         .child(
             rune::text(if picker.folder {
                 bi(lang, "选择文件夹", "Choose folder")
@@ -514,47 +522,10 @@ fn dropzone(
                 .wrap(),
         );
     }
-    let analyzer_file_mode = tool_id == "folder_analyzer" && state.str_value("mode") == "file";
     let mut actions = row()
         .items_center()
         .gap(8.0)
         .child(choose_file_button(picker, theme, lang, tool_id));
-    if analyzer_file_mode {
-        actions = actions.child(
-            row()
-                .key("choose-single-file")
-                .role("button")
-                .label(bi(lang, "选择文件", "Choose file").to_string())
-                .focusable(true)
-                .press_on_return()
-                .h(26.0)
-                .items_center()
-                .gap(6.0)
-                .px(10.0)
-                .radius(6.0)
-                .fill(theme.muted)
-                .border(1.0, theme.border)
-                .cursor(rune::Cursor::Pointer)
-                .hover(theme.foreground.alpha(0.05))
-                .on_press(move |app: &mut QraftApp, tx: &mut Tx| {
-                    let options = FileDialogOptions {
-                        title: bi(app.lang, "选择文件", "Choose file").to_string(),
-                        ..FileDialogOptions::default()
-                    };
-                    tx.open_file(options, |app: &mut QraftApp, result, _tx| {
-                        if let Ok(Some(path)) = result {
-                            app.set_file("folder_analyzer", path);
-                        }
-                    });
-                })
-                .child(glyph(&icons::FileText, 13.0, theme.muted_foreground))
-                .child(
-                    rune::text(bi(lang, "选择文件", "Choose file"))
-                        .font(ui::small())
-                        .color(theme.foreground),
-                ),
-        );
-    }
     actions = actions.child(if current.is_some() {
         icon_action(
             &icons::X,
@@ -2709,9 +2680,6 @@ fn json_tree_card(
     lang: Lang,
     actions: El,
 ) -> El {
-    let mut paths = std::collections::BTreeSet::new();
-    collect_json_container_paths(value, "$", &mut paths);
-    let expand_paths = paths;
     let actions = row()
         .items_center()
         .gap(2.0)
@@ -2719,10 +2687,20 @@ fn json_tree_card(
             &icons::ChevronDown,
             bi(lang, "展开全部", "Expand all"),
             theme,
-            move |app: &mut QraftApp| {
-                app.tool_state("json_formatter")
-                    .json_tree_expanded
-                    .clone_from(&expand_paths);
+            |app: &mut QraftApp| {
+                // 仅在点击时解析并遍历容器路径，避免每帧为按钮预收集整棵树。
+                let expanded = {
+                    let state = app.tool_state("json_formatter");
+                    serde_json::from_str::<serde_json::Value>(&state.output_text)
+                        .ok()
+                        .map(|value| {
+                            let mut paths = std::collections::BTreeSet::new();
+                            collect_json_container_paths(&value, "$", &mut paths);
+                            paths
+                        })
+                        .unwrap_or_default()
+                };
+                app.tool_state("json_formatter").json_tree_expanded = expanded;
             },
         ))
         .child(icon_action(
@@ -3764,11 +3742,15 @@ fn folder_file_body(
             || category.to_string(),
             |magic| format!("{category} (magic: {magic})"),
         );
-    let size_value = format!(
-        "{} ({} B)",
-        crate::tools::media::format_bytes(file.size_bytes),
-        file.size_bytes
-    );
+    let size_value = if file.size_bytes >= 1024 {
+        format!(
+            "{} ({} B)",
+            crate::tools::media::format_bytes(file.size_bytes),
+            file.size_bytes
+        )
+    } else {
+        format!("{} B", file.size_bytes)
+    };
     let mut rows_spec: Vec<(String, String, Option<String>)> = vec![
         (
             bi(lang, "路径", "Path").to_string(),
@@ -3802,6 +3784,17 @@ fn folder_file_body(
     ));
     let mut list = col().w_full().gap(4.0);
     for (index, (label, value, copy)) in rows_spec.into_iter().enumerate() {
+        let value_el = rune::text(value.clone())
+            .font(ui::code())
+            .color(theme.foreground)
+            .grow(1.0)
+            .min_w(0.0);
+        let value_el = if copy.is_some() {
+            // 连续十六进制不可折行：截断展示并提供完整值悬浮提示，复制按钮固定在行尾。
+            value_el.truncate().help_when_truncated(value)
+        } else {
+            value_el.wrap()
+        };
         let mut row = row()
             .key(format!("folder-inspect-row-{index}"))
             .w_full()
@@ -3813,14 +3806,7 @@ fn folder_file_body(
                     .color(theme.muted_foreground)
                     .w(128.0),
             )
-            .child(
-                rune::text(value)
-                    .font(ui::code())
-                    .color(theme.foreground)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .wrap(),
-            );
+            .child(value_el);
         if let Some(sha) = copy {
             let label = bi(lang, "复制 SHA-256", "Copy SHA-256").to_string();
             let hint = label.clone();
@@ -3837,6 +3823,8 @@ fn folder_file_body(
                     .radius(4.0)
                     .cursor(rune::Cursor::Pointer)
                     .hover(theme.foreground.alpha(0.08))
+                    .press(theme.foreground.alpha(0.12))
+                    .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
                     .on_press(move |app: &mut QraftApp, tx: &mut Tx| {
                         app.copy_with_toast(tx, &sha, "SHA-256");
                     })
@@ -3883,7 +3871,14 @@ fn folder_file_body(
                     .font(ui::small_medium())
                     .color(theme.muted_foreground),
             )
-            .child(preview);
+            .child(
+                rune::el()
+                    .w_full()
+                    .radius(10.0)
+                    .border(1.0, theme.border)
+                    .clip_rounded(10.0)
+                    .child(preview),
+            );
     }
     body.scroll_bar_styled(ui::scroll_style(kit, theme))
 }

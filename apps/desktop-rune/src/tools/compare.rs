@@ -208,24 +208,31 @@ pub fn poll_autosave(app: &mut QraftApp) -> bool {
     if app.current_tool != Some("text_compare") || app.page != Page::Tool || app.overlay.is_some() {
         return false;
     }
-    let Some(state) = app.tools.get_mut("text_compare") else {
-        return false;
+    let dirty = {
+        let Some(state) = app.tools.get_mut("text_compare") else {
+            return false;
+        };
+        if !state.compare_loaded {
+            return false;
+        }
+        if state
+            .compare_last_persist
+            .is_some_and(|last| last.elapsed() < PERSIST_INTERVAL)
+        {
+            return false;
+        }
+        stash_active(state);
+        if fingerprint(state) == state.compare_persist_fingerprint {
+            // 干净态也推进节拍：空闲时不每帧写回/哈希全文（仅在 800ms 窗口后检查一次）。
+            state.compare_last_persist = Some(Instant::now());
+            false
+        } else {
+            true
+        }
     };
-    if !state.compare_loaded {
-        return false;
+    if dirty {
+        persist_workspace(app);
     }
-    stash_active(state);
-    let current = fingerprint(state);
-    if current == state.compare_persist_fingerprint {
-        return false;
-    }
-    if state
-        .compare_last_persist
-        .is_some_and(|last| last.elapsed() < PERSIST_INTERVAL)
-    {
-        return false;
-    }
-    persist_workspace(app);
     false
 }
 
@@ -572,6 +579,52 @@ mod tests {
         let title = derive_title(&long, "compare-3");
         assert_eq!(title.chars().count(), TITLE_MAX + 1);
         assert!(title.ends_with('…'));
+    }
+
+    #[test]
+    fn poll_autosave_throttles_clean_ticks_and_persists_dirty() {
+        let mut app = isolated_app("autosave");
+        app.open_tool("text_compare");
+        {
+            let state = app.tool_state("text_compare");
+            state.input = TextEdit::new("left");
+            state.second = TextEdit::new("right");
+        }
+        assert!(!poll_autosave(&mut app));
+        assert_eq!(app.prefs.compare_workspace.docs.len(), 1);
+        let saved_fingerprint = app.tool_state("text_compare").compare_persist_fingerprint;
+
+        // 节流窗口内再次轮询直接返回。
+        assert!(!poll_autosave(&mut app));
+        // 窗口已过且内容未变：推进节拍但不重写。
+        app.tool_state("text_compare").compare_last_persist = Some(
+            Instant::now()
+                .checked_sub(Duration::from_secs(1))
+                .expect("instant in the past"),
+        );
+        assert!(!poll_autosave(&mut app));
+        let state = app.tool_state("text_compare");
+        assert_eq!(state.compare_persist_fingerprint, saved_fingerprint);
+        assert!(
+            state
+                .compare_last_persist
+                .expect("clean tick records throttle time")
+                .elapsed()
+                < Duration::from_secs(1)
+        );
+
+        // 内容变化且窗口已过：自动持久化新正文。
+        {
+            let state = app.tool_state("text_compare");
+            state.input = TextEdit::new("changed");
+            state.compare_last_persist = Some(
+                Instant::now()
+                    .checked_sub(Duration::from_secs(1))
+                    .expect("instant in the past"),
+            );
+        }
+        assert!(!poll_autosave(&mut app));
+        assert_eq!(app.prefs.compare_workspace.docs[0].original, "changed");
     }
 
     fn block(
