@@ -3974,12 +3974,25 @@ alpha gamma
             state.status = Some("+2 -1".to_string());
         }
     }),
+    ("compare-inline", |app| {
+        app.open_tool("text_compare");
+        let state = app.tool_state("text_compare");
+        state.input = TextEdit::new("alpha\nbeta\ngamma\ndelta\n");
+        state.second = TextEdit::new("alpha\nBETA\ngamma\ndelta\nepsilon\n");
+        state.compare_inline = true;
+        let input = format!("{}\n---\n{}", state.input.text, state.second.text);
+        let values = state.snapshot_values();
+        if let Some(compare) = crate::tools::run::build_compare(&input, &values) {
+            state.compare = Some(compare);
+            state.status = Some("+2 -1".to_string());
+        }
+    }),
     ("json-tree", |app| {
         app.open_tool("json_formatter");
         let state = app.tool_state("json_formatter");
         state.set_value("view", serde_json::json!("tree"));
         state.output_text =
-            r#"{"name":"qraft","version":"0.3.8","tools":46,"themes":["daylight","obsidian"],"nested":{"ok":true}}"#
+            r##"{"name":"qraft","version":"0.3.8","tools":46,"themes":["daylight","obsidian"],"nested":{"ok":true},"site":"https://example.com","bg":"#ff8800","created":"2026-12-22T01:02:03Z"}"##
                 .to_string();
         state.output = TextEdit::new(state.output_text.clone());
         state.json_tree_expanded.insert("$.themes".to_string());

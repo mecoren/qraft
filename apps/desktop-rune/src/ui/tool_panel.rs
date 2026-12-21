@@ -3286,10 +3286,9 @@ fn compare_output_card(
             theme,
             false,
         ))
-        .child(ghost_action_tx(
+        .child(icon_action_tx(
             &icons::Download,
             bi(lang, "导出补丁", "Export patch"),
-            !state.output_text.is_empty(),
             theme,
             |app: &mut QraftApp, tx: &mut Tx| {
                 let patch = crate::tools::run::compare_patch(app);
@@ -3319,10 +3318,9 @@ fn compare_output_card(
                 });
             },
         ))
-        .child(ghost_action_tx(
+        .child(icon_action_tx(
             &icons::Copy,
             bi(lang, "复制", "Copy"),
-            !state.output_text.is_empty(),
             theme,
             |app: &mut QraftApp, tx| tools::copy_output(app, tx),
         ));
@@ -3336,10 +3334,8 @@ fn compare_output_card(
             .focusable(true)
             .press_on_return()
             .help(bi(lang, "切换并排 / 行内视图", "Toggle side-by-side / inline").to_string())
-            .h(22.0)
-            .items_center()
-            .gap(4.0)
-            .px(6.0)
+            .size(22.0, 20.0)
+            .center()
             .radius(6.0)
             .fill(if inline {
                 theme.primary.alpha(0.14)
@@ -3361,16 +3357,7 @@ fn compare_output_card(
                 } else {
                     theme.muted_foreground
                 },
-            ))
-            .child(
-                rune::text(bi(lang, "行内视图", "Inline view"))
-                    .font(ui::small())
-                    .color(if inline {
-                        theme.foreground
-                    } else {
-                        theme.muted_foreground
-                    }),
-            ),
+            )),
     );
     let hide_unchanged = state.compare_hide_unchanged;
     actions = actions.child(
@@ -3378,12 +3365,12 @@ fn compare_output_card(
             .key("compare-hide-unchanged")
             .role("button")
             .label(bi(lang, "隐藏未变更", "Hide unchanged").to_string())
+            .checked(hide_unchanged)
             .focusable(true)
             .press_on_return()
-            .h(22.0)
-            .items_center()
-            .gap(4.0)
-            .px(6.0)
+            .help(bi(lang, "隐藏未变更行", "Hide unchanged lines").to_string())
+            .size(22.0, 20.0)
+            .center()
             .radius(6.0)
             .fill(if hide_unchanged {
                 theme.primary.alpha(0.14)
@@ -3405,16 +3392,7 @@ fn compare_output_card(
                 } else {
                     theme.muted_foreground
                 },
-            ))
-            .child(
-                rune::text(bi(lang, "隐藏未变更", "Hide unchanged"))
-                    .font(ui::small())
-                    .color(if hide_unchanged {
-                        theme.foreground
-                    } else {
-                        theme.muted_foreground
-                    }),
-            ),
+            )),
     );
     if block_count > 0 {
         actions = actions.child(
@@ -3425,7 +3403,8 @@ fn compare_output_card(
                 block_count
             ))
             .font(ui::small())
-            .color(theme.muted_foreground),
+            .color(theme.muted_foreground)
+            .pr(4.0),
         );
     }
     if let Some(status) = &state.status {
