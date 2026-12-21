@@ -570,7 +570,9 @@ fn dropzone(
         .w_full()
         .items_center()
         .justify_center()
+        .fill(theme.card)
         .border(1.0, theme.border)
+        .border_dash(5.0, 4.0)
         .radius(14.0)
         .child(body)
 }
@@ -1966,7 +1968,9 @@ fn compare_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
             );
         }
         if active {
-            row_el = row_el.fill(theme.muted);
+            row_el = row_el
+                .fill(theme.muted)
+                .border_sides([0.0, 0.0, 2.0, 0.0], theme.primary);
         } else {
             row_el = ui::interactive_row(row_el, theme, 5.0);
         }
@@ -2050,7 +2054,9 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
             );
         }
         if active {
-            tab = tab.fill(theme.muted);
+            tab = tab
+                .fill(theme.muted)
+                .border_sides([0.0, 0.0, 2.0, 0.0], theme.primary);
         } else {
             tab = ui::interactive_row(tab, theme, 5.0);
         }
@@ -5029,7 +5035,9 @@ fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &rune::Cx<Qra
             list_row = list_row.border_sides([0.0, 0.0, 0.0, 2.0], theme.accent);
         }
         if active {
-            list_row = list_row.fill(ui::active_fill(theme));
+            list_row = list_row
+                .fill(ui::active_fill(theme))
+                .border_sides([0.0, 0.0, 0.0, 2.0], theme.primary);
         } else {
             list_row = ui::interactive_row(list_row, theme, 4.0);
         }

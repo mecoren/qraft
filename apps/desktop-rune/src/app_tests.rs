@@ -3243,3 +3243,31 @@ fn about_changelog_cards_are_keyboard_activatable() {
     });
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn welcome_quick_actions_open_palette_and_global_search() {
+    let dir =
+        std::env::temp_dir().join(format!("qraft-rune-welcome-actions-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    assert!(runtime.find("welcome-open-palette").is_some());
+    assert!(runtime.find("welcome-open-search").is_some());
+    runtime.click("welcome-open-palette");
+    runtime.frame(0.0);
+    runtime.update(|state, _| assert_eq!(state.overlay, Some(app::Overlay::Palette)));
+    runtime.update(|state, _| state.close_overlay());
+    runtime.frame(0.0);
+    runtime.click("welcome-open-search");
+    runtime.frame(0.0);
+    runtime.update(|state, _| assert_eq!(state.overlay, Some(app::Overlay::Search)));
+    let _ = std::fs::remove_dir_all(dir);
+}

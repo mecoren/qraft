@@ -214,7 +214,9 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                     .color(theme.ink_3),
             );
         if selected {
-            item = item.fill(ui::active_fill(theme));
+            item = item
+                .fill(ui::active_fill(theme))
+                .border_sides([0.0, 0.0, 0.0, 2.0], theme.primary);
         } else {
             item = item
                 .hover(ui::hover_fill(theme))

@@ -739,7 +739,7 @@ fn text_hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
         )
         .child(content);
     if selected {
-        row = row.fill(theme.accent);
+        row = row.fill(ui::active_fill(theme));
     } else {
         row = ui::interactive_row(row, theme, 4.0);
     }

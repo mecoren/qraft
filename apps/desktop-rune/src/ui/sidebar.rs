@@ -426,13 +426,21 @@ fn rail(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
         .child(footer)
 }
 
-/// 侧栏分组微标签：收藏 / 分类，弱化显示并留出上间距。
+/// 侧栏分组微标签：收藏 / 分类，弱化显示并留出上间距；右侧接发丝线收束视觉分组。
 fn section_label(label: &str, theme: &Theme) -> El {
-    row().w_full().px(10.0).pt(10.0).pb(2.0).child(
-        rune::text(label.to_string())
-            .font(ui::small())
-            .color(theme.ink_3),
-    )
+    row()
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .px(10.0)
+        .pt(10.0)
+        .pb(2.0)
+        .child(
+            rune::text(label.to_string())
+                .font(ui::small())
+                .color(theme.ink_3),
+        )
+        .child(rune::el().grow(1.0).h(1.0).fill(theme.sidebar_border))
 }
 
 fn category_row(
@@ -487,6 +495,16 @@ fn category_row(
                 .color(theme.sidebar_foreground)
                 .grow(1.0),
         )
+        .child(
+            rune::text(
+                catalog::by_category(category)
+                    .filter(|entry| entry.id != "text_editor")
+                    .count()
+                    .to_string(),
+            )
+            .font(ui::code())
+            .color(theme.ink_3),
+        )
         .child(glyph(chevron, 14.0, theme.muted_foreground))
 }
 
@@ -511,7 +529,9 @@ fn nav_row(
         .hover(ui::hover_fill(theme))
         .press(ui::press_fill(theme));
     if active {
-        content = content.fill(theme.sidebar_accent);
+        content = content
+            .fill(theme.sidebar_accent)
+            .border_sides([0.0, 0.0, 0.0, 2.0], theme.primary);
     }
     let row = content
         .child(glyph(
@@ -575,7 +595,9 @@ fn footer_row(
         .hover(ui::hover_fill(theme))
         .press(ui::press_fill(theme));
     if active {
-        row = row.fill(theme.sidebar_accent);
+        row = row
+            .fill(theme.sidebar_accent)
+            .border_sides([0.0, 0.0, 0.0, 2.0], theme.primary);
     }
     let row = row
         .child(glyph(

@@ -106,7 +106,9 @@ pub fn render(
             .press_on_return()
             .on_press(move |app: &mut QraftApp| app.settings_section = section);
         if active {
-            item = item.current(rune::Current::Page);
+            item = item
+                .current(rune::Current::Page)
+                .border_sides([0.0, 0.0, 0.0, 2.0], theme.primary);
         }
         nav = nav.child(item);
     }
@@ -158,9 +160,22 @@ pub fn render(
                 .gap(8.0)
                 .child(glyph(&icons::Settings, 16.0, theme.muted_foreground))
                 .child(
-                    rune::text(bi(lang, "设置", "Settings"))
-                        .font(ui::title())
-                        .color(theme.foreground),
+                    col()
+                        .gap(1.0)
+                        .child(
+                            rune::text(bi(lang, "设置", "Settings"))
+                                .font(ui::title())
+                                .color(theme.foreground),
+                        )
+                        .child(
+                            rune::text(bi(
+                                lang,
+                                "改动即时生效并保存到 prefs.json",
+                                "Changes apply instantly and save to prefs.json",
+                            ))
+                            .font(ui::small())
+                            .color(theme.muted_foreground),
+                        ),
                 ),
         )
         .child(

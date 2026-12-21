@@ -1916,7 +1916,11 @@ fn sheet_body(
                     },
                     move |_: &QraftApp, row_index| {
                         let cells = &rows[row_index];
-                        let mut line = row().w(total_width).h(24.0);
+                        let mut line = row().w(total_width).h(24.0).fill(if row_index % 2 == 1 {
+                            theme_copy.muted.alpha(0.28)
+                        } else {
+                            rune::Color::TRANSPARENT
+                        });
                         let number = rune::el()
                             .key(format!("office-row-number-{row_index}"))
                             .w(row_number_width)
@@ -1948,16 +1952,17 @@ fn sheet_body(
                                         .truncate(),
                                 );
                             if editable {
-                                cell_el = cell_el.cursor(rune::Cursor::Pointer).on_press(
-                                    move |app: &mut QraftApp| {
+                                cell_el = cell_el
+                                    .cursor(rune::Cursor::Pointer)
+                                    .hover(theme_copy.primary.alpha(0.06))
+                                    .on_press(move |app: &mut QraftApp| {
                                         documents::begin_sheet_cell_edit(
                                             app,
                                             row_index,
                                             index,
                                             value.clone(),
                                         );
-                                    },
-                                );
+                                    });
                             }
                             if row_index == 0 {
                                 cell_el = cell_el.fill(theme_copy.muted);
