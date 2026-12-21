@@ -34,12 +34,15 @@
 
 ## 2. 已登记剩余边界（不冒充完成）
 
-- 全局搜索文本模式：跨全部打开标签「全部替换」+ 命中 100 条上限；不提供逐文件替换、分页加载与行内高亮（Tauri SearchDialog 的差异项）。
-- JSON 格式化器：单文档编辑 + 50 条格式化历史；已补大整数/高精度小数精度告警（第 55 轮，
-  `findJsonPrecisionIssues` + `json-precision-warning`）；仍不提供 Tauri 的多文档标签/固定/重命名。
-- 文本比较：单文档 + 左右文件打开 + 折叠未变 + 补丁导出；已补差异块双向应用（第 55 轮，
-  `DiffView renderHunkActions` → `revertHunk`/`acceptHunk`）；仍不提供多文档标签、同步滚动与完整
-  「隐藏未变行」（等价由折叠未变 + 上下文 3 行覆盖）。
+> 第 56 轮（2026-12-22）已关闭：JSON 格式化器多文档标签（新建/关闭确认/固定/重命名/移动/拖拽排序 +
+> `json_formatter_docs_v1` 持久化）、文本比较多文档标签（`text_compare_docs_v1` + `text_compare_options_v1`）
+> 与 DiffView 分屏同步滚动核对、全局搜索按文件分组/行内命中高亮/50 条批次分页/逐文件替换、编辑器词级补全
+> （`completion` + `onCompletionRequest` + 工具栏「补全」按钮）。详见 `prd/nsh-migration/08-round56-delivery.md`。
+
+- 全局搜索文本模式：已按文件分组并支持每文件 50 条批次「加载更多」+ 行内高亮 + 逐文件/全部替换；命中统计按匹配行计，不提供 Tauri 的行内多命中独立计数。
+- JSON 格式化器：已支持多文档标签（新建/切换/关闭确认/固定/重命名/移动/拖拽排序与持久化）+ 50 条格式化历史 + 大整数/高精度小数精度告警；每文档缩进覆盖（Tauri 的 per-doc indent override）仍为全局缩进设置。
+- 文本比较：已支持多文档标签 + 左右文件打开 + 折叠未变 + 补丁导出 + 差异块双向应用；DiffView 分屏行对齐单纵向滚动天然同步滚动（nsh-base 原生），「隐藏未变行」由折叠未变 + 上下文 3 行覆盖。
+- 编辑器：已接入 nsh/base Editor `completion` 词级补全（文档标识符前缀 ≥2、最多 50 条、10 万字符窗口，工具栏「补全」按钮触发）；仍无 LSP / Minimap / 吸顶 / hover / 括号着色。
 - Markdown：不落盘粘贴图片资源、不提供打印导出（NSH 无打印通道）；外部修改冲突已由 N11.2 的 mtime 校验 + 冲突条覆盖。
 - 图片工具剪贴板图片通过「粘贴图片」按钮读取（与 QR「粘贴图片 / 选择图片」），不注册全局 Ctrl+V 捕获以免影响文本输入。
 - 颜色取色器使用 `nsh/base` ColorPicker + 12 预设色块，替代 Tauri 的原生 `<input type="color">`。

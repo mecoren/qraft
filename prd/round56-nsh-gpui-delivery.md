@@ -80,3 +80,17 @@
   BLOCKED（`node scripts/check-three-shell-external.mjs` 如实登记），不因本轮变更。
 - **不破坏既有契约**：`prefs.json` / `editor-workspace.json` 沿用原字段；新增工具文档 prefs key 用新键，
   读取侧做字段缺省与类型守卫。
+
+## 3. 执行结果（2026-12-22）
+
+| 节点 | 结果 | 验证读数 |
+| --- | --- | --- |
+| S0 | 同步 `origin/main` + 分支核验；版本核验（gpui-kit 1.1.0 / gpui 0.3.0 / gpui-fast 0.1.24 可选；nsh 0.10.1，nightly 2026-12-21 仍 0.10.0 不兼容不采用）；GPUI 升 gpui-kit `=1.1.0` + lock；计划落盘 | `cargo check --all-targets` 通过（4m38s）；`cargo test --locked` **652 passed**；`git branch -a --no-merged main` 为空 |
+| N1 | NSH JSON 格式化器多文档工作区（TabStrip 新建/切换/关闭确认/固定/重命名/移动/拖拽排序/中键关闭；`json_formatter_docs_v1` 持久化 + 首行派生标题） | `nsh check` 0 错误；`nsh test` **301 passed**；parity 13/13 |
+| N2 | NSH 文本比较多文档工作区（左右内容独立、`text_compare_docs_v1` + `text_compare_options_v1` 持久化；DiffView 分屏行对齐单滚动天然同步滚动） | `nsh check` 0 错误；`nsh test` **302 passed**；parity 13/13 |
+| N3 | NSH 全局搜索增强（按文件分组 + 行内命中高亮 + 每文件 50 条批次「加载更多」+ 逐文件替换 + 计数 `已载入/总数`） | `nsh check` 0 错误；`nsh test` **303 passed**；parity 13/13 |
+| N4 | NSH 编辑器词级补全（文档标识符前缀 ≥2、最多 50 条、10 万字符扫描窗；`completion` + `onCompletionRequest` → `presentCompletions`；工具栏「补全」按钮） | `nsh check` 0 错误；`nsh test` **304 passed**（含纯函数候选排序断言）；parity 13/13 |
+| G1 | GPUI 字号/字重设置恢复（5 档字号 × 5 档字重分段控件；`apply_typography` 恢复 rem 与字重；palette/外观切换重应用；默认 standard/regular 保持 15px/400 Linear 外观；About 更新 gpui-kit 1.1；parity 锁版契约 1.1.0） | `cargo fmt --check` / `clippy --all-targets -- -D warnings` 通过；`cargo test --locked` **652 passed**；parity **18/18**；ledger/tools 通过 |
+| U1 | NSH 窄窗工具栏换行（文本比较工具栏、JSON 输出头部 `flex-wrap`）+ `TabStrip` tablist/tab/selected 可访问性；GPUI 采用 1.1.0 `accessibility_id`（字号/字重分段组与选项、字体族 Select） | NSH `nsh check` 0 错误 + `nsh test` **304 passed**；GPUI `fmt --check` / `clippy -D warnings` / `test --locked` **652 passed** |
+| P1 | NSH release 重打包（`nsh package` 复用缓存 runner 3.7s + `package-windows.mjs --skip-build`）与资产校验；GPUI release 重建（19m01s）+ 便携包 + 预算门禁 + 性能采样 | NSH：TSX bundle 657.5 KB js / 740.3 KB bytecode；Qraft.exe 81,452,032 B；便携 zip 32,857,711 B；更新归档 34,007,302 B；`check-nsh-release-assets` PASS；`nsh-perf` **BUDGET_OK 346.7ms / 85.17MB / 0%**（安静窗口；首测负载 55% 作废）。GPUI：exe 70,628,352 B / zip 25,131,457 B；`check-gpui-budgets --strict` 通过；`gpui-perf` 中位 **528ms external / 466ms firstFrame（≤550ms 首次通过）/ 69.1MB / 0.31%**（负载 71%） |
+| D1 | 全量门禁 ×2、文档与评分刷新、外部 gate 复核、最终合并推送（见账本） | 待收尾 |
