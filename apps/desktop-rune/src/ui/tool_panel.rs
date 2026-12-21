@@ -2682,6 +2682,31 @@ fn json_tree_card(
     lang: Lang,
     actions: El,
 ) -> El {
+    let mut paths = std::collections::BTreeSet::new();
+    collect_json_container_paths(value, "$", &mut paths);
+    let expand_paths = paths;
+    let actions = row()
+        .items_center()
+        .gap(2.0)
+        .child(icon_action(
+            &icons::ChevronDown,
+            bi(lang, "展开全部", "Expand all"),
+            theme,
+            move |app: &mut QraftApp| {
+                app.tool_state("json_formatter")
+                    .json_tree_expanded
+                    .clone_from(&expand_paths);
+            },
+        ))
+        .child(icon_action(
+            &icons::ChevronRight,
+            bi(lang, "折叠全部", "Collapse all"),
+            theme,
+            |app: &mut QraftApp| {
+                app.tool_state("json_formatter").json_tree_expanded.clear();
+            },
+        ))
+        .child(actions);
     let mut rows: Vec<El> = Vec::new();
     let mut count = 0usize;
     push_json_node(
@@ -2695,19 +2720,7 @@ fn json_tree_card(
         theme,
         lang,
     );
-    let header = card_header(
-        bi(lang, "JSON 树", "JSON tree").to_string(),
-        theme,
-        row()
-            .items_center()
-            .gap(2.0)
-            .child(
-                rune::text(format!("{count} {}", bi(lang, "节点", "nodes")))
-                    .font(ui::small())
-                    .color(theme.muted_foreground),
-            )
-            .child(actions),
-    );
+    let header = card_header(bi(lang, "JSON 树", "JSON tree").to_string(), theme, actions);
     col()
         .key("output-card")
         .h_full()
@@ -2726,6 +2739,29 @@ fn json_tree_card(
                 .scroll_bar_styled(ui::scroll_style(kit, theme)),
         )
         .child(status_bar(stats(&state.output), theme, lang))
+}
+
+/// 收集全部非空容器的 JSONPath，供「展开全部」一次展开到叶子。
+fn collect_json_container_paths(
+    value: &serde_json::Value,
+    path: &str,
+    out: &mut std::collections::BTreeSet<String>,
+) {
+    match value {
+        serde_json::Value::Object(map) if !map.is_empty() => {
+            out.insert(path.to_string());
+            for (key, child) in map {
+                collect_json_container_paths(child, &format!("{path}.{key}"), out);
+            }
+        }
+        serde_json::Value::Array(items) if !items.is_empty() => {
+            out.insert(path.to_string());
+            for (index, child) in items.iter().enumerate() {
+                collect_json_container_paths(child, &format!("{path}[{index}]"), out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// 递归压入一个 JSON 节点；容器按 `expanded` 展开，根节点始终展开。
@@ -2813,6 +2849,26 @@ fn push_json_node(
             .grow(1.0)
             .truncate(),
         );
+    let copy_path = path.to_string();
+    let copy_label = bi(lang, "复制 JSONPath", "Copy JSONPath").to_string();
+    row = row.child(
+        rune::el()
+            .key(format!("json-copy-{path}"))
+            .role("button")
+            .label(format!("{copy_label} {path}"))
+            .focusable(true)
+            .press_on_return()
+            .help(copy_label)
+            .size(20.0, 18.0)
+            .center()
+            .radius(4.0)
+            .cursor(rune::Cursor::Pointer)
+            .hover(theme.foreground.alpha(0.08))
+            .on_press(move |app: &mut QraftApp, tx: &mut Tx| {
+                app.copy_with_toast(tx, &copy_path, "JSONPath");
+            })
+            .child(glyph(&icons::Copy, 11.0, theme.muted_foreground)),
+    );
     rows.push(row);
 
     if !is_container || !open {
@@ -2916,6 +2972,46 @@ fn inline_change_spans(left: &str, right: &str) -> (SpanRanges, SpanRanges) {
     )
 }
 
+/// 复制差异块到对侧按钮：该侧无对应行时禁用（不触发写回）。
+fn compare_block_action(
+    key: &'static str,
+    label: &'static str,
+    icon: &'static rune::Icon,
+    enabled: bool,
+    theme: &Theme,
+    from_original: bool,
+) -> El {
+    let mut button = rune::el()
+        .key(key)
+        .role("button")
+        .label(label.to_string())
+        .focusable(enabled)
+        .press_on_return()
+        .help(label.to_string())
+        .size(22.0, 20.0)
+        .center()
+        .radius(6.0)
+        .child(glyph(
+            icon,
+            13.0,
+            if enabled {
+                theme.muted_foreground
+            } else {
+                theme.muted_foreground.alpha(0.4)
+            },
+        ));
+    if enabled {
+        button = button
+            .cursor(rune::Cursor::Pointer)
+            .hover(theme.foreground.alpha(0.06))
+            .press(theme.foreground.alpha(0.12))
+            .on_press(move |app: &mut QraftApp| {
+                let _ = crate::tools::compare::copy_compare_block(app, from_original);
+            });
+    }
+    button
+}
+
 /// 文本比较输出：等宽双栏行对齐视图（行号 + 变化底色 + 差异块导航/补丁导出）。
 fn compare_output_card(
     state: &ToolState,
@@ -2947,6 +3043,22 @@ fn compare_output_card(
                     tx.scroll_into_view(format!("compare-row-{row}"));
                 }
             },
+        ))
+        .child(compare_block_action(
+            "compare-copy-to-right",
+            bi(lang, "复制差异块到右侧", "Copy change to right"),
+            &icons::ChevronRight,
+            current.is_some_and(|block| block.orig_start.is_some()),
+            theme,
+            true,
+        ))
+        .child(compare_block_action(
+            "compare-copy-to-left",
+            bi(lang, "复制差异块到左侧", "Copy change to left"),
+            &icons::ChevronLeft,
+            current.is_some_and(|block| block.mod_start.is_some()),
+            theme,
+            false,
         ))
         .child(ghost_action_tx(
             &icons::Download,
@@ -4125,14 +4237,62 @@ fn output_card(
         .on_edit(move |app: &mut QraftApp| app.tool_output_mut(tool_id))
         .build(kit);
 
-    col()
+    let precision = if tool_id == "json_formatter" {
+        crate::logic::json_ops::find_json_precision_issues(&state.input.text)
+    } else {
+        Vec::new()
+    };
+    let mut card = col()
         .key("output-card")
         .h_full()
         .min_h(0.0)
         .w_full()
-        .child(header)
-        .child(area.w_full().grow(1.0).min_h(0.0))
+        .child(header);
+    if !precision.is_empty() {
+        card = card.child(json_precision_bar(&precision, theme, lang));
+    }
+    card.child(area.w_full().grow(1.0).min_h(0.0))
         .child(status_bar(stats(&state.output), theme, lang))
+}
+
+/// JSON 大整数/长小数精度告警条（基于源文本扫描，不依赖解析后的值）。
+fn json_precision_bar(
+    issues: &[crate::logic::json_ops::PrecisionIssue],
+    theme: &Theme,
+    lang: Lang,
+) -> El {
+    let sample = issues.first().map_or("", |issue| issue.raw.as_str());
+    let message = if lang.is_zh() {
+        format!(
+            "检测到 {} 处大整数/长小数可能丢失精度：{}（以源文本为准）",
+            issues.len(),
+            sample
+        )
+    } else {
+        format!(
+            "{} number(s) may lose precision: {} (source text is authoritative)",
+            issues.len(),
+            sample
+        )
+    };
+    row()
+        .key("json-precision-warning")
+        .w_full()
+        .items_center()
+        .gap(6.0)
+        .px(8.0)
+        .py(4.0)
+        .fill(theme.warning.alpha(0.12))
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.warning)
+        .child(glyph(&icons::TriangleAlert, 13.0, theme.warning))
+        .child(
+            rune::text(message)
+                .font(ui::small())
+                .color(theme.warning)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
 }
 
 /// 文本处理工具（legacy toolId `json_minifier`）：分组转换按钮 + 输入/输出双栏。
@@ -4457,7 +4617,12 @@ fn text_processor_input_card(state: &ToolState, theme: &Theme, kit: &Kit, lang: 
         .w_full()
         .child(header)
         .child(area.w_full().grow(1.0).min_h(0.0))
-        .child(text_processor_stats(&state.input, theme, lang))
+        .child(text_processor_stats(
+            &state.input,
+            theme,
+            lang,
+            "text-input-stats-copy",
+        ))
 }
 
 /// 输出卡：只读结果 + 「作为输入」/发送到/复制 + 统计状态栏。
@@ -4509,34 +4674,79 @@ fn text_processor_output_card(
         .w_full()
         .child(header)
         .child(area.w_full().grow(1.0).min_h(0.0))
-        .child(text_processor_stats(&state.output, theme, lang))
+        .child(text_processor_stats(
+            &state.output,
+            theme,
+            lang,
+            "text-output-stats-copy",
+        ))
 }
 
-/// 文本处理统计（字符 / 词 / 行 / 字节），与 Tauri `computeStats` 同口径。
-fn text_processor_stats(edit: &rune::TextEdit, theme: &Theme, lang: Lang) -> El {
+/// 文本处理统计（字符 / 非空白 / 词 / 行 / 字节 / 句 / 段）+ 一键复制，与 Tauri `computeStats` 同口径。
+fn text_processor_stats(
+    edit: &rune::TextEdit,
+    theme: &Theme,
+    lang: Lang,
+    copy_key: &'static str,
+) -> El {
     let stats = text_ops::compute_stats(&edit.text);
     let text = if lang.is_zh() {
         format!(
-            "{} 字符 · {} 词 · {} 行 · {} 字节",
-            stats.chars, stats.words, stats.lines, stats.bytes
+            "{} 字符 · {} 非空白 · {} 词 · {} 行 · {} 字节 · {} 句 · {} 段",
+            stats.chars,
+            stats.chars_no_spaces,
+            stats.words,
+            stats.lines,
+            stats.bytes,
+            stats.sentences,
+            stats.paragraphs
         )
     } else {
         format!(
-            "{} chars · {} words · {} lines · {} bytes",
-            stats.chars, stats.words, stats.lines, stats.bytes
+            "{} chars · {} non-space · {} words · {} lines · {} bytes · {} sentences · {} paragraphs",
+            stats.chars,
+            stats.chars_no_spaces,
+            stats.words,
+            stats.lines,
+            stats.bytes,
+            stats.sentences,
+            stats.paragraphs
         )
     };
+    let copy_label = bi(lang, "复制统计", "Copy stats").to_string();
     row()
         .w_full()
         .h(22.0)
         .items_center()
         .justify_end()
+        .gap(4.0)
         .px(8.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
         .child(
-            rune::text(text)
+            rune::text(text.clone())
                 .font(ui::small())
-                .color(theme.muted_foreground),
+                .color(theme.muted_foreground)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(
+            rune::el()
+                .key(copy_key)
+                .role("button")
+                .label(copy_label.clone())
+                .focusable(true)
+                .press_on_return()
+                .help(copy_label.clone())
+                .size(20.0, 18.0)
+                .center()
+                .radius(4.0)
+                .cursor(rune::Cursor::Pointer)
+                .hover(theme.foreground.alpha(0.08))
+                .on_press(move |app: &mut QraftApp, tx: &mut Tx| {
+                    app.copy_with_toast(tx, &text, copy_label.clone());
+                })
+                .child(glyph(&icons::Copy, 11.0, theme.muted_foreground)),
         )
 }
 

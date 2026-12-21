@@ -607,6 +607,9 @@ fn regex(input: &str, values: &Values, mode: &str, lang: Lang) -> Result<Outcome
     if mode == "tests" {
         return regex_tests(input, pattern, &flags, lang);
     }
+    if mode == "debug" {
+        return regex_debug(input, pattern, &flags, lang);
+    }
     if mode == "replace" {
         let replacement = param_str(values, "replacement");
         let regex = build_regex(pattern, &flags)?;
@@ -670,6 +673,72 @@ fn regex(input: &str, values: &Values, mode: &str, lang: Lang) -> Result<Outcome
     Ok(Outcome {
         text: out,
         status: Some(format!("{count} matches")),
+        preview: Preview::None,
+    })
+}
+
+/// 调试器模式：逐位置回放匹配/失败步骤（复用共享 `regex_debug_inner`，最多输出 500 步）。
+#[allow(clippy::format_push_string)]
+fn regex_debug(input: &str, pattern: &str, flags: &str, lang: Lang) -> Result<Outcome, String> {
+    if input.len() > 1024 * 1024 {
+        return Err("input is larger than 1 MiB; narrow it before testing".to_string());
+    }
+    let debug = logic::regex_lab::regex_debug_inner(pattern, flags, input);
+    if !debug.ok {
+        return Err(debug.compile_error.map_or_else(
+            || "invalid regex".to_string(),
+            |error| format!("{}: {}", error.title, error.message),
+        ));
+    }
+    let mut out = format!(
+        "Pattern: /{pattern}/{flags}   {} {}\n\n",
+        debug.steps.len(),
+        bi(lang, "步", "steps")
+    );
+    for (index, step) in debug.steps.iter().take(500).enumerate() {
+        match step.outcome.as_str() {
+            "match" => {
+                let _ = writeln!(
+                    out,
+                    "{:>3}. @{} match → {} ({} @{})",
+                    index + 1,
+                    step.start,
+                    step.matched_text.as_deref().unwrap_or(""),
+                    bi(lang, "到", "to"),
+                    step.end.unwrap_or(0)
+                );
+            }
+            "skip" => {
+                let _ = writeln!(
+                    out,
+                    "{:>3}. @{} {}",
+                    index + 1,
+                    step.start,
+                    bi(lang, "跳过", "skip")
+                );
+            }
+            _ => {
+                let _ = writeln!(
+                    out,
+                    "{:>3}. @{} {}",
+                    index + 1,
+                    step.start,
+                    bi(lang, "失败", "fail")
+                );
+            }
+        }
+    }
+    if debug.steps.len() > 500 {
+        let _ = writeln!(
+            out,
+            "... {} {}",
+            debug.steps.len() - 500,
+            bi(lang, "步未显示", "more steps")
+        );
+    }
+    Ok(Outcome {
+        text: out,
+        status: Some(format!("{} steps", debug.steps.len())),
         preview: Preview::None,
     })
 }
@@ -949,6 +1018,33 @@ fn json_format(input: &str, values: &Values, minify: bool, lang: Lang) -> Result
             )
         })
     };
+    let target = param_str(values, "target");
+    if !target.is_empty() && target != "none" {
+        use crate::logic::json_formats::{DataFormat, convert};
+        let format = match target {
+            "yaml" => DataFormat::Yaml,
+            "xml" => DataFormat::Xml,
+            "toml" => DataFormat::Toml,
+            "json5" => DataFormat::Json5,
+            "properties" => DataFormat::Properties,
+            "url" => DataFormat::UrlParams,
+            "csv" => DataFormat::Csv,
+            other => {
+                return Err(format!(
+                    "{}: {other}",
+                    bi(lang, "未知目标格式", "Unknown target format")
+                ));
+            }
+        };
+        let value = parse()?;
+        let text = convert(&value, format)
+            .map_err(|key| crate::i18n::lookup(lang, &key).map_or(key, str::to_string))?;
+        return Ok(Outcome {
+            status: Some(format!("→ {target}")),
+            text,
+            preview: Preview::None,
+        });
+    }
     let entity = param_str(values, "entity");
     if !entity.is_empty() && entity != "none" {
         use crate::logic::json_entity::{EntityLanguage, generate_entity_code};
@@ -1796,6 +1892,9 @@ fn ipv4(input: &str, values: &Values) -> Result<Outcome, String> {
         format!("Total:        {}", info.total_addrs),
         format!("Usable hosts: {}", info.usable_hosts),
         format!("Binary:       {}", logic::ipv4::to_binary(info.ip)),
+        format!("Binary mask:  {}", logic::ipv4::to_binary(info.netmask)),
+        format!("Class:        {}", ipv4_class(info.ip)),
+        format!("Scope:        {}", ipv4_scope(info.ip)),
     ];
     if param_bool(values, "show_hosts") && info.usable_hosts <= 256 {
         lines.push(String::new());
@@ -1842,6 +1941,53 @@ fn ipv4(input: &str, values: &Values) -> Result<Outcome, String> {
         }
     }
     ok(lines.join("\n"))
+}
+
+/// IPv4 地址类别（按首字节，A–E）。
+fn ipv4_class(ip: u32) -> &'static str {
+    match ip >> 24 {
+        0..=127 => "A",
+        128..=191 => "B",
+        192..=223 => "C",
+        224..=239 => "D (multicast)",
+        _ => "E (reserved)",
+    }
+}
+
+/// IPv4 地址作用域（私有/回环/链路本地/CGNAT/组播/保留/文档/公网）。
+fn ipv4_scope(ip: u32) -> &'static str {
+    let first = ip >> 24;
+    let in_range = |network: u32, prefix: u32| {
+        let mask = if prefix == 0 {
+            0
+        } else {
+            u32::MAX << (32 - prefix)
+        };
+        (ip & mask) == (network & mask)
+    };
+    if in_range(0x0A00_0000, 8) || in_range(0xAC10_0000, 12) || in_range(0xC0A8_0000, 16) {
+        "private"
+    } else if in_range(0x7F00_0000, 8) {
+        "loopback"
+    } else if in_range(0xA9FE_0000, 16) {
+        "link-local"
+    } else if in_range(0x6440_0000, 10) {
+        "carrier-grade NAT"
+    } else if in_range(0xE000_0000, 4) {
+        "multicast"
+    } else if in_range(0xF000_0000, 4) {
+        "reserved"
+    } else if in_range(0xC000_0200, 24)
+        || in_range(0xC633_6400, 24)
+        || in_range(0xCB00_7100, 24)
+        || in_range(0xC612_0000, 15)
+    {
+        "documentation / benchmark"
+    } else if first == 0 {
+        "this network"
+    } else {
+        "public"
+    }
 }
 
 fn json_csv(input: &str, values: &Values) -> Result<Outcome, String> {
@@ -2687,7 +2833,14 @@ fn compare_rows(diff: &similar::TextDiff<'_, '_, '_, str>) -> (Vec<CompareRow>, 
             previous.last = last;
             return;
         }
-        blocks.push(CompareBlock { first, last });
+        blocks.push(CompareBlock {
+            first,
+            last,
+            orig_start: None,
+            orig_end: None,
+            mod_start: None,
+            mod_end: None,
+        });
     };
     for op in diff.ops() {
         let block_start = rows.len();
@@ -2757,6 +2910,15 @@ fn compare_rows(diff: &similar::TextDiff<'_, '_, '_, str>) -> (Vec<CompareRow>, 
                 push_block(block_start, rows.len().saturating_sub(1), &mut blocks);
             }
         }
+    }
+    for block in &mut blocks {
+        let slice = &rows[block.first..=block.last.min(rows.len().saturating_sub(1))];
+        let orig: Vec<usize> = slice.iter().filter_map(|row| row.left_no).collect();
+        let modified: Vec<usize> = slice.iter().filter_map(|row| row.right_no).collect();
+        block.orig_start = orig.first().copied();
+        block.orig_end = orig.last().copied();
+        block.mod_start = modified.first().copied();
+        block.mod_end = modified.last().copied();
     }
     (rows, blocks)
 }

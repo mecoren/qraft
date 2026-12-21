@@ -2927,3 +2927,75 @@ fn pdf_search_zoom_and_office_views_render() {
     assert!(runtime.find("office-row-number-0").is_some());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// N4 工具长尾 UI：JSON 树路径复制/展开折叠、精度告警、比较块复制、文本统计 7 项复制。
+#[test]
+fn tool_long_tail_actions_render_and_operate() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-n4-ui-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        state.open_tool("json_formatter");
+        let json = state.tool_state("json_formatter");
+        json.set_value("view", serde_json::json!("tree"));
+        json.output_text = "{\"a\":{\"b\":1},\"c\":[1,2]}".to_string();
+        json.output = rune::TextEdit::new(json.output_text.clone());
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("json-copy-$").is_some());
+    assert!(runtime.find("json-copy-$.a").is_some());
+    assert!(runtime.find("json-node-3").is_none());
+    runtime.click("action-展开全部");
+    runtime.frame(0.0);
+    assert!(runtime.find("json-node-3").is_some());
+    runtime.click("action-折叠全部");
+    runtime.frame(0.0);
+    assert!(runtime.find("json-node-3").is_none());
+
+    runtime.update(|state, _| {
+        let json = state.tool_state("json_formatter");
+        json.set_value("view", serde_json::json!("text"));
+        json.input = rune::TextEdit::new("{\"id\":9007199254740993}");
+        json.output_text = "{\n  \"id\": 9007199254740992\n}".to_string();
+        json.output = rune::TextEdit::new(json.output_text.clone());
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("json-precision-warning").is_some());
+
+    runtime.update(|state, _| {
+        state.open_tool("json_minifier");
+        let text = state.tool_state("json_minifier");
+        text.input = rune::TextEdit::new("One. Two!\n\nThree?");
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("text-input-stats-copy").is_some());
+    assert!(runtime.find("text-output-stats-copy").is_some());
+
+    runtime.update(|state, _| {
+        state.open_tool("text_compare");
+        let state = state.tool_state("text_compare");
+        state.input = rune::TextEdit::new("a\nb\nc\n");
+        state.second = rune::TextEdit::new("a\nB\nc\n");
+        let values = state.snapshot_values();
+        let input = format!("{}\n---\n{}", state.input.text, state.second.text);
+        state.compare = crate::tools::run::build_compare(&input, &values);
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("compare-copy-to-right").is_some());
+    assert!(runtime.find("compare-copy-to-left").is_some());
+    runtime.click("compare-copy-to-right");
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        assert_eq!(state.tool_state("text_compare").second.text, "a\nb\nc\n");
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}

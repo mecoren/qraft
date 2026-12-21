@@ -177,6 +177,20 @@ fn regex_explain_tests_and_reference_modes() {
     );
     assert!(reference.text.contains("\\d"), "{}", reference.text);
     assert!(reference.text.contains("数字"), "{}", reference.text);
+
+    let debug = run_tool(
+        "regex_tester",
+        "aa b",
+        &[("mode", json!("debug")), ("pattern", json!("a+"))],
+    );
+    assert!(debug.text.contains("Pattern: /a+/"), "{}", debug.text);
+    assert!(debug.text.contains("match"), "{}", debug.text);
+    assert!(
+        debug
+            .status
+            .as_deref()
+            .is_some_and(|s| s.ends_with("steps"))
+    );
 }
 
 #[test]
@@ -193,6 +207,22 @@ fn json_formatter_and_minifier() {
         &[("minify", json!(true))],
     );
     assert_eq!(minified.text, "{\"a\":1,\"b\":2}");
+
+    let yaml = run_tool(
+        "json_formatter",
+        r#"{"a":1,"items":[1,2]}"#,
+        &[("target", json!("yaml"))],
+    );
+    assert!(yaml.text.contains("a: 1"), "{}", yaml.text);
+    assert!(yaml.text.contains("- 1"), "{}", yaml.text);
+
+    let csv = run_tool(
+        "json_formatter",
+        r#"[{"name":"A","score":1}]"#,
+        &[("target", json!("csv"))],
+    );
+    assert!(csv.text.contains("name,score"), "{}", csv.text);
+    assert!(csv.text.contains("A,1"), "{}", csv.text);
 }
 
 #[test]
@@ -797,6 +827,34 @@ fn ipv4_subnet_and_ip_parser() {
     );
     assert!(subnet.text.contains("192.168.1.0"));
     assert!(subnet.text.contains("254"));
+    assert!(
+        subnet
+            .text
+            .contains("Binary mask:  11111111.11111111.11111111.00000000"),
+        "{}",
+        subnet.text
+    );
+    assert!(subnet.text.contains("Class:        C"), "{}", subnet.text);
+    assert!(
+        subnet.text.contains("Scope:        private"),
+        "{}",
+        subnet.text
+    );
+    let multicast = run_tool(
+        "ipv4_subnet_calculator",
+        "224.0.0.1",
+        &[("prefix", json!(24)), ("show_hosts", json!(false))],
+    );
+    assert!(
+        multicast.text.contains("Class:        D (multicast)"),
+        "{}",
+        multicast.text
+    );
+    assert!(
+        multicast.text.contains("Scope:        multicast"),
+        "{}",
+        multicast.text
+    );
     let ip = run_tool("ip_parser", "192.168.1.1", &[]);
     assert!(ip.text.contains("Private: true"));
     assert!(!ip.text.contains("归属地"), "{}", ip.text);

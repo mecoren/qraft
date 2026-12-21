@@ -338,6 +338,147 @@ pub fn open_pair(app: &mut QraftApp, original: String, modified: String, title: 
     }
 }
 
+/// 按任意 EOL（`\r\n` / `\n` / 孤立 `\r`）切行，保留末尾空段（与 GPUI `split_eol_lines` 同口径）。
+fn split_eol_lines(text: &str) -> Vec<String> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let bytes = text.as_bytes();
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\r' => {
+                lines.push(text[start..index].to_string());
+                index += 1;
+                if index < bytes.len() && bytes[index] == b'\n' {
+                    index += 1;
+                }
+                start = index;
+            }
+            b'\n' => {
+                lines.push(text[start..index].to_string());
+                index += 1;
+                start = index;
+            }
+            _ => index += 1,
+        }
+    }
+    lines.push(text[start..].to_string());
+    lines
+}
+
+fn read_line_range(text: &str, start: usize, end: usize) -> String {
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let lines = split_eol_lines(text);
+    let from = start.max(1);
+    let to = end.min(lines.len());
+    if from > to {
+        return String::new();
+    }
+    lines[from - 1..to].join(eol)
+}
+
+/// 复制差异块到对侧（移植 GPUI/Tauri `applyDiffBlockCopy`，保留 CRLF、纯插入/纯删除锚点）。
+///
+/// `from_original` 表示块内容取自左侧（原文）还是右侧（修改后）；返回对侧新全文。
+#[must_use]
+pub fn apply_block_copy(
+    from_text: &str,
+    to_text: &str,
+    block: &crate::tools::CompareBlock,
+    from_original: bool,
+) -> String {
+    let (src_start, src_end, dst_start, dst_end) = if from_original {
+        (
+            block.orig_start,
+            block.orig_end,
+            block.mod_start,
+            block.mod_end,
+        )
+    } else {
+        (
+            block.mod_start,
+            block.mod_end,
+            block.orig_start,
+            block.orig_end,
+        )
+    };
+    let (Some(src_start), Some(src_end)) = (src_start, src_end) else {
+        return to_text.to_string();
+    };
+    let source = read_line_range(from_text, src_start, src_end);
+    let to_eol = if to_text.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut to_lines = split_eol_lines(to_text);
+    let src_lines = split_eol_lines(&source);
+    let (Some(dst_start), Some(dst_end)) = (dst_start, dst_end) else {
+        let insert_at = src_start.saturating_sub(1).min(to_lines.len());
+        let tail = to_lines.split_off(insert_at);
+        to_lines.extend(src_lines);
+        to_lines.extend(tail);
+        return to_lines.join(to_eol);
+    };
+    let from = dst_start.max(1);
+    let to = dst_end.min(to_lines.len());
+    if from > to {
+        return to_text.to_string();
+    }
+    let mut next = Vec::with_capacity(to_lines.len() + src_lines.len());
+    next.extend(to_lines.drain(..(from - 1)));
+    next.extend(src_lines);
+    next.extend(to_lines.drain(to - (from - 1)..));
+    next.join(to_eol)
+}
+
+/// 复制当前差异块到对侧并立即重算比较（返回是否发生修改）。
+pub fn copy_compare_block(app: &mut QraftApp, from_original: bool) -> bool {
+    let Some(block) = app
+        .tools
+        .get("text_compare")
+        .and_then(|state| state.compare.as_ref())
+        .and_then(|compare| compare.blocks.get(compare.current).cloned())
+    else {
+        return false;
+    };
+    let Some((from_text, to_text)) = app.tools.get("text_compare").map(|state| {
+        if from_original {
+            (state.input.text.clone(), state.second.text.clone())
+        } else {
+            (state.second.text.clone(), state.input.text.clone())
+        }
+    }) else {
+        return false;
+    };
+    let next = apply_block_copy(&from_text, &to_text, &block, from_original);
+    if next == to_text {
+        return false;
+    }
+    let state = app.tool_state("text_compare");
+    if from_original {
+        state.second.replace_text_recorded(next);
+    } else {
+        state.input.replace_text_recorded(next);
+    }
+    stash_active(state);
+    let input = format!("{}\n---\n{}", state.input.text, state.second.text);
+    let values = state.snapshot_values();
+    state.compare = crate::tools::run::build_compare(&input, &values);
+    state.output_text = similar::TextDiff::from_lines(&state.input.text, &state.second.text)
+        .unified_diff()
+        .header("original", "modified")
+        .to_string();
+    state.output = TextEdit::new(state.output_text.clone());
+    state.error = None;
+    state.status = None;
+    persist_workspace(app);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,5 +572,80 @@ mod tests {
         let title = derive_title(&long, "compare-3");
         assert_eq!(title.chars().count(), TITLE_MAX + 1);
         assert!(title.ends_with('…'));
+    }
+
+    fn block(
+        orig: Option<(usize, usize)>,
+        modified: Option<(usize, usize)>,
+    ) -> crate::tools::CompareBlock {
+        crate::tools::CompareBlock {
+            first: 0,
+            last: 0,
+            orig_start: orig.map(|range| range.0),
+            orig_end: orig.map(|range| range.1),
+            mod_start: modified.map(|range| range.0),
+            mod_end: modified.map(|range| range.1),
+        }
+    }
+
+    #[test]
+    fn block_copy_replaces_paired_range_both_directions() {
+        let b = block(Some((2, 2)), Some((2, 2)));
+        assert_eq!(
+            apply_block_copy("a\nb\nc\n", "a\nB\nc\n", &b, true),
+            "a\nb\nc\n"
+        );
+        assert_eq!(
+            apply_block_copy("a\nB\nc\n", "a\nb\nc\n", &b, false),
+            "a\nB\nc\n"
+        );
+    }
+
+    #[test]
+    fn block_copy_handles_pure_insert_delete_and_crlf() {
+        let insert = block(None, Some((2, 2)));
+        assert_eq!(
+            apply_block_copy("a\nX\nc\n", "a\nc\n", &insert, false),
+            "a\nX\nc\n"
+        );
+        let delete = block(Some((2, 2)), None);
+        assert_eq!(
+            apply_block_copy("a\nX\nc\n", "a\nc\n", &delete, true),
+            "a\nX\nc\n"
+        );
+        let paired = block(Some((2, 2)), Some((2, 2)));
+        assert_eq!(
+            apply_block_copy("a\nb\nc\n", "a\r\nB\r\nc\r\n", &paired, true),
+            "a\r\nb\r\nc\r\n"
+        );
+        let missing = block(None, Some((2, 2)));
+        assert_eq!(
+            apply_block_copy("a\nc\n", "a\nX\nc\n", &missing, true),
+            "a\nX\nc\n"
+        );
+    }
+
+    #[test]
+    fn copy_compare_block_updates_opposite_side_and_recomputes() {
+        let mut app = isolated_app("block-copy");
+        app.open_tool("text_compare");
+        let values = app.tool_state("text_compare").snapshot_values();
+        {
+            let state = app.tool_state("text_compare");
+            state.input = TextEdit::new("a\nb\nc\n");
+            state.second = TextEdit::new("a\nB\nc\n");
+            let input = format!("{}\n---\n{}", state.input.text, state.second.text);
+            state.compare = crate::tools::run::build_compare(&input, &values);
+        }
+        assert!(copy_compare_block(&mut app, true));
+        let state = app.tool_state("text_compare");
+        assert_eq!(state.second.text, "a\nb\nc\n");
+        assert_eq!(
+            state
+                .compare
+                .as_ref()
+                .map_or(1, |compare| compare.blocks.len()),
+            0
+        );
     }
 }

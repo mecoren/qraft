@@ -76,11 +76,15 @@ pub enum CompareKind {
     Replace,
 }
 
-/// 一处差异块（F7 导航单位）：`first..=last` 行下标。
+/// 一处差异块（F7 导航单位）：`first..=last` 行下标 + 两侧 1-based 闭区间行范围。
 #[derive(Clone, Debug)]
 pub struct CompareBlock {
     pub first: usize,
     pub last: usize,
+    pub orig_start: Option<usize>,
+    pub orig_end: Option<usize>,
+    pub mod_start: Option<usize>,
+    pub mod_end: Option<usize>,
 }
 
 /// 重复检测结果表的一行（展示值 + 出现次数）。
