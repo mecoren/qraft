@@ -311,6 +311,43 @@ test("global search supports feature and text modes", async () => {
   await app.waitUntil(() => app.texts().some((text) => text.includes("Ln 1.4")));
 });
 
+test("global search groups hits by file with paging and per-file replace", async () => {
+  await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
+  const app = await open("./App.tsx", DESKTOP);
+  await app.press("id:sidebar-tool-text_editor");
+  await app.waitFor("id:editor-workspace");
+  await app.clear("id:editor-workspace");
+  await app.type(
+    "id:editor-workspace",
+    Array.from({ length: 60 }, (_, i) => `findline ${i}`).join("\n"),
+  );
+  await app.press("id:editor-new");
+  await app.waitUntil(() => app.shows("id:editor-workspace"));
+  await app.clear("id:editor-workspace");
+  await app.type("id:editor-workspace", "findline second file");
+
+  await app.keyboard.press("ctrl+shift+f");
+  await app.waitFor("id:search-input");
+  await app.press("id:search-mode-text");
+  await app.waitFor("id:search-opt-case");
+  await app.type("id:search-input", "findline");
+  await app.waitUntil(() => app.count("id:search-text-group") === 2);
+  await app.waitFor("id:search-load-more");
+  await app.waitUntil(() => app.count("id:search-text-hit") === 51);
+  await app.press("id:search-load-more");
+  await app.waitUntil(() => !app.shows("id:search-load-more"));
+  await app.waitUntil(() => app.count("id:search-text-hit") >= 55);
+
+  await app.type("id:search-replace", "replacedline");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("替换该文件")));
+  await app.press("text:替换该文件 >> nth=0");
+  await app.waitUntil(() =>
+    app.texts().some((text) => text.startsWith("已替换 ") && !text.includes("已替换 0")),
+  );
+  await app.waitUntil(() => app.count("id:search-text-group") === 1);
+  await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
+});
+
 async function openPaletteTool(
   app: Awaited<ReturnType<typeof open>>,
   query: string,
