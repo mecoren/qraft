@@ -1,7 +1,7 @@
 //! 设置面板（Ctrl+,）：880×620 模态，左侧菜单 + 右侧分区内容。
 //!
 //! 结构对齐 Tauri `SettingsDialog.tsx` / `SettingsPanel.tsx`，按 Linear 设计语言收口：
-//! 主题（跟随系统 / 亮色 / 暗色，固定 indigo；旧调色板仅作持久化兼容）、字体
+//! 主题（跟随系统 / 亮色 / 暗色 + 自定义 accent 色；旧调色板仅作持久化兼容）、字体
 //! （界面/代码字体族 + 固定类型尺度预览）、通用（最大历史数、清空前确认、语言、
 //! 剪贴板智能检测）、工具设置（编辑器展示 / 命名风格 / JSON 缩进）、快捷键（27 项可录制）。
 //!
@@ -10,6 +10,7 @@
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::checkbox::Checkbox;
+use gpui::component::color_picker::ColorPicker;
 use gpui::component::input::Input;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::select::Select;
@@ -138,10 +139,26 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                         )
                         .child(
                             div()
-                                .text_size(px(14.))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(theme.foreground)
-                                .child(i18n::t(lang, "settings.title")),
+                                .flex()
+                                .flex_col()
+                                .gap(px(1.))
+                                .child(
+                                    div()
+                                        .text_size(px(14.))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(theme.foreground)
+                                        .child(i18n::t(lang, "settings.title")),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(theme.muted_foreground)
+                                        .child(if matches!(lang, Lang::EnUs) {
+                                            "Changes apply instantly and persist automatically"
+                                        } else {
+                                            "改动即时生效并自动保存"
+                                        }),
+                                ),
                         )
                         .children(shell.settings_anchor().and_then(|anchor| {
                             let field = catalog::SETTING_FIELDS.iter().find(|field| {
@@ -343,7 +360,11 @@ fn menu_item(
         .px(px(10.))
         .rounded(px(6.))
         .text_size(px(15.))
-        .when(active, |this| this.bg(theme.secondary))
+        .when(active, |this| {
+            this.bg(theme.secondary)
+                .border_l_2()
+                .border_color(theme.primary)
+        })
         .text_color(if active {
             theme.foreground
         } else {
@@ -440,10 +461,11 @@ fn theme_section(shell: &QraftShell, _window: &Window, cx: &Context<QraftShell>)
     let is_en = matches!(lang, Lang::EnUs);
     let ink_3 = theme::token_for(theme.background, "ink-3").unwrap_or(theme.muted_foreground);
 
-    // Linear 外观模式：跟随系统 / 亮色 / 暗色，互斥三态用分段控件表达。
+    // Linear 外观模式：跟随系统 / 亮色 / 暗色 / 自定义 accent，互斥四态用分段控件表达。
     let current = match shell.palette() {
         PaletteId::System => "system",
         PaletteId::Daylight => "light",
+        PaletteId::Custom => "custom",
         _ => "dark",
     };
     let modes = [
@@ -461,6 +483,11 @@ fn theme_section(shell: &QraftShell, _window: &Window, cx: &Context<QraftShell>)
             "dark",
             i18n::t(lang, "chrome.theme_mode.dark"),
             PaletteId::Obsidian,
+        ),
+        (
+            "custom",
+            i18n::t(lang, "settings.theme_custom"),
+            PaletteId::Custom,
         ),
     ];
     let mut mode_row = div()
@@ -568,6 +595,62 @@ fn theme_section(shell: &QraftShell, _window: &Window, cx: &Context<QraftShell>)
         );
     }
 
+    let custom_panel = (shell.palette() == PaletteId::Custom).then(|| {
+        let feedback = if shell.accent_invalid() {
+            div()
+                .id("theme-accent-invalid")
+                .role(gpui::Role::Alert)
+                .text_size(px(12.))
+                .text_color(theme.danger)
+                .child(i18n::t(lang, "settings.accent_invalid"))
+                .into_any_element()
+        } else {
+            div()
+                .text_size(px(12.))
+                .text_color(theme.muted_foreground)
+                .child(i18n::t(lang, "settings.accent_hint"))
+                .into_any_element()
+        };
+        div()
+            .id("theme-custom-panel")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .p(px(12.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.secondary)
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t(lang, "settings.theme_custom")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        ColorPicker::new(shell.accent_picker())
+                            .small()
+                            .anchor(gpui::Anchor::TopLeft)
+                            .accessibility_label(i18n::t(lang, "settings.accent_picker_aria")),
+                    )
+                    .child(
+                        Input::new(shell.accent_input())
+                            .small()
+                            .w(px(132.))
+                            .aria_label(i18n::t(lang, "settings.accent_hex_aria")),
+                    )
+                    .child(feedback),
+            )
+            .into_any_element()
+    });
+
     let body = div()
         .flex()
         .flex_col()
@@ -594,6 +677,7 @@ fn theme_section(shell: &QraftShell, _window: &Window, cx: &Context<QraftShell>)
                 .text_color(theme.muted_foreground)
                 .child(hint),
         )
+        .children(custom_panel)
         .child(swatches)
         .into_any_element();
 
@@ -601,9 +685,9 @@ fn theme_section(shell: &QraftShell, _window: &Window, cx: &Context<QraftShell>)
         Some("palette"),
         i18n::t(lang, "settings.theme_title"),
         if is_en {
-            "Color system with system / light / dark appearance"
+            "Color system with system / light / dark appearance and custom accent"
         } else {
-            "色彩系统，跟随系统 / 亮色 / 暗色外观"
+            "色彩系统，跟随系统 / 亮色 / 暗色外观与自定义强调色"
         },
         body,
         shell.settings_highlight(),
@@ -647,7 +731,7 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         .child(count_text),
                 ),
         )
-        .child(Select::new(shell.font_ui_select()).small().w_full())
+        .child(Select::new(shell.font_ui_select()).small().w_full().accessibility_label(i18n::t(lang, "settings.font_ui_label")))
         // 代码字体
         .child(
             div()
@@ -668,7 +752,7 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         .child(i18n::t(lang, "settings.font_mono_note")),
                 ),
         )
-        .child(Select::new(shell.font_mono_select()).small().w_full())
+        .child(Select::new(shell.font_mono_select()).small().w_full().accessibility_label(i18n::t(lang, "settings.font_mono_label")))
         .child(
             div()
                 .text_size(px(12.))
@@ -761,6 +845,7 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     )
 }
 
+#[allow(clippy::too_many_lines)]
 fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
@@ -770,7 +855,11 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .flex_col()
         .gap(px(12.))
         .child(field_label(i18n::t(lang, "settings.max_history"), theme))
-        .child(Input::new(shell.max_history_input()).w_full())
+        .child(
+            Input::new(shell.max_history_input())
+                .w_full()
+                .aria_label(i18n::t(lang, "settings.max_history")),
+        )
         .children(shell.settings_error().map(|error| {
             div()
                 .text_size(px(12.))
@@ -790,7 +879,11 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             ),
         )
         .child(field_label(i18n::t(lang, "settings.language_label"), theme))
-        .child(Select::new(shell.language_select()).w_full())
+        .child(
+            Select::new(shell.language_select())
+                .w_full()
+                .accessibility_label(i18n::t(lang, "settings.language_label")),
+        )
         .child(
             div()
                 .flex()
@@ -1184,7 +1277,12 @@ fn json_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .flex_col()
         .gap(px(12.))
         .child(field_label(i18n::t(lang, "settings.json_indent"), theme))
-        .child(Input::new(shell.json_indent_input()).small().w(px(120.)))
+        .child(
+            Input::new(shell.json_indent_input())
+                .small()
+                .w(px(120.))
+                .aria_label(i18n::t(lang, "settings.json_indent")),
+        )
         .children(shell.settings_error().map(|error| {
             div()
                 .text_size(px(12.))

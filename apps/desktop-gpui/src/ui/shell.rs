@@ -7921,6 +7921,24 @@ mod tests {
             window.draw(cx).clear(cx);
             assert_eq!(shell.read(cx).palette(), crate::theme::PaletteId::Obsidian);
             assert!(window.try_find("settings-panel").is_some());
+            assert!(window.try_find("theme-mode-custom").is_some());
+
+            shell.update(cx, |this, cx| {
+                this.set_palette(crate::theme::PaletteId::Custom, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert_eq!(shell.read(cx).palette(), crate::theme::PaletteId::Custom);
+            assert!(
+                window.try_find("theme-custom-panel").is_some(),
+                "自定义模式应显示 accent 取色器与 HEX 输入"
+            );
+
+            shell.update(cx, |this, cx| {
+                this.set_palette(crate::theme::PaletteId::Daylight, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert_eq!(shell.read(cx).palette(), crate::theme::PaletteId::Daylight);
+            assert!(window.try_find("theme-custom-panel").is_none());
 
             shell.update(cx, |this, cx| this.close_overlay(window, cx));
             window.draw(cx).clear(cx);
