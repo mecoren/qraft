@@ -572,6 +572,127 @@ fn editor_tabs_switch_stash_and_close() {
 }
 
 #[test]
+fn editor_close_right_and_close_saved_respect_pins_and_dirty() {
+    let dir = std::env::temp_dir().join(format!(
+        "qraft-rune-editor-close-right-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut app = app::QraftApp::default();
+    app.open_tool("text_editor");
+    for index in 1..4 {
+        crate::tools::editor::new_tab(&mut app);
+        app.editor.tabs[index].name = format!("t{index}.rs");
+        let body = format!("clean {index}");
+        app.tool_state("text_editor").input = rune::TextEdit::new(&body);
+        app.editor.tabs[index].saved = body;
+    }
+    crate::tools::editor::switch(&mut app, 0);
+    app.editor.tabs[0].name = "t0.rs".to_string();
+    app.tool_state("text_editor").input = rune::TextEdit::new("clean 0");
+    app.editor.tabs[0].saved = "clean 0".to_string();
+    app.editor.tabs[3].pinned = true;
+    crate::tools::editor::close_right(&mut app, 0);
+    let names: Vec<&str> = app
+        .editor
+        .tabs
+        .iter()
+        .map(|tab| tab.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["t0.rs", "t3.rs"]);
+
+    // 新增一个干净的未固定标签与一个脏的活动标签：关闭已保存只移除干净未固定项。
+    crate::tools::editor::new_tab(&mut app);
+    let last = app.editor.tabs.len() - 1;
+    app.editor.tabs[last].name = "t4.rs".to_string();
+    app.editor.tabs[last].saved = "clean 4".to_string();
+    app.tool_state("text_editor").input = rune::TextEdit::new("clean 4");
+    crate::tools::editor::new_tab(&mut app);
+    let dirty_index = app.editor.tabs.len() - 1;
+    app.editor.tabs[dirty_index].name = "dirty.rs".to_string();
+    app.tool_state("text_editor").input = rune::TextEdit::new("unsaved body");
+    crate::tools::editor::close_saved(&mut app);
+    let names: Vec<&str> = app
+        .editor
+        .tabs
+        .iter()
+        .map(|tab| tab.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["t3.rs", "dirty.rs"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn markdown_preview_local_image_opens_lightbox() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-md-image-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let png_path = dir.join("pic.png");
+    let mut img = image::RgbaImage::new(8, 4);
+    for px in img.pixels_mut() {
+        *px = image::Rgba([90, 130, 230, 255]);
+    }
+    img.save(&png_path).expect("fixture png");
+    let md_path = dir.join("doc.md");
+    let source = "# Pic\n\n![示例图](pic.png)\n";
+
+    let mut app = app::QraftApp::default();
+    app.open_tool("markdown_editor");
+    {
+        let state = app.tool_state("markdown_editor");
+        state.markdown_tabs = vec![crate::tools::documents::MarkdownTab {
+            id: 1,
+            title: "doc".to_string(),
+            auto_title: Some("md-1".to_string()),
+            pinned: false,
+            path: Some(md_path.clone()),
+            text: rune::TextEdit::new(source),
+            saved_text: source.to_string(),
+            saved_mtime: None,
+        }];
+        state.markdown_active_tab = 0;
+        state.markdown_next_id = 2;
+        state.input = rune::TextEdit::new(source);
+        state.saved_text = source.to_string();
+        state.file = Some(md_path);
+        state.markdown_view_mode = crate::tools::documents::MarkdownViewMode::Preview;
+    }
+    let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
+    let preload = cache.file(&png_path, 360.0, 1.0);
+    assert!(preload.wait().is_ok(), "fixture png should decode");
+    app.image_cache = Some(std::rc::Rc::new(cache));
+
+    let mut runtime = Runtime::new(app, app::view, (1200.0, 800.0), Env::new(false, 1.0));
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("md-image:pic.png").is_some(),
+        "local markdown image should render with its key"
+    );
+    runtime.click("md-image:pic.png");
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        assert!(
+            state.markdown_image.is_some(),
+            "clicking the preview image should open the lightbox"
+        );
+    });
+    assert!(
+        runtime.find("image-preview").is_some(),
+        "image lightbox preview should render"
+    );
+    runtime.update(|state, _| {
+        state.markdown_image = None;
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("image-preview").is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn editor_find_and_replace_all() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-editor-find-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);

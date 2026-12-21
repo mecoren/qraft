@@ -1839,6 +1839,54 @@ pub fn close_others(app: &mut QraftApp, keep: usize) {
     start_close_plan(app, ids);
 }
 
+/// 「关闭右侧」：保留 `keep` 左侧与固定标签，关闭其右侧其余标签（逐个确认流程）。
+pub fn close_right(app: &mut QraftApp, keep: usize) {
+    if keep >= app.editor.tabs.len() {
+        return;
+    }
+    stash_active(app);
+    let ids: Vec<u64> = app
+        .editor
+        .tabs
+        .iter()
+        .enumerate()
+        .filter(|(index, tab)| *index > keep && !tab.pinned)
+        .map(|(_, tab)| tab.id)
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    start_close_plan(app, ids);
+}
+
+/// 「关闭已保存」：关闭所有未固定的无修改标签（脏标签与固定标签保留）。
+pub fn close_saved(app: &mut QraftApp) {
+    let active_text = app
+        .tools
+        .get("text_editor")
+        .map(|state| state.input.text.as_str());
+    let ids: Vec<u64> = app
+        .editor
+        .tabs
+        .iter()
+        .enumerate()
+        .filter(|(index, tab)| {
+            !tab.pinned
+                && !tab.dirty(if *index == app.editor.active {
+                    active_text
+                } else {
+                    None
+                })
+        })
+        .map(|(_, tab)| tab.id)
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    stash_active(app);
+    start_close_plan(app, ids);
+}
+
 /// 「全部关闭」：所有标签走逐个确认流程。
 pub fn close_all_editors(app: &mut QraftApp) {
     stash_active(app);

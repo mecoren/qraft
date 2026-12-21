@@ -349,6 +349,8 @@ pub struct ToolState {
     pub markdown_rich_tab: Option<u64>,
     /// Markdown 预览排版主题。
     pub markdown_theme: documents::MarkdownTheme,
+    /// 预览内容宽度：true = 窄栏居中，false = 自适应铺满（对齐 Tauri `contentWidth`）。
+    pub markdown_narrow: bool,
     pub markdown_outline_open: bool,
     pub markdown_outline_list_open: bool,
     /// 大纲当前激活项（按标题顺序）。
@@ -519,6 +521,7 @@ impl ToolState {
             markdown_rich_langs: Vec::new(),
             markdown_rich_tab: None,
             markdown_theme: documents::MarkdownTheme::Qraft,
+            markdown_narrow: true,
             markdown_outline_open: true,
             markdown_outline_list_open: true,
             markdown_active_outline: None,
