@@ -21,12 +21,12 @@
 
 | 节点 | 交付内容 | 验证 |
 | --- | --- | --- |
-| G1 字号 / 字重设置 | 设置页字体分区新增 5 档字号（小/标准/大/XL/XXL）与 5 档字重（细/常规/中/半粗/粗）分段控件（Linear 分段样式 + `aria_label` + `accessibility_id`）；`font_scale_factor` 恢复 `0.875–1.375`、`apply_typography` 恢复 `15px × factor` rem 基准与 300–700 字重，palette 切换 / 系统外观监听后重应用；默认 `standard` + `regular` 仍为 Linear 15px/400 外观；About 框架标签更新 `gpui-kit 1.1` | 重写用例 `font_scale_and_weight_prefs_apply_to_rem_and_weight`（large=16.875px + semibold → standard=15px + regular）；`cargo test --locked` **652 passed** |
+| G1 字号 / 字重设置 | 设置页字体分区新增 5 档字号（小/标准/大/特大/超大）与 5 档字重（细/常规/中等/半粗/粗体）分段控件（Linear 分段样式 + `aria_label` + `accessibility_id`）；`font_scale_factor` 恢复 `0.875–1.375`、`apply_typography` 恢复 `15px × factor` rem 基准与 300–700 字重，palette 切换 / 系统外观监听后重应用；默认 `standard` + `regular` 仍为 Linear 15px/400 外观；About 框架标签更新 `gpui-kit 1.1` | 重写用例 `font_scale_and_weight_prefs_apply_to_rem_and_weight`（large=16.875px + semibold → standard=15px + regular）；`cargo test --locked` **652 passed** |
 | 书面非目标（不变） | Linear 单设计语言（两外观 + Custom accent）与 7 套预设色板；CAP-03 Office 版式还原；CAP-04 Markdown TipTap 级 WYSIWYG；LSP 语言服务 | `prd/gpui-migration/69-round55-build-decision.md` §4 更新口径（仅固定类型尺度由 G1 取代） |
 
 ## 3. 阶段二 · UI 优化
 
-- 采用 gpui-kit 1.1.0 `accessibility_id`：字号/字重分段组（`settings-font-group-{scale,weight}`）、每个档位选项（`settings-font-{scale,weight}-{value}`）与字体族 Select（`settings-font-ui` / `settings-font-mono`）补齐稳定可访问 ID。
+- 采用 gpui-kit 1.1.0 `accessibility_id`：字号/字重分段组（`settings-font-group-false` 字号 / `settings-font-group-true` 字重）、每个档位选项（`settings-font-false-{value}` / `settings-font-true-{value}`，如 `settings-font-false-small`、`settings-font-true-semibold`）与字体族 Select（`settings-font-ui` / `settings-font-mono`）补齐稳定可访问 ID。
 - 设置页搜索清除按钮（1.1.0 内置）、对话框/文本选择/输入法相关修复随升级生效。
 
 ## 4. 阶段三 · 性能与发版产物
