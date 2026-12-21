@@ -455,6 +455,64 @@ test("json formatter multi-document tabs create, switch, rename, pin and close",
   await app.waitUntil(() => (app.value("id:json-output") ?? "").includes('"a": 2'));
 });
 
+test("text compare multi-document tabs keep independent sides and options", async () => {
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_docs_v1", value: null }),
+  );
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_options_v1", value: null }),
+  );
+  const app = await open("./App.tsx", DESKTOP);
+  await openPaletteTool(app, "文本比较", "text_compare");
+  await app.waitFor("id:compare-input-left");
+  await app.waitFor("id:compare-new-doc");
+  await app.type("id:compare-input-left", "alpha\nbeta");
+  await app.type("id:compare-input-right", "alpha\ngamma");
+  await app.waitUntil(() => app.shows("id:compare-stats"));
+
+  await app.press("id:compare-new-doc");
+  await app.waitFor("id:tab-item-1");
+  expect((app.value("id:compare-input-left") ?? "").trim()).toBe("");
+  await app.type("id:compare-input-left", "one");
+  await app.type("id:compare-input-right", "two");
+  await app.waitUntil(() => app.shows("id:compare-stats"));
+
+  await app.press("id:tab-item-0");
+  await app.waitUntil(() => (app.value("id:compare-input-left") ?? "").includes("alpha"));
+  await app.waitUntil(() => (app.value("id:compare-input-right") ?? "").includes("gamma"));
+
+  await app.rightClick("id:tab-item-1");
+  await app.waitUntil(() => app.texts().includes("重命名"));
+  await app.press("text:重命名");
+  await app.waitFor("id:compare-rename-input");
+  await app.clear("id:compare-rename-input");
+  await app.type("id:compare-rename-input", "Payload");
+  await app.press("id:compare-rename-ok");
+  await app.waitUntil(() => app.texts().includes("Payload"));
+
+  await app.press("id:compare-opt-case");
+  await app.waitFor("id:compare-rows");
+  await app.press("id:compare-opt-case");
+  await app.waitFor("id:compare-diffview");
+
+  await app.press("id:tab-close-0");
+  await app.waitFor("id:compare-close-confirm");
+  await app.press("id:compare-close-confirm-close");
+  await app.waitUntil(() => app.count("id:tab-item-1") === 0);
+  await app.waitUntil(() => (app.value("id:compare-input-left") ?? "").includes("one"));
+
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_docs_v1", value: null }),
+  );
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_options_v1", value: null }),
+  );
+});
+
 test("specialized converter views work", async () => {
   const app = await open("./App.tsx", DESKTOP);
 
