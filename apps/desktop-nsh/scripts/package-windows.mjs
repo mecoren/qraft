@@ -64,6 +64,20 @@ mkdirSync(outDir, { recursive: true });
 const portableDir = join(outDir, 'Qraft');
 rmSync(portableDir, { recursive: true, force: true });
 cpSync(packageDir, portableDir, { recursive: true });
+// 与 nsh-cli 的口径一致：未保留 shader 视图的 app 不随包分发 dxcompiler.dll（约 22MB）；
+// 某些发行版 nsh CLI 运行时会无条件带上它，这里按 nsh.json features 统一剔除。
+const nshConfig = JSON.parse(readFileSync(join(appRoot, 'nsh.json'), 'utf8'));
+const keepsShader = Array.isArray(nshConfig.features) && nshConfig.features.includes('shader');
+if (!keepsShader) {
+  for (const name of [
+    'dxcompiler.dll',
+    'dxcompiler.LICENSE-LLVM.txt',
+    'dxcompiler.LICENSE-MIT.txt',
+    'dxcompiler.LICENSE-MS.txt',
+  ]) {
+    rmSync(join(portableDir, name), { force: true });
+  }
+}
 
 writeFileSync(
   join(portableDir, 'VERSION.txt'),
@@ -101,21 +115,28 @@ if (!existsSync(updateSource)) {
 const updateArchiveOut = join(outDir, updateArchiveName);
 if (resolve(updateSource) !== resolve(updateArchiveOut)) cpSync(updateSource, updateArchiveOut);
 
-execFileSync(
-  'nsh',
-  [
-    'update-manifest',
-    '--entry',
-    appRoot,
-    '--out',
-    outDir,
-    '--base-url',
-    baseUrl.replace(/\/$/, ''),
-    updateArchiveOut,
-  ],
-  { cwd: appRoot, stdio: 'inherit' },
-);
+const updaterSecretKey = process.env.NSH_UPDATER_SECRET_KEY?.trim();
 const latestJsonPath = join(outDir, 'latest.json');
+const signaturePath = join(outDir, 'latest.json.sig');
+rmSync(signaturePath, { force: true });
+const manifestArgs = [
+  'update-manifest',
+  '--entry',
+  appRoot,
+  '--out',
+  outDir,
+  '--base-url',
+  baseUrl.replace(/\/$/, ''),
+];
+if (updaterSecretKey) {
+  manifestArgs.push('--key', updaterSecretKey);
+}
+manifestArgs.push(updateArchiveOut);
+execFileSync('nsh', manifestArgs, { cwd: appRoot, stdio: 'inherit' });
+if (updaterSecretKey && !existsSync(signaturePath)) {
+  console.error('已配置 NSH_UPDATER_SECRET_KEY，但 nsh update-manifest 未生成 latest.json.sig');
+  process.exit(1);
+}
 
 const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 const zipSha = sha(zipOut);
@@ -143,6 +164,7 @@ const assets = [
   manifestPath,
   sbomPath,
 ];
+if (existsSync(signaturePath)) assets.push(signaturePath);
 const sums = assets.map((file) => `${sha(file)}  ${relativeToOut(file)}`).join('\n');
 writeFileSync(join(outDir, 'SHA256SUMS.txt'), `${sums}\n`);
 

@@ -69,12 +69,17 @@ nsh test
 | 便携归档 | `Qraft-NSH-<ver>-Windows-x64.zip` | `node apps/desktop-nsh/scripts/package-windows.mjs --package-dir .nsh/out/Qraft --out-dir dist/nsh` |
 | 更新归档 | `Qraft-<ver>-windows-x86_64.zip` | `nsh package` 在 `nsh.json` 配置 `updater` 时自动写出到 `.nsh/out`，随便携打包复制 |
 | 安装器（未签名） | `Qraft-NSH-<ver>-Windows-Amd64-Setup.exe` | `apps/desktop-nsh/scripts/package-nsh-installer.ps1 -PackageDir .nsh/out/Qraft`（NSIS 3，写 HKCU 快捷方式/卸载项与 40 扩展名 OpenWith 关联） |
-| 更新清单（nsh/updater） | `latest.json` | `package-windows.mjs` 调 `nsh update-manifest --entry apps/desktop-nsh --out <out> --archives <更新归档> --base-url <releases/download/<tag>>`；`nsh.json` 的 `updater.github` 指向 `mecoren/qraft` |
+| 更新清单（nsh/updater） | `latest.json`（可选 `latest.json.sig`） | `package-windows.mjs` 调 `nsh update-manifest --entry apps/desktop-nsh --out <out> --archives <更新归档> --base-url <releases/download/<tag>>`；`nsh.json` 的 `updater.github` 指向 `mecoren/qraft`；配置 `NSH_UPDATER_SECRET_KEY=<secret 路径>` 时追加 `--key` 生成 `latest.json.sig` |
 | 回退下载清单 | `latest-nsh.json` | 打包脚本生成（version / url / sha256 / size，指向便携 zip，供壳内 Rust 回退检查） |
 | 依赖清单 | `qraft-nsh-sbom.cdx.json` | `apps/desktop-nsh/scripts/nsh-sbom.mjs`（CycloneDX 1.5，含 git commit / nsh 版本 / 平台属性） |
 | 校验和 | `SHA256SUMS.txt` | 覆盖 `Qraft/Qraft.exe`、`Qraft/nsh/app.json`、便携 zip、更新归档、`latest.json`、`latest-nsh.json`、SBOM / 安装器 |
 
 - 便携 zip 内为应用目录内容（`Qraft.exe` + `nsh/` + `VERSION.txt`），解压即可运行。
+- 更新清单签名：离线执行 `nsh keygen <name>` 生成 `.secret`/`.pub`；仅把 `.pub` 写入 `nsh.json` 的
+  `updater.publicKey`，发布环境通过 `NSH_UPDATER_SECRET_KEY` 指向 `.secret` 文件。打包脚本在配置该
+  环境变量时给 `nsh update-manifest` 传 `--key`，校验 `latest.json.sig` 已生成并纳入 `SHA256SUMS.txt`；
+  未配置时保持 unsigned 清单（与当前发布状态一致），`check-nsh-release-assets` 在签名文件存在时校验其
+  已登记且非空。
 - 安装器未签名，不写 HKLM，不改默认打开方式；只写 HKCU OpenWithProgids
   （ProgID `Qraft.Nsh`，40 扩展名，与 GPUI / Tauri 对齐），卸载时对称移除。
 - 其他平台（Linux/macOS/ARM64）需对应 nsh 后端 runner 验收，当前不产出资产。

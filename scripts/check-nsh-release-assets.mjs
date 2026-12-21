@@ -85,6 +85,13 @@ if (existsSync(sbomPath)) {
 }
 
 const latestPath = join(dir, 'latest.json');
+const signaturePath = join(dir, 'latest.json.sig');
+if (existsSync(signaturePath) && !listed.has('latest.json.sig')) {
+  failures.push('SHA256SUMS 未登记 latest.json.sig');
+}
+if (existsSync(signaturePath) && readFileSync(signaturePath, 'utf8').trim() === '') {
+  failures.push('latest.json.sig 为空');
+}
 if (existsSync(latestPath)) {
   try {
     const latest = JSON.parse(readFileSync(latestPath, 'utf8'));
