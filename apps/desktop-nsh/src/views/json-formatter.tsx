@@ -995,7 +995,10 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
           </View>
         </ResizablePanel>
         <ResizablePanel class="min-w-0 min-h-0 flex-col">
-          <View class="h-7 shrink-0 w-full flex-row items-center gap-1 px-2 border-b border-input">
+          <View
+            class="min-h-7 shrink-0 w-full flex-row flex-wrap items-center gap-1 px-2 py-0.5 border-b border-input"
+            testID="json-output-toolbar"
+          >
             <Each of={["text", "tree", "jsonpath"]} key={(item) => item}>
               {(item) => {
                 const current = item();
