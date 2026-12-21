@@ -88,32 +88,46 @@ fn pdf_body(
                 theme,
                 pick_pdf,
             ))
-            .child(header_button(
+            .child(header_button_tx(
                 "pdf-prev",
                 bi(lang, "上一页", "Previous"),
                 &icons::ChevronLeft,
                 doc.is_some() && state.page_index > 0,
                 theme,
-                |app| {
+                |app, tx| {
                     let index = app
                         .tools
                         .get("pdf_editor")
                         .map_or(0, |state| state.page_index.saturating_sub(1));
                     documents::show_pdf_page(app, index);
+                    if app
+                        .tools
+                        .get("pdf_editor")
+                        .is_some_and(|state| state.pdf_continuous)
+                    {
+                        tx.scroll_key_to(format!("pdf-page-{index}"), 0.0);
+                    }
                 },
             ))
-            .child(header_button(
+            .child(header_button_tx(
                 "pdf-next",
                 bi(lang, "下一页", "Next"),
                 &icons::ChevronRight,
                 doc.is_some() && state.page_index + 1 < page_count,
                 theme,
-                |app| {
+                |app, tx| {
                     let index = app
                         .tools
                         .get("pdf_editor")
                         .map_or(0, |state| state.page_index + 1);
                     documents::show_pdf_page(app, index);
+                    if app
+                        .tools
+                        .get("pdf_editor")
+                        .is_some_and(|state| state.pdf_continuous)
+                    {
+                        tx.scroll_key_to(format!("pdf-page-{index}"), 0.0);
+                    }
                 },
             ))
             .child(header_button_tx(
@@ -187,7 +201,7 @@ fn pdf_body(
                 documents::merge_pdf_tabs,
             ))
             .child(pdf_view_control(state, kit, lang))
-            .child(pdf_zoom_control(state, kit)),
+            .child(pdf_zoom_control(state, kit, theme, lang)),
         Some(indicator),
     );
     let body = if let Some(doc) = doc {
@@ -442,22 +456,60 @@ fn pdf_view_control(state: &ToolState, kit: &Kit, lang: Lang) -> El {
         .build(kit)
 }
 
-/// PDF 缩放档位（75% / 100% / 150% / 200%）。
-fn pdf_zoom_control(state: &ToolState, kit: &Kit) -> El {
+/// PDF 缩放：25% 步进按钮（50%–300%）+ 四个常用档位 + 当前百分比。
+fn pdf_zoom_control(state: &ToolState, kit: &Kit, theme: &Theme, lang: Lang) -> El {
     let zooms = [0.75_f32, 1.0, 1.5, 2.0];
     let labels = ["75%", "100%", "150%", "200%"];
     let current = zooms
         .iter()
-        .position(|zoom| (*zoom - state.pdf_zoom).abs() < 0.01)
-        .unwrap_or(2);
-    SegmentedControl::new(&labels, Some(current))
+        .position(|zoom| (*zoom - state.pdf_zoom).abs() < 0.01);
+    let presets = SegmentedControl::new(&labels, current)
         .fit()
         .on_pick(move |app: &mut QraftApp, index, _tx| {
             if let Some(zoom) = zooms.get(index) {
                 documents::set_pdf_zoom(app, *zoom);
             }
         })
-        .build(kit)
+        .build(kit);
+    let step = |key: &'static str, label: &'static str, icon: &'static rune::Icon, delta: f32| {
+        rune::el()
+            .key(key)
+            .role("button")
+            .label(label.to_string())
+            .focusable(true)
+            .press_on_return()
+            .size(24.0, 24.0)
+            .center()
+            .radius(6.0)
+            .cursor(rune::Cursor::Pointer)
+            .hover(theme.foreground.alpha(0.06))
+            .press(theme.foreground.alpha(0.12))
+            .help(label.to_string())
+            .on_press(move |app: &mut QraftApp| documents::step_pdf_zoom(app, delta))
+            .child(glyph(icon, 12.0, theme.muted_foreground))
+    };
+    row()
+        .items_center()
+        .gap(2.0)
+        .child(step(
+            "pdf-zoom-out",
+            bi(lang, "缩小 25%", "Zoom out 25%"),
+            &icons::Minus,
+            -0.25,
+        ))
+        .child(presets)
+        .child(step(
+            "pdf-zoom-in",
+            bi(lang, "放大 25%", "Zoom in 25%"),
+            &icons::Plus,
+            0.25,
+        ))
+        .child(
+            rune::text(format!("{}%", (state.pdf_zoom * 100.0).round() as i32))
+                .key("pdf-zoom-label")
+                .font(ui::small())
+                .color(theme.muted_foreground),
+        )
 }
 
 fn pdf_side_pane(state: &ToolState, doc: &pdf::PdfDoc, theme: &Theme, kit: &Kit, lang: Lang) -> El {
@@ -539,55 +591,149 @@ fn pdf_pages_list(
     kit: &Kit,
     lang: Lang,
 ) -> El {
+    let query = state.pdf_find.text.trim().to_string();
+    let hits = documents::pdf_search_hits(doc, &query);
+    let search = row()
+        .key("pdf-search-row")
+        .w_full()
+        .items_center()
+        .gap(6.0)
+        .px(8.0)
+        .pt(6.0)
+        .child(
+            TextInput::new(&state.pdf_find)
+                .width(None)
+                .label(bi(lang, "搜索 PDF 全文", "Search PDF text").to_string())
+                .placeholder(bi(lang, "搜索全文…", "Search text…").to_string())
+                .on_edit(|app: &mut QraftApp| &mut app.tool_state("pdf_editor").pdf_find)
+                .build(kit)
+                .key("pdf-search-input")
+                .grow(1.0),
+        )
+        .child(
+            rune::text(if query.is_empty() {
+                String::new()
+            } else {
+                format!("{} {}", hits.len(), bi(lang, "处命中", "hits"))
+            })
+            .font(ui::small())
+            .color(theme.muted_foreground),
+        );
     let mut list = col().w_full().gap(1.0).px(4.0).py(4.0);
-    for index in 0..doc.page_count {
-        let active = index == state.page_index;
-        let mut item = row()
-            .key(format!("pdf-page-image-{index}"))
-            .role("button")
-            .label((index + 1).to_string())
-            .focusable(true)
-            .press_on_return()
-            .w_full()
-            .h(28.0)
-            .items_center()
-            .px(10.0)
-            .radius(6.0)
-            .cursor(rune::Cursor::Pointer)
-            .child(
-                rune::text((index + 1).to_string())
-                    .font(ui::small())
-                    .color(if active {
-                        theme.accent_foreground
-                    } else {
-                        theme.muted_foreground
+    if query.is_empty() {
+        for index in 0..doc.page_count {
+            let active = index == state.page_index;
+            let mut item =
+                row()
+                    .key(format!("pdf-page-image-{index}"))
+                    .role("button")
+                    .label((index + 1).to_string())
+                    .focusable(true)
+                    .press_on_return()
+                    .w_full()
+                    .h(28.0)
+                    .items_center()
+                    .px(10.0)
+                    .radius(6.0)
+                    .cursor(rune::Cursor::Pointer)
+                    .child(rune::text((index + 1).to_string()).font(ui::small()).color(
+                        if active {
+                            theme.accent_foreground
+                        } else {
+                            theme.muted_foreground
+                        },
+                    ));
+            if active {
+                item = item.fill(theme.accent);
+            } else {
+                item = ui::interactive_row(item, theme, 4.0);
+            }
+            list = list.child(item.on_press(move |app: &mut QraftApp, tx: &mut Tx| {
+                documents::show_pdf_page(app, index);
+                let continuous = app
+                    .tools
+                    .get("pdf_editor")
+                    .is_some_and(|state| state.pdf_continuous);
+                if continuous {
+                    tx.scroll_key_to(format!("pdf-page-{index}"), 0.0);
+                }
+            }));
+        }
+    } else if hits.is_empty() {
+        list = list.child(
+            col()
+                .w_full()
+                .h(64.0)
+                .items_center()
+                .justify_center()
+                .child(
+                    rune::text(bi(lang, "没有命中", "No matches"))
+                        .font(ui::small())
+                        .color(theme.muted_foreground),
+                ),
+        );
+    } else {
+        for (index, hit) in hits.into_iter().enumerate() {
+            let page = hit.page;
+            let label = format!("{} {}: {}", bi(lang, "第", "Page"), page + 1, hit.snippet);
+            list = list.child(
+                row()
+                    .key(format!("pdf-search-hit-{index}"))
+                    .role("button")
+                    .label(label)
+                    .focusable(true)
+                    .press_on_return()
+                    .w_full()
+                    .items_start()
+                    .gap(6.0)
+                    .px(8.0)
+                    .py(5.0)
+                    .radius(6.0)
+                    .cursor(rune::Cursor::Pointer)
+                    .hover(ui::hover_fill(theme))
+                    .child(
+                        rune::text(format!("P{}", page + 1))
+                            .font(ui::small_medium())
+                            .color(theme.primary)
+                            .w(28.0),
+                    )
+                    .child(
+                        rune::text(hit.snippet)
+                            .font(ui::small())
+                            .color(theme.foreground)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .wrap(),
+                    )
+                    .on_press(move |app: &mut QraftApp, tx: &mut Tx| {
+                        documents::show_pdf_page(app, page);
+                        let continuous = app
+                            .tools
+                            .get("pdf_editor")
+                            .is_some_and(|state| state.pdf_continuous);
+                        if continuous {
+                            tx.scroll_key_to(format!("pdf-page-{page}"), 0.0);
+                        }
                     }),
             );
-        if active {
-            item = item.fill(theme.accent);
-        } else {
-            item = ui::interactive_row(item, theme, 4.0);
         }
-        list = list.child(item.on_press(move |app: &mut QraftApp, tx: &mut Tx| {
-            documents::show_pdf_page(app, index);
-            let continuous = app
-                .tools
-                .get("pdf_editor")
-                .is_some_and(|state| state.pdf_continuous);
-            if continuous {
-                tx.scroll_key_to(format!("pdf-page-{index}"), 0.0);
-            }
-        }));
     }
-    let _ = lang;
     col()
+        .key("pdf-pages-pane")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(16.0)
-        .child(list)
-        .scroll_bar_styled(ui::scroll_style(kit, theme))
+        .child(search)
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .scroll_edge_fade(16.0)
+                .child(list)
+                .scroll_bar_styled(ui::scroll_style(kit, theme)),
+        )
 }
 
 /// 表单页签：文本输入 / 复选开关 / 单选与选择域的候选项。
@@ -1263,7 +1409,12 @@ fn pdf_continuous_pane(
         )
         .virtual_rows_version(version)
         .virtual_overscan(1.0, 0.5)
-        .on_visible_rows(|app: &mut QraftApp, range| documents::request_pdf_pages(app, range));
+        .on_visible_rows(|app: &mut QraftApp, range| {
+            let start = range.start;
+            let pending = documents::request_pdf_pages(app, range);
+            let synced = documents::sync_pdf_visible_page(app, start);
+            pending || synced
+        });
     let mut status = row().w_full().h(20.0).items_center().gap(8.0).px(8.0);
     if state.pdf_pending.is_empty() {
         status = status.child(
@@ -1697,7 +1848,30 @@ fn sheet_body(
             ((chars as f32).mul_add(7.2, 24.0)).clamp(96.0, 320.0)
         })
         .collect();
-    let mut header = row().w_full().h(24.0);
+    let row_number_width = 44.0_f32;
+    let total_width = row_number_width + widths.iter().sum::<f32>();
+    let mut header = row()
+        .key("office-sheet-header")
+        .w(total_width)
+        .min_w(total_width)
+        .h(24.0)
+        .sticky_top(0.0);
+    header = header.child(
+        rune::el()
+            .key("office-sheet-corner")
+            .w(row_number_width)
+            .h(24.0)
+            .items_center()
+            .justify_center()
+            .fill(theme.muted)
+            .border_sides([0.0, 1.0, 1.0, 0.0], theme.border)
+            .sticky_left(0.0)
+            .child(
+                rune::text("#")
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
+            ),
+    );
     for (index, width) in widths.iter().enumerate() {
         header = header.child(
             rune::el()
@@ -1716,13 +1890,14 @@ fn sheet_body(
     }
     let table = col()
         .key("office-sheet-rows")
-        .w_full()
+        .w(total_width)
+        .min_w(total_width)
         .grow(1.0)
         .min_h(0.0)
         .child(header)
         .child(
             col()
-                .w_full()
+                .w(total_width)
                 .grow(1.0)
                 .min_h(0.0)
                 .growth(GrowthSpec::default())
@@ -1734,7 +1909,22 @@ fn sheet_body(
                     },
                     move |_: &QraftApp, row_index| {
                         let cells = &rows[row_index];
-                        let mut line = row().w_full().h(24.0);
+                        let mut line = row().w(total_width).h(24.0);
+                        let number = rune::el()
+                            .key(format!("office-row-number-{row_index}"))
+                            .w(row_number_width)
+                            .h(24.0)
+                            .items_center()
+                            .justify_center()
+                            .fill(theme_copy.muted)
+                            .border_sides([0.0, 1.0, 1.0, 0.0], theme_copy.border)
+                            .sticky_left(0.0)
+                            .child(
+                                rune::text((row_index + 1).to_string())
+                                    .font(ui::small())
+                                    .color(theme_copy.muted_foreground),
+                            );
+                        line = line.child(number);
                         for (index, cell) in cells.iter().enumerate() {
                             let width = widths.get(index).copied().unwrap_or(96.0);
                             let value = cell.clone();
@@ -1859,7 +2049,7 @@ fn sheet_body(
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .scroll(ScrollSpec::default())
+            .scroll_xy()
             .scroll_edge_fade(20.0)
             .child(table)
             .scroll_bar_styled(ui::scroll_style(kit, theme)),
@@ -1883,29 +2073,55 @@ fn slides_body(
         );
     }
     let index = state.slide_index.min(slides.slides.len() - 1);
-    let mut list = col().w_full().gap(1.0).px(4.0).py(4.0);
+    let mut list = col().w_full().gap(2.0).px(4.0).py(4.0);
     for slide_index in 0..slides.slides.len() {
         let active = slide_index == index;
+        let slide = &slides.slides[slide_index];
+        let snippet = if slide.title.is_empty() {
+            slide.lines.first().cloned().unwrap_or_default()
+        } else {
+            slide.title.clone()
+        };
+        let snippet = truncate_chars(&snippet, 18);
         let mut item = row()
             .key(format!("office-slide-{slide_index}"))
             .role("button")
-            .label((slide_index + 1).to_string())
+            .label(format!(
+                "{} {}: {}",
+                bi(lang, "第", "Slide"),
+                slide_index + 1,
+                snippet
+            ))
             .focusable(true)
             .press_on_return()
             .w_full()
-            .h(28.0)
+            .h(38.0)
             .items_center()
-            .px(10.0)
+            .gap(8.0)
+            .px(8.0)
             .radius(6.0)
             .cursor(rune::Cursor::Pointer)
             .child(
-                rune::text((slide_index + 1).to_string())
-                    .font(ui::small())
+                rune::text(format!("{:02}", slide_index + 1))
+                    .font(ui::small_medium())
                     .color(if active {
                         theme.accent_foreground
                     } else {
                         theme.muted_foreground
-                    }),
+                    })
+                    .w(22.0),
+            )
+            .child(
+                rune::text(snippet)
+                    .font(ui::small())
+                    .color(if active {
+                        theme.accent_foreground
+                    } else {
+                        theme.foreground
+                    })
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
             );
         if active {
             item = item.fill(theme.accent);
@@ -1919,8 +2135,9 @@ fn slides_body(
         }));
     }
     let left = pane_card(theme)
+        .key("office-slides-pane")
         .child(pane_header(
-            bi(lang, "幻灯片", "Slides").to_string(),
+            format!("{} ({})", bi(lang, "幻灯片", "Slides"), slides.slides.len()),
             row(),
             theme,
         ))
@@ -1935,32 +2152,94 @@ fn slides_body(
                 .scroll_bar_styled(ui::scroll_style(kit, theme)),
         );
     let slide = &slides.slides[index];
-    let mut content = col().w_full().gap(10.0).padding(18.0);
+    let slide_count = slides.slides.len();
+    let mut canvas = col()
+        .key("office-slide-canvas")
+        .w_full()
+        .max_w(760.0)
+        .gap(14.0)
+        .padding(24.0)
+        .radius(12.0)
+        .fill(theme.background)
+        .border(1.0, theme.border);
     if !slide.title.is_empty() {
-        content = content.child(
+        canvas = canvas.child(
             rune::text(slide.title.clone())
                 .font(ui::hero())
                 .color(theme.foreground)
                 .wrap(),
         );
     }
+    let mut body = col().w_full().gap(8.0);
     for line in &slide.lines {
-        content = content.child(
-            rune::text(line.clone())
-                .font(ui::body())
-                .color(theme.foreground)
-                .wrap(),
+        body = body.child(
+            row()
+                .w_full()
+                .items_start()
+                .gap(8.0)
+                .child(
+                    rune::text("•")
+                        .font(ui::body())
+                        .color(theme.muted_foreground),
+                )
+                .child(
+                    rune::text(line.clone())
+                        .font(ui::body())
+                        .color(theme.foreground)
+                        .wrap()
+                        .grow(1.0),
+                ),
         );
     }
+    if slide.lines.is_empty() && slide.title.is_empty() {
+        body = body.child(
+            rune::text(bi(
+                lang,
+                "此页没有可提取文本",
+                "No extractable text on this slide",
+            ))
+            .font(ui::small())
+            .color(theme.muted_foreground),
+        );
+    }
+    canvas = canvas.child(body);
+    let actions = row()
+        .items_center()
+        .gap(2.0)
+        .child(header_button(
+            "office-slide-prev",
+            bi(lang, "上一页", "Previous"),
+            &icons::ChevronLeft,
+            index > 0,
+            theme,
+            move |app| {
+                if let Some(state) = app.tools.get_mut("office_editor") {
+                    state.slide_index = index.saturating_sub(1);
+                }
+            },
+        ))
+        .child(header_button(
+            "office-slide-next",
+            bi(lang, "下一页", "Next"),
+            &icons::ChevronRight,
+            index + 1 < slide_count,
+            theme,
+            move |app| {
+                if let Some(state) = app.tools.get_mut("office_editor") {
+                    state.slide_index = (index + 1).min(slide_count.saturating_sub(1));
+                }
+            },
+        ));
     let right = pane_card(theme)
+        .key("office-slide-pane")
         .child(pane_header(
             format!(
                 "{} {} / {}",
                 bi(lang, "第", "Slide"),
                 index + 1,
-                slides.slides.len()
+                slide_count
             ),
-            row(),
+            actions,
             theme,
         ))
         .child(
@@ -1968,9 +2247,10 @@ fn slides_body(
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
+                .items_center()
                 .scroll(ScrollSpec::default())
                 .scroll_edge_fade(16.0)
-                .child(content)
+                .child(col().w_full().padding(18.0).items_center().child(canvas))
                 .scroll_bar_styled(ui::scroll_style(kit, theme)),
         );
     SplitPane::horizontal(0.22, left, right)
@@ -1993,16 +2273,26 @@ fn word_body(word: &office::WordDoc, theme: &Theme, kit: &Kit, lang: Lang) -> El
             theme,
         );
     }
-    let mut content = col().w_full().gap(8.0).padding(18.0);
-    for block in &word.blocks {
-        content = content.child(match block {
+    let headings: Vec<(usize, u8, String)> = word
+        .blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, block)| match block {
+            office::WordBlock::Heading { level, text } => Some((index, *level, text.clone())),
+            _ => None,
+        })
+        .collect();
+    let mut content = col().w_full().gap(10.0).padding(20.0);
+    for (index, block) in word.blocks.iter().enumerate() {
+        let block_el = match block {
             office::WordBlock::Heading { level, text } => rune::text(text.clone())
                 .font(TextStyle::new(
                     match level {
-                        1 => 24.0,
-                        2 => 20.0,
+                        1 => 26.0,
+                        2 => 21.0,
                         3 => 17.0,
-                        _ => 15.0,
+                        4 => 15.0,
+                        _ => 14.0,
                     },
                     600.0,
                 ))
@@ -2030,36 +2320,59 @@ fn word_body(word: &office::WordDoc, theme: &Theme, kit: &Kit, lang: Lang) -> El
                 ),
             office::WordBlock::Table(rows) => {
                 let mut table = col().w_full();
-                for cells in rows {
+                for (row_index, cells) in rows.iter().enumerate() {
                     let mut line = row().w_full();
                     for cell in cells {
-                        line = line.child(
-                            rune::el()
-                                .min_w(96.0)
-                                .px(8.0)
-                                .py(4.0)
-                                .border(1.0, theme.border)
-                                .child(
-                                    rune::text(cell.clone())
-                                        .font(ui::small())
-                                        .color(theme.foreground)
-                                        .wrap(),
-                                ),
-                        );
+                        let mut cell_el = rune::el()
+                            .min_w(110.0)
+                            .px(8.0)
+                            .py(5.0)
+                            .border(1.0, theme.border)
+                            .child(
+                                rune::text(cell.clone())
+                                    .font(if row_index == 0 {
+                                        ui::small_medium()
+                                    } else {
+                                        ui::small()
+                                    })
+                                    .color(theme.foreground)
+                                    .wrap(),
+                            );
+                        if row_index == 0 {
+                            cell_el = cell_el.fill(theme.muted);
+                        }
+                        line = line.child(cell_el);
                     }
                     table = table.child(line);
                 }
                 table
             }
-        });
+        };
+        content = content.child(block_el.key(format!("office-word-block-{index}")));
     }
-    col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .radius(14.0)
-        .fill(theme.card)
-        .border(1.0, theme.border)
+    let stats = format!(
+        "{} {} · {} {} · {} {}",
+        word.blocks.len(),
+        bi(lang, "块", "blocks"),
+        headings.len(),
+        bi(lang, "标题", "headings"),
+        word.blocks
+            .iter()
+            .filter(|block| matches!(block, office::WordBlock::Table(_)))
+            .count(),
+        bi(lang, "表格", "tables")
+    );
+    let right = pane_card(theme)
+        .key("office-word-pane")
+        .child(pane_header(
+            bi(lang, "文档内容", "Document").to_string(),
+            row().child(
+                rune::text(stats)
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
+            ),
+            theme,
+        ))
         .child(
             col()
                 .w_full()
@@ -2069,7 +2382,80 @@ fn word_body(word: &office::WordDoc, theme: &Theme, kit: &Kit, lang: Lang) -> El
                 .scroll_edge_fade(20.0)
                 .child(content)
                 .scroll_bar_styled(ui::scroll_style(kit, theme)),
-        )
+        );
+    if headings.is_empty() {
+        return right;
+    }
+    let mut outline = col().w_full().gap(1.0).px(4.0).py(4.0);
+    for (ordinal, (block_index, level, text)) in headings.iter().enumerate() {
+        let block_index = *block_index;
+        let indent = f32::from(level.saturating_sub(1)) * 10.0;
+        outline = outline.child(
+            row()
+                .key(format!("office-word-outline-{ordinal}"))
+                .role("button")
+                .label(text.clone())
+                .focusable(true)
+                .press_on_return()
+                .w_full()
+                .h(26.0)
+                .items_center()
+                .gap(6.0)
+                .radius(6.0)
+                .pl(6.0 + indent)
+                .pr(6.0)
+                .cursor(rune::Cursor::Pointer)
+                .hover(ui::hover_fill(theme))
+                .on_press(move |_app: &mut QraftApp, tx: &mut Tx| {
+                    tx.scroll_into_view(format!("office-word-block-{block_index}"));
+                })
+                .child(
+                    rune::text(text.clone())
+                        .font(ui::small())
+                        .color(theme.foreground)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate()
+                        .help_when_truncated(text.clone()),
+                ),
+        );
+    }
+    let left = pane_card(theme)
+        .key("office-word-outline")
+        .child(pane_header(
+            bi(lang, "大纲", "Outline").to_string(),
+            row(),
+            theme,
+        ))
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .scroll_edge_fade(16.0)
+                .child(outline)
+                .scroll_bar_styled(ui::scroll_style(kit, theme)),
+        );
+    SplitPane::horizontal(0.2, left, right)
+        .key("office-word-split")
+        .min_sizes(168.0, 320.0)
+        .divider_width(1.0)
+        .divider_color(theme.border)
+        .build(kit)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+}
+
+/// 截断到 `max` 个字符并追加省略号（用于幻灯片列表摘要）。
+fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max).collect();
+    out.push('…');
+    out
 }
 
 fn legacy_body(extension: &str, theme: &Theme, lang: Lang) -> El {
@@ -2484,107 +2870,116 @@ fn markdown_toolbar(
     dirty: bool,
 ) -> El {
     let compact = markdown_toolbar_compact(width);
-    let mut actions = row()
-        .flex_wrap()
-        .items_center()
-        .gap(2.0)
-        .grow(1.0)
-        .min_w(0.0);
-    actions = actions
-        .child(markdown_action(
-            "md-bold",
-            bi(lang, "加粗 (Ctrl+B)", "Bold (Ctrl+B)"),
-            &icons::Bold,
-            theme,
-            |app| documents::markdown_wrap(app, "**", "**", bi(app.lang, "粗体", "bold")),
-        ))
-        .child(markdown_action(
-            "md-italic",
-            bi(lang, "斜体", "Italic"),
-            &icons::Italic,
-            theme,
-            |app| documents::markdown_wrap(app, "*", "*", bi(app.lang, "斜体", "italic")),
-        ))
-        .child(markdown_action(
-            "md-strike",
-            bi(lang, "删除线", "Strikethrough"),
-            &icons::Strikethrough,
-            theme,
-            |app| documents::markdown_wrap(app, "~~", "~~", bi(app.lang, "删除线", "strike")),
-        ))
-        .child(markdown_action(
-            "md-code",
-            bi(lang, "行内代码", "Inline code"),
-            &icons::Code,
-            theme,
-            |app| documents::markdown_wrap(app, "`", "`", bi(app.lang, "代码", "code")),
-        ))
-        .child(toolbar_divider(theme))
-        .child(markdown_action(
-            "md-h1",
-            bi(lang, "一级标题 (Ctrl+Alt+1)", "Heading 1 (Ctrl+Alt+1)"),
-            &icons::Heading1,
-            theme,
-            |app| documents::markdown_prefix(app, "# "),
-        ))
-        .child(markdown_action(
-            "md-h2",
-            bi(lang, "二级标题 (Ctrl+Alt+2)", "Heading 2 (Ctrl+Alt+2)"),
-            &icons::Heading2,
-            theme,
-            |app| documents::markdown_prefix(app, "## "),
-        ))
-        .child(markdown_action(
-            "md-quote",
-            bi(lang, "引用", "Quote"),
-            &icons::TextQuote,
-            theme,
-            |app| documents::markdown_prefix(app, "> "),
-        ))
-        .child(markdown_action(
-            "md-bullet",
-            bi(lang, "无序列表", "Bullet list"),
-            &icons::List,
-            theme,
-            |app| documents::markdown_prefix(app, "- "),
-        ))
-        .child(markdown_action(
-            "md-ordered",
-            bi(lang, "有序列表", "Ordered list"),
-            &icons::ListOrdered,
-            theme,
-            |app| documents::markdown_prefix(app, "1. "),
-        ))
-        .child(markdown_action(
-            "md-task",
-            bi(lang, "任务列表", "Task list"),
-            &icons::ListChecks,
-            theme,
-            |app| documents::markdown_prefix(app, "- [ ] "),
-        ))
-        .child(markdown_action(
-            "md-table",
-            bi(lang, "插入表格", "Insert table"),
-            &icons::Table,
-            theme,
-            |app| {
-                let column_a = bi(app.lang, "列 A", "Column A");
-                let column_b = bi(app.lang, "列 B", "Column B");
-                let cell = bi(app.lang, "内容", "Cell");
-                let template =
-                    format!("| {column_a} | {column_b} |\n| --- | --- |\n| {cell} | {cell} |\n");
-                documents::markdown_insert(app, &template);
-            },
-        ))
-        .child(markdown_action(
-            "md-link",
-            bi(lang, "链接", "Link"),
-            &icons::Link,
-            theme,
-            |app| {
-                documents::markdown_wrap(app, "[", "](https://)", bi(app.lang, "链接文字", "text"));
-            },
-        ));
+    let actions = if state.markdown_view_mode == documents::MarkdownViewMode::Rich {
+        markdown_rich_actions(state, theme, lang)
+    } else {
+        row()
+            .flex_wrap()
+            .items_center()
+            .gap(2.0)
+            .grow(1.0)
+            .min_w(0.0)
+            .child(markdown_action(
+                "md-bold",
+                bi(lang, "加粗 (Ctrl+B)", "Bold (Ctrl+B)"),
+                &icons::Bold,
+                theme,
+                |app| documents::markdown_wrap(app, "**", "**", bi(app.lang, "粗体", "bold")),
+            ))
+            .child(markdown_action(
+                "md-italic",
+                bi(lang, "斜体", "Italic"),
+                &icons::Italic,
+                theme,
+                |app| documents::markdown_wrap(app, "*", "*", bi(app.lang, "斜体", "italic")),
+            ))
+            .child(markdown_action(
+                "md-strike",
+                bi(lang, "删除线", "Strikethrough"),
+                &icons::Strikethrough,
+                theme,
+                |app| documents::markdown_wrap(app, "~~", "~~", bi(app.lang, "删除线", "strike")),
+            ))
+            .child(markdown_action(
+                "md-code",
+                bi(lang, "行内代码", "Inline code"),
+                &icons::Code,
+                theme,
+                |app| documents::markdown_wrap(app, "`", "`", bi(app.lang, "代码", "code")),
+            ))
+            .child(toolbar_divider(theme))
+            .child(markdown_action(
+                "md-h1",
+                bi(lang, "一级标题 (Ctrl+Alt+1)", "Heading 1 (Ctrl+Alt+1)"),
+                &icons::Heading1,
+                theme,
+                |app| documents::markdown_prefix(app, "# "),
+            ))
+            .child(markdown_action(
+                "md-h2",
+                bi(lang, "二级标题 (Ctrl+Alt+2)", "Heading 2 (Ctrl+Alt+2)"),
+                &icons::Heading2,
+                theme,
+                |app| documents::markdown_prefix(app, "## "),
+            ))
+            .child(markdown_action(
+                "md-quote",
+                bi(lang, "引用", "Quote"),
+                &icons::TextQuote,
+                theme,
+                |app| documents::markdown_prefix(app, "> "),
+            ))
+            .child(markdown_action(
+                "md-bullet",
+                bi(lang, "无序列表", "Bullet list"),
+                &icons::List,
+                theme,
+                |app| documents::markdown_prefix(app, "- "),
+            ))
+            .child(markdown_action(
+                "md-ordered",
+                bi(lang, "有序列表", "Ordered list"),
+                &icons::ListOrdered,
+                theme,
+                |app| documents::markdown_prefix(app, "1. "),
+            ))
+            .child(markdown_action(
+                "md-task",
+                bi(lang, "任务列表", "Task list"),
+                &icons::ListChecks,
+                theme,
+                |app| documents::markdown_prefix(app, "- [ ] "),
+            ))
+            .child(markdown_action(
+                "md-table",
+                bi(lang, "插入表格", "Insert table"),
+                &icons::Table,
+                theme,
+                |app| {
+                    let column_a = bi(app.lang, "列 A", "Column A");
+                    let column_b = bi(app.lang, "列 B", "Column B");
+                    let cell = bi(app.lang, "内容", "Cell");
+                    let template = format!(
+                        "| {column_a} | {column_b} |\n| --- | --- |\n| {cell} | {cell} |\n"
+                    );
+                    documents::markdown_insert(app, &template);
+                },
+            ))
+            .child(markdown_action(
+                "md-link",
+                bi(lang, "链接", "Link"),
+                &icons::Link,
+                theme,
+                |app| {
+                    documents::markdown_wrap(
+                        app,
+                        "[",
+                        "](https://)",
+                        bi(app.lang, "链接文字", "text"),
+                    );
+                },
+            ))
+    };
     let open_label = bi(lang, "打开", "Open");
     let save_label = bi(lang, "保存", "Save");
     let save_as_label = bi(lang, "另存为", "Save as");
@@ -2647,11 +3042,13 @@ fn markdown_toolbar(
         bi(lang, "源码", "Source"),
         bi(lang, "分屏", "Split"),
         bi(lang, "预览", "Preview"),
+        bi(lang, "富文本", "Rich"),
     ];
     let mode_index = match state.markdown_view_mode {
         documents::MarkdownViewMode::Edit => 0,
         documents::MarkdownViewMode::Split => 1,
         documents::MarkdownViewMode::Preview => 2,
+        documents::MarkdownViewMode::Rich => 3,
     };
     let view_control = SegmentedControl::new(&mode_labels, Some(mode_index))
         .fit()
@@ -2659,6 +3056,7 @@ fn markdown_toolbar(
             let mode = match index {
                 0 => documents::MarkdownViewMode::Edit,
                 2 => documents::MarkdownViewMode::Preview,
+                3 => documents::MarkdownViewMode::Rich,
                 _ => documents::MarkdownViewMode::Split,
             };
             documents::set_markdown_view_mode(app, mode);
@@ -2845,6 +3243,9 @@ fn markdown_content(
     let main = match state.markdown_view_mode {
         documents::MarkdownViewMode::Edit => source,
         documents::MarkdownViewMode::Preview => preview,
+        documents::MarkdownViewMode::Rich => {
+            markdown_rich_pane(state, theme, kit, lang, source_height)
+        }
         documents::MarkdownViewMode::Split => SplitPane::horizontal(0.5, source, preview)
             .key("markdown-split")
             .min_sizes(split_min, split_min)
@@ -2873,6 +3274,46 @@ fn markdown_content(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
+}
+
+/// Rich 模式主区：基于 `rune-edit` 富文本模型的所见即所得编辑（基础块/内联标记）。
+fn markdown_rich_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang, height: f32) -> El {
+    let card = pane_card(theme)
+        .key("markdown-rich-pane")
+        .child(pane_header(
+            bi(lang, "富文本", "Rich").to_string(),
+            row(),
+            theme,
+        ));
+    let Some(rich) = state.texts.get("markdown_rich") else {
+        return card.child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .items_center()
+                .justify_center()
+                .child(
+                    rune::text(bi(lang, "富文本模型未加载", "Rich model is not loaded"))
+                        .font(ui::small())
+                        .color(theme.muted_foreground),
+                ),
+        );
+    };
+    let area = TextArea::new(rich)
+        .plain()
+        .width(None)
+        .rows(200)
+        .max_height((height - 26.0).max(120.0))
+        .return_inserts_newline(true)
+        .scroll_bar_styled(ui::scroll_style(kit, theme))
+        .on_edit(|app: &mut QraftApp| app.tool_text_mut("markdown_editor", "markdown_rich"))
+        .on_change(|app: &mut QraftApp, _tx: &mut Tx| {
+            documents::sync_markdown_rich_on_change(app);
+        })
+        .build(kit)
+        .key("markdown-rich-editor");
+    card.child(area.w_full().grow(1.0).min_h(0.0))
 }
 
 /// 左侧大纲面板：标题列表、折叠、点击定位源码行。
@@ -3249,6 +3690,33 @@ fn markdown_preview_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang
                 .wrap(),
             )
     } else {
+        let (front_matter, preview_source) =
+            crate::logic::markdown_ext::preview_markdown(&markdown_text, lang);
+        let mut content = col().w_full().gap(12.0).padding(18.0);
+        if let Some(entries) = front_matter.filter(|entries| !entries.is_empty()) {
+            content = content.child(markdown_front_matter_table(
+                &entries, fg, muted, border, lang,
+            ));
+        }
+        content = content.child(
+            Markdown::new(preview_source)
+                .key("markdown-preview")
+                .windowed(true)
+                .selectable(true)
+                .scroll_wide(true)
+                .on_link_tx(|_app: &mut QraftApp, url: &str, tx: &mut Tx| {
+                    if !url.starts_with('#') {
+                        let _ = tx.open_url(url);
+                    }
+                })
+                .on_task_tx(
+                    |app: &mut QraftApp, _key: &str, marker: usize, checked: bool, _tx: &mut Tx| {
+                        documents::toggle_markdown_task(app, marker, checked);
+                    },
+                )
+                .style(rune_kit::MarkdownStyle::from_kit(&preview_kit))
+                .build(&preview_kit),
+        );
         col()
             .w_full()
             .grow(1.0)
@@ -3256,17 +3724,7 @@ fn markdown_preview_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang
             .fill(bg)
             .scroll(ScrollSpec::default())
             .scroll_edge_fade(20.0)
-            .child(
-                col().w_full().padding(18.0).child(
-                    Markdown::new(crate::logic::html::inline_html_to_markdown(&markdown_text))
-                        .key("markdown-preview")
-                        .windowed(true)
-                        .selectable(true)
-                        .scroll_wide(true)
-                        .style(rune_kit::MarkdownStyle::from_kit(&preview_kit))
-                        .build(&preview_kit),
-                ),
-            )
+            .child(content)
             .scroll_bar_styled(ui::scroll_style(kit, theme))
     };
     col()
@@ -3280,6 +3738,51 @@ fn markdown_preview_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang
         .border(1.0, theme.border)
         .child(header)
         .child(body)
+}
+
+/// 预览 front matter 属性表（键值两列，首部置顶，与 Tauri `md-frontmatter` 对齐）。
+fn markdown_front_matter_table(
+    entries: &[crate::logic::markdown_ext::FrontMatterEntry],
+    fg: rune::Color,
+    muted: rune::Color,
+    border: rune::Color,
+    lang: Lang,
+) -> El {
+    let mut table = col()
+        .key("markdown-front-matter")
+        .w_full()
+        .radius(8.0)
+        .border(1.0, border)
+        .padding(10.0)
+        .gap(4.0)
+        .child(
+            rune::text(bi(lang, "文档属性", "Properties"))
+                .font(ui::small_medium())
+                .color(muted),
+        );
+    for entry in entries {
+        table = table.child(
+            row()
+                .w_full()
+                .items_start()
+                .gap(10.0)
+                .child(
+                    rune::text(entry.key.clone())
+                        .font(ui::small_medium())
+                        .color(muted)
+                        .w(112.0),
+                )
+                .child(
+                    rune::text(entry.value.clone())
+                        .font(ui::small())
+                        .color(fg)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .wrap(),
+                ),
+        );
+    }
+    table
 }
 
 /// Markdown 状态栏：光标行列/当前章节 + 选区统计 + 字数/行数/阅读时间 + 编码/大小。
@@ -3525,6 +4028,141 @@ fn markdown_action(
         .help(label.to_string())
         .on_press(on_press)
         .child(glyph(icon, 14.0, theme.muted_foreground))
+}
+
+/// Rich 模式格式按钮（带激活态底色）。
+fn markdown_rich_action(
+    key: &'static str,
+    label: &'static str,
+    icon: &'static rune::Icon,
+    active: bool,
+    theme: &Theme,
+    on_press: impl Fn(&mut QraftApp) + 'static,
+) -> El {
+    let mut button = rune::el()
+        .key(key)
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .press_on_return()
+        .size(26.0, 26.0)
+        .center()
+        .radius(6.0)
+        .cursor(rune::Cursor::Pointer)
+        .hover(theme.foreground.alpha(0.06))
+        .press(theme.foreground.alpha(0.12))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
+        .help(label.to_string())
+        .on_press(on_press)
+        .child(glyph(
+            icon,
+            14.0,
+            if active {
+                theme.primary
+            } else {
+                theme.muted_foreground
+            },
+        ));
+    if active {
+        button = button.fill(ui::active_fill(theme));
+    }
+    button
+}
+
+/// Rich 模式格式工具条：内联标记 + 标题/列表/引用/代码块。
+fn markdown_rich_actions(state: &ToolState, theme: &Theme, lang: Lang) -> El {
+    let block = documents::markdown_rich_active_block(state);
+    let bold = documents::markdown_rich_has_mark(state, &rune::Mark::Bold);
+    let italic = documents::markdown_rich_has_mark(state, &rune::Mark::Italic);
+    let strike = documents::markdown_rich_has_mark(state, &rune::Mark::Strike);
+    let code = documents::markdown_rich_has_mark(state, &rune::Mark::Code);
+    row()
+        .flex_wrap()
+        .items_center()
+        .gap(2.0)
+        .grow(1.0)
+        .min_w(0.0)
+        .child(markdown_rich_action(
+            "md-bold",
+            bi(lang, "加粗 (Ctrl+B)", "Bold (Ctrl+B)"),
+            &icons::Bold,
+            bold,
+            theme,
+            |app| documents::markdown_rich_toggle_mark(app, rune::Mark::Bold),
+        ))
+        .child(markdown_rich_action(
+            "md-italic",
+            bi(lang, "斜体", "Italic"),
+            &icons::Italic,
+            italic,
+            theme,
+            |app| documents::markdown_rich_toggle_mark(app, rune::Mark::Italic),
+        ))
+        .child(markdown_rich_action(
+            "md-strike",
+            bi(lang, "删除线", "Strikethrough"),
+            &icons::Strikethrough,
+            strike,
+            theme,
+            |app| documents::markdown_rich_toggle_mark(app, rune::Mark::Strike),
+        ))
+        .child(markdown_rich_action(
+            "md-code",
+            bi(lang, "行内代码", "Inline code"),
+            &icons::Code,
+            code,
+            theme,
+            |app| documents::markdown_rich_toggle_mark(app, rune::Mark::Code),
+        ))
+        .child(toolbar_divider(theme))
+        .child(markdown_rich_action(
+            "md-h1",
+            bi(lang, "一级标题", "Heading 1"),
+            &icons::Heading1,
+            matches!(block, rune::Block::Heading(1)),
+            theme,
+            |app| documents::markdown_rich_toggle_block(app, rune::Block::Heading(1)),
+        ))
+        .child(markdown_rich_action(
+            "md-h2",
+            bi(lang, "二级标题", "Heading 2"),
+            &icons::Heading2,
+            matches!(block, rune::Block::Heading(2)),
+            theme,
+            |app| documents::markdown_rich_toggle_block(app, rune::Block::Heading(2)),
+        ))
+        .child(markdown_rich_action(
+            "md-quote",
+            bi(lang, "引用", "Quote"),
+            &icons::TextQuote,
+            matches!(block, rune::Block::Quote),
+            theme,
+            |app| documents::markdown_rich_toggle_block(app, rune::Block::Quote),
+        ))
+        .child(markdown_rich_action(
+            "md-bullet",
+            bi(lang, "无序列表", "Bullet list"),
+            &icons::List,
+            matches!(block, rune::Block::Bullet(_)),
+            theme,
+            |app| documents::markdown_rich_toggle_block(app, rune::Block::Bullet(0)),
+        ))
+        .child(markdown_rich_action(
+            "md-ordered",
+            bi(lang, "有序列表", "Ordered list"),
+            &icons::ListOrdered,
+            matches!(block, rune::Block::Numbered(_)),
+            theme,
+            |app| documents::markdown_rich_toggle_block(app, rune::Block::Numbered(0)),
+        ))
+        .child(markdown_rich_action(
+            "md-codeblock",
+            bi(lang, "代码块", "Code block"),
+            &icons::FileCode,
+            matches!(block, rune::Block::Code),
+            theme,
+            |app| documents::markdown_rich_toggle_block(app, rune::Block::Code),
+        ))
 }
 
 fn icon_button_tx(

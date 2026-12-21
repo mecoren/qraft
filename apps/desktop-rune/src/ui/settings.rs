@@ -3,14 +3,14 @@
 use rune::{Curve, Cx, Easing, El, ScrollSpec, Transition, col, row};
 use rune_kit::{
     Kit, ScrollBar as _, SegmentedControl, Select, ShortcutRecorder, ShortcutRecorderState, Switch,
-    shortcut_error_message,
+    TextInput, shortcut_error_message,
 };
 
 use crate::app::{QraftApp, SettingsSection};
 use crate::catalog::{self, icons};
 use crate::i18n::{Lang, bi};
 use crate::prefs;
-use crate::theme::{PaletteId, Theme};
+use crate::theme::{PaletteId, Theme, parse_accent};
 use crate::ui::{self, glyph};
 
 #[allow(clippy::too_many_lines)]
@@ -239,28 +239,111 @@ fn hex_label(color: rune::Color) -> String {
         .to_uppercase()
 }
 
-fn theme_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
-    let modes = [
-        bi(lang, "跟随系统", "System"),
-        bi(lang, "亮色", "Light"),
-        bi(lang, "暗色", "Dark"),
-    ];
-    let current = match app.palette {
-        PaletteId::System => 0,
-        PaletteId::Daylight => 1,
-        _ => 2,
+fn theme_card(
+    app: &QraftApp,
+    theme: &Theme,
+    palette: PaletteId,
+    zh: &'static str,
+    en: &'static str,
+    lang: Lang,
+) -> El {
+    let selected = app.palette == palette;
+    let label = bi(lang, zh, en).to_string();
+    let preview = match palette {
+        PaletteId::System => (
+            Theme::build(PaletteId::Obsidian, true, None).primary,
+            Theme::build(PaletteId::Daylight, false, None).background,
+        ),
+        PaletteId::Custom => {
+            let custom = parse_accent(&app.accent_input.text).or(app.custom_accent);
+            let preview = Theme::build(PaletteId::Custom, true, custom);
+            (preview.primary, preview.background)
+        }
+        other => {
+            let preview = Theme::build(other, true, None);
+            (preview.primary, preview.background)
+        }
     };
-    let picker = SegmentedControl::new(&modes, Some(current))
-        .fit()
-        .on_pick(|app: &mut QraftApp, index, _tx| {
-            let palette = match index {
-                0 => PaletteId::System,
-                1 => PaletteId::Daylight,
-                _ => PaletteId::Obsidian,
-            };
-            app.set_palette(palette);
+    let mut label_row = row().w_full().items_center().gap(6.0).child(
+        rune::text(label.clone())
+            .font(ui::small_medium())
+            .color(if selected {
+                theme.foreground
+            } else {
+                theme.ink_2
+            })
+            .grow(1.0)
+            .truncate(),
+    );
+    if selected {
+        label_row = label_row.child(glyph(&icons::Check, 12.0, theme.primary));
+    }
+    col()
+        .key(format!("palette-{}", palette.as_str()))
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .gap(8.0)
+        .padding(10.0)
+        .radius(10.0)
+        .fill(if selected {
+            theme.primary.alpha(0.08)
+        } else {
+            theme.card
         })
-        .build(kit);
+        .border(
+            if selected { 1.5 } else { 1.0 },
+            if selected {
+                theme.primary
+            } else {
+                theme.border
+            },
+        )
+        .cursor(rune::Cursor::Pointer)
+        .hover(theme.foreground.alpha(0.04))
+        .press(theme.foreground.alpha(0.08))
+        .on_press(move |app: &mut QraftApp| app.set_palette(palette))
+        .child(
+            row()
+                .w_full()
+                .h(30.0)
+                .gap(4.0)
+                .child(
+                    rune::el()
+                        .w(38.0)
+                        .h_full()
+                        .radius(6.0)
+                        .fill(preview.0)
+                        .border(1.0, theme.border),
+                )
+                .child(
+                    rune::el()
+                        .grow(1.0)
+                        .h_full()
+                        .radius(6.0)
+                        .fill(preview.1)
+                        .border(1.0, theme.border),
+                ),
+        )
+        .child(label_row)
+}
+
+fn theme_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
+    let palettes = [
+        (PaletteId::System, "跟随系统", "System"),
+        (PaletteId::Obsidian, "黑曜石", "Obsidian"),
+        (PaletteId::DeepSea, "深海", "Deep Sea"),
+        (PaletteId::Twilight, "暮光", "Twilight"),
+        (PaletteId::EmeraldNight, "翡翠夜", "Emerald Night"),
+        (PaletteId::Daylight, "日光", "Daylight"),
+        (PaletteId::Custom, "自定义", "Custom"),
+    ];
+    let mut grid = col().w_full().equal_columns(3).gap(8.0);
+    for (palette, zh, en) in palettes {
+        grid = grid.child(theme_card(app, theme, palette, zh, en, lang));
+    }
 
     let tokens = [
         ("画布 Canvas", theme.background),
@@ -305,39 +388,115 @@ fn theme_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
         );
     }
 
-    let hint = if theme.light {
-        bi(
-            lang,
-            "亮色——纸白画布、7% 墨色发丝线、indigo 只给主操作",
-            "Light — paper canvas, 7% ink hairlines, indigo reserved for the primary action",
-        )
-    } else {
-        bi(
-            lang,
-            "暗色——暖黑画布、7% 白发丝线、indigo 只给主操作",
-            "Dark — warm-black canvas, 7% white hairlines, indigo reserved for the primary action",
-        )
-    };
+    let hint = bi(
+        lang,
+        "7 档主题：System / 5 套预设 / Custom；Custom 支持自定义强调色与预设色块",
+        "Seven themes: System / five presets / Custom; Custom accepts a custom accent and preset swatches",
+    );
 
-    col()
-        .key("settings-linear-theme")
+    let mut content = col()
+        .key("settings-theme")
         .w_full()
         .gap(16.0)
         .child(section_heading(bi(lang, "主题", "Theme"), hint, theme))
-        .child(
-            row()
+        .child(grid);
+
+    if app.palette == PaletteId::Custom {
+        let mut presets = col().w_full().equal_columns(6).gap(6.0);
+        for (index, preset) in [
+            "#3B82F6", "#4E8CFF", "#8B5CF6", "#06B6D4", "#10B981", "#84CC16", "#F59E0B", "#F97316",
+            "#F43F5E", "#EC4899", "#64748B", "#EF4444",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let chosen = parse_accent(&app.accent_input.text)
+                .is_some_and(|color| color.hex()[..7].eq_ignore_ascii_case(preset));
+            let value = preset.to_string();
+            presets = presets.child(
+                rune::el()
+                    .key(format!("accent-preset-{index}"))
+                    .role("button")
+                    .label(format!(
+                        "{} {preset}",
+                        bi(lang, "预设强调色", "Accent preset")
+                    ))
+                    .focusable(true)
+                    .press_on_return()
+                    .size(26.0, 26.0)
+                    .radius(7.0)
+                    .fill(rune::theme::hex(preset).unwrap_or(theme.primary))
+                    .border(
+                        if chosen { 2.0 } else { 1.0 },
+                        if chosen {
+                            theme.foreground
+                        } else {
+                            theme.border
+                        },
+                    )
+                    .cursor(rune::Cursor::Pointer)
+                    .hover(theme.foreground.alpha(0.12))
+                    .on_press(move |app: &mut QraftApp| {
+                        app.accent_input = rune::TextEdit::new(value.clone());
+                        app.accent_invalid = !app.set_custom_accent(&value);
+                    }),
+            );
+        }
+        let input = TextInput::new(&app.accent_input)
+            .width(Some(128.0))
+            .height(30.0)
+            .placeholder("#RRGGBB".to_string())
+            .invalid(app.accent_invalid)
+            .on_change(|app: &mut QraftApp, _tx: &mut rune::Tx| {
+                let value = app.accent_input.text.clone();
+                app.accent_invalid = !app.set_custom_accent(&value);
+            })
+            .build(kit)
+            .key("custom-accent-input");
+        let feedback = if app.accent_invalid {
+            rune::text(bi(
+                lang,
+                "请输入 #RRGGBB 格式的十六进制颜色",
+                "Enter a #RRGGBB hex color",
+            ))
+            .font(ui::small())
+            .color(theme.destructive)
+        } else {
+            rune::text(bi(
+                lang,
+                "驱动主按钮、焦点环、侧栏选中与强调文本",
+                "Drives primary actions, focus rings, sidebar selection and accent text",
+            ))
+            .font(ui::small())
+            .color(theme.muted_foreground)
+        };
+        content = content.child(
+            col()
+                .key("custom-accent-panel")
                 .w_full()
-                .items_center()
-                .gap(12.0)
+                .gap(10.0)
+                .padding(12.0)
+                .radius(10.0)
+                .fill(theme.card)
+                .border(1.0, theme.border)
                 .child(
-                    row().w(96.0).child(
-                        rune::text(bi(lang, "外观模式", "Appearance"))
-                            .font(ui::label())
-                            .color(theme.ink_2),
-                    ),
+                    rune::text(bi(lang, "自定义强调色", "Custom accent"))
+                        .font(ui::label())
+                        .color(theme.foreground),
                 )
-                .child(picker),
-        )
+                .child(
+                    row()
+                        .w_full()
+                        .items_center()
+                        .gap(10.0)
+                        .child(input)
+                        .child(feedback),
+                )
+                .child(presets),
+        );
+    }
+
+    content
         .child(
             col()
                 .w_full()
@@ -372,49 +531,79 @@ fn theme_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
 }
 
 fn font_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &mut Vec<El>) -> El {
-    let ui_fonts = [
-        ("", "系统默认（Segoe UI）", "System default (Segoe UI)"),
-        (
-            "Segoe UI Variable Text",
-            "Segoe UI Variable",
-            "Segoe UI Variable",
-        ),
-        ("Segoe UI", "Segoe UI", "Segoe UI"),
-        ("Microsoft YaHei UI", "微软雅黑 UI", "Microsoft YaHei UI"),
-        ("Inter", "Inter", "Inter"),
-    ];
-    let code_fonts = [
-        (
-            "",
-            "系统默认（Cascadia Code）",
-            "System default (Cascadia Code)",
-        ),
-        ("Cascadia Code", "Cascadia Code", "Cascadia Code"),
-        ("Consolas", "Consolas", "Consolas"),
-        ("JetBrains Mono", "JetBrains Mono", "JetBrains Mono"),
-        ("Fira Code", "Fira Code", "Fira Code"),
-    ];
-    let ui_labels: Vec<&str> = ui_fonts
+    let system_fonts = crate::fonts::list_system_fonts();
+    let mut ui_values: Vec<String> = vec![String::new()];
+    for family in &system_fonts {
+        if !ui_values.iter().any(|value| value == family) {
+            ui_values.push(family.clone());
+        }
+    }
+    if !app.prefs.font_family.is_empty() && !ui_values.contains(&app.prefs.font_family) {
+        ui_values.push(app.prefs.font_family.clone());
+    }
+    let ui_labels: Vec<String> = ui_values
         .iter()
-        .map(|(_, zh, en)| bi(lang, zh, en))
+        .enumerate()
+        .map(|(index, value)| {
+            if index == 0 {
+                bi(lang, "系统默认（Segoe UI）", "System default (Segoe UI)").to_string()
+            } else {
+                value.clone()
+            }
+        })
         .collect();
-    let code_labels: Vec<&str> = code_fonts
+
+    let mut code_values: Vec<String> = vec![String::new()];
+    for family in &system_fonts {
+        if crate::fonts::is_monospace_family(family)
+            && !code_values.iter().any(|value| value == family)
+        {
+            code_values.push(family.clone());
+        }
+    }
+    if code_values.len() == 1 {
+        for fallback in ["Cascadia Code", "Consolas", "JetBrains Mono", "Fira Code"] {
+            code_values.push(fallback.to_string());
+        }
+    }
+    if !app.prefs.code_font_family.is_empty() && !code_values.contains(&app.prefs.code_font_family)
+    {
+        code_values.push(app.prefs.code_font_family.clone());
+    }
+    let code_labels: Vec<String> = code_values
         .iter()
-        .map(|(_, zh, en)| bi(lang, zh, en))
+        .enumerate()
+        .map(|(index, value)| {
+            if index == 0 {
+                bi(
+                    lang,
+                    "系统默认（Cascadia Code）",
+                    "System default (Cascadia Code)",
+                )
+                .to_string()
+            } else {
+                value.clone()
+            }
+        })
         .collect();
-    let ui_current = ui_fonts
+
+    let ui_label_refs: Vec<&str> = ui_labels.iter().map(String::as_str).collect();
+    let code_label_refs: Vec<&str> = code_labels.iter().map(String::as_str).collect();
+    let ui_current = ui_values
         .iter()
-        .position(|(value, _, _)| *value == app.prefs.font_family)
+        .position(|value| *value == app.prefs.font_family)
         .unwrap_or(0);
-    let code_current = code_fonts
+    let code_current = code_values
         .iter()
-        .position(|(value, _, _)| *value == app.prefs.code_font_family)
+        .position(|value| *value == app.prefs.code_font_family)
         .unwrap_or(0);
 
-    let ui_select = Select::new("font-ui", &ui_labels)
+    let ui_values_for_choose = ui_values.clone();
+    let ui_labels_for_choose = ui_labels.clone();
+    let ui_select = Select::new("font-ui", &ui_label_refs)
         .label(bi(lang, "界面字体", "UI font").to_string())
-        .current(Some(ui_labels[ui_current]))
-        .width(240.0)
+        .current(Some(ui_label_refs[ui_current]))
+        .width(260.0)
         .open(app.settings_select == Some("font-ui"))
         .on_toggle(|app: &mut QraftApp| {
             app.settings_select = if app.settings_select == Some("font-ui") {
@@ -425,18 +614,25 @@ fn font_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &m
         })
         .on_close(|app: &mut QraftApp| app.settings_select = None)
         .on_choose(move |app: &mut QraftApp, label: &str, tx: &mut rune::Tx| {
-            if let Some(index) = ui_labels.iter().position(|candidate| *candidate == label) {
-                app.prefs.font_family = ui_fonts[index].0.to_string();
+            if let Some(index) = ui_labels_for_choose
+                .iter()
+                .position(|candidate| candidate == label)
+            {
+                app.prefs
+                    .font_family
+                    .clone_from(&ui_values_for_choose[index]);
                 app.apply_fonts(tx);
             }
             app.settings_select = None;
         })
         .build(kit, layers);
 
-    let code_select = Select::new("font-code", &code_labels)
+    let code_values_for_choose = code_values.clone();
+    let code_labels_for_choose = code_labels.clone();
+    let code_select = Select::new("font-code", &code_label_refs)
         .label(bi(lang, "代码字体", "Code font").to_string())
-        .current(Some(code_labels[code_current]))
-        .width(240.0)
+        .current(Some(code_label_refs[code_current]))
+        .width(260.0)
         .open(app.settings_select == Some("font-code"))
         .on_toggle(|app: &mut QraftApp| {
             app.settings_select = if app.settings_select == Some("font-code") {
@@ -447,23 +643,81 @@ fn font_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &m
         })
         .on_close(|app: &mut QraftApp| app.settings_select = None)
         .on_choose(move |app: &mut QraftApp, label: &str, tx: &mut rune::Tx| {
-            if let Some(index) = code_labels.iter().position(|candidate| *candidate == label) {
-                app.prefs.code_font_family = code_fonts[index].0.to_string();
+            if let Some(index) = code_labels_for_choose
+                .iter()
+                .position(|candidate| candidate == label)
+            {
+                app.prefs
+                    .code_font_family
+                    .clone_from(&code_values_for_choose[index]);
                 app.apply_fonts(tx);
             }
             app.settings_select = None;
         })
         .build(kit, layers);
 
+    let scale_values = ["small", "standard", "large", "xlarge", "xxlarge"];
+    let scale_labels = [
+        bi(lang, "小", "Small"),
+        bi(lang, "标准", "Standard"),
+        bi(lang, "大", "Large"),
+        bi(lang, "特大", "X-large"),
+        bi(lang, "超大", "XX-large"),
+    ];
+    let scale_current = scale_values
+        .iter()
+        .position(|value| *value == app.prefs.font_scale)
+        .unwrap_or(1);
+    let scale_picker = SegmentedControl::new(&scale_labels, Some(scale_current))
+        .fit()
+        .on_pick(|app: &mut QraftApp, index, _tx| {
+            if let Some(value) = ["small", "standard", "large", "xlarge", "xxlarge"].get(index) {
+                app.set_font_scale(value);
+            }
+        })
+        .build(kit);
+
+    let weight_values = ["light", "regular", "medium", "semibold", "bold"];
+    let weight_labels = [
+        bi(lang, "细", "Light"),
+        bi(lang, "常规", "Regular"),
+        bi(lang, "中等", "Medium"),
+        bi(lang, "半粗", "Semibold"),
+        bi(lang, "粗体", "Bold"),
+    ];
+    let weight_current = weight_values
+        .iter()
+        .position(|value| *value == app.prefs.font_weight)
+        .unwrap_or(1);
+    let weight_picker = SegmentedControl::new(&weight_labels, Some(weight_current))
+        .fit()
+        .on_pick(|app: &mut QraftApp, index, _tx| {
+            if let Some(value) = ["light", "regular", "medium", "semibold", "bold"].get(index) {
+                app.set_font_weight(value);
+            }
+        })
+        .build(kit);
+
+    let font_count = if system_fonts.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "{} {}",
+            system_fonts.len(),
+            bi(lang, "个系统字体", "system fonts")
+        )
+    };
+
     col()
+        .key("settings-font")
         .w_full()
         .gap(16.0)
         .child(section_heading(
             bi(lang, "字体", "Fonts"),
             bi(
                 lang,
-                "字族可换；字号、字重与行高遵循固定类型尺度，不随设置偏移",
-                "Families are selectable; sizes, weights and line heights follow the fixed type scale",
+                "系统字体枚举 + 5 档字号（0.875×–1.375×）+ 5 档字重，即时生效",
+                "System font enumeration + five size steps (0.875×–1.375×) + five weight steps, applied live",
             ),
             theme,
         ))
@@ -480,7 +734,28 @@ fn font_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &m
                     bi(lang, "代码字体", "Code font"),
                     code_select,
                     theme,
-                )),
+                ))
+                .child(
+                    col().key("font-scale-control").w_full().gap(6.0).child(font_control_row(
+                        bi(lang, "字号", "Font size"),
+                        scale_picker,
+                        theme,
+                    )),
+                )
+                .child(
+                    col().key("font-weight-control").w_full().gap(6.0).child(font_control_row(
+                        bi(lang, "字重", "Font weight"),
+                        weight_picker,
+                        theme,
+                    )),
+                )
+                .child(if font_count.is_empty() {
+                    rune::el()
+                } else {
+                    rune::text(font_count)
+                        .font(ui::small())
+                        .color(theme.muted_foreground)
+                }),
         )
         .child(
             ui::card(theme, 14.0)
@@ -578,6 +853,7 @@ fn general_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
     };
 
     col()
+        .key("settings-general")
         .w_full()
         .gap(16.0)
         .child(section_heading(
@@ -889,6 +1165,7 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
     }
 
     col()
+        .key("settings-tools")
         .w_full()
         .gap(16.0)
         .child(section_heading(
@@ -1043,6 +1320,21 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                         .hide_label()
                         .on_toggle(|app: &mut QraftApp| {
                             app.prefs.editor_current_line = !app.prefs.editor_current_line;
+                            app.prefs.save();
+                        })
+                        .build(kit),
+                ))
+                .child(setting_row(
+                    bi(lang, "缩略图", "Minimap"),
+                    "右侧文档缩略图；超过 2 万行或 1.5 MB 自动隐藏",
+                    "Right-side document minimap; hidden above 20k lines or 1.5 MB",
+                    lang,
+                    theme,
+                    Switch::new(app.prefs.editor_minimap)
+                        .label(bi(lang, "缩略图", "Minimap").to_string())
+                        .hide_label()
+                        .on_toggle(|app: &mut QraftApp| {
+                            app.prefs.editor_minimap = !app.prefs.editor_minimap;
                             app.prefs.save();
                         })
                         .build(kit),
@@ -1255,6 +1547,7 @@ fn shortcuts_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El
         list = list.child(control);
     }
     col()
+        .key("settings-shortcuts")
         .w_full()
         .gap(16.0)
         .child(section_heading(

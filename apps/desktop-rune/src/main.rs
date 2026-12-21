@@ -22,6 +22,8 @@ mod app_tests;
 mod catalog;
 #[allow(unsafe_code)]
 mod file_assoc;
+#[allow(unsafe_code)]
+mod fonts;
 mod i18n;
 mod logic;
 mod prefs;

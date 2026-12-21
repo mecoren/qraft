@@ -211,6 +211,8 @@ pub struct CompareOutput {
     pub blocks: Vec<CompareBlock>,
     /// 当前差异块下标。
     pub current: usize,
+    /// 归一化后的文本相似度（0.0–1.0，`similar::TextDiff::ratio`）。
+    pub similarity: f32,
     /// 行数超过阈值时为 true，UI 退回统一 diff 文本。
     pub degraded: bool,
     /// 生成补丁用的原始正文（A/B 归一化前的原文）。
@@ -222,6 +224,7 @@ pub struct CompareOutput {
 #[derive(Clone, Debug, Default)]
 pub struct DocumentTab {
     pub title: String,
+    pub pinned: bool,
     pub text: String,
     pub output: String,
 }
@@ -298,6 +301,8 @@ pub struct ToolState {
     pub pdf_overlay_seq: u64,
     /// 页面提取的页码范围输入（`1-3,5,8-`，空表示全部页）。
     pub pdf_range: TextEdit,
+    /// PDF 全文搜索输入。
+    pub pdf_find: TextEdit,
     /// 表单/标注写入状态（失败原因）。
     pub pdf_edit_status: Option<String>,
     /// 当前激活 PDF 的原始字节（渲染、保存与合并读内存，支持无路径新标签）。
@@ -332,8 +337,12 @@ pub struct ToolState {
     pub markdown_close_confirm: Option<usize>,
     /// 内联重命名标签：下标 + 输入模型。
     pub markdown_rename: Option<(usize, TextEdit)>,
-    /// Markdown 主区视图模式（源码 / 分屏 / 预览）。
+    /// Markdown 主区视图模式（源码 / 分屏 / 预览 / 富文本）。
     pub markdown_view_mode: documents::MarkdownViewMode,
+    /// Rich 模式按顺序保留的代码围栏语言。
+    pub markdown_rich_langs: Vec<String>,
+    /// Rich 模型归属的标签 id（临时切换标签做保存/关闭检查时防止错写）。
+    pub markdown_rich_tab: Option<u64>,
     /// Markdown 预览排版主题。
     pub markdown_theme: documents::MarkdownTheme,
     pub markdown_outline_open: bool,
@@ -373,6 +382,8 @@ pub struct ToolState {
     pub compare_last_persist: Option<std::time::Instant>,
     /// 文本比较的双栏视图数据。
     pub compare: Option<CompareOutput>,
+    /// 文本比较是否隐藏未变更行（对齐 Tauri 的隐藏未变更）。
+    pub compare_hide_unchanged: bool,
     /// 重复检测的结构化结果（结果表 / 统计 / 去重正文）。
     pub duplicates: Option<DuplicateTable>,
     /// 文件夹分析结构化报告（扫描/搜索）；文件模式或缺省为 None。
@@ -383,6 +394,12 @@ pub struct ToolState {
     pub json_tree_expanded: std::collections::BTreeSet<String>,
     /// JSON 历史下拉是否展开。
     pub json_history_open: bool,
+    /// JSON 历史清空的二次确认态。
+    pub json_history_confirm: bool,
+    /// JSON 文档标签重命名（下标 + 输入框）。
+    pub json_rename: Option<(usize, TextEdit)>,
+    /// JSON 文档标签关闭确认（下标）。
+    pub json_close_confirm: Option<usize>,
     /// JSON 时间戳互转下拉是否展开。
     pub json_timestamp_open: bool,
     /// JSON 修复报告（仅显式修复后出现；用户再次输入即清空）。
@@ -473,6 +490,7 @@ impl ToolState {
             pdf_overlay_draft: None,
             pdf_overlay_seq: 0,
             pdf_range: TextEdit::new(""),
+            pdf_find: TextEdit::new(""),
             pdf_edit_status: None,
             pdf_bytes: Vec::new(),
             pdf_tabs: Vec::new(),
@@ -494,6 +512,8 @@ impl ToolState {
             markdown_close_confirm: None,
             markdown_rename: None,
             markdown_view_mode: documents::MarkdownViewMode::Split,
+            markdown_rich_langs: Vec::new(),
+            markdown_rich_tab: None,
             markdown_theme: documents::MarkdownTheme::Qraft,
             markdown_outline_open: true,
             markdown_outline_list_open: true,
@@ -533,11 +553,15 @@ impl ToolState {
             compare_persist_fingerprint: 0,
             compare_last_persist: None,
             compare: None,
+            compare_hide_unchanged: false,
             duplicates: None,
             folder_report: None,
             folder_tab: 0,
             json_tree_expanded: std::collections::BTreeSet::new(),
             json_history_open: false,
+            json_history_confirm: false,
+            json_rename: None,
+            json_close_confirm: None,
             json_timestamp_open: false,
             repair_report: None,
             cron_presets_open: false,
@@ -704,6 +728,8 @@ impl ToolState {
         self.output_text.clear();
         self.status = None;
         self.error = None;
+        self.json_rename = None;
+        self.json_close_confirm = None;
     }
 
     /// 关闭 JSON 文档标签；至少保留一个。
@@ -713,6 +739,8 @@ impl ToolState {
         }
         self.stash_doc();
         self.docs.remove(index);
+        self.json_rename = None;
+        self.json_close_confirm = None;
         if self.active_doc >= index {
             self.active_doc = self.active_doc.saturating_sub(1);
         }
@@ -726,6 +754,73 @@ impl ToolState {
         self.output_text = output;
         self.status = None;
         self.error = None;
+    }
+
+    /// 请求关闭 JSON 文档标签：空标签直接关闭；有内容时进入确认态。
+    pub fn request_close_doc(&mut self, index: usize) -> bool {
+        if self.docs.len() <= 1 || index >= self.docs.len() {
+            return false;
+        }
+        let has_content = self
+            .docs
+            .get(index)
+            .is_some_and(|doc| !doc.text.trim().is_empty() || !doc.output.trim().is_empty());
+        if has_content {
+            self.json_close_confirm = Some(index);
+            false
+        } else {
+            self.close_doc(index);
+            true
+        }
+    }
+
+    /// 确认关闭待关闭的 JSON 文档标签。
+    pub fn confirm_close_doc(&mut self) {
+        if let Some(index) = self.json_close_confirm.take() {
+            self.close_doc(index);
+        }
+    }
+
+    /// 取消关闭 JSON 文档标签。
+    pub fn cancel_close_doc(&mut self) {
+        self.json_close_confirm = None;
+    }
+
+    /// 固定 / 取消固定 JSON 文档标签，返回操作后的固定态。
+    pub fn toggle_doc_pin(&mut self, index: usize) -> bool {
+        let Some(doc) = self.docs.get_mut(index) else {
+            return false;
+        };
+        doc.pinned = !doc.pinned;
+        doc.pinned
+    }
+
+    /// 进入 JSON 文档标签重命名态。
+    pub fn start_doc_rename(&mut self, index: usize) -> bool {
+        let Some(doc) = self.docs.get(index) else {
+            return false;
+        };
+        self.json_rename = Some((index, TextEdit::new(doc.title.clone())));
+        self.json_close_confirm = None;
+        true
+    }
+
+    /// 确认 JSON 文档标签重命名（空标题不生效）。
+    pub fn confirm_doc_rename(&mut self) {
+        let Some((index, edit)) = self.json_rename.take() else {
+            return;
+        };
+        let title = edit.text.trim();
+        if !title.is_empty()
+            && let Some(doc) = self.docs.get_mut(index)
+        {
+            doc.title = title.to_string();
+        }
+    }
+
+    /// 取消 JSON 文档标签重命名。
+    pub fn cancel_doc_rename(&mut self) {
+        self.json_rename = None;
     }
 
     /// 执行前快照：把数值/文本控件的最新值并回参数表。

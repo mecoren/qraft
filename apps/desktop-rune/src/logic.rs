@@ -43,6 +43,8 @@ pub mod list_compare;
 pub mod lorem;
 #[path = "../../desktop-gpui/src/logic/markdown.rs"]
 pub mod markdown;
+pub mod markdown_ext;
+pub mod markdown_rich;
 #[path = "../../desktop-gpui/src/logic/nanoid.rs"]
 pub mod nanoid;
 #[path = "../../desktop-gpui/src/logic/number_base.rs"]

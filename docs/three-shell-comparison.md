@@ -1,5 +1,10 @@
 # Qraft 三壳对比报告：Tauri / GPUI / Rune
 
+
+> **2026-12-20 第 52 轮追加（Rune）**：Rune 恢复 7 档主题（System / Obsidian / Deep Sea / Twilight / Emerald Night / Daylight / Custom）、Custom 强调色（hex + 12 预设色块）、系统字体枚举、5 档字号与 5 档字重，U1 由 5.5 → **10**，UI 表现力折算 22.20 → **24.00**，总分 83.45 → **85.25**（Tauri 88.55 / Rune 85.25 / GPUI 82.20 / NSH 77.85）；JSON 表格排序/CSV/TSV、JSON 历史固定/删除/清空、JSON 文档标签固定/重命名/关闭确认、证书/公钥 DER 输入与私钥元数据、文本比较相似度/隐藏未变更/行内高亮、全局搜索字段锚点已补齐；测试 **558 passed / 2 ignored**、parity 23/23。`scripts/four-shell-scorecard.mjs` 已同步到该快照。
+>
+> 下文 §0–§5 为第 37–45 轮历史快照（含旧包体/旧内存/旧测试数口径）；**最新读数与评分以上段和 `four-shell-scorecard.mjs` 为准**。
+
 > 版本 **0.3.8** · Tauri 参考基线 · GPUI 第 32 轮 · Rune 第 41 轮 · 2026-12-17 刷新
 >
 > 评分对象是 **Qraft 三壳的当前交付状态**，不是 Tauri / GPUI / Rune 三个框架的理论上限。Tauri 是参考基线，但基线项也可能低于 10 分；所有分数都对应第 2 节的锚点与第 5 节的证据。

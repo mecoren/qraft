@@ -1565,7 +1565,7 @@ fn extensions_page_renders_fixed_header_and_cards() {
 }
 
 #[test]
-fn settings_theme_shows_linear_tokens_without_palette_grid() {
+fn settings_theme_renders_palette_grid_and_custom_accent_panel() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-theme-grid-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
@@ -1582,20 +1582,136 @@ fn settings_theme_shows_linear_tokens_without_palette_grid() {
     runtime.frame(0.0);
 
     let elements = runtime.elements();
-    let theme_panel = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("settings-linear-theme"));
+    for key in [
+        "settings-theme",
+        "palette-system",
+        "palette-obsidian",
+        "palette-deep-sea",
+        "palette-twilight",
+        "palette-emerald-night",
+        "palette-daylight",
+        "palette-custom",
+    ] {
+        assert!(runtime.find(key).is_some(), "设置页缺少主题元素 {key}");
+    }
     assert!(
-        theme_panel.is_some(),
-        "设置页应展示 Linear 暗色主题 token 面板"
+        elements
+            .iter()
+            .all(|el| el.key.as_deref() != Some("custom-accent-panel")),
+        "非 Custom 主题不应显示强调色面板"
     );
-    assert!(
-        elements.iter().all(|el| el
-            .key
-            .as_deref()
-            .is_none_or(|key| !key.starts_with("palette-"))),
-        "Linear 暗色专属后不应再渲染旧调色板网格"
+
+    runtime.update(|state, _| {
+        state.set_palette(crate::theme::PaletteId::Custom);
+        state.accent_input = rune::TextEdit::new("#10B981");
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("custom-accent-panel").is_some());
+    assert!(runtime.find("custom-accent-input").is_some());
+    for index in 0..12 {
+        assert!(
+            runtime.find(&format!("accent-preset-{index}")).is_some(),
+            "缺少预设强调色 {index}"
+        );
+    }
+
+    runtime.update(|state, _| {
+        assert!(state.set_custom_accent("#10b981"));
+        assert!(!state.set_custom_accent("not-a-color"));
+        assert_eq!(state.prefs.custom_accent, "#10b981");
+        assert_eq!(
+            state.custom_accent.map(rune::Color::hex),
+            Some("#10b981ff".to_string())
+        );
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn settings_font_section_exposes_system_fonts_scale_and_weight() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-font-ui-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
     );
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        state.open_overlay(app::Overlay::Settings);
+        state.settings_section = app::SettingsSection::Font;
+    });
+    runtime.frame(0.0);
+    for prefix in ["font-ui", "font-code"] {
+        assert!(
+            runtime
+                .elements()
+                .iter()
+                .any(|el| el.key.as_deref().is_some_and(|key| key.starts_with(prefix))),
+            "字体设置缺少 {prefix} 选择器"
+        );
+    }
+    for key in ["font-scale-control", "font-weight-control"] {
+        assert!(runtime.find(key).is_some(), "字体设置缺少 {key}");
+    }
+
+    runtime.update(|state, _| {
+        state.set_font_scale("large");
+        state.set_font_weight("semibold");
+        assert_eq!(state.prefs.font_scale, "large");
+        assert_eq!(state.prefs.font_weight, "semibold");
+        assert!((state.font_scale() - 1.125).abs() < f32::EPSILON);
+    });
+
+    runtime.update(|state, _| {
+        state.set_font_scale("huge");
+        state.set_font_weight("black");
+        assert_eq!(state.prefs.font_scale, "large", "非法字号档位应被忽略");
+        assert_eq!(state.prefs.font_weight, "semibold", "非法字重档位应被忽略");
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn feature_search_field_hits_carry_tool_and_settings_anchors() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-search-fields-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut app = app::QraftApp::default();
+    let tool_hits = crate::ui::search::collect_hits(&app, "深展平", true);
+    assert!(tool_hits.iter().any(|hit| matches!(
+        hit.action,
+        crate::ui::search::HitAction::ToolField("json_array_table", "deep_flatten")
+    )));
+    let setting_hits = crate::ui::search::collect_hits(&app, "字号", true);
+    assert!(setting_hits.iter().any(|hit| matches!(
+        hit.action,
+        crate::ui::search::HitAction::SettingsField(
+            app::SettingsSection::Font,
+            "font-scale-control"
+        )
+    )));
+
+    crate::ui::search::run_hit(
+        &mut app,
+        crate::ui::search::HitAction::ToolField("json_array_table", "deep_flatten"),
+    );
+    assert_eq!(app.current_tool, Some("json_array_table"));
+    crate::ui::search::run_hit(
+        &mut app,
+        crate::ui::search::HitAction::SettingsField(
+            app::SettingsSection::Font,
+            "font-scale-control",
+        ),
+    );
+    assert_eq!(app.settings_section, app::SettingsSection::Font);
+    assert_eq!(app.overlay, Some(app::Overlay::Settings));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -2418,5 +2534,396 @@ fn text_processor_renders_line_ops_and_word_frequency_actions() {
     assert!(runtime.find("textop-删含字行").is_some());
     assert!(runtime.find("textop-加前缀").is_some());
     assert!(runtime.find("textop-行编号").is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn editor_minimap_renders_and_respects_preference() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-minimap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut app = app::QraftApp::default();
+    app.prefs.editor_minimap = true;
+    app.open_tool("text_editor");
+    app.tool_state("text_editor").input =
+        rune::TextEdit::new("fn main() {\n    let a = 1;\n    let b = 2;\n}\n");
+    let mut runtime = Runtime::new(app, app::view, (1200.0, 800.0), Env::new(false, 1.0));
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-minimap").is_some());
+    assert!(runtime.find("editor-minimap-bucket-0").is_some());
+    runtime.click("editor-minimap-bucket-48");
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        let caret = state.tool_state("text_editor").input.focus;
+        assert!(caret > 0, "minimap click should move the caret");
+    });
+    runtime.update(|state, _| state.prefs.editor_minimap = false);
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("editor-minimap").is_none(),
+        "preference off hides the minimap"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn editor_goto_bar_and_submit_jump_to_requested_line() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-goto-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut app = app::QraftApp::default();
+    app.open_tool("text_editor");
+    app.tool_state("text_editor").input = rune::TextEdit::new("one\ntwo\nthree\nfour\n");
+    let mut runtime = Runtime::new(app, app::view, (1200.0, 800.0), Env::new(false, 1.0));
+    runtime.on_key = Some(app::QraftApp::on_key);
+    runtime.frame(0.0);
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Command('g'),
+        mods: rune::Mods {
+            cmd: true,
+            ctrl: true,
+            ..rune::Mods::default()
+        },
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-goto-bar").is_some());
+    assert!(
+        runtime.presented_focus_key().is_some(),
+        "goto bar input should take focus"
+    );
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    runtime.update(|state, _| assert!(!state.editor.goto.open));
+    runtime.update(|state, tx| {
+        crate::tools::editor::open_goto(state);
+        state.editor.goto.input = rune::TextEdit::new("3");
+        tx.focus_when_shown("editor-goto-input", true);
+    });
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        assert!(crate::tools::editor::submit_goto(state));
+        let input = &state.tool_state("text_editor").input;
+        assert_eq!(input.focus, 8, "line 3 starts at byte 8");
+        assert_eq!((input.anchor, input.focus), (8, 8));
+        assert!(!state.editor.goto.open);
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-goto-bar").is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn editor_find_bar_shows_match_counter() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-find-count-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut app = app::QraftApp::default();
+    app.open_tool("text_editor");
+    app.tool_state("text_editor").input = rune::TextEdit::new("alpha beta\nalpha gamma\n");
+    app.tool_state("text_editor").input.focus = 3;
+    app.editor.find.query = rune::TextEdit::new("alpha");
+    let mut runtime = Runtime::new(app, app::view, (1200.0, 800.0), Env::new(false, 1.0));
+    runtime.on_key = Some(app::QraftApp::on_key);
+    runtime.frame(0.0);
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Command('f'),
+        mods: rune::Mods {
+            cmd: true,
+            ctrl: true,
+            ..rune::Mods::default()
+        },
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-find-status").is_some());
+    assert!(
+        runtime.presented_focus_key().is_some(),
+        "find input should receive focus after Ctrl+F"
+    );
+    runtime.update(|state, _| {
+        let ranges = crate::tools::editor::matches(state).expect("matches");
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(
+            crate::tools::editor::current_match_index(&ranges, 3),
+            Some(0)
+        );
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn markdown_rich_mode_renders_edits_and_syncs_source() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-md-rich-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.update(|state, _| state.open_tool("markdown_editor"));
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        let doc = "# Hello\n\n**bold** text\n\n- item\n\n```rust\nfn main() {}\n```\n";
+        {
+            let state = app.tool_state("markdown_editor");
+            state.input = rune::TextEdit::new(doc);
+            state.markdown_tabs[0].text = rune::TextEdit::new(doc);
+            state.markdown_tabs[0].saved_text = doc.to_string();
+        }
+        crate::tools::documents::set_markdown_view_mode(
+            app,
+            crate::tools::documents::MarkdownViewMode::Rich,
+        );
+        let state = app.tool_state("markdown_editor");
+        assert_eq!(
+            state.markdown_view_mode,
+            crate::tools::documents::MarkdownViewMode::Rich
+        );
+        assert_eq!(state.markdown_rich_langs, vec!["rust".to_string()]);
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("markdown-rich-pane").is_some());
+    assert!(runtime.find("markdown-rich-editor").is_some());
+    runtime.update(|app, _| {
+        {
+            let state = app.tool_state("markdown_editor");
+            if let Some(rich) = state.texts.get_mut("markdown_rich") {
+                let start = rich.text.find("text").unwrap_or(0);
+                rich.set_selection(start, start + "text".len());
+            }
+        }
+        crate::tools::documents::markdown_rich_toggle_mark(app, rune::Mark::Bold);
+    });
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        let text = app.tool_state("markdown_editor").input.text.clone();
+        assert!(
+            text.contains("**text**"),
+            "rich edit should sync back: {text}"
+        );
+        crate::tools::documents::set_markdown_view_mode(
+            app,
+            crate::tools::documents::MarkdownViewMode::Split,
+        );
+        let state = app.tool_state("markdown_editor");
+        assert_eq!(
+            state.markdown_view_mode,
+            crate::tools::documents::MarkdownViewMode::Split
+        );
+        assert!(!state.texts.contains_key("markdown_rich"));
+        assert!(state.input.text.contains("**text**"));
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn markdown_rich_mode_falls_back_on_tables() {
+    let dir = std::env::temp_dir().join(format!(
+        "qraft-rune-md-rich-fallback-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.update(|state, _| state.open_tool("markdown_editor"));
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        let doc = "| a | b |\n| - | - |\n| 1 | 2 |\n";
+        {
+            let state = app.tool_state("markdown_editor");
+            state.input = rune::TextEdit::new(doc);
+            state.markdown_tabs[0].text = rune::TextEdit::new(doc);
+        }
+        crate::tools::documents::set_markdown_view_mode(
+            app,
+            crate::tools::documents::MarkdownViewMode::Rich,
+        );
+        let state = app.tool_state("markdown_editor");
+        assert_eq!(
+            state.markdown_view_mode,
+            crate::tools::documents::MarkdownViewMode::Split
+        );
+        assert!(!state.texts.contains_key("markdown_rich"));
+        assert!(state.error.is_none());
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("markdown-rich-pane").is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn markdown_preview_front_matter_alerts_and_task_toggle() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-md-task-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.update(|state, _| state.open_tool("markdown_editor"));
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        let doc = "---\ntitle: Demo\n---\n\n# Head\n\n> [!NOTE]\n> note body\n\n- [ ] task one\n";
+        {
+            let state = app.tool_state("markdown_editor");
+            state.input = rune::TextEdit::new(doc);
+            state.markdown_tabs[0].text = rune::TextEdit::new(doc);
+            state.markdown_tabs[0].saved_text = doc.to_string();
+        }
+        crate::tools::documents::set_markdown_view_mode(
+            app,
+            crate::tools::documents::MarkdownViewMode::Preview,
+        );
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("markdown-front-matter").is_some());
+    runtime.update(|app, _| {
+        let lang = app.lang;
+        let source = app.tool_state("markdown_editor").input.text.clone();
+        let (_, preview) = crate::logic::markdown_ext::preview_markdown(&source, lang);
+        let offsets = crate::logic::markdown_ext::task_marker_offsets(&preview);
+        assert_eq!(offsets.len(), 1);
+        crate::tools::documents::toggle_markdown_task(app, offsets[0], true);
+    });
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        let text = &app.tool_state("markdown_editor").input.text;
+        assert!(text.contains("- [x] task one"), "{text}");
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn pdf_search_zoom_and_office_views_render() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-doc-views-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        app.open_tool("pdf_editor");
+        let doc = crate::logic::pdf::PdfDoc {
+            page_count: 2,
+            info: crate::logic::pdf::PdfInfo::default(),
+            pages: vec![Ok("alpha beta".to_string()), Ok("gamma alpha".to_string())],
+            page_sizes: vec![(595.0, 842.0); 2],
+        };
+        let state = app.tool_state("pdf_editor");
+        state.document = Some(crate::tools::documents::LoadedDocument::Pdf(doc));
+        state.document_ext = "pdf".to_string();
+        state.page_index = 0;
+        state.pdf_zoom = 1.0;
+        state.pdf_find = rune::TextEdit::new("alpha");
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("pdf-search-input").is_some());
+    assert!(runtime.find("pdf-search-hit-0").is_some());
+    assert!(runtime.find("pdf-search-hit-1").is_some());
+    runtime.click("pdf-search-hit-1");
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        assert_eq!(app.tool_state("pdf_editor").page_index, 1);
+    });
+    runtime.click("pdf-zoom-in");
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        assert!((app.tool_state("pdf_editor").pdf_zoom - 1.25).abs() < 0.01);
+    });
+
+    runtime.update(|app, _| {
+        use crate::logic::office::{OfficeDoc, WordBlock, WordDoc};
+        app.open_tool("office_editor");
+        let doc = OfficeDoc::Word(WordDoc {
+            blocks: vec![
+                WordBlock::Heading {
+                    level: 1,
+                    text: "Outline Title".to_string(),
+                },
+                WordBlock::Paragraph("Body paragraph".to_string()),
+            ],
+            truncated: false,
+        });
+        let state = app.tool_state("office_editor");
+        state.document = Some(crate::tools::documents::LoadedDocument::Office(doc));
+        state.document_ext = "docx".to_string();
+        state.office_bytes = vec![1];
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("office-word-outline").is_some());
+    assert!(runtime.find("office-word-block-0").is_some());
+
+    runtime.update(|app, _| {
+        use crate::logic::office::{OfficeDoc, Slide, SlidesDoc};
+        let doc = OfficeDoc::Slides(SlidesDoc {
+            slides: vec![
+                Slide {
+                    title: "First".to_string(),
+                    lines: vec!["one".to_string()],
+                },
+                Slide {
+                    title: "Second".to_string(),
+                    lines: vec!["two".to_string()],
+                },
+            ],
+            truncated: false,
+        });
+        let state = app.tool_state("office_editor");
+        state.document = Some(crate::tools::documents::LoadedDocument::Office(doc));
+        state.document_ext = "pptx".to_string();
+        state.slide_index = 0;
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("office-slide-canvas").is_some());
+    runtime.click("office-slide-next");
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        assert_eq!(app.tool_state("office_editor").slide_index, 1);
+    });
+
+    runtime.update(|app, _| {
+        use crate::logic::office::{OfficeDoc, SheetData, Workbook};
+        let doc = OfficeDoc::Sheet(Workbook {
+            sheets: vec![SheetData {
+                name: "Data".to_string(),
+                rows: vec![
+                    vec!["A".to_string(), "B".to_string()],
+                    vec!["1".to_string(), "2".to_string()],
+                ],
+                total_rows: 2,
+                total_cols: 2,
+                truncated: false,
+            }],
+            truncated: false,
+        });
+        let state = app.tool_state("office_editor");
+        state.document = Some(crate::tools::documents::LoadedDocument::Office(doc));
+        state.document_ext = "xlsx".to_string();
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("office-sheet-header").is_some());
+    assert!(runtime.find("office-row-number-0").is_some());
     let _ = std::fs::remove_dir_all(dir);
 }

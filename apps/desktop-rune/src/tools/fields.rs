@@ -477,6 +477,17 @@ const JSON_CSV_DIRECTIONS: &[Choice] = &[
     choice("csv_to_json", "CSV → JSON", "CSV → JSON"),
 ];
 
+const JSON_TABLE_FORMATS: &[Choice] = &[
+    choice("markdown", "Markdown 表格", "Markdown table"),
+    choice("csv", "CSV", "CSV"),
+    choice("tsv", "TSV", "TSV"),
+];
+
+const JSON_TABLE_SORT_ORDERS: &[Choice] = &[
+    choice("asc", "升序", "Ascending"),
+    choice("desc", "降序", "Descending"),
+];
+
 const TIMESTAMP_DIRECTIONS: &[Choice] = &[
     choice("to_date", "时间戳 → 日期", "Timestamp → Date"),
     choice("to_ts", "日期 → 时间戳", "Date → Timestamp"),
@@ -1951,6 +1962,31 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 "First row as header",
                 FieldKind::Toggle,
                 FieldDefault::Bool(false),
+            ),
+            field(
+                "sort_column",
+                "排序列",
+                "Sort column",
+                FieldKind::Text {
+                    placeholder_zh: "列名（留空不排序）",
+                    placeholder_en: "Column name (empty = none)",
+                    width: 150.0,
+                },
+                FieldDefault::Text(""),
+            ),
+            field(
+                "sort_order",
+                "排序方向",
+                "Sort order",
+                FieldKind::Segmented(JSON_TABLE_SORT_ORDERS),
+                FieldDefault::Text("asc"),
+            ),
+            field(
+                "format",
+                "输出格式",
+                "Output format",
+                FieldKind::Select(JSON_TABLE_FORMATS),
+                FieldDefault::Text("markdown"),
             ),
         ],
         "timestamp_converter" => vec![

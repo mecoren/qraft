@@ -197,6 +197,12 @@ pub fn render(
     }
     if fields::document_tabs(tool_id) {
         card = card.child(document_tabs_strip(state, theme, lang));
+        if let Some(bar) = json_rename_bar(state, theme, kit, lang) {
+            card = card.child(bar);
+        }
+        if let Some(bar) = json_close_bar(state, theme, lang) {
+            card = card.child(bar);
+        }
     }
     if tool_id == "text_compare" {
         card = card.child(compare_tabs_strip(state, theme, lang));
@@ -596,6 +602,7 @@ fn config_row(
 
     let _ = app;
     row()
+        .key(format!("config-field-{}", field.key))
         .w_full()
         .min_h(28.0)
         .items_center()
@@ -1983,30 +1990,34 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
         let active = index == state.active_doc;
         let title = doc.title.clone();
         let title_hint = title.clone();
+        let pinned = doc.pinned;
         let mut tab = row()
             .key(format!("json-doc-{index}"))
             .role("tab")
             .label(title.clone())
             .focusable(true)
             .h(24.0)
-            .max_w(160.0)
+            .max_w(168.0)
             .min_w(56.0)
             .items_center()
             .gap(6.0)
             .px(8.0)
             .radius(6.0)
-            .cursor(rune::Cursor::Pointer)
-            .child(
-                rune::text(title)
-                    .font(ui::small())
-                    .color(if active {
-                        theme.foreground
-                    } else {
-                        theme.muted_foreground
-                    })
-                    .truncate()
-                    .help_when_truncated(title_hint),
-            );
+            .cursor(rune::Cursor::Pointer);
+        if pinned {
+            tab = tab.child(glyph(&icons::Pin, 10.0, theme.primary));
+        }
+        tab = tab.child(
+            rune::text(title)
+                .font(ui::small())
+                .color(if active {
+                    theme.foreground
+                } else {
+                    theme.muted_foreground
+                })
+                .truncate()
+                .help_when_truncated(title_hint),
+        );
         if state.docs.len() > 1 {
             tab = tab.child(
                 rune::el()
@@ -2022,7 +2033,7 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
                     .press(theme.foreground.alpha(0.14))
                     .on_press(move |app: &mut QraftApp| {
                         if let Some(tool_id) = app.current_tool {
-                            app.tool_state(tool_id).close_doc(index);
+                            app.tool_state(tool_id).request_close_doc(index);
                         }
                     })
                     .child(glyph(&icons::X, 10.0, theme.muted_foreground)),
@@ -2033,11 +2044,16 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
         } else {
             tab = ui::interactive_row(tab, theme, 5.0);
         }
-        tabs = tabs.child(tab.on_press(move |app: &mut QraftApp| {
-            if let Some(tool_id) = app.current_tool {
-                app.tool_state(tool_id).switch_doc(index);
-            }
-        }));
+        tabs = tabs.child(
+            tab.on_secondary_press(move |app: &mut QraftApp, press, _tx: &mut Tx| {
+                app.json_tab_menu = Some((index, press));
+            })
+            .on_press(move |app: &mut QraftApp| {
+                if let Some(tool_id) = app.current_tool {
+                    app.tool_state(tool_id).switch_doc(index);
+                }
+            }),
+        );
     }
     tabs = tabs.child(icon_action(
         &icons::Plus,
@@ -2050,11 +2066,209 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
         },
     ));
     row()
+        .key("json-doc-tabs")
         .w_full()
         .h(30.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
         .child(row().grow(1.0).min_w(0.0).scroll_x().child(tabs))
+}
+
+fn json_bar_button(
+    key: &'static str,
+    label: &'static str,
+    icon: &'static rune::Icon,
+    primary: bool,
+    theme: &Theme,
+    on_press: impl Fn(&mut QraftApp) + 'static,
+) -> El {
+    rune::el()
+        .key(key)
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .press_on_return()
+        .h(24.0)
+        .items_center()
+        .gap(4.0)
+        .px(8.0)
+        .radius(6.0)
+        .cursor(rune::Cursor::Pointer)
+        .fill(if primary {
+            theme.primary
+        } else {
+            theme.secondary
+        })
+        .border(1.0, if primary { theme.primary } else { theme.border })
+        .hover(if primary {
+            theme.primary.alpha(0.88)
+        } else {
+            theme.foreground.alpha(0.06)
+        })
+        .press(theme.foreground.alpha(0.12))
+        .on_press(on_press)
+        .child(glyph(
+            icon,
+            12.0,
+            if primary {
+                theme.primary_foreground
+            } else {
+                theme.foreground
+            },
+        ))
+        .child(
+            rune::text(label)
+                .font(ui::small_medium())
+                .color(if primary {
+                    theme.primary_foreground
+                } else {
+                    theme.foreground
+                }),
+        )
+}
+
+fn json_rename_bar(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> Option<El> {
+    let (index, edit) = state.json_rename.as_ref()?;
+    if *index >= state.docs.len() {
+        return None;
+    }
+    let input = TextInput::new(edit)
+        .label(bi(lang, "标签名称", "Tab name").to_string())
+        .width(Some(220.0))
+        .height(24.0)
+        .autofocus()
+        .on_edit_opt(|app: &mut QraftApp| {
+            let tool_id = app.current_tool?;
+            app.tools
+                .get_mut(tool_id)?
+                .json_rename
+                .as_mut()
+                .map(|(_, edit)| edit)
+        })
+        .on_key(
+            |app: &mut QraftApp, event: &KeyEvent, _tx: &mut Tx| match event.key {
+                Key::Enter => {
+                    if let Some(tool_id) = app.current_tool {
+                        app.tool_state(tool_id).confirm_doc_rename();
+                    }
+                    true
+                }
+                Key::Escape => {
+                    if let Some(tool_id) = app.current_tool {
+                        app.tool_state(tool_id).cancel_doc_rename();
+                    }
+                    true
+                }
+                _ => false,
+            },
+        )
+        .build(kit)
+        .key("json-rename-input");
+    Some(
+        row()
+            .key("json-rename-bar")
+            .w_full()
+            .h(34.0)
+            .items_center()
+            .gap(8.0)
+            .px(10.0)
+            .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+            .fill(theme.muted)
+            .child(
+                rune::text(bi(lang, "重命名标签", "Rename tab"))
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
+            )
+            .child(input)
+            .child(json_bar_button(
+                "json-rename-confirm",
+                bi(lang, "确定", "Confirm"),
+                &icons::Check,
+                true,
+                theme,
+                |app: &mut QraftApp| {
+                    if let Some(tool_id) = app.current_tool {
+                        app.tool_state(tool_id).confirm_doc_rename();
+                    }
+                },
+            ))
+            .child(json_bar_button(
+                "json-rename-cancel",
+                bi(lang, "取消", "Cancel"),
+                &icons::X,
+                false,
+                theme,
+                |app: &mut QraftApp| {
+                    if let Some(tool_id) = app.current_tool {
+                        app.tool_state(tool_id).cancel_doc_rename();
+                    }
+                },
+            )),
+    )
+}
+
+fn json_close_bar(state: &ToolState, theme: &Theme, lang: Lang) -> Option<El> {
+    let index = state.json_close_confirm?;
+    let doc = state.docs.get(index)?;
+    let title = doc.title.clone();
+    let pinned = doc.pinned;
+    let message = if pinned {
+        format!(
+            "{}「{title}」",
+            bi(lang, "关闭固定标签？", "Close pinned tab?")
+        )
+    } else {
+        format!(
+            "{}「{title}」",
+            bi(
+                lang,
+                "关闭前确认：未保存内容将丢失",
+                "Close tab? Unsaved content will be lost"
+            )
+        )
+    };
+    Some(
+        row()
+            .key("json-close-confirm")
+            .w_full()
+            .items_center()
+            .gap(8.0)
+            .px(10.0)
+            .py(6.0)
+            .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+            .fill(theme.muted)
+            .child(
+                rune::text(message)
+                    .font(ui::small())
+                    .color(theme.muted_foreground)
+                    .grow(1.0)
+                    .truncate(),
+            )
+            .child(json_bar_button(
+                "json-close-cancel",
+                bi(lang, "取消", "Cancel"),
+                &icons::X,
+                false,
+                theme,
+                |app: &mut QraftApp| {
+                    if let Some(tool_id) = app.current_tool {
+                        app.tool_state(tool_id).cancel_close_doc();
+                    }
+                },
+            ))
+            .child(json_bar_button(
+                "json-close-discard",
+                bi(lang, "不保存关闭", "Close without saving"),
+                &icons::Trash2,
+                true,
+                theme,
+                |app: &mut QraftApp| {
+                    if let Some(tool_id) = app.current_tool {
+                        app.tool_state(tool_id).confirm_close_doc();
+                    }
+                },
+            )),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2179,7 +2393,8 @@ fn send_to_select(
     )
 }
 
-/// JSON 历史下拉：最近 10 条输入，点击载入并重新格式化。
+/// JSON 历史下拉：固定条目在前，其余按最近使用；每条带载入 / 固定 / 删除子菜单，
+/// 底部提供二段确认清空。
 fn json_history_menu(
     app: &QraftApp,
     state: &ToolState,
@@ -2193,9 +2408,12 @@ fn json_history_menu(
         .open(state.json_history_open)
         .min_width(320.0)
         .on_close(|app: &mut QraftApp| {
-            app.tool_state("json_formatter").json_history_open = false;
+            let state = app.tool_state("json_formatter");
+            state.json_history_open = false;
+            state.json_history_confirm = false;
         });
-    for (index, entry) in app.prefs.json_history.iter().enumerate() {
+    for (index, entry) in app.prefs.ordered_json_history().into_iter().enumerate() {
+        let pinned = app.prefs.json_history_pinned.contains(&entry);
         let summary = entry
             .lines()
             .find(|line| !line.trim().is_empty())
@@ -2205,23 +2423,81 @@ fn json_history_menu(
         } else {
             summary
         };
-        let text = entry.clone();
+        let label = if pinned {
+            format!("★ {summary}")
+        } else {
+            summary
+        };
+        let load_text = entry.clone();
+        let load = MenuItem::new(bi(lang, "载入", "Load"))
+            .key(format!("json-history-load-{index}"))
+            .icon(&icons::Clock)
+            .on_select(move |app: &mut QraftApp| {
+                let state = app.tool_state("json_formatter");
+                state.input = rune::TextEdit::new(load_text.clone());
+                state.json_history_open = false;
+                tools::execute_current(app);
+            });
+        let pin_text = entry.clone();
+        let pin = MenuItem::new(if pinned {
+            bi(lang, "取消固定", "Unpin")
+        } else {
+            bi(lang, "固定置顶", "Pin to top")
+        })
+        .key(format!("json-history-pin-{index}"))
+        .icon(if pinned { &icons::PinOff } else { &icons::Pin })
+        .on_select(move |app: &mut QraftApp| {
+            app.prefs.toggle_json_history_pin(&pin_text);
+            app.prefs.save();
+        });
+        let delete_text = entry.clone();
+        let delete = MenuItem::new(bi(lang, "删除", "Delete"))
+            .key(format!("json-history-delete-{index}"))
+            .icon(&icons::Trash2)
+            .danger(true)
+            .on_select(move |app: &mut QraftApp| {
+                app.prefs.remove_json_history(&delete_text);
+                app.prefs.save();
+            });
         menu = menu.item(
-            MenuItem::new(summary)
+            MenuItem::new(label)
                 .key(format!("json-history-{index}"))
+                .icon(if pinned { &icons::Star } else { &icons::Clock })
                 .description(format!(
                     "{} {}",
                     entry.chars().count(),
                     bi(lang, "字符", "chars")
                 ))
-                .on_select(move |app: &mut QraftApp| {
-                    let state = app.tool_state("json_formatter");
-                    state.input = rune::TextEdit::new(text.clone());
-                    state.json_history_open = false;
-                    tools::execute_current(app);
-                }),
+                .submenu(
+                    vec![
+                        MenuEntry::item(load),
+                        MenuEntry::item(pin),
+                        MenuEntry::item(delete),
+                    ],
+                    false,
+                ),
         );
     }
+    let clear_label = if state.json_history_confirm {
+        bi(lang, "再次点击确认清空", "Click again to clear all")
+    } else {
+        bi(lang, "清空 JSON 历史", "Clear JSON history")
+    };
+    menu = menu.separator().item(
+        MenuItem::new(clear_label)
+            .key("json-history-clear")
+            .icon(&icons::Trash2)
+            .danger(true)
+            .on_select(|app: &mut QraftApp| {
+                if app.tool_state("json_formatter").json_history_confirm {
+                    app.prefs.clear_json_history();
+                    app.prefs.save();
+                    app.tool_state("json_formatter").json_history_confirm = false;
+                } else {
+                    app.tool_state("json_formatter").json_history_confirm = true;
+                }
+            }),
+    );
     let trigger = icon_action(&icons::Clock, bi(lang, "历史", "History"), theme, |app| {
         let state = app.tool_state("json_formatter");
         state.json_history_open = !state.json_history_open;
@@ -2608,6 +2884,38 @@ fn json_scalar_preview(value: &serde_json::Value, _lang: Lang) -> String {
     }
 }
 
+type SpanRanges = Vec<(usize, usize)>;
+
+/// Replace 行的行内差异范围（字节）：去掉公共前后缀后的中间段；两侧都用于高亮。
+fn inline_change_spans(left: &str, right: &str) -> (SpanRanges, SpanRanges) {
+    let mut prefix = 0;
+    for (a, b) in left.chars().zip(right.chars()) {
+        if a == b {
+            prefix += a.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let left_tail: Vec<char> = left[prefix..].chars().rev().collect();
+    let right_tail: Vec<char> = right[prefix..].chars().rev().collect();
+    let mut suffix = 0;
+    for (a, b) in left_tail.iter().zip(right_tail.iter()) {
+        if a == b {
+            suffix += a.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let left_end = left.len().saturating_sub(suffix);
+    let right_end = right.len().saturating_sub(suffix);
+    let left_span = (prefix < left_end).then_some((prefix, left_end));
+    let right_span = (prefix < right_end).then_some((prefix, right_end));
+    (
+        left_span.into_iter().collect(),
+        right_span.into_iter().collect(),
+    )
+}
+
 /// 文本比较输出：等宽双栏行对齐视图（行号 + 变化底色 + 差异块导航/补丁导出）。
 fn compare_output_card(
     state: &ToolState,
@@ -2680,6 +2988,50 @@ fn compare_output_card(
             theme,
             |app: &mut QraftApp, tx| tools::copy_output(app, tx),
         ));
+    let hide_unchanged = state.compare_hide_unchanged;
+    actions = actions.child(
+        rune::el()
+            .key("compare-hide-unchanged")
+            .role("button")
+            .label(bi(lang, "隐藏未变更", "Hide unchanged").to_string())
+            .focusable(true)
+            .press_on_return()
+            .h(22.0)
+            .items_center()
+            .gap(4.0)
+            .px(6.0)
+            .radius(6.0)
+            .fill(if hide_unchanged {
+                theme.primary.alpha(0.14)
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .hover(ui::hover_fill(theme))
+            .press(ui::press_fill(theme))
+            .cursor(rune::Cursor::Pointer)
+            .on_press(|app: &mut QraftApp| {
+                let state = app.tool_state("text_compare");
+                state.compare_hide_unchanged = !state.compare_hide_unchanged;
+            })
+            .child(glyph(
+                &icons::EyeOff,
+                13.0,
+                if hide_unchanged {
+                    theme.primary
+                } else {
+                    theme.muted_foreground
+                },
+            ))
+            .child(
+                rune::text(bi(lang, "隐藏未变更", "Hide unchanged"))
+                    .font(ui::small())
+                    .color(if hide_unchanged {
+                        theme.foreground
+                    } else {
+                        theme.muted_foreground
+                    }),
+            ),
+    );
     if block_count > 0 {
         actions = actions.child(
             rune::text(format!(
@@ -2707,6 +3059,9 @@ fn compare_output_card(
 
     let mut list = col().w_full();
     for (index, line) in compare.rows.iter().enumerate() {
+        if hide_unchanged && line.kind == crate::tools::CompareKind::Equal {
+            continue;
+        }
         let in_current = current.is_some_and(|block| index >= block.first && index <= block.last);
         let left_fill = match line.kind {
             crate::tools::CompareKind::Delete | crate::tools::CompareKind::Replace => {
@@ -2728,10 +3083,36 @@ fn compare_output_card(
             }
             _ => rune::Color::TRANSPARENT,
         };
-        let cell = |no: Option<usize>, text: &str, fill: rune::Color, border: bool| {
+        let (left_spans, right_spans) = if line.kind == crate::tools::CompareKind::Replace {
+            inline_change_spans(&line.left, &line.right)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let cell = |no: Option<usize>,
+                    text: &str,
+                    fill: rune::Color,
+                    border: bool,
+                    spans: &[(usize, usize)]| {
             let mut item = row().h(18.0).min_w(0.0).grow(1.0).items_center().fill(fill);
             if border {
                 item = item.border_sides([0.0, 1.0, 0.0, 0.0], theme.border);
+            }
+            let mut content = rune::text(text.to_string())
+                .font(ui::code())
+                .color(theme.foreground)
+                .grow(1.0)
+                .truncate();
+            if !spans.is_empty() {
+                content = content.spans(
+                    spans
+                        .iter()
+                        .map(|&(start, end)| {
+                            rune::Span::new(start, end)
+                                .bg(theme.warning.alpha(0.4), 1.0)
+                                .color(theme.foreground)
+                        })
+                        .collect::<Vec<_>>(),
+                );
             }
             item.child(
                 rune::text(no.map_or_else(String::new, |no| no.to_string()))
@@ -2740,13 +3121,7 @@ fn compare_output_card(
                     .w(34.0)
                     .pr(6.0),
             )
-            .child(
-                rune::text(text.to_string())
-                    .font(ui::code())
-                    .color(theme.foreground)
-                    .grow(1.0)
-                    .truncate(),
-            )
+            .child(content)
             .pl(6.0)
         };
         list = list.child(
@@ -2755,8 +3130,14 @@ fn compare_output_card(
                 .w_full()
                 .min_w(0.0)
                 .items_center()
-                .child(cell(line.left_no, &line.left, left_fill, true))
-                .child(cell(line.right_no, &line.right, right_fill, false)),
+                .child(cell(line.left_no, &line.left, left_fill, true, &left_spans))
+                .child(cell(
+                    line.right_no,
+                    &line.right,
+                    right_fill,
+                    false,
+                    &right_spans,
+                )),
         );
     }
     let body = col()
@@ -2775,11 +3156,13 @@ fn compare_output_card(
         .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
         .child(
             rune::text(format!(
-                "{} {} · {} {}",
+                "{} {} · {} {} · {} {:.1}%",
                 compare.rows.len(),
                 bi(lang, "行", "rows"),
                 compare.blocks.len(),
-                bi(lang, "处差异", "changes")
+                bi(lang, "处差异", "changes"),
+                bi(lang, "相似度", "similarity"),
+                compare.similarity * 100.0
             ))
             .font(ui::small())
             .color(theme.muted_foreground),
@@ -4923,6 +5306,61 @@ fn editor_card(
                 content_height,
             ));
     }
+    let mut goto_bar = None;
+    if app.editor.goto.open {
+        let line_total = crate::tools::editor::line_count(&state.input.text);
+        let current_line =
+            crate::tools::editor::line_of_offset(&state.input.text, state.input.focus) + 1;
+        goto_bar = Some(
+            row()
+                .key("editor-goto-bar")
+                .w_full()
+                .items_center()
+                .gap(6.0)
+                .px(8.0)
+                .py(5.0)
+                .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+                .child(
+                    rune::text(bi(lang, "转到行", "Go to line"))
+                        .font(ui::small())
+                        .color(theme.muted_foreground),
+                )
+                .child(
+                    TextInput::new(&app.editor.goto.input)
+                        .width(Some(120.0))
+                        .placeholder(format!("1–{line_total}"))
+                        .autofocus()
+                        .on_edit(|app: &mut QraftApp| &mut app.editor.goto.input)
+                        .on_key_preview(|app: &mut QraftApp, event: &KeyEvent, tx: &mut Tx| {
+                            if matches!(event.key, Key::Escape) {
+                                crate::tools::editor::close_goto(app);
+                                tx.focus("text-editor-code", true);
+                                return true;
+                            }
+                            false
+                        })
+                        .on_submit(|app: &mut QraftApp, tx: &mut Tx| {
+                            if crate::tools::editor::submit_goto(app) {
+                                tx.focus("text-editor-code", true);
+                            }
+                        })
+                        .build(kit)
+                        .key("editor-goto-input"),
+                )
+                .child(
+                    rune::text(format!("{current_line} / {line_total}"))
+                        .font(ui::small())
+                        .color(theme.muted_foreground),
+                )
+                .child(icon_action(
+                    &icons::X,
+                    bi(lang, "关闭跳转行", "Close go to line"),
+                    theme,
+                    |app: &mut QraftApp| crate::tools::editor::close_goto(app),
+                )),
+        );
+        content_height = (content_height - 38.0).max(100.0);
+    }
     let mut find_area = None;
     if app.editor.find.open {
         let found = crate::tools::editor::matches(app);
@@ -4962,8 +5400,17 @@ fn editor_card(
             ));
         let status = if invalid {
             bi(lang, "正则无效", "Invalid regex").to_string()
+        } else if count == 0 {
+            "0 / 0".to_string()
         } else {
-            format!("{count}")
+            let index = found
+                .as_ref()
+                .ok()
+                .and_then(|ranges| {
+                    crate::tools::editor::current_match_index(ranges, state.input.focus)
+                })
+                .map_or(1, |index| index + 1);
+            format!("{index} / {count}")
         };
         let mut find_row = row()
             .w_full()
@@ -4977,12 +5424,24 @@ fn editor_card(
                     .width(None)
                     .placeholder(bi(lang, "查找", "Find").to_string())
                     .on_edit(|app: &mut QraftApp| &mut app.editor.find.query)
+                    .on_key_preview(|app: &mut QraftApp, event: &KeyEvent, _tx: &mut Tx| {
+                        if matches!(event.key, Key::Enter) && event.mods.shift {
+                            crate::tools::editor::find_step(app, false);
+                            return true;
+                        }
+                        false
+                    })
+                    .on_submit(|app: &mut QraftApp, _tx: &mut Tx| {
+                        crate::tools::editor::find_step(app, true);
+                    })
                     .build(kit)
+                    .key("editor-find-input")
                     .grow(1.0),
             )
             .child(options)
             .child(
                 rune::text(status)
+                    .key("editor-find-status")
                     .font(ui::small())
                     .color(theme.muted_foreground),
             )
@@ -5127,6 +5586,7 @@ fn editor_card(
     };
     let area = rune_kit::CodeEditor::new(&state.input)
         .plain()
+        .key("text-editor-code")
         .label("Text")
         .style(rune::TextStyle::new(13.0, 400.0).lh(20.0).mono())
         .width(None)
@@ -5136,12 +5596,15 @@ fn editor_card(
         .highlight_matching_brackets(true)
         .auto_indent(true)
         .auto_close_pairs(true)
+        .reveal_caret_on_focus(true)
         .wrap(app.prefs.editor_word_wrap)
         .tab_width(usize::from(indent.tab_size))
         .use_tabs(!indent.insert_spaces)
+        .layout_handle(&app.editor.layout)
         .scroll_bar_styled(ui::scroll_style(kit, theme))
         .spans(spans)
         .line_fills(fills)
+        .line_fills_include_gutter(app.prefs.editor_current_line)
         .folds(&folds)
         .on_fold_toggle(|app: &mut QraftApp, line: usize, tx: &mut Tx| {
             let active = app.editor.active;
@@ -5156,6 +5619,32 @@ fn editor_card(
         .on_input_press(editor_press)
         .on_edit(|app: &mut QraftApp| &mut app.tool_state("text_editor").input)
         .build(kit);
+
+    let show_minimap = app.prefs.editor_minimap
+        && line_count <= crate::tools::editor::MINIMAP_LINE_LIMIT
+        && text.len() <= crate::tools::editor::MINIMAP_BYTE_LIMIT;
+    let editor_area = if show_minimap {
+        let top_line = app.editor.layout.read_anchor().map_or_else(
+            || crate::tools::editor::line_of_offset(text, state.input.focus),
+            |anchor| anchor.line,
+        );
+        row()
+            .key("editor-code-row")
+            .w_full()
+            .h(content_height.max(160.0))
+            .min_h(0.0)
+            .min_w(0.0)
+            .child(col().grow(1.0).min_w(0.0).min_h(0.0).h_full().child(area))
+            .child(editor_minimap(
+                text,
+                top_line,
+                content_height.max(160.0),
+                theme,
+                lang,
+            ))
+    } else {
+        area.w_full().h(content_height.max(160.0))
+    };
 
     let mut card = col()
         .key("text-editor-card")
@@ -5260,11 +5749,72 @@ fn editor_card(
                 ),
         );
     }
+    if let Some(bar) = goto_bar {
+        card = card.child(bar);
+    }
     if let Some(finder) = find_area {
         card = card.child(finder);
     }
-    card.child(area.w_full().h(content_height.max(160.0)))
+    card.child(editor_area)
         .child(editor_status_bar(app, state, theme, kit, lang, layers))
+}
+
+/// 右侧文档缩略图：按 96 个采样桶渲染缩进/行宽条带，当前视口所在桶高亮，点击跳转到桶首行。
+fn editor_minimap(text: &str, top_line: usize, height: f32, theme: &Theme, lang: Lang) -> El {
+    let line_count = text.split('\n').count().max(1);
+    let bucket_count = crate::tools::editor::MINIMAP_BUCKETS;
+    let buckets = crate::tools::editor::minimap_buckets(text, bucket_count);
+    let current = (top_line * bucket_count / line_count).min(bucket_count - 1);
+    let width = 72.0_f32;
+    let max_bar = width - 18.0;
+    let mut rows = col().key("editor-minimap-rows").w_full().h_full().gap(0.0);
+    for (index, bucket) in buckets.iter().enumerate() {
+        let line = (index * line_count / bucket_count).min(line_count.saturating_sub(1));
+        let selected = index == current;
+        let mut row_el = row()
+            .key(format!("editor-minimap-bucket-{index}"))
+            .w_full()
+            .grow(1.0)
+            .min_h(1.0)
+            .items_center()
+            .cursor(rune::Cursor::Pointer)
+            .hover(theme.foreground.alpha(0.05))
+            .on_press(move |app: &mut QraftApp, tx: &mut Tx| {
+                if crate::tools::editor::goto_line(app, line + 1) {
+                    tx.focus("text-editor-code", true);
+                }
+            });
+        if selected {
+            row_el = row_el.fill(theme.primary.alpha(0.16));
+        }
+        if bucket.width > 0.0 {
+            let indent = bucket.indent * max_bar;
+            let bar_width = (bucket.width * (max_bar - indent)).max(2.0);
+            let color = if selected {
+                theme.primary
+            } else {
+                theme.muted_foreground.alpha(0.55)
+            };
+            row_el = row_el.child(
+                row()
+                    .w_full()
+                    .pl(8.0 + indent)
+                    .child(rune::el().w(bar_width).h(1.2).radius(0.6).fill(color)),
+            );
+        }
+        rows = rows.child(row_el);
+    }
+    col()
+        .key("editor-minimap")
+        .role("img")
+        .label(bi(lang, "文档缩略图", "Document minimap").to_string())
+        .help(bi(lang, "点击跳转到对应行", "Click to jump to the line").to_string())
+        .w(width)
+        .h(height)
+        .min_h(0.0)
+        .fill(theme.card)
+        .border_sides([0.0, 0.0, 0.0, 1.0], theme.input)
+        .child(rows)
 }
 
 /// 当前光标所在行的字节范围（用于行高亮）。
@@ -5399,7 +5949,7 @@ fn is_image_name(name: &str) -> bool {
 
 #[cfg(test)]
 mod layout_tests {
-    use super::tool_body_metrics;
+    use super::{inline_change_spans, tool_body_metrics};
 
     #[test]
     fn narrow_window_caps_config_and_keeps_body_visible() {
@@ -5415,6 +5965,19 @@ mod layout_tests {
         assert!((config - 134.0).abs() < 0.01);
         assert!(config + body + 68.0 <= 800.01);
         assert!(body > 500.0);
+    }
+
+    #[test]
+    fn inline_change_spans_highlight_middle_difference() {
+        let (left, right) = inline_change_spans("abcXYZdef", "abc123def");
+        assert_eq!(left, vec![(3, 6)]);
+        assert_eq!(right, vec![(3, 6)]);
+        let (left, right) = inline_change_spans("same", "same");
+        assert_eq!(left.len(), 0);
+        assert_eq!(right.len(), 0);
+        let (left, right) = inline_change_spans("", "added");
+        assert_eq!(left.len(), 0);
+        assert_eq!(right, vec![(0, 5)]);
     }
 
     #[test]

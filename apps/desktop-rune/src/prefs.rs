@@ -132,6 +132,8 @@ pub struct Prefs {
     pub editor_line_numbers: bool,
     /// 文本编辑器高亮当前行。
     pub editor_current_line: bool,
+    /// 文本编辑器右侧文档缩略图（>2 万行或 >1.5 MB 时自动隐藏）。
+    pub editor_minimap: bool,
     /// 文本编辑器自动换行（对齐 Tauri `editor.display.wordWrap` 默认开）。
     pub editor_word_wrap: bool,
     /// 新建标签使用空格缩进（`false` = Tab）；标签内菜单可覆盖。
@@ -155,6 +157,8 @@ pub struct Prefs {
     pub editor_expanded: Vec<String>,
     /// JSON 格式化最近输入（最多 10 条，单条 ≤ 50k 字符）。
     pub json_history: Vec<String>,
+    /// JSON 历史中固定置顶的条目（跨最近 10 条淘汰保留）。
+    pub json_history_pinned: Vec<String>,
     /// 图片批量队列（工具 id → 文件路径）；重启恢复为待处理。
     pub batch_queues: std::collections::BTreeMap<String, Vec<String>>,
 }
@@ -177,6 +181,7 @@ impl Default for Prefs {
             font_weight: "regular".to_string(),
             editor_line_numbers: true,
             editor_current_line: false,
+            editor_minimap: true,
             editor_word_wrap: true,
             editor_insert_spaces: true,
             editor_tab_size: 2,
@@ -190,6 +195,7 @@ impl Default for Prefs {
             editor_folders: Vec::new(),
             editor_expanded: Vec::new(),
             json_history: Vec::new(),
+            json_history_pinned: Vec::new(),
             batch_queues: std::collections::BTreeMap::new(),
         }
     }
@@ -375,7 +381,8 @@ impl Prefs {
         self.recents.truncate(MAX_RECENTS);
     }
 
-    /// 记一次 JSON 输入（去重置顶，最多 10 条，单条 50k 字符）。
+    /// 记一次 JSON 输入（去重置顶，最多 10 条，单条 50k 字符）；已固定条目即使
+    /// 滑出最近 10 条也会保留在列表尾，直到用户取消固定或删除。
     pub fn push_json_history(&mut self, text: &str) {
         let text = text.trim();
         if text.is_empty() {
@@ -388,6 +395,56 @@ impl Prefs {
         self.json_history.retain(|entry| entry != &text);
         self.json_history.insert(0, text);
         self.json_history.truncate(10);
+        let pinned = self.json_history_pinned.clone();
+        for entry in pinned {
+            if !self.json_history.contains(&entry) {
+                self.json_history.push(entry);
+            }
+        }
+    }
+
+    /// 历史展示顺序：固定条目在前，其余保持最近使用顺序。
+    pub fn ordered_json_history(&self) -> Vec<String> {
+        let mut ordered: Vec<String> = self
+            .json_history_pinned
+            .iter()
+            .filter(|entry| self.json_history.contains(entry))
+            .cloned()
+            .collect();
+        for entry in &self.json_history {
+            if !ordered.contains(entry) {
+                ordered.push(entry.clone());
+            }
+        }
+        ordered
+    }
+
+    /// 固定 / 取消固定一条 JSON 历史，返回操作后是否处于固定态。
+    pub fn toggle_json_history_pin(&mut self, entry: &str) -> bool {
+        if let Some(index) = self
+            .json_history_pinned
+            .iter()
+            .position(|candidate| candidate == entry)
+        {
+            self.json_history_pinned.remove(index);
+            false
+        } else {
+            self.json_history_pinned.push(entry.to_string());
+            true
+        }
+    }
+
+    /// 删除单条 JSON 历史（同时移除固定标记）。
+    pub fn remove_json_history(&mut self, entry: &str) {
+        self.json_history.retain(|candidate| candidate != entry);
+        self.json_history_pinned
+            .retain(|candidate| candidate != entry);
+    }
+
+    /// 清空 JSON 历史与固定标记。
+    pub fn clear_json_history(&mut self) {
+        self.json_history.clear();
+        self.json_history_pinned.clear();
     }
 
     /// 在收藏列表中上移/下移一项（`delta` 为 -1 / 1），越界不动。
@@ -841,11 +898,46 @@ mod tests {
     }
 
     #[test]
+    fn json_history_pins_survive_cap_and_support_remove_clear() {
+        let mut prefs = Prefs::default();
+        prefs.push_json_history("{\"pin\":0}");
+        assert!(prefs.toggle_json_history_pin("{\"pin\":0}"));
+        for index in 0..12 {
+            prefs.push_json_history(&format!("{{\"n\":{index}}}"));
+        }
+        assert!(
+            prefs
+                .json_history_pinned
+                .contains(&"{\"pin\":0}".to_string())
+        );
+        assert_eq!(prefs.ordered_json_history()[0], "{\"pin\":0}");
+        assert!(
+            prefs
+                .ordered_json_history()
+                .contains(&"{\"n\":11}".to_string())
+        );
+
+        prefs.remove_json_history("{\"n\":11}");
+        assert!(!prefs.json_history.contains(&"{\"n\":11}".to_string()));
+        assert!(
+            !prefs
+                .ordered_json_history()
+                .contains(&"{\"n\":11}".to_string())
+        );
+
+        assert!(!prefs.toggle_json_history_pin("{\"pin\":0}"));
+        prefs.clear_json_history();
+        assert_eq!(prefs.json_history.len(), 0);
+        assert_eq!(prefs.json_history_pinned.len(), 0);
+    }
+
+    #[test]
     fn new_prefs_fields_default_for_old_files() {
         let prefs: Prefs = serde_json::from_str(r#"{"language":"en-US"}"#).expect("old prefs");
         assert_eq!(prefs.font_family, "");
         assert!(prefs.editor_line_numbers);
         assert!(!prefs.editor_current_line);
+        assert!(prefs.editor_minimap);
         assert!(prefs.editor_word_wrap);
         assert!(prefs.editor_insert_spaces);
         assert_eq!(prefs.editor_tab_size, 2);
