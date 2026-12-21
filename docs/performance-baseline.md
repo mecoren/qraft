@@ -374,3 +374,16 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 
 - GPUI 启动 trace：`app-init` 约 491ms、平台建窗至 `window:closure` 约 132ms、应用壳层约 6ms；同机旧默认档二进制 A/B 首帧 634ms（新包 585–610ms），回退默认档不会改善启动且体积更大，故未回退。
 - 本轮落盘：`dist/perf-2026-12-21-gpui.json`、`dist/perf-2026-12-21-rune.json`、`dist/perf-2026-12-21-nsh.json`、`dist/gpui-perf-r55-b.json`、`dist/gpui-perf-default-ab-r55.json`。
+
+## 第 56 轮 release 性能复测（2026-12-22）
+
+> 口径同 2026-12-21：`gpui-perf.ps1` 3 轮（external 轮询主窗口句柄 / first-frame 读启动 trace / 可见后 8s RSS / 10s 空闲 CPU）；`nsh-perf.ps1 -Rounds 3 -IdleSeconds 3`（external 单进程 / 3s 空闲 CPU / 预算 550ms·100MB·1%）。
+
+| 壳 | 产物 | externalMs 中位 | firstFrameMs 中位 | RSS MB | 空闲 CPU % | 系统负载 | 结论 |
+| --- | --- | ---: | ---: | ---: | ---: | --- | --- |
+| GPUI 0.3.8（2026-12-22 gpui-kit 1.1.0 重建） | exe 70,628,352 B / zip 25,131,457 B（sha256 3e22841b…715f0） | 528（594/486/528） | 466（466/402/483） | 69.1（69.5/69.1/69.0） | 0.31（0.16/0.31/0.31） | 71% | **启动首次通过 550ms 门禁**；RSS ≤100MB、CPU ≤1% 预算内；首测并发构建 `no main window` 复测通过 |
+| NSH 0.3.8（第 56 轮刷新） | exe 81,452,032 B / zip 32,857,711 B / 更新归档 34,007,302 B | 346.7（496.3/346.7/313.7） | —（无埋点） | 85.17（85.82/85.05/85.17） | 0 | 安静窗口 | BUDGET_OK（550/100/1）；首次采样并发构建负载 55% 中位 1919ms 作废 |
+
+- GPUI 升级 gpui-kit 1.1.0 后 external 中位 557→528ms、firstFrame 585→466ms、RSS 79.21→69.1MB；`check-gpui-budgets --strict` 通过（exe 70.63MB ≤90 / zip 25.13MB ≤32）。
+- NSH bundle 657.5 KB js / 740.3 KB bytecode；Qraft.exe 81,513,984→81,452,032 B，便携 zip 32,868,005→32,857,711 B；`check-nsh-release-assets --dir dist/nsh` PASS。
+- 本轮落盘：`dist/perf-2026-12-22-gpui.json`、`dist/perf-2026-12-22-nsh.json`。
