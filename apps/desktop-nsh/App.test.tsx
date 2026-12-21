@@ -410,6 +410,51 @@ test("specialized json, regex, text and compare views work", async () => {
   expect(app.texts()).toContain("gamma");
 });
 
+test("json formatter multi-document tabs create, switch, rename, pin and close", async () => {
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "json_formatter_docs_v1", value: null }),
+  );
+  const app = await open("./App.tsx", DESKTOP);
+  await openPaletteTool(app, "JSON 格式化", "json_formatter");
+  await app.waitFor("id:json-input");
+  await app.waitFor("id:json-new-doc");
+  await app.press("id:json-new-doc");
+  await app.waitFor("id:tab-item-1");
+  expect((app.value("id:json-input") ?? "").trim()).toBe("");
+  await app.type("id:json-input", '{"b":1,"a":2}');
+  await app.waitUntil(() => (app.value("id:json-output") ?? "").includes('"a": 2'));
+
+  await app.press("id:tab-item-0");
+  await app.waitUntil(() => (app.value("id:json-input") ?? "").includes("Qraft"));
+  await app.waitUntil(() => (app.value("id:json-output") ?? "").includes('"name": "Qraft"'));
+
+  await app.rightClick("id:tab-item-1");
+  await app.waitUntil(() => app.texts().includes("重命名"));
+  await app.press("text:重命名");
+  await app.waitFor("id:json-rename-input");
+  await app.clear("id:json-rename-input");
+  await app.type("id:json-rename-input", "Payload");
+  await app.press("id:json-rename-ok");
+  await app.waitUntil(() => app.texts().includes("Payload"));
+
+  await app.rightClick("id:tab-item-1");
+  await app.waitUntil(() => app.texts().includes("固定标签"));
+  await app.press("text:固定标签");
+  await app.waitUntil(() => app.texts().includes("Payload"));
+
+  await app.press("id:tab-close-0");
+  await app.waitFor("id:json-close-confirm");
+  await app.press("id:json-close-confirm-cancel");
+  await app.waitUntil(() => !app.shows("id:json-close-confirm"));
+  await app.press("id:tab-close-1");
+  await app.waitFor("id:json-close-confirm");
+  await app.press("id:json-close-confirm-close");
+  await app.waitUntil(() => app.count("id:tab-item-1") === 0);
+  await app.waitUntil(() => (app.value("id:json-input") ?? "").includes('"b":1'));
+  await app.waitUntil(() => (app.value("id:json-output") ?? "").includes('"a": 2'));
+});
+
 test("specialized converter views work", async () => {
   const app = await open("./App.tsx", DESKTOP);
 
