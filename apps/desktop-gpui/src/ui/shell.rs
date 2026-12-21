@@ -713,7 +713,7 @@ impl QraftShell {
         crate::platform::apply_window_dark_mode(window, resolved_palette.is_dark());
         apply_typography(&prefs, cx);
         let scale = font_scale_factor(&prefs);
-        window.set_rem_size(px(16.0 * scale));
+        window.set_rem_size(px(15.0 * scale));
         gpui::component::set_locale(lang.code());
         i18n::set_current(lang);
         crate::boot::startup::mark("shell:theme");
@@ -2664,6 +2664,7 @@ impl QraftShell {
         self.prefs.data_mut().theme_mode = if resolved.is_dark() { "dark" } else { "light" }.into();
         self.prefs.save_async();
         apply_theme(cx, resolved);
+        apply_typography(&self.prefs, cx);
         if palette == PaletteId::Custom
             && let Some(value) = parse_accent_hex(&self.config.theme.accent_color)
         {
@@ -2700,7 +2701,8 @@ impl QraftShell {
         self.prefs.save_async();
         apply_typography(&self.prefs, cx);
         let handle = self.window_handle;
-        let _ = handle.update(cx, |_, window, _| window.set_rem_size(px(15.0)));
+        let rem = 15.0 * font_scale_factor(&self.prefs);
+        let _ = handle.update(cx, |_, window, _| window.set_rem_size(px(rem)));
         self.refresh_all_regions(cx);
         cx.notify();
     }
@@ -2713,6 +2715,7 @@ impl QraftShell {
                 if shell.palette == PaletteId::System {
                     let resolved = shell.palette.resolve(appearance_dark(window.appearance()));
                     apply_theme(cx, resolved);
+                    apply_typography(&shell.prefs, cx);
                     crate::platform::apply_window_dark_mode(window, resolved.is_dark());
                     shell.refresh_all_regions(cx);
                     cx.notify();
@@ -3435,12 +3438,10 @@ impl QraftShell {
         cx.notify();
     }
 
-    #[allow(dead_code)]
     pub fn font_scale(&self) -> &str {
         &self.prefs.data().font_scale
     }
 
-    #[allow(dead_code)]
     pub fn font_weight(&self) -> &str {
         &self.prefs.data().font_weight
     }
@@ -5473,25 +5474,39 @@ fn normalize_user_config(
     config
 }
 
-/// Linear 类型尺度固定：旧字号档位偏好保留用于持久化兼容，不再缩放界面。
-pub const fn font_scale_factor(_prefs: &PrefsStore) -> f32 {
-    1.0
+/// 字号档位对应的缩放比例（Tauri 5 档字号；Linear 默认 15px 基准）。
+pub fn font_scale_factor(prefs: &PrefsStore) -> f32 {
+    match prefs.data().font_scale.as_str() {
+        "small" => 0.875,
+        "large" => 1.125,
+        "xlarge" => 1.25,
+        "xxlarge" => 1.375,
+        _ => 1.0,
+    }
 }
 
-/// 应用字体族；字号、字重与行高遵循固定 Linear 类型尺度，不随设置偏移。
+/// 应用字体族/字号档位/字重（`prefs.json` 的字体设置；行高跟随固定类型尺度）。
 pub fn apply_typography(prefs: &PrefsStore, cx: &mut gpui::App) {
     let data = prefs.data();
+    let weight = match data.font_weight.as_str() {
+        "light" => gpui::FontWeight::LIGHT,
+        "medium" => gpui::FontWeight::MEDIUM,
+        "semibold" => gpui::FontWeight::SEMIBOLD,
+        "bold" => gpui::FontWeight::BOLD,
+        _ => gpui::FontWeight::NORMAL,
+    };
+    let rem = 15.0 * font_scale_factor(prefs);
 
     let theme = Theme::global_mut(cx);
-    theme.font_size = px(15.);
+    theme.font_size = px(rem);
     if !data.font_ui.is_empty() {
         theme.font_family = data.font_ui.clone().into();
     }
     if !data.font_mono.is_empty() {
         theme.mono_font_family = data.font_mono.clone().into();
     }
-    crate::ui::root_plugin::set_ui_font_weight(gpui::FontWeight::NORMAL);
-    crate::ui::root_plugin::set_ui_rem_size(15.);
+    crate::ui::root_plugin::set_ui_font_weight(weight);
+    crate::ui::root_plugin::set_ui_rem_size(rem);
     Theme::sync_base(cx);
 }
 
@@ -6087,39 +6102,63 @@ mod tests {
     }
 
     #[gpui::test]
-    fn linear_type_scale_stays_fixed_across_legacy_font_prefs(cx: &mut TestAppContext) {
+    fn font_scale_and_weight_prefs_apply_to_rem_and_weight(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (handle, shell) = open_shell(cx, dir.path());
         let any: gpui::AnyWindowHandle = handle.into();
 
         cx.update(|cx| {
             shell.update(cx, |this, cx| {
-                this.set_fonts(None, None, Some("large".to_string()), None, cx);
+                this.set_fonts(
+                    None,
+                    None,
+                    Some("large".to_string()),
+                    Some("semibold".to_string()),
+                    cx,
+                );
                 assert_eq!(this.font_scale(), "large");
+                assert_eq!(this.font_weight(), "semibold");
+                assert!(
+                    (crate::ui::shell::font_scale_factor(&this.prefs) - 1.125).abs() < f32::EPSILON
+                );
+                assert_eq!(
+                    crate::ui::root_plugin::ui_font_weight(),
+                    gpui::FontWeight::SEMIBOLD
+                );
             });
         });
         let rem = cx.update_window(any, |_, window, _| window.rem_size());
         assert_eq!(
             rem.expect("window update"),
-            px(15.),
-            "Linear 类型尺度固定为 15px，旧字号档位不再改变 rem"
+            px(15.0 * 1.125),
+            "large 字号档位按 15px 基准放大到 16.875px"
         );
         let _ = cx.update_window(any, |_, window, cx| {
             window.draw(cx).clear(cx);
             assert_eq!(
                 window.rem_size(),
-                px(15.),
-                "根插件不得在帧准备阶段重置 Linear 类型尺度"
+                px(15.0 * 1.125),
+                "根插件保持字号档位写入的 rem 基准"
             );
         });
         cx.update(|cx| {
             shell.update(cx, |this, cx| {
-                this.set_fonts(None, None, Some("standard".to_string()), None, cx);
+                this.set_fonts(
+                    None,
+                    None,
+                    Some("standard".to_string()),
+                    Some("regular".to_string()),
+                    cx,
+                );
+                assert_eq!(
+                    crate::ui::root_plugin::ui_font_weight(),
+                    gpui::FontWeight::NORMAL
+                );
             });
         });
         let _ = cx.update_window(any, |_, window, cx| {
             window.draw(cx).clear(cx);
-            assert_eq!(window.rem_size(), px(15.), "恢复 standard 仍为 15px");
+            assert_eq!(window.rem_size(), px(15.), "恢复 standard 为 15px 基准");
         });
     }
 

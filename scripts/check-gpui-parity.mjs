@@ -442,7 +442,7 @@ check('PDF 缩放与 xlsx 编辑契约', () => {
   return 'PDF 50–300% 步进/滚轮 + xlsx 内联编辑/导出';
 });
 
-check('GPUI Kit 1.0 锁版契约', () => {
+check('GPUI Kit 1.1 锁版契约', () => {
   const manifest = read('apps/desktop-gpui/Cargo.toml');
   const lock = read('apps/desktop-gpui/Cargo.lock');
   const ratex = read('vendor/ratex-gpui/Cargo.toml');
@@ -456,7 +456,7 @@ check('GPUI Kit 1.0 锁版契约', () => {
   const platformMain = read('vendor/gpui_platform_windows/src/platform.rs');
 
   for (const marker of [
-    'package = "gpui-kit", version = "=1.0.0"',
+    'package = "gpui-kit", version = "=1.1.0"',
     'ratex-gpui = { path = "../../vendor/ratex-gpui" }',
     'gpui_platform_windows = { path = "../../vendor/gpui_platform_windows" }',
   ]) {
@@ -465,8 +465,8 @@ check('GPUI Kit 1.0 锁版契约', () => {
   if (manifest.includes('gpui-pre = { path')) {
     throw new Error('desktop-gpui/Cargo.toml 仍把 gpui-pre 本地补丁接回依赖图');
   }
-  if (!/name = "gpui-kit"\r?\nversion = "1\.0\.0"/.test(lock)) {
-    throw new Error('Cargo.lock 未锁定 gpui-kit 1.0.0');
+  if (!/name = "gpui-kit"\r?\nversion = "1\.1\.0"/.test(lock)) {
+    throw new Error('Cargo.lock 未锁定 gpui-kit 1.1.0');
   }
   if (!/name = "gpui"\r?\nversion = "0\.3\.0"/.test(lock)) {
     throw new Error('Cargo.lock 未使用官方 gpui 0.3.0');
@@ -488,15 +488,15 @@ check('GPUI Kit 1.0 锁版契约', () => {
   for (const marker of ['set_ui_rem_size', 'UI_REM_SIZE', 'ui_rem_size()']) {
     if (!rootPlugin.includes(marker)) throw new Error(`root_plugin.rs 缺少：${marker}`);
   }
-  if (!about.includes('GPUI (gpui-kit 1.0)')) {
-    throw new Error('About 未显示 gpui-kit 1.0');
+  if (!about.includes('GPUI (gpui-kit 1.1)')) {
+    throw new Error('About 未显示 gpui-kit 1.1');
   }
   for (const doc of [report, capability, comparison, portable]) {
     if (!doc.includes('CAP-UPSTREAM-01')) {
       throw new Error('文档缺少 CAP-UPSTREAM-01 登记');
     }
   }
-  return 'gpui-kit 1.0.0 / 官方 gpui 0.3.0 / Windows 按需帧补丁 / ratex-gpui 本体补丁 / rem 字号档位 / CAP-UPSTREAM-01';
+  return 'gpui-kit 1.1.0 / 官方 gpui 0.3.0 / Windows 按需帧补丁 / ratex-gpui 本体补丁 / 字号与字重档位 / CAP-UPSTREAM-01';
 });
 
 check('PDF / Office 多文档契约', () => {
