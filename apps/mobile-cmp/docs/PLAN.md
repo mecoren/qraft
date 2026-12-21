@@ -12,13 +12,13 @@
 
 | 节点 | 交付物 | 验收条件 | 预估 | 状态 |
 | --- | --- | --- | --- | --- |
-| P0 基线审计 | 分支 `feat/mobile-cmp-v1.9`；基线门禁与依赖/源码审计 | `check.sh` 基线通过；依赖保持最新稳定/候选版；记录真实差距 | 0.2h | 🔄 |
-| P1 交互设置接线 | 全局触感配置注入 `LocalHapticFeedback` 并覆盖自定义点击；`predictiveBack` 传入平台返回处理 | 设置切换影响 Miuix 与自定义控件；返回手势分支可测；单测通过 | 1.0h | ⏳ |
-| P2 双语错误收口 | `localizeError` 错误翻译层 + `ErrorCard` 接入；IP 归属地按界面语言传 `lang` | 英文界面代表性错误无中文；`zh`/`en` 归属地参数单测 | 1.2h | ⏳ |
-| P3 门禁与测试 | 交互/本地化/IP 参数单测；`verify-release.sh` 校验源码白名单仅 `ip-api.com`；刷新对标报告 | 单测全绿；`check.sh` 与 `parity-report --check` 通过 | 0.8h | ⏳ |
-| P4 1.9.0 发版 | 版本 1.9.0/11；双更新日志；README/PARITY/RELEASE/PERF/PLAN 同步；签名产物与灰度回滚 | `release.sh`、`verify-release.sh`×2、`rollout.json` 全流程通过 | 1.5h | ⏳ |
-| P5 设备走查与性能 | 隔离模拟器走查中英文、触感、返回与主路径；3 轮性能采样 | 无崩溃/溢出；冷/温启动与 PSS 回填 `PERF.md` | 1.0h | ⏳ |
-| P6 复验合并 | 全量复验×2、账本回填、合并 `main` | 全部门禁退出 0；工作区干净；`main` 包含全部提交 | 0.5h | ⏳ |
+| P0 基线审计 | 分支 `feat/mobile-cmp-v1.9`；基线门禁与依赖/源码审计 | `check.sh` 基线通过；依赖保持最新稳定/候选版；记录真实差距 | 0.2h | ✅ |
+| P1 交互设置接线 | 全局触感配置注入 `LocalHapticFeedback` 并覆盖自定义点击；`predictiveBack` 传入平台返回处理 | 设置切换影响 Miuix 与自定义控件；返回手势分支可测；单测通过 | 1.0h | ✅ |
+| P2 双语错误收口 | `localizeError` 错误翻译层 + `ErrorCard` 接入；IP 归属地按界面语言传 `lang` | 英文界面代表性错误无中文；`zh`/`en` 归属地参数单测 | 1.2h | ✅ |
+| P3 门禁与测试 | 交互/本地化/IP 参数单测；`verify-release.sh` 校验源码白名单仅 `ip-api.com`；刷新对标报告 | 单测全绿；`check.sh` 与 `parity-report --check` 通过 | 0.8h | ✅ |
+| P4 1.9.0 发版 | 版本 1.9.0/11；双更新日志；README/PARITY/RELEASE/PERF/PLAN 同步；签名产物与灰度回滚 | `release.sh`、`verify-release.sh`×2、`rollout.json` 全流程通过 | 1.5h | ✅ |
+| P5 设备走查与性能 | 隔离模拟器走查中英文、触感、返回与主路径；3 轮性能采样 | 无崩溃/溢出；冷/温启动与 PSS 回填 `PERF.md` | 1.0h | ✅ |
+| P6 复验合并 | 全量复验×2、账本回填、合并 `main` | 全部门禁退出 0；工作区干净；`main` 包含全部提交 | 0.5h | 🔄 |
 
 ### 1.9.0 验收 Oracle
 
@@ -28,6 +28,16 @@
 - 发布：1.9.0 通用 APK、4 分 ABI APK、AAB 签名完整；`verify-release.sh`×2 通过；灰度推进与临时副本回滚演练通过。
 - 设备：模拟器走查中英文首页/设置/工具错误提示无溢出；`PERF.md` 回填 3 轮采样。
 - 交付：逐节点提交并合并 `main`；工作区干净。
+
+### 1.9.0 交付结论（2026-12-21）
+
+- 交互设置：触感统一注入 `LocalHapticFeedback` 并覆盖自定义点击；预测返回开关接入 `PredictiveBackHandler`（关闭时走传统 `BackHandler`），设备实测关闭/开启与持久化正常。
+- 双语：`localizeError` 覆盖 202 条固定引擎错误与动态模板，英文界面 Base64 非法输入实测显示 `Invalid Base64 length`；IP 归属地按界面语言传 `zh-CN`/`en`；单测 201 → 207。
+- 门禁：`verify-release.sh` 新增源码白名单校验（仅 `ip-api.com`、`base-config=false`）；`check.sh`、`parity-report --check` 通过。
+- 产物：`release/v1.9.0/` 签名通用 APK 4,973,156 B（SHA-256 `17d985c9…`）、4 分 ABI APK 4,920,869–4,923,595 B、AAB 9,352,139 B（SHA-256 `9ab642e4…`）；`verify-release.sh`×2 通过。
+- 性能：`Pixel_10_Pro_XL` AVD（API 37、540×1170/240dpi）3 轮冷启动中位 2118 ms、温启动中位 470 ms、首页 PSS 30,442 KB；同模拟器 1.8.1 对照 4516 ms / 35,885 KB。
+- 灰度：`rollout.json` 完成 `internal → closed → staged → production`，临时副本回滚演练 `rolled-back`；正式产物未受影响。
+- 边界：仓库无 Flutter 工程、仅验证 Android 目标（minSdk 24 / targetSdk 37）的既有边界保持不变。
 
 ## 1.8.1 质量加固计划（2026-12-21）
 
