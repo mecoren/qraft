@@ -25,6 +25,7 @@ Qraft 是本地优先(Local-first)的跨平台开发者工具箱(DevToys 类应�
   - GPUI / NSH:启动前设 `QRAFT_APP_IDENTIFIER=cn.wait.qraft.dev`(或专用测试后缀如 `cn.wait.qraft.test`),否则默认写生产目录 `%APPDATA%\cn.wait.qraft`;偏好文件可再分别用 `QRAFT_GPUI_PREFS` / `QRAFT_NSH_PREFS` 指向隔离路径。
   - Rune:启动前设 `QRAFT_RUNE_DATA_DIR=<测试目录>`,否则默认写 `%APPDATA%\cn.wait.qraft.rune`。
   - 不用 release 构建或已安装版本。
+- **测试清理命令只删明确的测试目录**:测试 / 性能脚本清理数据时,只允许删除明确的隔离测试目录(如 `cn.wait.qraft.test`、`cn.wait.qraft.perf` 或 `%TEMP%` 下专用目录),**严禁包含生产路径**(`%APPDATA%\cn.wait.qraft`、`cn.wait.qraft.rune` 等)或 `cn.wait.qraft*` 这类通配符;禁止用 `2>/dev/null` 等静默错误,删除前必须断言目标路径匹配预期的测试目录前缀,断言不通过立即中止;删除失败必须显式报错,不能吞错后继续 `echo prepared` 之类的成功路径(2026-12-21 曾因 `rm -rf ... cn.wait.qraft.test cn.wait.qraft 2>/dev/null` 误删生产数据目录)。
 - **尊重 dirty worktree**:不要回滚或覆盖非本轮改动;需要动到已修改文件时先读清楚。
 - **提交信息**:单行 Conventional Commits + 中文描述,如 `feat(text-editor): …`、`fix(base64): …`。
 - **截图与敏感数据不入库**:测试 / 验证截图、录屏、调试快照等会话性证据可能包含账号、本机路径、IP、令牌等隐私信息,一律留在本地(见 `.gitignore` 的 `prd/gpui-migration/evidence/*.png`、`gui-test-screenshots/`),`evidence/` 只提交 `.md` 文字记录;密钥、证书、`.env`、个人配置同样禁止提交。误提交时先从版本控制移出并轮换凭证,不能只删文件。
