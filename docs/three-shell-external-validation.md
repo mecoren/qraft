@@ -12,7 +12,7 @@
 | id               | 范围                           | 状态    | 证据                                                      | 原因 / 外部条件                                                        |
 | ---------------- | ------------------------------ | ------- | --------------------------------------------------------- | ---------------------------------------------------------------------- |
 | win-authenticode | Tauri/GPUI/Rune Windows 安装器 | BLOCKED | —                                                         | 无代码签名证书与 `signtool.exe`；三壳 exe/安装器均未 Authenticode 签名 |
-| win-updater      | 三壳更新验签                   | BLOCKED | `docs/release-checklist.md`                               | 本机无 `TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)`，未跑下载→验签→安装闭环  |
+| win-updater      | 四壳更新验签                   | BLOCKED | `docs/release-checklist.md`                               | 本机无 `TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)` 与 NSH updater 生产密钥；未跑下载→验签→安装闭环 |
 | mac-notarize     | Tauri dmg / GPUI 归档          | BLOCKED | —                                                         | 无 Apple Developer ID、`APPLE_ID`/`APPLE_TEAM_ID`/专用密码             |
 | gpui-mac-linux   | GPUI 真机                      | BLOCKED | `prd/gpui-migration/evidence/cross-platform-checklist.md` | 本机只有 Windows；Linux/macOS 仅 CI 编译与诊断冒烟                     |
 | rune-mac-linux   | Rune 平台矩阵                  | BLOCKED | `apps/desktop-rune/scripts/package.mjs`                   | 只发 Windows x64；缺 macOS/Linux runner 与跨平台 rune 快照             |
@@ -23,7 +23,7 @@
 | ime-rune         | Rune 中文 IME                  | BLOCKED | —                                                         | 无中文输入法真机验证                                                   |
 | nvda-nsh         | NSH 屏幕阅读器                 | BLOCKED | —                                                         | 无 NVDA 2024.4+ 真机走查；TSX 仅 accessibilityLabel/role 静态接线      |
 | ime-nsh          | NSH 中文 IME                   | BLOCKED | —                                                         | 无 Microsoft 拼音真机组合输入走查（仅 Windows x64）                    |
-| nsh-release-closure | NSH 安装器/更新闭环         | BLOCKED | —                                                         | 本机无安装器产物/静默冒烟、无 SBOM；更新仅 latest.json 检查不下载验签  |
+| nsh-release-closure | NSH 安装器/更新闭环         | BLOCKED | —                                                         | 本机无 Inno Setup 安装器产物/静默冒烟；更新清单未配置 `updater.publicKey` 与签名密钥（保持 unsigned），未在真实 Release 上端到端下载→验签→安装；N11 SBOM 已产出 |
 
 ## 1. Windows 签名与更新验签
 
@@ -33,6 +33,7 @@
 | Tauri 更新包    | `latest.json` + minisign 验签已接；发布需 secret                                         | `TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)` | 应用内更新：下载 → 验签 → 静默安装 → 重启成功                        |
 | GPUI 便携包     | 未签名；更新复用 Tauri `latest.json` + NSIS 验签                                         | 同上                                   | GPUI 更新流程走到 NSIS 安装成功；失败时拒绝执行                      |
 | Rune 便携包     | exe 内嵌 VERSIONINFO；包内 SBOM/SHA256；未签名                                           | 同上                                   | 解压 exe 可启动；`signtool` 通过；`latest.json` 验签失败即删除安装包 |
+| NSH 更新包      | 打包脚本已支持 `NSH_UPDATER_SECRET_KEY`（`nsh update-manifest --key` 生成 `latest.json.sig` 并纳入 SHA256SUMS）；当前 `nsh.json` 未配置 `updater.publicKey`，清单未签名 | `nsh keygen` 密钥对（仅 `.pub` 入库）+ 发布环境 secret | 真实 Release：下载 → Ed25519 验签 → 安装 → 重启成功；错误密钥拒绝 |
 
 ## 2. macOS 签名/公证与 Rune 发布
 
