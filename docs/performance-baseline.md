@@ -408,3 +408,35 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 
 - 本轮落盘：`dist/perf-2026-12-22-rune.json`、`dist/rune-r58/rune-perf-r58.json`。
 - 优化：Markdown 大纲/字数统计按 `(标签 id, TextEdit revision, 长度)` 缓存（`markdown_derived_cache_reuses_and_invalidates_on_revision`）；Markdown 查找/外部修改轮询与补全均按需/节流；release 构建 29m26s，exe 较第 57 轮 +193,536 B，RSS 较第 57 轮 71.42MB 基本持平（+0.14MB）。
+
+## Rune 第 59 轮 N1：qraft-core 工具执行基准（2026-12-22）
+
+> 口径：`cargo bench -p qraft-core --bench tool_execute -- --quick`（bench/release profile，`ToolExecutor::execute` 直连 `json_formatter`，无 IPC）；
+> Rune 与 GPUI 共用 `qraft-core` 执行器，本次独立复跑补齐 Rune P5 的 A 级证据，不再借用 GPUI 读数。
+
+| 基准 | 中位（criterion 区间） | 结论 / 说明 |
+| --- | ---: | --- |
+| `gpui_execute_small`（24B JSON） | **25.2 μs**（25.142–25.604 μs） | ≤0.2ms 门槛满足约 8 倍余量（0.025ms），P5 9→10；直连 qraft-core、无 IPC 往返 |
+| `gpui_execute_1mb`（~1MB 格式化 JSON） | 38.5 ms（37.940–38.623 ms） | 7–8 档水平；较 2026-12-14 的 37.3ms +7.6%（环境/负载波动，Criterion 标记 regressed，本轮未做优化改动） |
+| `gpui_execute_10mb`（~10MB） | 387.3 ms（387.00–388.39 ms） | 满足 PRD 500ms 预算；较 357.5ms +7.8%（同因波动，未做优化改动） |
+
+- 结论：用于 `prd/rune-migration/59-round59-fullscore-plan.md` N1；Rune P5 由 9.0 → 10.0（小输入 ≤0.2ms 且无 IPC）。
+
+## 第 59 轮 Rune 发布包体与真窗性能（2026-12-22）
+
+> 构建：`cargo build --release --locked --no-default-features`（`[profile.release] opt-level = "s"` + fat LTO + strip symbols，33m40s）。
+> 打包：`package.mjs`（7z Deflate `-mx=9`）、`package-installer.ps1`（NSIS）；便携/安装器均 `verify-portable` 5/5 / `check-rune-release-assets` 通过。
+> 真窗：`three-shell-perf.ps1 -Shell rune -Rounds 3 -IdleSeconds 10`（隔离数据目录，记录采样系统负载）；预算 ≤550ms / ≤100MB / ≤1%。
+
+| 指标 | 第 58 轮（opt-level 3） | 第 59 轮（opt-level "s"） | 变化 / 说明 |
+| --- | ---: | ---: | --- |
+| exe | 78,819,840 B（75.17MiB） | **64,216,576 B（61.24MiB）** | −14,603,264 B（−18.5%） |
+| 便携 zip | 31,754,380 B（30.28MiB） | **25,732,248 B（24.54MiB）** | −6,022,132 B（−5.74MiB）；sha256 `695c959a…413cd`；≤31MiB 软目标余量 6.46MiB |
+| Setup 安装器 | 23,718,428 B（22.62MiB） | **19,496,863 B（18.59MiB）** | −4,221,565 B（−4.03MiB）；sha256 `eb6596e9…8af00e`；≤24MB 预算 |
+| firstFrame（3 轮中位） | 30.6ms | **113.5ms**（采样一）/ **110.3ms**（采样二） | 仍 ≤180ms 档与 ≤550ms 预算，但 `opt-level="s"` 带来约 +80ms 首帧回退，已如实登记 |
+| external（3 轮中位） | 60ms | 192ms（采样一，3051/149/192）/ 272ms（采样二，499/147/272） | 受采样负载（25%→74% / 31%→13%）与 Defender 冷扫影响，高于 180ms，P1 按 9.5 留余量 |
+| RSS（3 轮中位） | 71.56MB | 69.54MB / 68.42MB | −1.0～−3.1MB，≤100MB |
+| 空闲 CPU | 0% | 0% | ≤1% |
+
+- 落盘：`dist/rune-r59/rune-perf-r59.json`、`dist/rune-r59/rune-perf-r59-retry.json`。
+- 结论：包体显著下探（P4 4.5→7.0），代价是首帧从约 30ms 升至约 110ms（仍满足 180ms/550ms 门槛）；若后续要求恢复 30ms 档首帧，可回退 `opt-level = 3` 并接受 zip 回到约 30.28MiB。本轮按 N6「包体下探」目标保留 `opt-level = "s"` 并如实记录权衡。

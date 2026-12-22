@@ -1219,13 +1219,17 @@ impl QraftApp {
             .titlebar(Titlebar::new(32.0))
             .window_options(window_options)
             .color_scheme(color_scheme(self.palette))
-            .cpu_first(rune::CpuFirst::Only)
+            .ambient_fps(60.0)
+            .unfocused_fps(30.0)
             .recover_panics_with(|app, report, cx| {
                 window_panic_fallback(app, report, cx.system_dark())
             })
             .on_panic(|_app, report, _tx| log_panic(report))
             .capture_panic_location(true)
             .on_close_request(Self::on_close_request);
+        if force_cpu_render() {
+            app = app.cpu_first(rune::CpuFirst::Only).wheel_glide(false);
+        }
         app = app.on_close(|app: &mut Self, _tx| {
             let window = app.window_state;
             let handoff = app.current_tool.map(|tool_id| app.tool_handoff(tool_id));
@@ -2276,6 +2280,12 @@ impl QraftApp {
                 }
                 true
             }
+            Key::Function(12)
+                if self.overlay.is_none() && self.current_tool == Some("text_editor") =>
+            {
+                crate::tools::editor::goto_definition(self);
+                true
+            }
             Key::Function(7)
                 if shift
                     && self.prefs.shortcut_is_default("diff_next_change")
@@ -2786,8 +2796,8 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
             theme,
         }
     });
-    // Argus 同口径：2px 环、50% 主题色、3px 外扩。
-    cx.focus_ring(2.0, 3.0, current.theme.ring.alpha(0.5));
+    // Argus 同口径 2px 环 / 3px 外扩；90% 主题色保证焦点指示与背景对比度 ≥3:1（WCAG 2.4.11）。
+    cx.focus_ring(2.0, 3.0, current.theme.ring.alpha(0.9));
     // 悬浮提示：Tauri TooltipContent / GPUI tooltip() 同口径（420px 换行）。
     cx.help_look(crate::ui::help_look(&current.theme));
     let (theme, kit) = (&current.theme, &current.kit);
@@ -3721,6 +3731,22 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
         state.file = Some(path);
         state.markdown_conflict = Some(1);
     }),
+    ("editor-language", |app| {
+        app.open_tool("text_editor");
+        let text =
+            "fn format_json() {}\nfn format_text() {}\nfn main() {\n    let alpha = 1;\n    format";
+        {
+            let state = app.tool_state("text_editor");
+            state.input = TextEdit::new(text);
+            state.input.set_selection(text.len(), text.len());
+            state.input.focused = true;
+        }
+        if let Some(tab) = app.editor.tabs.first_mut() {
+            tab.text = text.to_string();
+            tab.language = Some("rust".to_string());
+        }
+        let _ = crate::tools::editor::open_completion(app);
+    }),
     ("editor-completion", |app| {
         app.open_tool("text_editor");
         let text = "let alphabet = 1;\nlet alpha = 2;\nlet alpine = 3;\nal";
@@ -3785,6 +3811,129 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
             app.set_file("office_editor", std::path::PathBuf::from(path));
         }
     }),
+    ("office-word", |app| {
+        use crate::logic::office::{OfficeDoc, WordBlock, WordDoc};
+        use crate::logic::office_layout::{
+            Alignment, LayoutBlock, LayoutCell, LayoutParagraph, OfficeLayout, Run, RunStyle,
+            WordLayout,
+        };
+        app.open_tool("office_editor");
+        let doc = OfficeDoc::Word(WordDoc {
+            blocks: vec![
+                WordBlock::Heading {
+                    level: 1,
+                    text: "Qraft 版式还原".to_string(),
+                },
+                WordBlock::Paragraph("这是一段按 Word 样式渲染的正文。".to_string()),
+                WordBlock::Table(vec![
+                    vec!["项目".to_string(), "数值".to_string()],
+                    vec!["版式".to_string(), "100%".to_string()],
+                ]),
+            ],
+            truncated: false,
+        });
+        let run = |text: &str, style: RunStyle| Run {
+            text: text.to_string(),
+            style,
+            image: None,
+            image_width_pt: None,
+            image_height_pt: None,
+        };
+        let blocks = vec![
+            LayoutBlock::Paragraph(LayoutParagraph {
+                level: 1,
+                align: Alignment::Center,
+                runs: vec![run(
+                    "Qraft 版式还原",
+                    RunStyle {
+                        bold: true,
+                        size_half_points: Some(32),
+                        color: Some("#1F4E79".to_string()),
+                        ..RunStyle::default()
+                    },
+                )],
+                ..LayoutParagraph::default()
+            }),
+            LayoutBlock::Paragraph(LayoutParagraph {
+                runs: vec![
+                    run("这是一段", RunStyle::default()),
+                    run(
+                        "按 Word 样式",
+                        RunStyle {
+                            bold: true,
+                            italic: true,
+                            ..RunStyle::default()
+                        },
+                    ),
+                    run("渲染的正文。", RunStyle::default()),
+                ],
+                ..LayoutParagraph::default()
+            }),
+            LayoutBlock::Table {
+                rows: vec![
+                    vec![
+                        LayoutCell {
+                            span: 1,
+                            shading: Some("#DDEBF7".to_string()),
+                            paragraphs: vec![LayoutParagraph {
+                                runs: vec![run(
+                                    "项目",
+                                    RunStyle {
+                                        bold: true,
+                                        ..RunStyle::default()
+                                    },
+                                )],
+                                ..LayoutParagraph::default()
+                            }],
+                        },
+                        LayoutCell {
+                            span: 1,
+                            shading: Some("#DDEBF7".to_string()),
+                            paragraphs: vec![LayoutParagraph {
+                                runs: vec![run(
+                                    "数值",
+                                    RunStyle {
+                                        bold: true,
+                                        ..RunStyle::default()
+                                    },
+                                )],
+                                ..LayoutParagraph::default()
+                            }],
+                        },
+                    ],
+                    vec![
+                        LayoutCell {
+                            span: 1,
+                            shading: None,
+                            paragraphs: vec![LayoutParagraph {
+                                runs: vec![run("版式", RunStyle::default())],
+                                ..LayoutParagraph::default()
+                            }],
+                        },
+                        LayoutCell {
+                            span: 1,
+                            shading: None,
+                            paragraphs: vec![LayoutParagraph {
+                                runs: vec![run("100%", RunStyle::default())],
+                                ..LayoutParagraph::default()
+                            }],
+                        },
+                    ],
+                ],
+            },
+        ];
+        let state = app.tool_state("office_editor");
+        state.document = Some(crate::tools::documents::LoadedDocument::Office(doc));
+        state.document_ext = "docx".to_string();
+        state.office_layout = Some(OfficeLayout {
+            word: Some(WordLayout {
+                blocks,
+                images: std::collections::BTreeMap::new(),
+                truncated: false,
+            }),
+            sheets: Vec::new(),
+        });
+    }),
     ("office-slides", |app| {
         use crate::logic::office::{OfficeDoc, Slide, SlidesDoc};
         app.open_tool("office_editor");
@@ -3833,6 +3982,18 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
         let state = app.tool_state("office_editor");
         state.document = Some(crate::tools::documents::LoadedDocument::Office(doc));
         state.document_ext = "xlsx".to_string();
+        state.office_layout = Some(crate::logic::office_layout::OfficeLayout {
+            word: None,
+            sheets: vec![crate::logic::office_layout::SheetLayout {
+                col_widths: vec![14.0, 10.0, 12.0, 9.0, 11.0, 9.0, 10.0, 12.0],
+                merges: vec![crate::logic::office_layout::MergeRange {
+                    row: 2,
+                    col: 0,
+                    row_span: 1,
+                    col_span: 2,
+                }],
+            }],
+        });
     }),
     ("settings", |app| {
         app.page = Page::Welcome;
@@ -4338,6 +4499,16 @@ fn poll(app: &mut QraftApp, seconds: f64, tx: &mut Tx) -> bool {
     changed
 }
 
+/// 是否走 CPU-first 不透明渲染（默认）。
+///
+/// 本机旧 AMD 驱动（< 32.0.31007.5012）上 Rune 的 DX12 合成路径会触发 `amdxc64.dll`
+/// 后台线程持续空转（idle CPU ~100%）；主窗口与 popout 默认保持 `CpuFirst::Only` 并关闭
+/// 滚轮滑行。驱动升级后可设 `QRAFT_RUNE_GPU=1` 切回 GPU（对应 orbit 的
+/// `ORBIT_RUNE_CPU=1` 反向开关）。
+fn force_cpu_render() -> bool {
+    std::env::var_os("QRAFT_RUNE_GPU").is_none()
+}
+
 /// 运行入口参数（`main.rs` 只做装配）。
 pub fn run(mut initial: QraftApp) {
     crate::i18n::install_rune_labels(initial.lang);
@@ -4350,8 +4521,6 @@ pub fn run(mut initial: QraftApp) {
         timing_trace(&format!("rune-start: enter run at {:.1} ms", elapsed_ms()));
     }
     let saved_window = initial.prefs.window;
-    // 新版 rune 的 DX12 合成路径会触发 AMD 驱动后台线程持续空转（idle CPU ~100%）；
-    // 主窗口改走不透明 CPU-first 表面并停留 CpuPainter，无头渲染同样使用不透明表面。
     let mut window_options = rune::WindowOptions::default();
     if let Some(state) = saved_window {
         window_options = window_options.position((state.x, state.y));
@@ -4365,12 +4534,13 @@ pub fn run(mut initial: QraftApp) {
         Box::leak(sans.into_boxed_str()),
         Box::leak(mono.into_boxed_str()),
     );
-    let app = rune::App::new(spec)
+    let mut app = rune::App::new(spec)
         .titlebar(Titlebar::new(32.0))
         .window_options(window_options)
         .maximized(saved_window.is_some_and(|state| state.maximized))
         .color_scheme(color_scheme(initial.palette))
-        .cpu_first(rune::CpuFirst::Only)
+        .ambient_fps(60.0)
+        .unfocused_fps(30.0)
         .recover_panics_with(|app, report, cx| window_panic_fallback(app, report, cx.system_dark()))
         .on_panic(|_app, report, _tx| log_panic(report))
         .capture_panic_location(true)
@@ -4378,6 +4548,9 @@ pub fn run(mut initial: QraftApp) {
         .on_open_args(|app: &mut QraftApp, launch, _tx: &mut Tx| {
             app.open_launch_args(&launch);
         });
+    if force_cpu_render() {
+        app = app.cpu_first(rune::CpuFirst::Only).wheel_glide(false);
+    }
     if timing() {
         timing_trace(&format!(
             "rune-start: app created at {:.1} ms",

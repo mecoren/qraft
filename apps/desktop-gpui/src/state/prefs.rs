@@ -278,6 +278,38 @@ fn convert_rune_shortcut(chord: &str) -> Option<String> {
     Some(combo)
 }
 
+/// 壳层认识的快捷键动作 id（与 GPUI `QraftShell::SHORTCUT_FIELDS` / NSH `SHORTCUT_DEFAULTS` 对齐）。
+/// 放在共享文件内避免 NSH ext 通过 `#[path]` 编译时引用 GPUI 专属 `crate::ui` 模块。
+const KNOWN_SHORTCUT_ACTIONS: [&str; 27] = [
+    "open_command_palette",
+    "toggle_sidebar",
+    "execute_tool",
+    "clear_input",
+    "copy_output",
+    "toggle_settings",
+    "switch_tool",
+    "open_history",
+    "search",
+    "close_panel",
+    "save_file",
+    "global_search",
+    "cycle_naming_case",
+    "toggle_case",
+    "new_file",
+    "open_file",
+    "save_all",
+    "close_editor",
+    "close_all_editors",
+    "toggle_editor_sidebar",
+    "next_tab",
+    "previous_tab",
+    "reopen_closed_tab",
+    "navigate_edit_back",
+    "navigate_edit_forward",
+    "diff_prev_change",
+    "diff_next_change",
+];
+
 /// 解析 Rune 偏好导出 JSON / `prefs.json`。
 ///
 /// 要求存在 `version` 且不高于 [`RUNE_PREFS_VERSION`]，未来版本直接拒绝；
@@ -348,11 +380,7 @@ pub fn parse_rune_backup(text: &str) -> Result<RuneBackup, String> {
     let mut shortcuts: Vec<(String, String)> = file
         .shortcuts
         .iter()
-        .filter(|(action, _)| {
-            crate::ui::shell::QraftShell::SHORTCUT_FIELDS
-                .iter()
-                .any(|(known, _)| known == action)
-        })
+        .filter(|(action, _)| KNOWN_SHORTCUT_ACTIONS.contains(&action.as_str()))
         .filter_map(|(action, chord)| {
             convert_rune_shortcut(chord).map(|combo| (action.clone(), combo))
         })

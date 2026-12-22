@@ -1083,6 +1083,85 @@ mod tests {
     }
 
     #[test]
+    fn export_json_roundtrips_gpui_rune_backup_schema() {
+        let mut prefs = Prefs {
+            language: "en-US".to_string(),
+            palette: "custom".to_string(),
+            custom_accent: "#112233".to_string(),
+            sidebar_collapsed: true,
+            favorites: vec!["base64_codec".to_string()],
+            recents: vec!["json_formatter".to_string()],
+            expanded_categories: vec!["text".to_string()],
+            smart_detection: true,
+            font_family: "Inter".to_string(),
+            code_font_family: "JetBrains Mono".to_string(),
+            font_scale: "large".to_string(),
+            font_weight: "semibold".to_string(),
+            editor_minimap: false,
+            editor_word_wrap: false,
+            editor_insert_spaces: false,
+            editor_tab_size: 4,
+            history_max: 320,
+            confirm_clear_history: false,
+            ..Prefs::default()
+        };
+        prefs.shortcuts.insert(
+            "open_command_palette".to_string(),
+            "mod+shift+k".to_string(),
+        );
+
+        let exported = prefs.export_json().expect("export JSON");
+        let value: serde_json::Value = serde_json::from_str(&exported).expect("valid JSON");
+        // 与 GPUI `parse_rune_backup` 的 `RunePrefsFile` camelCase 字段逐项对齐。
+        for key in [
+            "version",
+            "language",
+            "palette",
+            "customAccent",
+            "sidebarCollapsed",
+            "favorites",
+            "recents",
+            "expandedCategories",
+            "smartDetection",
+            "fontScale",
+            "fontFamily",
+            "codeFontFamily",
+            "fontWeight",
+            "editorMinimap",
+            "editorWordWrap",
+            "editorInsertSpaces",
+            "editorTabSize",
+            "historyMax",
+            "confirmClearHistory",
+            "shortcuts",
+        ] {
+            assert!(
+                value.get(key).is_some(),
+                "Rune 导出缺少 GPUI 读取字段：{key}"
+            );
+        }
+        assert_eq!(value["version"], PREFS_VERSION);
+        assert_eq!(value["fontFamily"], "Inter");
+        assert_eq!(value["editorTabSize"], 4);
+        assert_eq!(value["shortcuts"]["open_command_palette"], "mod+shift+k");
+
+        let restored = Prefs::from_export_json(&exported).expect("roundtrip Rune backup");
+        assert_eq!(restored.palette, "custom");
+        assert_eq!(restored.custom_accent, "#112233");
+        assert_eq!(restored.font_family, "Inter");
+        assert_eq!(restored.code_font_family, "JetBrains Mono");
+        assert_eq!(restored.editor_tab_size, 4);
+        assert_eq!(restored.history_max, 320);
+        assert_eq!(
+            restored
+                .shortcuts
+                .get("open_command_palette")
+                .map(String::as_str),
+            Some("mod+shift+k")
+        );
+    }
+
+    #[test]
     fn import_from_dir_reads_gpui_and_tauri_without_writing_back() {
         let dir = TempDataDir::new("import-shells");
         let gpui_prefs = dir.path().join("prefs.json");

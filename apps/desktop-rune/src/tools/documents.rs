@@ -52,6 +52,7 @@ pub struct OfficeTab {
     pub bytes: Vec<u8>,
     pub ext: String,
     pub doc: office::OfficeDoc,
+    pub layout: Option<crate::logic::office_layout::OfficeLayout>,
     pub sheet_index: usize,
     pub slide_index: usize,
     pub edit_sheets: std::collections::BTreeMap<usize, Vec<Vec<String>>>,
@@ -877,6 +878,7 @@ fn stash_active_office(state: &mut ToolState) {
     tab.bytes.clone_from(&state.office_bytes);
     tab.ext.clone_from(&state.document_ext);
     tab.doc = doc;
+    tab.layout.clone_from(&state.office_layout);
     tab.sheet_index = state.sheet_index;
     tab.slide_index = state.slide_index;
     tab.edit_sheets.clone_from(&state.edit_sheets);
@@ -895,6 +897,7 @@ fn restore_office_tab(state: &mut ToolState, index: usize) {
     state.document_bytes = state.office_bytes.len();
     state.document_ext = tab.ext;
     state.document = Some(LoadedDocument::Office(tab.doc));
+    state.office_layout = tab.layout;
     state.page_index = 0;
     state.sheet_index = tab.sheet_index;
     state.slide_index = tab.slide_index;
@@ -926,12 +929,14 @@ fn install_office_tab(
                 .is_some_and(|open| same_pdf_path(open, candidate))
         })
     });
+    let layout = crate::logic::office_layout::parse_office_layout(&bytes, &ext);
     let tab = OfficeTab {
         title,
         path,
         bytes,
         ext,
         doc,
+        layout,
         sheet_index: 0,
         slide_index: 0,
         edit_sheets: std::collections::BTreeMap::new(),
@@ -983,6 +988,7 @@ pub fn cycle_office_tab(app: &mut QraftApp, forward: bool) -> Option<usize> {
 fn clear_office_workspace(state: &mut ToolState) {
     state.file = None;
     state.office_bytes.clear();
+    state.office_layout = None;
     state.document = None;
     state.document_bytes = 0;
     state.document_ext.clear();
@@ -1201,6 +1207,69 @@ pub fn markdown_rich_toggle_block(app: &mut QraftApp, block: rune::Block) {
     }
     sync_markdown_rich_text(state);
     stash_active_markdown_raw(state);
+}
+
+/// Rich 模式切换当前列表段落的任务勾选状态；非列表段落或模型未加载时返回 `false`。
+#[allow(clippy::option_if_let_else)]
+pub fn markdown_rich_toggle_task(app: &mut QraftApp) -> bool {
+    let Some(state) = app.tools.get_mut("markdown_editor") else {
+        return false;
+    };
+    if state.markdown_view_mode != MarkdownViewMode::Rich {
+        return false;
+    }
+    let Some(rich) = state.texts.get_mut(MARKDOWN_RICH_KEY) else {
+        return false;
+    };
+    let caret = rich.focus.min(rich.text.len());
+    let Some(paragraph) = rich
+        .paragraphs()
+        .into_iter()
+        .find(|paragraph| paragraph.range.start <= caret && caret <= paragraph.range.end)
+    else {
+        return false;
+    };
+    if !matches!(
+        paragraph.block,
+        rune::Block::Bullet(_) | rune::Block::Numbered(_)
+    ) {
+        return false;
+    }
+    let range = paragraph.range;
+    let raw = rich.text.get(range.clone()).unwrap_or("");
+    let checked_glyph = crate::logic::markdown_rich::TASK_CHECKED;
+    let unchecked_glyph = crate::logic::markdown_rich::TASK_UNCHECKED;
+    let (replace_len, replacement) = if let Some(rest) = raw.strip_prefix(checked_glyph) {
+        let space = rest.starts_with(' ');
+        (
+            checked_glyph.len() + usize::from(space),
+            if space {
+                format!("{unchecked_glyph} ")
+            } else {
+                unchecked_glyph.to_string()
+            },
+        )
+    } else if let Some(rest) = raw.strip_prefix(unchecked_glyph) {
+        let space = rest.starts_with(' ');
+        (
+            unchecked_glyph.len() + usize::from(space),
+            if space {
+                format!("{checked_glyph} ")
+            } else {
+                checked_glyph.to_string()
+            },
+        )
+    } else {
+        (0, format!("{unchecked_glyph} "))
+    };
+    rich.set_selection(range.start, range.start + replace_len);
+    rich.insert(&replacement);
+    if replace_len == 0 {
+        rich.set_caret(range.start + replacement.len());
+    }
+    sync_markdown_rich_text(state);
+    stash_active_markdown_raw(state);
+    true
 }
 
 /// Rich 工具栏：当前选区是否带某内联标记。
@@ -2350,6 +2419,15 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
                         }
                         Ok((document, bytes, extras)) => {
                             state.document_bytes = bytes.len();
+                            let layout = matches!(document, LoadedDocument::Office(_))
+                                .then(|| {
+                                    crate::logic::office_layout::parse_office_layout(
+                                        &bytes,
+                                        &state.document_ext,
+                                    )
+                                })
+                                .flatten();
+                            state.office_layout = layout;
                             state.document = Some(document);
                             state.error = None;
                             state.page_index = 0;
@@ -3771,7 +3849,14 @@ pub fn save_office_docx(app: &mut QraftApp, tx: &mut Tx) {
         };
         match std::fs::write(&out_path, &rewritten) {
             Ok(()) => {
-                app.tool_state("office_editor").office_edit_mode = false;
+                let state = app.tool_state("office_editor");
+                state.office_edit_mode = false;
+                if let Ok(doc) = office::load_office(&rewritten, "docx") {
+                    state.document = Some(LoadedDocument::Office(doc));
+                }
+                state.office_layout =
+                    crate::logic::office_layout::parse_office_layout(&rewritten, "docx");
+                state.office_bytes = rewritten;
                 app.notify(
                     bi(app.lang, "已保存 DOCX", "DOCX saved").to_string(),
                     out_path.display().to_string(),
@@ -3901,8 +3986,10 @@ pub fn save_office_xlsx(app: &mut QraftApp, tx: &mut Tx) {
         match std::fs::write(&out_path, &bytes) {
             Ok(()) => {
                 let state = app.tools.ensure("office_editor");
+                let layout = crate::logic::office_layout::parse_office_layout(&bytes, "xlsx");
                 state.document = Some(LoadedDocument::Office(office::OfficeDoc::Sheet(merged)));
                 state.document_bytes = bytes.len();
+                state.office_layout = layout;
                 state.office_bytes = bytes;
                 state.edit_sheets.clear();
                 state.cell_edit = None;
@@ -4394,20 +4481,93 @@ pub fn markdown_find_matches(state: &ToolState) -> Result<Vec<(usize, usize)>, S
         .collect())
 }
 
-/// 打开 Markdown 源码查找条；预览/富文本模式下切到分屏保证源码与命中可见。
+/// 打开 Markdown 查找条；富文本模式切到分屏（预览模式保留在预览内高亮命中）。
 pub fn open_markdown_find(app: &mut QraftApp) {
-    let should_split = app.tools.get("markdown_editor").is_some_and(|state| {
-        matches!(
-            state.markdown_view_mode,
-            MarkdownViewMode::Preview | MarkdownViewMode::Rich
-        )
-    });
+    let should_split = app
+        .tools
+        .get("markdown_editor")
+        .is_some_and(|state| matches!(state.markdown_view_mode, MarkdownViewMode::Rich));
     if should_split {
         set_markdown_view_mode(app, MarkdownViewMode::Split);
     }
     if let Some(state) = app.tools.get_mut("markdown_editor") {
         state.markdown_find.open = true;
     }
+}
+
+/// 预览内查找高亮：按预览源码计算渲染命中（源码范围组, 是否当前命中）。
+///
+/// 普通/整词/大小写模式复用 `rune-kit` 渲染文本查找（跨行内样式仍可命中），
+/// 正则与整词走源码正则扫描后经 `Markdown::highlights` 的 `SpanMap` 映射到渲染文本；
+/// 当前命中序号由源码选区在 `markdown_find_matches` 中的位置推导。
+pub fn markdown_preview_find_highlights(
+    state: &ToolState,
+    preview_source: &str,
+) -> Vec<(Vec<(usize, usize)>, bool)> {
+    if !state.markdown_find.open {
+        return Vec::new();
+    }
+    let query = state.markdown_find.query.text.trim();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let source_ranges = match markdown_find_matches(state) {
+        Ok(ranges) if !ranges.is_empty() => ranges,
+        _ => return Vec::new(),
+    };
+    let active_index = if state.input.anchor == state.input.focus {
+        None
+    } else {
+        let selection = (
+            state.input.anchor.min(state.input.focus),
+            state.input.anchor.max(state.input.focus),
+        );
+        source_ranges.iter().position(|range| *range == selection)
+    };
+    let mut groups: Vec<Vec<(usize, usize)>> = Vec::new();
+    if state.markdown_find.regex || state.markdown_find.whole_word {
+        let mut pattern = if state.markdown_find.regex {
+            query.to_string()
+        } else {
+            regex::escape(query)
+        };
+        if state.markdown_find.whole_word {
+            pattern = format!(r"\b(?:{pattern})\b");
+        }
+        let Ok(matcher) = regex::RegexBuilder::new(&pattern)
+            .case_insensitive(!state.markdown_find.case_sensitive)
+            .build()
+        else {
+            return Vec::new();
+        };
+        for found in matcher.find_iter(preview_source) {
+            if found.start() < found.end() {
+                groups.push(vec![(found.start(), found.end())]);
+            }
+        }
+    } else {
+        let case = if state.markdown_find.case_sensitive {
+            rune_kit::Case::Sensitive
+        } else {
+            rune_kit::Case::Insensitive
+        };
+        for group in rune_kit::markdown::find(preview_source, query, case) {
+            let ranges: Vec<(usize, usize)> = group
+                .into_iter()
+                .filter(|range| range.start < range.end)
+                .map(|range| (range.start, range.end))
+                .collect();
+            if !ranges.is_empty() {
+                groups.push(ranges);
+            }
+        }
+    }
+    let active_index = active_index.filter(|index| *index < groups.len());
+    groups
+        .into_iter()
+        .enumerate()
+        .map(|(index, ranges)| (ranges, active_index == Some(index)))
+        .collect()
 }
 
 /// 关闭 Markdown 源码查找条。
@@ -5850,16 +6010,56 @@ mod tests {
     }
 
     #[test]
-    fn markdown_open_find_switches_preview_and_rich_to_split() {
+    fn markdown_open_find_keeps_preview_and_switches_rich_to_split() {
         let (mut app, _dir) = markdown_app();
         app.open_tool("markdown_editor");
         set_markdown_view_mode(&mut app, MarkdownViewMode::Preview);
         open_markdown_find(&mut app);
         let state = app.tool_state("markdown_editor");
         assert!(state.markdown_find.open);
-        assert_eq!(state.markdown_view_mode, MarkdownViewMode::Split);
+        assert_eq!(state.markdown_view_mode, MarkdownViewMode::Preview);
         close_markdown_find(&mut app);
         assert!(!app.tool_state("markdown_editor").markdown_find.open);
+
+        set_markdown_view_mode(&mut app, MarkdownViewMode::Rich);
+        open_markdown_find(&mut app);
+        let state = app.tool_state("markdown_editor");
+        assert!(state.markdown_find.open);
+        assert_eq!(state.markdown_view_mode, MarkdownViewMode::Split);
+    }
+
+    #[test]
+    fn markdown_preview_find_highlights_render_matches_and_current() {
+        let (mut app, _dir) = markdown_app();
+        app.open_tool("markdown_editor");
+        let state = app.tool_state("markdown_editor");
+        state.markdown_find.open = true;
+        state.markdown_find.query = TextEdit::new("alpha");
+        state.input = TextEdit::new("# alpha beta\nalpha **alpha**\n");
+        let (_, preview) =
+            crate::logic::markdown_ext::preview_markdown(&state.input.text, Lang::default());
+        let highlights = markdown_preview_find_highlights(state, &preview);
+        assert_eq!(highlights.len(), 3, "三处 alpha 均应命中：{highlights:?}");
+        assert!(highlights.iter().all(|(ranges, _)| !ranges.is_empty()));
+
+        // 选中源码中的第二个命中后，预览高亮应标记对应项为当前命中。
+        let state = app.tool_state("markdown_editor");
+        let ranges = markdown_find_matches(state).expect("matches");
+        let (start, end) = ranges[1];
+        let state = app.tool_state("markdown_editor");
+        state.input.set_selection(start, end);
+        let highlights = markdown_preview_find_highlights(state, &preview);
+        assert_eq!(highlights.iter().position(|(_, active)| *active), Some(1));
+
+        // 正则与整词模式走预览源码正则高亮。
+        let state = app.tool_state("markdown_editor");
+        state.markdown_find.query = TextEdit::new("alph.");
+        state.markdown_find.regex = true;
+        state.markdown_find.whole_word = false;
+        let state = app.tool_state("markdown_editor");
+        state.input.set_selection(0, 0);
+        let highlights = markdown_preview_find_highlights(state, &preview);
+        assert_ne!(highlights.len(), 0);
     }
 
     fn markdown_linked_tab(app: &mut QraftApp, path: &Path, text: &str) {

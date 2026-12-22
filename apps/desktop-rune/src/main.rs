@@ -2,8 +2,9 @@
 //! `qraft-rune --snap out.png --scene welcome` / `--tree tree.json --frames 1`。
 
 #![deny(unsafe_code)]
-// Release 使用 Windows GUI 子系统，避免每次启动闪出控制台窗口（与 GPUI/Argus 一致）。
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// Windows 全构建（含 debug）使用 GUI 子系统：避免启动闪出控制台窗口，并省去
+// debug 下 conhost 控制台初始化耗时（对齐 orbit；测试目标仍保留控制台）。
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 // Shared pure logic arrives from qraft-gpui through #[path]; its numeric code and test
 // helpers follow that crate's conventions.
 #![allow(

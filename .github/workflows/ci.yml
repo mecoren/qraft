@@ -278,6 +278,12 @@ jobs:
       - name: Rune parity
         run: node scripts/check-rune-parity.mjs --release
 
+      - name: Rune bilingual sweep
+        run: node scripts/check-rune-i18n.mjs
+
+      - name: Rune capability ledger
+        run: node scripts/check-rune-ledger.mjs
+
       - name: Three-shell parity report
         run: node scripts/three-shell-parity-report.mjs --out three-shell-parity-report.md
 

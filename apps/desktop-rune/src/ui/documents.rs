@@ -15,7 +15,7 @@ use crate::catalog::icons;
 use crate::i18n::{Lang, bi};
 use crate::logic::pdf_form::{self, FieldKind};
 use crate::logic::pdf_overlay::OverlayKind;
-use crate::logic::{office, pdf};
+use crate::logic::{office, office_layout, pdf};
 use crate::theme::Theme;
 use crate::tools::documents::{self, LoadedDocument};
 use crate::tools::{ToolState, stats};
@@ -1616,7 +1616,7 @@ fn office_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang
                                 .build(kit),
                         )
                 } else {
-                    word_body(word, theme, kit, lang)
+                    word_body(app, state, word, theme, kit, lang)
                 }
             }
             office::OfficeDoc::Sheet(workbook) => {
@@ -1650,11 +1650,65 @@ fn office_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang
     page.child(body).child(hint_bar(
         bi(
             lang,
-            "不还原版式；Word 段落可编辑并另存 DOCX，工作表可导出 xlsx/CSV",
-            "Layout is simplified; Word paragraphs can be edited and saved as DOCX, sheets exported as xlsx/CSV",
+            "Word 按标题/对齐/表格/图片版式渲染并可编辑另存 DOCX；工作表支持列宽与合并单元格并导出 xlsx/CSV",
+            "Word renders heading/alignment/table/image layout and can edit/save DOCX; sheets support column widths, merged cells and xlsx/CSV export",
         ),
         theme,
     ))
+}
+
+/// 工作表单元格：数字右对齐、首行加粗底纹、可编辑时支持点击进入编辑。
+fn sheet_cell_el(
+    theme: &Theme,
+    row_index: usize,
+    column: usize,
+    width: f32,
+    value: String,
+    editable: bool,
+    editing: bool,
+) -> El {
+    let numeric = !value.trim().is_empty()
+        && value
+            .trim()
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_digit() || ch == '-' || ch == '+')
+        && value.trim().replace(',', "").parse::<f64>().is_ok();
+    let mut cell_el = rune::el()
+        .key(format!("office-cell-{row_index}-{column}"))
+        .w(width)
+        .h(24.0)
+        .px(8.0)
+        .items_center()
+        .border_sides([0.0, 1.0, 1.0, 0.0], theme.border);
+    if numeric {
+        cell_el = cell_el.justify_end();
+    }
+    cell_el = cell_el.child(
+        rune::text(value.clone())
+            .font(if row_index == 0 {
+                ui::small_medium()
+            } else {
+                ui::small()
+            })
+            .color(theme.foreground)
+            .truncate(),
+    );
+    if editable {
+        cell_el = cell_el
+            .cursor(rune::Cursor::Pointer)
+            .hover(theme.primary.alpha(0.06))
+            .on_press(move |app: &mut QraftApp| {
+                documents::begin_sheet_cell_edit(app, row_index, column, value.clone());
+            });
+    }
+    if row_index == 0 {
+        cell_el = cell_el.fill(theme.muted);
+    }
+    if editing {
+        cell_el = cell_el.fill(theme.accent.alpha(0.18));
+    }
+    cell_el
 }
 
 /// Office 文档类别图标（对齐 GPUI/Tauri 标签栏）。
@@ -1843,20 +1897,30 @@ fn sheet_body(
         .unwrap_or_else(|| sheet.rows.clone());
     let editing_cell = state.cell_edit;
     let theme_copy = *theme;
-    // 按内容估算列宽（有上限），避免固定 96px 把所有长内容都截断。
+    // 有表格版式（xlsx cols）时用真实列宽；否则按内容估算（有上限），避免固定 96px 截断长内容。
+    let layout = state
+        .office_layout
+        .as_ref()
+        .and_then(|layout| layout.sheets.get(index));
     let column_count = rows.iter().map(Vec::len).max().unwrap_or(0);
     let widths: Vec<f32> = (0..column_count)
-        .map(|index| {
+        .map(|column| {
+            if let Some(width) = layout.and_then(|layout| layout.col_widths.get(column)) {
+                return (width * 7.2 + 20.0).clamp(56.0, 520.0);
+            }
             let chars = rows
                 .iter()
                 .take(2000)
-                .filter_map(|cells| cells.get(index))
+                .filter_map(|cells| cells.get(column))
                 .map(|cell| cell.chars().count())
                 .max()
                 .unwrap_or(0);
             ((chars as f32).mul_add(7.2, 24.0)).clamp(96.0, 320.0)
         })
         .collect();
+    let merges: Vec<office_layout::MergeRange> = layout
+        .map(|layout| layout.merges.clone())
+        .unwrap_or_default();
     let row_number_width = 44.0_f32;
     let total_width = row_number_width + widths.iter().sum::<f32>();
     let mut header = row()
@@ -1938,41 +2002,61 @@ fn sheet_body(
                                     .color(theme_copy.muted_foreground),
                             );
                         line = line.child(number);
-                        for (index, cell) in cells.iter().enumerate() {
-                            let width = widths.get(index).copied().unwrap_or(96.0);
-                            let value = cell.clone();
-                            let mut cell_el = rune::el()
-                                .w(width)
-                                .h(24.0)
-                                .px(8.0)
-                                .items_center()
-                                .border_sides([0.0, 1.0, 1.0, 0.0], theme_copy.border)
-                                .child(
-                                    rune::text(cell.clone())
-                                        .font(ui::small())
-                                        .color(theme_copy.foreground)
-                                        .truncate(),
-                                );
-                            if editable {
-                                cell_el = cell_el
-                                    .cursor(rune::Cursor::Pointer)
-                                    .hover(theme_copy.primary.alpha(0.06))
-                                    .on_press(move |app: &mut QraftApp| {
-                                        documents::begin_sheet_cell_edit(
-                                            app,
-                                            row_index,
-                                            index,
-                                            value.clone(),
-                                        );
-                                    });
+                        let mut column = 0_usize;
+                        while column < cells.len() {
+                            if let Some(merge) = merges
+                                .iter()
+                                .find(|merge| merge.contains(row_index, column))
+                            {
+                                if merge.row == row_index && merge.col == column {
+                                    let span = merge.col_span.max(1);
+                                    let end = (column + span).min(widths.len());
+                                    let width = widths
+                                        .get(column..end)
+                                        .map_or(96.0, |slice| slice.iter().sum::<f32>().max(56.0));
+                                    line = line.child(sheet_cell_el(
+                                        &theme_copy,
+                                        row_index,
+                                        column,
+                                        width,
+                                        cells.get(column).cloned().unwrap_or_default(),
+                                        editable,
+                                        editing_cell == Some((row_index, column)),
+                                    ));
+                                    column = (column + span).max(column + 1);
+                                    continue;
+                                }
+                                if merge.row < row_index {
+                                    // 行跨合并的覆盖格：保留同宽占位，避免后续列左移错位。
+                                    let width = widths.get(column).copied().unwrap_or(96.0);
+                                    line = line.child(
+                                        rune::el()
+                                            .key(format!("office-cell-spacer-{row_index}-{column}"))
+                                            .w(width)
+                                            .h(24.0)
+                                            .border_sides(
+                                                [0.0, 1.0, 1.0, 0.0],
+                                                theme_copy.border.alpha(0.45),
+                                            ),
+                                    );
+                                    column += 1;
+                                    continue;
+                                }
+                                // 同行跨列合并的覆盖格：宽度已计入合并起始格。
+                                column += 1;
+                                continue;
                             }
-                            if row_index == 0 {
-                                cell_el = cell_el.fill(theme_copy.muted);
-                            }
-                            if editing_cell == Some((row_index, index)) {
-                                cell_el = cell_el.fill(theme_copy.accent.alpha(0.18));
-                            }
-                            line = line.child(cell_el);
+                            let width = widths.get(column).copied().unwrap_or(96.0);
+                            line = line.child(sheet_cell_el(
+                                &theme_copy,
+                                row_index,
+                                column,
+                                width,
+                                cells[column].clone(),
+                                editable,
+                                editing_cell == Some((row_index, column)),
+                            ));
+                            column += 1;
                         }
                         line
                     },
@@ -2278,7 +2362,422 @@ fn slides_body(
         .min_h(0.0)
 }
 
-fn word_body(word: &office::WordDoc, theme: &Theme, kit: &Kit, lang: Lang) -> El {
+fn word_body(
+    app: &QraftApp,
+    state: &ToolState,
+    word: &office::WordDoc,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+) -> El {
+    if let Some(layout) = state
+        .office_layout
+        .as_ref()
+        .and_then(|layout| layout.word.as_ref())
+        && !layout.blocks.is_empty()
+    {
+        return word_layout_body(app, layout, theme, kit, lang);
+    }
+    word_body_basic(word, theme, kit, lang)
+}
+
+/// Word 版式渲染：按解析出的标题/对齐/缩进/字符样式/表格/图片还原页面版式。
+fn word_layout_body(
+    app: &QraftApp,
+    layout: &office_layout::WordLayout,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+) -> El {
+    let headings: Vec<(usize, u8, String)> = layout
+        .blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, block)| match block {
+            office_layout::LayoutBlock::Paragraph(paragraph) if paragraph.level > 0 => {
+                let text = paragraph
+                    .runs
+                    .iter()
+                    .filter(|run| run.image.is_none())
+                    .map(|run| run.text.as_str())
+                    .collect::<String>();
+                (!text.trim().is_empty()).then_some((index, paragraph.level, text))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut page = col()
+        .key("office-word-page")
+        .role("document")
+        .label(bi(lang, "Word 文档版式", "Word document layout").to_string())
+        .w_full()
+        .max_w(860.0)
+        .gap(2.0)
+        .padding(32.0)
+        .fill(if theme.light {
+            rune::Color::WHITE
+        } else {
+            theme.card
+        })
+        .border(1.0, theme.border)
+        .radius(6.0);
+    for (index, block) in layout.blocks.iter().enumerate() {
+        let element = match block {
+            office_layout::LayoutBlock::Paragraph(paragraph) => {
+                let mut element = word_layout_paragraph(app, layout, paragraph, theme);
+                if paragraph.level > 0 {
+                    element = element.role("heading");
+                }
+                element.key(format!("office-word-block-{index}"))
+            }
+            office_layout::LayoutBlock::Table { rows } => {
+                word_layout_table(app, layout, rows, theme)
+                    .key(format!("office-word-block-{index}"))
+            }
+        };
+        page = page.child(element);
+    }
+    let stats = format!(
+        "{} {} · {} {} · {} {} · {} {}",
+        layout.blocks.len(),
+        bi(lang, "块", "blocks"),
+        headings.len(),
+        bi(lang, "标题", "headings"),
+        layout
+            .blocks
+            .iter()
+            .filter(|block| matches!(block, office_layout::LayoutBlock::Table { .. }))
+            .count(),
+        bi(lang, "表格", "tables"),
+        layout.images.len(),
+        bi(lang, "图片", "images")
+    );
+    let right = pane_card(theme)
+        .key("office-word-pane")
+        .child(pane_header(
+            bi(lang, "文档内容", "Document").to_string(),
+            row().child(
+                rune::text(stats)
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
+            ),
+            theme,
+        ))
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .items_center()
+                .scroll(ScrollSpec::default())
+                .scroll_edge_fade(20.0)
+                .child(page)
+                .padding(12.0)
+                .scroll_bar_styled(ui::scroll_style(kit, theme)),
+        );
+    if headings.is_empty() {
+        return right;
+    }
+    let mut outline = col().w_full().gap(1.0).px(4.0).py(4.0);
+    for (ordinal, (block_index, level, text)) in headings.iter().enumerate() {
+        let block_index = *block_index;
+        let indent = f32::from(level.saturating_sub(1)) * 10.0;
+        outline = outline.child(
+            row()
+                .key(format!("office-word-outline-{ordinal}"))
+                .role("button")
+                .label(text.clone())
+                .focusable(true)
+                .press_on_return()
+                .w_full()
+                .h(26.0)
+                .items_center()
+                .gap(6.0)
+                .radius(6.0)
+                .pl(6.0 + indent)
+                .pr(6.0)
+                .cursor(rune::Cursor::Pointer)
+                .hover(ui::hover_fill(theme))
+                .on_press(move |_app: &mut QraftApp, tx: &mut Tx| {
+                    tx.scroll_into_view(format!("office-word-block-{block_index}"));
+                })
+                .child(
+                    rune::text(text.clone())
+                        .font(ui::small())
+                        .color(theme.foreground)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate()
+                        .help_when_truncated(text.clone()),
+                ),
+        );
+    }
+    let left = pane_card(theme)
+        .key("office-word-outline")
+        .child(pane_header(
+            bi(lang, "大纲", "Outline").to_string(),
+            row(),
+            theme,
+        ))
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .scroll_edge_fade(16.0)
+                .child(outline)
+                .scroll_bar_styled(ui::scroll_style(kit, theme)),
+        );
+    SplitPane::horizontal(0.2, left, right)
+        .key("office-word-split")
+        .min_sizes(168.0, 320.0)
+        .divider_width(1.0)
+        .divider_color(theme.border)
+        .build(kit)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+}
+
+fn word_layout_paragraph(
+    app: &QraftApp,
+    layout: &office_layout::WordLayout,
+    paragraph: &office_layout::LayoutParagraph,
+    theme: &Theme,
+) -> El {
+    let (default_size, default_weight) = match paragraph.level {
+        1 => (24.0, 600.0),
+        2 => (20.0, 600.0),
+        3 => (17.0, 600.0),
+        4 => (15.0, 600.0),
+        5 | 6 => (14.5, 600.0),
+        _ => (14.0, 400.0),
+    };
+    let before = (paragraph.space_before_twips as f32 / 15.0).clamp(0.0, 48.0);
+    let after = (paragraph.space_after_twips as f32 / 15.0).clamp(0.0, 48.0);
+    let indent = (paragraph.indent_left_twips as f32 / 15.0).clamp(0.0, 220.0)
+        + if paragraph.list { 12.0 } else { 0.0 };
+    let has_image = paragraph.runs.iter().any(|run| {
+        run.image.is_some()
+            && layout
+                .images
+                .contains_key(run.image.as_deref().unwrap_or(""))
+    });
+    let align = match paragraph.align {
+        office_layout::Alignment::Center => rune::Align::Center,
+        office_layout::Alignment::Right => rune::Align::End,
+        _ => rune::Align::Start,
+    };
+    let content = if has_image {
+        let mut container = col().w_full().gap(6.0);
+        if matches!(paragraph.align, office_layout::Alignment::Center) {
+            container = container.items_center();
+        } else if matches!(paragraph.align, office_layout::Alignment::Right) {
+            container = container.items_end();
+        }
+        let mut children: Vec<El> = Vec::new();
+        let mut pending: Vec<&office_layout::Run> = Vec::new();
+        for run in &paragraph.runs {
+            if let Some(image) = word_image_el(app, layout, run, theme) {
+                if !pending.is_empty() {
+                    children.push(word_runs_text(
+                        &pending,
+                        default_size,
+                        default_weight,
+                        align,
+                        theme,
+                    ));
+                    pending.clear();
+                }
+                children.push(image);
+            } else {
+                pending.push(run);
+            }
+        }
+        if !pending.is_empty() {
+            children.push(word_runs_text(
+                &pending,
+                default_size,
+                default_weight,
+                align,
+                theme,
+            ));
+        }
+        for child in children {
+            container = container.child(child);
+        }
+        container
+    } else {
+        let refs: Vec<&office_layout::Run> = paragraph.runs.iter().collect();
+        word_runs_text(&refs, default_size, default_weight, align, theme)
+    };
+    let content = if paragraph.list {
+        row()
+            .w_full()
+            .items_start()
+            .gap(8.0)
+            .child(
+                rune::text("•")
+                    .font(ui::body())
+                    .color(theme.muted_foreground),
+            )
+            .child(content.grow(1.0))
+    } else {
+        content
+    };
+    col()
+        .w_full()
+        .gap(2.0)
+        .pl(indent)
+        .pt(before)
+        .pb((after + 6.0).max(4.0))
+        .child(content)
+}
+
+fn word_runs_text(
+    runs: &[&office_layout::Run],
+    default_size: f32,
+    default_weight: f32,
+    align: rune::Align,
+    theme: &Theme,
+) -> El {
+    let mut text = String::new();
+    let mut spans = Vec::new();
+    let mut strikes: Vec<(usize, usize, Option<rune::Color>)> = Vec::new();
+    for run in runs {
+        if run.image.is_some() {
+            if !run.text.trim().is_empty() {
+                text.push_str(&run.text);
+            }
+            continue;
+        }
+        let start = text.len();
+        text.push_str(&run.text);
+        let end = text.len();
+        if start >= end {
+            continue;
+        }
+        let mut span = rune::Span::new(start, end);
+        if run.style.bold {
+            span = span.weight(if default_weight >= 600.0 {
+                700.0
+            } else {
+                600.0
+            });
+        }
+        if run.style.italic {
+            span = span.italic();
+        }
+        let color = run
+            .style
+            .color
+            .as_deref()
+            .and_then(office_hex_color)
+            .unwrap_or(theme.foreground);
+        if run.style.color.is_some() {
+            span = span.color(color);
+        }
+        if run.style.underline {
+            span = span.underline(color);
+        }
+        if let Some(highlight) = run.style.highlight.as_deref().and_then(office_hex_color) {
+            span = span.bg(highlight, 2.0);
+        }
+        if let Some(half_points) = run.style.size_half_points {
+            let px = (f32::from(half_points) / 2.0 * 1.25).clamp(9.0, 48.0);
+            span = span.size(px);
+        }
+        if run.style.strike {
+            strikes.push((start, end, None));
+        }
+        spans.push(span);
+    }
+    let mut element = rune::text(text)
+        .font(TextStyle::new(default_size, default_weight).lh(default_size * 1.45))
+        .color(theme.foreground)
+        .w_full()
+        .wrap()
+        .align(align);
+    if !spans.is_empty() {
+        element = element.spans(spans);
+    }
+    if !strikes.is_empty() {
+        element = element.strikes(strikes);
+    }
+    element
+}
+
+fn office_hex_color(value: &str) -> Option<rune::Color> {
+    rune::theme::hex(value).or_else(|| {
+        let raw = value.trim().trim_start_matches('#');
+        (raw.len() == 6)
+            .then(|| rune::theme::hex(&format!("#{raw}")))
+            .flatten()
+    })
+}
+
+fn word_image_el(
+    app: &QraftApp,
+    layout: &office_layout::WordLayout,
+    run: &office_layout::Run,
+    theme: &Theme,
+) -> Option<El> {
+    let key = run.image.as_deref()?;
+    let image = layout.images.get(key)?;
+    let cache = app.image_cache.as_ref()?;
+    let loaded = cache.load(image.bytes.clone());
+    let width = run
+        .image_width_pt
+        .map_or(360.0, |pt| (pt * 1.2).clamp(40.0, 720.0));
+    let height = run
+        .image_height_pt
+        .map_or(width * 0.62, |pt| (pt * 1.2).clamp(24.0, 900.0));
+    Some(
+        rune::el()
+            .key(format!("office-word-image-{key}"))
+            .w(width)
+            .h(height)
+            .radius(4.0)
+            .border(1.0, theme.border)
+            .pixels_fit(loaded.pixels(), rune::SurfaceFit::Fit),
+    )
+}
+
+fn word_layout_table(
+    app: &QraftApp,
+    layout: &office_layout::WordLayout,
+    rows: &[Vec<office_layout::LayoutCell>],
+    theme: &Theme,
+) -> El {
+    let mut table = col().w_full().pb(10.0);
+    for (row_index, row_cells) in rows.iter().enumerate() {
+        let mut line = row().w_full().items_stretch();
+        for (column, cell) in row_cells.iter().enumerate() {
+            let mut cell_col = col()
+                .key(format!("office-word-cell-{row_index}-{column}"))
+                .grow(f32::from(cell.span.max(1)))
+                .min_w(70.0)
+                .gap(4.0)
+                .px(8.0)
+                .py(6.0)
+                .border(1.0, theme.border);
+            if let Some(shading) = cell.shading.as_deref().and_then(office_hex_color) {
+                cell_col = cell_col.fill(shading);
+            } else if row_index == 0 {
+                cell_col = cell_col.fill(theme.muted);
+            }
+            for paragraph in &cell.paragraphs {
+                cell_col = cell_col.child(word_layout_paragraph(app, layout, paragraph, theme));
+            }
+            line = line.child(cell_col);
+        }
+        table = table.child(line);
+    }
+    table
+}
+
+fn word_body_basic(word: &office::WordDoc, theme: &Theme, kit: &Kit, lang: Lang) -> El {
     if word.blocks.is_empty() {
         return empty_state(
             &icons::FileText,
@@ -4217,65 +4716,75 @@ fn markdown_preview_pane(
         let image_cache = app.image_cache.clone();
         let markdown_images = app.markdown_images.clone();
         let frame_base = base_dir.clone();
-        content = content.child(
-            Markdown::new(preview_source)
-                .key("markdown-preview")
-                .windowed(true)
-                .selectable(true)
-                .scroll_wide(true)
-                .missing_image(rune_kit::MissingImage::AltText)
-                .images(move |src| {
-                    let cache = image_cache.clone()?;
-                    let path = documents::markdown_image_path(src, base_dir.as_deref())?;
-                    let key = path.to_string_lossy().into_owned();
-                    let mut images = markdown_images.borrow_mut();
-                    if let Some(image) = images.get(&key) {
-                        return Some(image.clone());
-                    }
-                    if images.len() >= 64 {
-                        images.clear();
-                    }
-                    let image = cache.file(path, 360.0, 1.0);
-                    images.insert(key, image.clone());
-                    Some(image)
-                })
-                .image_frame(move |el, frame| {
-                    let image = frame.image.clone();
-                    let title = if frame.alt.is_empty() {
-                        frame.src.to_string()
-                    } else {
-                        frame.alt.to_string()
-                    };
-                    let src = frame.src.to_string();
-                    let el =
-                        el.key(format!("md-image:{src}"))
-                            .on_press(move |app: &mut QraftApp| {
-                                app.image_zoom.reset();
-                                app.markdown_image = Some(crate::app::MarkdownImagePreview {
-                                    title: title.clone(),
-                                    image: image.clone(),
-                                });
-                            });
-                    let mut menu = rune::ImageMenu::new(frame.image).address(src.clone());
-                    if let Some(path) = documents::markdown_image_path(&src, frame_base.as_deref())
-                    {
-                        menu = menu.file_name(src.clone()).save_path(path);
-                    }
-                    el.image_menu(menu)
-                })
-                .on_link_tx(|_app: &mut QraftApp, url: &str, tx: &mut Tx| {
-                    if !url.starts_with('#') {
-                        let _ = tx.open_url(url);
-                    }
-                })
-                .on_task_tx(
-                    |app: &mut QraftApp, _key: &str, marker: usize, checked: bool, _tx: &mut Tx| {
-                        documents::toggle_markdown_task(app, marker, checked);
-                    },
-                )
-                .style(rune_kit::MarkdownStyle::from_kit(&preview_kit))
-                .build(&preview_kit),
-        );
+        let find_highlights = documents::markdown_preview_find_highlights(state, &preview_source);
+        let mut preview = Markdown::new(preview_source)
+            .key("markdown-preview")
+            .windowed(true)
+            .selectable(true)
+            .scroll_wide(true)
+            .missing_image(rune_kit::MissingImage::AltText)
+            .images(move |src| {
+                let cache = image_cache.clone()?;
+                let path = documents::markdown_image_path(src, base_dir.as_deref())?;
+                let key = path.to_string_lossy().into_owned();
+                let mut images = markdown_images.borrow_mut();
+                if let Some(image) = images.get(&key) {
+                    return Some(image.clone());
+                }
+                if images.len() >= 64 {
+                    images.clear();
+                }
+                let image = cache.file(path, 360.0, 1.0);
+                images.insert(key, image.clone());
+                Some(image)
+            })
+            .image_frame(move |el, frame| {
+                let image = frame.image.clone();
+                let title = if frame.alt.is_empty() {
+                    frame.src.to_string()
+                } else {
+                    frame.alt.to_string()
+                };
+                let src = frame.src.to_string();
+                let el = el
+                    .key(format!("md-image:{src}"))
+                    .on_press(move |app: &mut QraftApp| {
+                        app.image_zoom.reset();
+                        app.markdown_image = Some(crate::app::MarkdownImagePreview {
+                            title: title.clone(),
+                            image: image.clone(),
+                        });
+                    });
+                let mut menu = rune::ImageMenu::new(frame.image).address(src.clone());
+                if let Some(path) = documents::markdown_image_path(&src, frame_base.as_deref()) {
+                    menu = menu.file_name(src.clone()).save_path(path);
+                }
+                el.image_menu(menu)
+            })
+            .on_link_tx(|_app: &mut QraftApp, url: &str, tx: &mut Tx| {
+                if !url.starts_with('#') {
+                    let _ = tx.open_url(url);
+                }
+            })
+            .on_task_tx(
+                |app: &mut QraftApp, _key: &str, marker: usize, checked: bool, _tx: &mut Tx| {
+                    documents::toggle_markdown_task(app, marker, checked);
+                },
+            )
+            .style(rune_kit::MarkdownStyle::from_kit(&preview_kit));
+        if !find_highlights.is_empty() {
+            preview = preview.highlights(find_highlights.into_iter().map(|(ranges, active)| {
+                let ranges: Vec<std::ops::Range<usize>> =
+                    ranges.into_iter().map(|(start, end)| start..end).collect();
+                let highlight = if active {
+                    rune_kit::Highlight::current()
+                } else {
+                    rune_kit::Highlight::new()
+                };
+                (ranges, highlight)
+            }));
+        }
+        content = content.child(preview.build(&preview_kit));
         let content = if state.markdown_narrow {
             row().w_full().justify_center().child(content.max_w(760.0))
         } else {
@@ -4714,6 +5223,16 @@ fn markdown_rich_actions(state: &ToolState, theme: &Theme, lang: Lang) -> El {
             matches!(block, rune::Block::Numbered(_)),
             theme,
             |app| documents::markdown_rich_toggle_block(app, rune::Block::Numbered(0)),
+        ))
+        .child(markdown_rich_action(
+            "md-rich-task",
+            bi(lang, "任务清单", "Task item"),
+            &icons::ListChecks,
+            false,
+            theme,
+            |app| {
+                documents::markdown_rich_toggle_task(app);
+            },
         ))
         .child(markdown_rich_action(
             "md-codeblock",

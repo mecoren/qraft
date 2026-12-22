@@ -1994,6 +1994,7 @@ fn office_ctrl_tab_cycles_document_tabs() {
             bytes: vec![1],
             ext: "xlsx".to_string(),
             doc: sheet.clone(),
+            layout: None,
             sheet_index: 0,
             slide_index: 0,
             edit_sheets: std::collections::BTreeMap::new(),
@@ -2158,8 +2159,12 @@ fn markdown_find_shortcut_opens_bar_and_escape_closes() {
         "Ctrl+F should open the Markdown find bar"
     );
     assert!(
-        runtime.find("markdown-source-pane").is_some(),
-        "opening find from preview should reveal the source pane"
+        runtime.find("markdown-preview-pane").is_some(),
+        "opening find from preview should keep the preview pane visible"
+    );
+    assert!(
+        runtime.find("markdown-source-pane").is_none(),
+        "preview find should not force a split view"
     );
     runtime.update(|state, _| {
         let find = &mut state.tool_state("markdown_editor").markdown_find;
@@ -2352,6 +2357,88 @@ fn editor_completion_bar_accepts_candidates_with_keyboard() {
     runtime.update(|state, _| {
         assert!(!state.editor.completion.open);
         assert!(state.tool_state("text_editor").input.text.ends_with("\nal"));
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn editor_language_service_definition_and_semantic_completion() {
+    let dir = std::env::temp_dir().join(format!(
+        "qraft-rune-editor-language-service-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.on_key = Some(app::QraftApp::on_key);
+    let source = "fn helper() -> i32 { 1 }\nfn main() {\n    helper()\n}\n";
+    let call_offset = source.rfind("helper").expect("call site") + 2;
+    runtime.update(move |state, _| {
+        state.open_tool("text_editor");
+        let active = state.editor.active;
+        if let Some(tab) = state.editor.tabs.get_mut(active) {
+            tab.language = Some("rust".to_string());
+        }
+        let editor = state.tool_state("text_editor");
+        editor.input = rune::TextEdit::new(source);
+        editor.input.set_selection(call_offset, call_offset);
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-diagnostics-badge").is_some());
+    assert!(runtime.find("editor-definition").is_some());
+
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Function(12),
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        let input = &state.tool_state("text_editor").input;
+        assert_eq!(
+            (input.anchor, input.focus),
+            (3, 9),
+            "F12 应选中 helper 定义名（helper 位于 3..9）"
+        );
+    });
+
+    // 语义补全：符号 format_json 优先于按长度排序的词法候选 formatter。
+    let text = "fn format_json() {}\nlet formatter = 1;\nfo";
+    runtime.update(|state, _| {
+        let editor = state.tool_state("text_editor");
+        editor.input = rune::TextEdit::new(text);
+        editor.input.set_selection(text.len(), text.len());
+    });
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Command(' '),
+        mods: rune::Mods {
+            cmd: true,
+            ctrl: true,
+            ..rune::Mods::default()
+        },
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-completion-bar").is_some());
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        assert!(
+            state
+                .tool_state("text_editor")
+                .input
+                .text
+                .ends_with("\nformat_json"),
+            "语言服务符号候选应排在词级候选前"
+        );
     });
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -3236,7 +3323,7 @@ fn markdown_rich_mode_renders_edits_and_syncs_source() {
 }
 
 #[test]
-fn markdown_rich_mode_falls_back_on_tables() {
+fn markdown_rich_mode_supports_tables_and_falls_back_on_html() {
     let dir = std::env::temp_dir().join(format!(
         "qraft-rune-md-rich-fallback-{}",
         std::process::id()
@@ -3266,13 +3353,41 @@ fn markdown_rich_mode_falls_back_on_tables() {
         let state = app.tool_state("markdown_editor");
         assert_eq!(
             state.markdown_view_mode,
+            crate::tools::documents::MarkdownViewMode::Rich
+        );
+        assert!(state.texts.contains_key("markdown_rich"));
+        assert!(
+            state.input.text.contains("| a | b |"),
+            "表格应可进入富文本模式并保持结构: {}",
+            state.input.text
+        );
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("markdown-rich-pane").is_some());
+    runtime.update(|app, _| {
+        let doc = "<div>raw</div>\n";
+        crate::tools::documents::set_markdown_view_mode(
+            app,
+            crate::tools::documents::MarkdownViewMode::Split,
+        );
+        {
+            let state = app.tool_state("markdown_editor");
+            state.input = rune::TextEdit::new(doc);
+            state.markdown_tabs[0].text = rune::TextEdit::new(doc);
+        }
+        crate::tools::documents::set_markdown_view_mode(
+            app,
+            crate::tools::documents::MarkdownViewMode::Rich,
+        );
+        let state = app.tool_state("markdown_editor");
+        assert_eq!(
+            state.markdown_view_mode,
             crate::tools::documents::MarkdownViewMode::Split
         );
         assert!(!state.texts.contains_key("markdown_rich"));
         assert!(state.error.is_none());
     });
     runtime.frame(0.0);
-    assert!(runtime.find("markdown-rich-pane").is_none());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -3436,6 +3551,148 @@ fn pdf_search_zoom_and_office_views_render() {
     runtime.frame(0.0);
     assert!(runtime.find("office-sheet-header").is_some());
     assert!(runtime.find("office-row-number-0").is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn office_word_layout_and_sheet_merge_render() {
+    use crate::logic::office::{OfficeDoc, SheetData, WordBlock, WordDoc, Workbook};
+    use crate::logic::office_layout::{
+        Alignment, LayoutBlock, LayoutCell, LayoutParagraph, MergeRange, OfficeLayout, Run,
+        RunStyle, SheetLayout, WordLayout,
+    };
+    let dir = std::env::temp_dir().join(format!("qraft-rune-office-layout-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let run = |text: &str, style: RunStyle| Run {
+        text: text.to_string(),
+        style,
+        image: None,
+        image_width_pt: None,
+        image_height_pt: None,
+    };
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        app.open_tool("office_editor");
+        let doc = OfficeDoc::Word(WordDoc {
+            blocks: vec![
+                WordBlock::Heading {
+                    level: 1,
+                    text: "标题".to_string(),
+                },
+                WordBlock::Paragraph("正文".to_string()),
+            ],
+            truncated: false,
+        });
+        let state = app.tool_state("office_editor");
+        state.document = Some(crate::tools::documents::LoadedDocument::Office(doc));
+        state.document_ext = "docx".to_string();
+        state.office_layout = Some(OfficeLayout {
+            word: Some(WordLayout {
+                blocks: vec![
+                    LayoutBlock::Paragraph(LayoutParagraph {
+                        level: 1,
+                        align: Alignment::Center,
+                        runs: vec![run(
+                            "标题",
+                            RunStyle {
+                                bold: true,
+                                size_half_points: Some(32),
+                                color: Some("#1F4E79".to_string()),
+                                ..RunStyle::default()
+                            },
+                        )],
+                        ..LayoutParagraph::default()
+                    }),
+                    LayoutBlock::Table {
+                        rows: vec![vec![LayoutCell {
+                            span: 2,
+                            shading: Some("#DDEBF7".to_string()),
+                            paragraphs: vec![LayoutParagraph {
+                                runs: vec![run("合并表头", RunStyle::default())],
+                                ..LayoutParagraph::default()
+                            }],
+                        }]],
+                    },
+                ],
+                images: std::collections::BTreeMap::new(),
+                truncated: false,
+            }),
+            sheets: Vec::new(),
+        });
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("office-word-page").is_some());
+    assert!(runtime.find("office-word-block-0").is_some());
+    assert!(runtime.find("office-word-block-1").is_some());
+    let a11y = runtime.accessibility_json().to_string();
+    assert!(
+        a11y.contains("\"role\":\"document\""),
+        "Word 版式页应暴露 document 角色: {a11y}"
+    );
+    assert!(
+        a11y.contains("\"role\":\"heading\"") && a11y.contains("标题"),
+        "Word 标题段应暴露 heading 角色与文本: {a11y}"
+    );
+
+    runtime.update(|app, _| {
+        let doc = OfficeDoc::Sheet(Workbook {
+            sheets: vec![SheetData {
+                name: "Data".to_string(),
+                rows: vec![
+                    vec!["A".to_string(), "B".to_string(), "C".to_string()],
+                    vec!["1".to_string(), "2".to_string(), "3".to_string()],
+                    vec!["x".to_string(), "y".to_string(), "z".to_string()],
+                ],
+                total_rows: 3,
+                total_cols: 3,
+                truncated: false,
+            }],
+            truncated: false,
+        });
+        let state = app.tool_state("office_editor");
+        state.document = Some(crate::tools::documents::LoadedDocument::Office(doc));
+        state.document_ext = "xlsx".to_string();
+        state.office_layout = Some(OfficeLayout {
+            word: None,
+            sheets: vec![SheetLayout {
+                col_widths: vec![12.0, 10.0, 8.0],
+                merges: vec![
+                    MergeRange {
+                        row: 0,
+                        col: 0,
+                        row_span: 2,
+                        col_span: 1,
+                    },
+                    MergeRange {
+                        row: 2,
+                        col: 0,
+                        row_span: 1,
+                        col_span: 2,
+                    },
+                ],
+            }],
+        });
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("office-sheet-header").is_some());
+    assert!(
+        runtime.find("office-cell-spacer-1-0").is_some(),
+        "行跨合并覆盖格应渲染同宽占位"
+    );
+    assert!(runtime.find("office-cell-2-0").is_some());
+    assert!(
+        runtime.find("office-cell-2-1").is_none(),
+        "同行跨列合并覆盖格不应重复渲染"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 

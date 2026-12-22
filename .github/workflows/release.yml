@@ -126,6 +126,12 @@ jobs:
       - name: Rune parity (release)
         run: node scripts/check-rune-parity.mjs --release
 
+      - name: Rune bilingual sweep
+        run: node scripts/check-rune-i18n.mjs
+
+      - name: Rune capability ledger
+        run: node scripts/check-rune-ledger.mjs
+
   build:
     name: Build ${{ matrix.platform }} (${{ matrix.arch }})
     needs: [audit, rune-parity]

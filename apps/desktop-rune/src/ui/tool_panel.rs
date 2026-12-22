@@ -1363,6 +1363,65 @@ fn editor_status_bar(
         )
         .build(kit, layers);
 
+    let service = if tab.large.is_none() {
+        Some(crate::logic::lang_service::language_snapshot(
+            &state.input.text,
+            language.as_deref(),
+        ))
+    } else {
+        None
+    };
+    let diagnostic_count = service
+        .as_ref()
+        .map_or(0, |snapshot| snapshot.diagnostics.len());
+    let symbol_count = service
+        .as_ref()
+        .map_or(0, |snapshot| snapshot.symbols.len());
+    let first_diagnostic = service
+        .as_ref()
+        .and_then(|snapshot| snapshot.diagnostics.first());
+    let diagnostic_color = if diagnostic_count == 0 {
+        theme.success
+    } else {
+        theme.destructive
+    };
+    let diagnostic_help = first_diagnostic.map_or_else(
+        || {
+            if lang.is_zh() {
+                format!("语言服务：{symbol_count} 个符号，无诊断")
+            } else {
+                format!("Language service: {symbol_count} symbols, no diagnostics")
+            }
+        },
+        |diagnostic| {
+            format!(
+                "{} {}:{} · {}",
+                diagnostic.message, diagnostic.line, diagnostic.column, diagnostic_count
+            )
+        },
+    );
+    let diagnostic_badge = row()
+        .key("editor-diagnostics-badge")
+        .role("status")
+        .label(diagnostic_help.clone())
+        .help(diagnostic_help)
+        .items_center()
+        .gap(3.0)
+        .child(glyph(
+            if diagnostic_count == 0 {
+                &icons::Check
+            } else {
+                &icons::TriangleAlert
+            },
+            12.0,
+            diagnostic_color,
+        ))
+        .child(
+            rune::text(diagnostic_count.to_string())
+                .font(ui::small())
+                .color(diagnostic_color),
+        );
+
     let editor_stats = stats(&state.input);
     let summary = if lang.is_zh() {
         format!(
@@ -1394,9 +1453,11 @@ fn editor_status_bar(
                 .child(language_trigger),
         )
         .child(
-            rune::text(summary)
-                .font(ui::small())
-                .color(theme.muted_foreground),
+            row().items_center().gap(8.0).child(diagnostic_badge).child(
+                rune::text(summary)
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
+            ),
         )
 }
 
@@ -5990,6 +6051,7 @@ fn editor_card(
     if !is_large {
         actions = actions
             .child(editor_completion_action(theme, lang))
+            .child(editor_definition_action(theme, lang))
             .child(icon_action_tx(
                 &icons::Save,
                 bi(lang, "保存", "Save"),
@@ -6863,6 +6925,10 @@ fn editor_key(app: &mut QraftApp, event: &KeyEvent, _tx: &mut Tx) -> bool {
         .unwrap_or("txt")
         .to_string();
 
+    // F12 无修饰键，必须在“仅处理组合键”的分支之前接走。
+    if event.key == Key::Function(12) && !alt && !shift {
+        return crate::tools::editor::goto_definition(app);
+    }
     if alt && !primary {
         return match event.key {
             Key::Up => {
@@ -6911,6 +6977,30 @@ fn current_editor_text(app: &QraftApp) -> String {
 
 fn active_tab_path(app: &QraftApp) -> Option<&std::path::Path> {
     app.editor.active_tab().and_then(|tab| tab.path.as_deref())
+}
+
+fn editor_definition_action(theme: &Theme, lang: Lang) -> El {
+    let label = bi(lang, "转到定义 (F12)", "Go to definition (F12)");
+    rune::el()
+        .key("editor-definition")
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .press_on_return()
+        .help(label.to_string())
+        .size(22.0, 20.0)
+        .center()
+        .radius(6.0)
+        .cursor(rune::Cursor::Pointer)
+        .hover(theme.foreground.alpha(0.06))
+        .press(theme.foreground.alpha(0.12))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
+        .on_press(|app: &mut QraftApp, tx: &mut Tx| {
+            if crate::tools::editor::goto_definition(app) {
+                tx.focus("text-editor-code", true);
+            }
+        })
+        .child(glyph(&icons::FileCode, 13.0, theme.muted_foreground))
 }
 
 fn editor_completion_action(theme: &Theme, lang: Lang) -> El {

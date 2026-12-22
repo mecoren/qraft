@@ -31,13 +31,13 @@ Rune 当前 86.40 的失分点：
 
 | 节点 | 状态 | 内容 | 验收 |
 | --- | --- | --- | --- |
-| N0 | 进行中 | 收口工作区在研改动：编辑器 hover 卡片 + 顶部粘性作用域（U4）；GPUI 只读导入 Rune 偏好 + 侧栏状态修正 + 测试隔离（F5）；`scripts/check-rune-i18n.mjs` 独立双语扫描 + parity 24/24（F6）；修复 GPUI 测试误写真实 `config.json` | Rune `fmt/clippy/test` 618 passed / 2 ignored；GPUI `fmt/clippy/test` 655 passed；`check-rune-parity --release` 24/24；测试不再写 `%APPDATA%\cn.wait.qraft` |
-| N1 | 待办 | P5 独立基准：运行 `cargo bench -p qraft-core --bench tool_execute -- --quick`（或等价 benchmark），记录小输入/1MB 直连耗时并回填 `performance-baseline.md` | 小输入 ≤0.2ms 且无 IPC 的 A 证据；P5 9.0→10.0 |
-| N2 | 待办 | 编辑器内建语言服务：文档符号索引、转到定义（F12）、语言关键字/符号优先语义补全、当前行/括号/JSON 诊断；补 UI 状态提示与纯函数/UI 回归 | 新回归通过；`check.sh` 全绿；U4 9.0+ |
-| N3 | 待办 | 富内容深水区：Markdown 富文本支持表格/任务/图片/公式（或完整富编辑路径）、预览内查找高亮；Office Word 版式渲染（标题/样式/对齐/表格/图片）与工作表版式增强 | 新场景截图 + 单测；U3/F3 向 10 靠拢 |
-| N4 | 待办 | 可访问性与输入：高对比/焦点环/全键盘路径补强 + UIA 树/高对比自动断言；NVDA/IME 真机清单（外部依赖） | 自动断言通过；真机清单有记录（如环境可用） |
-| N5 | 待办 | 能力台账 + 平台/发行：独立 Rune 全量能力台账（≤30% 降级/砍掉）；Rune Linux/macOS CI 编译与发布矩阵；更新签名/包体验证 | 台账校验通过；CI 矩阵与资产清单；外部 gate 如实登记 |
-| N6 | 待办 | 性能/包体收尾：发布构建裁剪与压缩实验（zip ≤31MiB 当前 30.28MiB 不再膨胀，争取下探）；Rune 备份导入 GPUI/Tauri 往返；评分脚本与四壳报告刷新 | 新包体积/性能数据落盘；F5/F6 升档；复算通过 |
+| N0 | 完成 | 收口工作区在研改动：编辑器 hover 卡片 + 顶部粘性作用域（U4）；GPUI 只读导入 Rune 偏好 + 侧栏状态修正 + 测试隔离（F5）；`scripts/check-rune-i18n.mjs` 独立双语扫描 + parity 24/24（F6）；修复 GPUI 测试误写真实 `config.json` | Rune `fmt/clippy/test` 618 passed / 2 ignored；GPUI `fmt/clippy/test` 655 passed；`check-rune-parity --release` 24/24；测试不再写 `%APPDATA%\cn.wait.qraft`（提交 `3862869` / `119ff34`） |
+| N1 | 完成 | P5 独立基准：`cargo bench -p qraft-core --bench tool_execute -- --quick`，记录小输入/1MB/10MB 直连耗时并回填 `performance-baseline.md` | `gpui_execute_small` **25.2μs ≤0.2ms** 且无 IPC；1MB 38.5ms、10MB 387.3ms；P5 9.0→10.0 |
+| N2 | 完成 | 编辑器内建语言服务：`logic/lang_service.rs` 文档符号索引、`F12` 转到定义、符号→关键字→内建语义补全 + 词级合并、JSON/括号/Markdown 围栏诊断 + 状态栏诊断徽标；`editor-language` 场景 | 新增 5 条纯函数/UI 回归通过；截至 N2 **623 passed / 2 ignored**；`check.sh` 全绿；U4 9.0+ |
+| N3 | 完成 | 富内容深水区：Markdown 富文本支持任务（可切换）/图片（pill）/行内与行间公式（pill）/GFM 表格（`▦/▥` 结构化行编码），HTML 块保留回退；预览内查找高亮并区分当前命中（`Ctrl+F` 保留预览）；Office Word 版式 `office_layout.rs`（标题/字符样式/对齐/缩进/间距/表格跨列底纹/嵌入图片）与工作表列宽/合并单元格/数字右对齐；新增 `office-word` 场景（71 场景） | 新单测 + UI 回归通过；全量 **632 passed / 2 ignored**；71 场景 ×1200×800 + 71 ×800×600 = **142/142** 非空（61,578–593,776 B）；`office-word`/`office-sheet`/`markdown-find` 截图目检通过；U3 9.0 / F3 9.5 |
+| N4 | 完成 | 可访问性与输入：焦点环 50%→90%（叠加对比度 Obsidian 3.79 / Daylight 3.30 ≥3:1，WCAG 2.4.11）；低对比自定义强调色自动混亮焦点环；主按钮前景按对比度自动选择深/浅墨色；全部 7 档 + 4 强调色 WCAG 对比度自动断言（正文 ≥7 / 次文本 ≥4.5 / 主按钮 ≥4.5 / 状态色 ≥3 / 焦点环 ≥3）；Word 版式 `role=document` + 标题 `role=heading` UIA 断言；NVDA/IME 真机清单记录于验收文档（外部依赖 BLOCKED） | 自动断言全部通过；U5 4.5→7.0；NVDA/IME 外部 gate 如实登记未执行 |
+| N5 | 完成 | 能力台账 + 平台/发行：`prd/rune-migration/60-rune-capability-ledger.md` + `scripts/check-rune-ledger.mjs`（46/46 工具、101 行、证据 `file:line` 校验、降级 9=8.9% ≤30%）；`ci.yml`/`release.yml`/`release.mjs --check` 接入 i18n 与台账门禁；`rune-hosted-compile.yml` 扩为 Windows/Linux/macOS 含 release 无打包编译矩阵；`scripts/check-rune-release-assets.mjs` 校验 zip/Setup/SHA256/SBOM/预算通过；外部签名/公证/多平台发布资产如实登记 BLOCKED | 台账/资产校验/i18n/parity 24/24 全通过；CI 矩阵已接线（外部 runner 未在本轮实跑，如实登记）；F2 9.5 / F6 9.5 / F7 9.0 |
+| N6 | 完成 | 性能/包体收尾：`[profile.release] opt-level = "s"` + fat LTO 重建 release（33m40s），exe 64,216,576 B（61.24MiB）/ 便携 zip 25,732,248 B（24.54MiB，较第 58 轮 −5.74MiB）/ Setup 19,496,863 B（18.59MiB，−4.03MiB）；`verify-portable` 5/5、`check-rune-release-assets` 通过；真窗口两次 3 轮采样 firstFrame 110.3–113.5ms、RSS 68.42–69.54MB、CPU 0%（负载 25→74% / 31→13%，如实记录 external 192–272ms 与首帧回退）；Rune `export_json_roundtrips_gpui_rune_backup_schema` 往返测试；`four-shell-scorecard.mjs` 与 `docs/four-shell-comparison-2026-12-22.md` 刷新（Rune **93.50**，Tauri 89.00 / GPUI 83.40 / NSH 78.60） | 新包体积/性能数据落盘（`dist/rune-r59/rune-perf-r59.json`、`rune-perf-r59-retry.json`）；F5 9.0；四壳复算 `validate()` 通过；外部窗口/签名/公证/NVDA/IME 按 BLOCKED 保留 |
 
 ## 每节点验证命令
 

@@ -3050,7 +3050,30 @@ pub fn word_completions(text: &str, caret: usize, limit: usize) -> Vec<String> {
     words
 }
 
-/// 打开词级补全；没有候选时给出提示并返回 `false`。
+/// 内建语言服务补全：符号 → 关键字 → 内建函数优先，再合并文档词级候选。
+#[must_use]
+pub fn language_completions(
+    text: &str,
+    caret: usize,
+    language: Option<&str>,
+    limit: usize,
+) -> Vec<String> {
+    let mut items = crate::logic::lang_service::semantic_completions(text, caret, language, limit);
+    if items.len() >= limit {
+        return items;
+    }
+    for word in word_completions(text, caret, limit) {
+        if !items.contains(&word) {
+            items.push(word);
+        }
+        if items.len() >= limit {
+            break;
+        }
+    }
+    items
+}
+
+/// 打开词级/语言服务补全；没有候选时给出提示并返回 `false`。
 pub fn open_completion(app: &mut QraftApp) -> bool {
     if app
         .editor
@@ -3060,12 +3083,18 @@ pub fn open_completion(app: &mut QraftApp) -> bool {
         notify_read_only(app);
         return false;
     }
+    let language = active_language(app).map(ToOwned::to_owned);
     let Some((prefix_start, prefix, items)) = ({
         let Some(state) = app.tools.get("text_editor") else {
             return false;
         };
         let caret = state.input.focus.min(state.input.text.len());
-        let items = word_completions(&state.input.text, caret, COMPLETION_MAX_ITEMS);
+        let items = language_completions(
+            &state.input.text,
+            caret,
+            language.as_deref(),
+            COMPLETION_MAX_ITEMS,
+        );
         let Some((start, prefix)) = completion_prefix_at(&state.input.text, caret) else {
             app.editor.completion = CompletionState::default();
             return false;
@@ -3108,6 +3137,7 @@ pub fn refresh_completion(app: &mut QraftApp) {
     if !app.editor.completion.open {
         return;
     }
+    let language = active_language(app).map(ToOwned::to_owned);
     let snapshot = {
         let Some(state) = app.tools.get("text_editor") else {
             return;
@@ -3115,7 +3145,12 @@ pub fn refresh_completion(app: &mut QraftApp) {
         let caret = state.input.focus.min(state.input.text.len());
         match completion_prefix_at(&state.input.text, caret) {
             Some((start, prefix)) if prefix.chars().count() >= COMPLETION_MIN_PREFIX => {
-                let items = word_completions(&state.input.text, caret, COMPLETION_MAX_ITEMS);
+                let items = language_completions(
+                    &state.input.text,
+                    caret,
+                    language.as_deref(),
+                    COMPLETION_MAX_ITEMS,
+                );
                 Some((start, prefix.to_string(), items))
             }
             _ => None,
@@ -5858,6 +5893,62 @@ pub fn submit_goto(app: &mut QraftApp) -> bool {
         return false;
     };
     goto_line(app, line)
+}
+
+/// F12：跳到光标处标识符的文档内定义并选中符号名；找不到时提示并返回 `false`。
+pub fn goto_definition(app: &mut QraftApp) -> bool {
+    let language = active_language(app).map(ToOwned::to_owned);
+    let definition = {
+        let Some(state) = app.tools.get("text_editor") else {
+            return false;
+        };
+        crate::logic::lang_service::definition_for(
+            &state.input.text,
+            state.input.focus,
+            language.as_deref(),
+        )
+    };
+    let Some(definition) = definition else {
+        app.notify(
+            bi(app.lang, "未找到定义", "No definition found").to_string(),
+            bi(
+                app.lang,
+                "将光标放在函数/类型/变量标识符上再按 F12",
+                "Place the caret on a function, type or variable identifier and press F12",
+            )
+            .to_string(),
+        );
+        return false;
+    };
+    let text = current_text(app);
+    let Some(line_start) = crate::logic::lang_service::line_start_byte(&text, definition.line)
+    else {
+        return false;
+    };
+    let line_end = text[line_start..]
+        .find('\n')
+        .map_or(text.len(), |offset| line_start + offset);
+    let column_offset: usize = text[line_start..line_end]
+        .chars()
+        .take(definition.column.saturating_sub(1))
+        .map(char::len_utf8)
+        .sum();
+    let start = (line_start + column_offset).min(text.len());
+    let end = (start + definition.name.len()).min(line_end);
+    record_nav(app);
+    let state = app.tool_state("text_editor");
+    state.input.clear_extra_carets();
+    state.input.set_selection(start, end);
+    state.input.focused = true;
+    app.editor.goto.open = false;
+    app.notify(
+        bi(app.lang, "已转到定义", "Jumped to definition").to_string(),
+        format!(
+            "{} · {}:{}",
+            definition.name, definition.line, definition.column
+        ),
+    );
+    true
 }
 
 /// 当前匹配在全部命中中的 0-based 序号（用于 `k / n` 状态显示）。

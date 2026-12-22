@@ -10,9 +10,14 @@
 mod generated;
 
 #[allow(unused_imports)]
-pub use generated::{Category, DEFAULT_TOOL_ID, ENTRIES, Entry};
+pub use generated::{CUT_TOOL_IDS, Category, DEFAULT_TOOL_ID, ENTRIES, Entry};
 
 use crate::i18n::{self, Lang};
+
+/// 是否属于已砍掉工具（与 GPUI `catalog::is_cut` 同口径，NSH 共享 GPUI `prefs.rs` 需要）。
+pub fn is_cut(id: &str) -> bool {
+    CUT_TOOL_IDS.contains(&id)
+}
 
 /// 按 id 查条目（48 项线性查找，避免维护第二份索引）。
 pub fn find(id: &str) -> Option<&'static Entry> {

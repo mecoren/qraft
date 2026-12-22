@@ -37,6 +37,7 @@ pub mod json_ops;
 /// JSON 语法诊断与修复（与 GPUI / Tauri 同一实现）。
 #[path = "../../desktop-gpui/src/ui/tools/json_repair.rs"]
 pub mod json_repair;
+pub mod lang_service;
 #[path = "../../desktop-gpui/src/logic/list_compare.rs"]
 pub mod list_compare;
 #[path = "../../desktop-gpui/src/logic/lorem.rs"]
@@ -54,6 +55,7 @@ pub mod office;
 #[path = "../../desktop-gpui/src/logic/office_edit.rs"]
 pub mod office_edit;
 pub mod office_export;
+pub mod office_layout;
 #[path = "../../desktop-gpui/src/logic/password.rs"]
 pub mod password;
 #[path = "../../desktop-gpui/src/logic/pdf.rs"]

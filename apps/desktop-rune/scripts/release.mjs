@@ -89,11 +89,23 @@ function check() {
   ]) {
     if (!workflow.includes(anchor)) fail(`rune-compile.yml 缺少发版接线：${anchor}`);
   }
-  // 静态对齐门禁本身也跑一遍（版本/工具/快捷键/发版接线）。
+  // 静态对齐门禁本身也跑一遍（版本/工具/快捷键/发版接线/双语/能力台账）。
   run(
     'rune parity (static)',
     process.execPath,
     [join(ROOT, 'scripts/check-rune-parity.mjs'), '--release'],
+    ROOT,
+  );
+  run(
+    'rune bilingual sweep',
+    process.execPath,
+    [join(ROOT, 'scripts/check-rune-i18n.mjs')],
+    ROOT,
+  );
+  run(
+    'rune capability ledger',
+    process.execPath,
+    [join(ROOT, 'scripts/check-rune-ledger.mjs')],
     ROOT,
   );
   report();

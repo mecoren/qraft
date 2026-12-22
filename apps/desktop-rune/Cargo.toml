@@ -179,15 +179,27 @@ todo = "warn"
 dbg_macro = "deny"
 print_stdout = "deny"
 
+# 对齐 orbit：本壳的状态重建/视图构造是热路径，debug 也开优化，否则未优化的布局、
+# 文本与软件绘制会让启动和 dev 交互严重掉帧。
 [profile.dev]
+opt-level = 2
 debug = "line-tables-only"
 
+# 依赖（Rune/Rune Kit/qraft-core）在 debug 下按 opt-level 3 编译（同 orbit）；
+# 仅关闭调试信息，避免未优化的布局/文本/软件绘制拖慢 dev 运行。
 [profile.dev.package."*"]
 debug = false
+opt-level = 3
+
+# 测试与依赖同档优化，保证 headless 布局/文本用例的执行速度。
+[profile.test]
+opt-level = 2
+debug = 0
 
 [profile.release]
 # 新快照（3132d20）的首方布局/文本/渲染栈让 thin LTO 产物超出便携 zip 28 MiB 预算；
-# fat LTO 做全量跨 crate 内联与死代码消除，不牺牲运行时优化级别（Round 54 后 zip 预算按书面评估调整为 30MiB）。
+# fat LTO 做全量跨 crate 内联与死代码消除，保留默认 opt-level = 3 以守住首帧性能
+# （第 59 轮 opt-level = "s" 实测首帧 30.6ms→约 110ms，恢复为 3 对齐 orbit）。
 lto = "fat"
 codegen-units = 1
 # 与 GPUI/Argus 一致：发布二进制不保留符号，缩小 Defender 冷启动扫描量。

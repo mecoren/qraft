@@ -335,6 +335,8 @@ pub struct ToolState {
     pub pdf_close_confirm: Option<usize>,
     /// 当前激活 Office 文档的原始字节（编辑写回与标签快照读内存）。
     pub office_bytes: Vec<u8>,
+    /// 当前激活 Office 文档的版式解析（Word 样式/对齐/表格/图片与工作表列宽/合并单元格）。
+    pub office_layout: Option<crate::logic::office_layout::OfficeLayout>,
     /// Office 多文档标签快照（含当前标签；切换/关闭前先写回活动字段）。
     pub office_tabs: Vec<documents::OfficeTab>,
     pub active_office_tab: usize,
@@ -532,6 +534,7 @@ impl ToolState {
             active_pdf_tab: 0,
             pdf_close_confirm: None,
             office_bytes: Vec::new(),
+            office_layout: None,
             office_tabs: Vec::new(),
             active_office_tab: 0,
             sheet_index: 0,
@@ -694,6 +697,7 @@ impl ToolState {
         self.slide_index = 0;
         self.office_edit_mode = false;
         self.office_bytes.clear();
+        self.office_layout = None;
         self.office_tabs.clear();
         self.active_office_tab = 0;
         self.saved_text.clear();

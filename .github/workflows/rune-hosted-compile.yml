@@ -1,10 +1,11 @@
-# 托管 runner 的 rune 编译诊断。
+# 托管 runner 的 rune 编译诊断（Windows / Linux / macOS 三平台矩阵）。
 #
 # rune 未发布到 crates.io，`apps/desktop-rune` 通过 path 依赖固定快照。自托管
 # `rune-dev` runner 预置快照并承担正式发版门禁；本工作流用
 # `scripts/fetch-rune-snapshot.sh` 按 commit 浅克隆到仓库兄弟目录，验证干净
-# checkout 能否编译。首次运行可能存在平台依赖差异，因此标记为诊断
-# （continue-on-error），不阻塞发布；结果用于决定是否把托管 runner 升级为正式门禁。
+# checkout 能否在 Windows/Linux/macOS 编译（含 release 无打包编译）。首次运行可能
+# 存在平台依赖差异，因此标记为诊断（continue-on-error），不阻塞发布；结果用于决定
+# 是否把托管 runner 升级为正式门禁。便携 zip / Setup 安装器仍只从 Windows 发布。
 name: Rune hosted compile (diagnostic)
 
 on:
@@ -40,6 +41,11 @@ jobs:
         working-directory: apps/desktop-rune
         run: bash scripts/check.sh
 
+      - name: Release compile (no packaging)
+        shell: bash
+        working-directory: apps/desktop-rune
+        run: cargo build --release --locked --no-default-features
+
   linux:
     name: Linux hosted (cargo check)
     runs-on: ubuntu-latest
@@ -66,6 +72,10 @@ jobs:
         working-directory: apps/desktop-rune
         run: cargo check --all-targets
 
+      - name: Release compile (no packaging)
+        working-directory: apps/desktop-rune
+        run: cargo build --release --locked --no-default-features
+
   macos:
     name: macOS hosted (cargo check)
     runs-on: macos-latest
@@ -83,3 +93,7 @@ jobs:
       - name: Cargo check
         working-directory: apps/desktop-rune
         run: cargo check --all-targets
+
+      - name: Release compile (no packaging)
+        working-directory: apps/desktop-rune
+        run: cargo build --release --locked --no-default-features

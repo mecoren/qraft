@@ -84,6 +84,28 @@ fn hex_color(value: &str) -> Color {
     rune::theme::hex(value).unwrap_or(Color::TRANSPARENT)
 }
 
+/// WCAG 2.x 相对对比度（两个不透明线性 sRGB 颜色）。
+fn relative_contrast(a: Color, b: Color) -> f32 {
+    let la = a.luminance();
+    let lb = b.luminance();
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// 焦点环颜色：以 90% 不透明度叠在底色上时对比度不足 3:1 则逐步混入亮色，保证键盘焦点可见。
+fn accessible_focus_ring(accent: Color, canvas: Color) -> Color {
+    if relative_contrast(canvas.mix(accent, 0.9), canvas) >= 3.0 {
+        return accent;
+    }
+    let light = hex_color("#FAFAFB");
+    for step in 1..=10 {
+        let candidate = accent.mix(light, step as f32 * 0.08);
+        if relative_contrast(canvas.mix(candidate, 0.9), canvas) >= 3.0 {
+            return candidate;
+        }
+    }
+    light
+}
+
 /// 解析后的主题 token（应用层自绘用）。
 #[derive(Clone, Copy, Debug)]
 #[allow(dead_code)]
@@ -192,7 +214,7 @@ impl Theme {
             accent: hover,
             accent_foreground: ink,
             primary: accent,
-            primary_foreground: ink,
+            primary_foreground: hex_color("#FAFAFB"),
             border: hairline,
             input: hairline,
             ring: accent,
@@ -316,11 +338,15 @@ impl Theme {
         let input_line = Color::WHITE.alpha(0.15);
         let hover = Color::WHITE.alpha(0.05);
         let selected = accent.alpha(0.18);
-        let primary_foreground = if accent.luminance() > 0.45 {
-            hex_color("#0E0E10")
-        } else {
-            hex_color("#FAFAFB")
-        };
+        // 高对比：在深/浅前景中取与主色对比度更高者，保证按钮文字达到 WCAG AA（≥4.5:1）。
+        let dark_ink = hex_color("#0E0E10");
+        let light_ink = hex_color("#FAFAFB");
+        let primary_foreground =
+            if relative_contrast(accent, dark_ink) >= relative_contrast(accent, light_ink) {
+                dark_ink
+            } else {
+                light_ink
+            };
 
         Self {
             light: false,
@@ -349,7 +375,7 @@ impl Theme {
             primary_foreground,
             border: hairline,
             input: input_line,
-            ring: accent,
+            ring: accessible_focus_ring(accent, canvas),
             destructive: urgent,
             success: ok,
             warning: warn,
@@ -689,15 +715,66 @@ mod tests {
         assert_eq!(theme.primary.hex(), accent.hex());
         assert_eq!(theme.ring.hex(), accent.hex());
         assert_eq!(theme.sidebar_primary.hex(), accent.hex());
-        assert_eq!(theme.primary_foreground.hex(), "#fafafbff");
+        assert_eq!(
+            theme.primary_foreground.hex(),
+            "#0e0e10ff",
+            "中亮强调色应自动选深色前景以满足 ≥4.5:1 对比度"
+        );
 
         let light_accent = parse_accent("#fde047").expect("valid light accent");
         let light_theme = Theme::build(PaletteId::Custom, true, Some(light_accent));
         assert_eq!(light_theme.primary.hex(), light_accent.hex());
         assert_eq!(light_theme.primary_foreground.hex(), "#0e0e10ff");
 
+        let dark_accent = parse_accent("#1d4ed8").expect("valid dark accent");
+        let dark_theme = Theme::build(PaletteId::Custom, true, Some(dark_accent));
+        assert_eq!(dark_theme.primary_foreground.hex(), "#fafafbff");
+
         let fallback = Theme::build(PaletteId::Custom, true, None);
         assert_eq!(fallback.primary.hex(), "#3b82f6ff");
+    }
+
+    #[test]
+    fn all_palettes_meet_wcag_contrast_and_focus_ring_thresholds() {
+        let mut cases = vec![
+            ("obsidian", Theme::build(PaletteId::Obsidian, true, None)),
+            ("daylight", Theme::build(PaletteId::Daylight, false, None)),
+            ("deep-sea", Theme::build(PaletteId::DeepSea, true, None)),
+            ("twilight", Theme::build(PaletteId::Twilight, true, None)),
+            (
+                "emerald-night",
+                Theme::build(PaletteId::EmeraldNight, true, None),
+            ),
+            ("custom", Theme::build(PaletteId::Custom, true, None)),
+        ];
+        for accent in ["#10b981", "#1d4ed8", "#fde047", "#e11d48"] {
+            let parsed = parse_accent(accent).expect("valid accent");
+            cases.push((
+                "custom-accent",
+                Theme::build(PaletteId::Custom, true, Some(parsed)),
+            ));
+        }
+        for (name, theme) in cases {
+            let fg = relative_contrast(theme.foreground, theme.background);
+            assert!(fg >= 7.0, "{name}: 正文对比度 {fg:.2} 应 ≥7:1");
+            let muted = relative_contrast(theme.muted_foreground, theme.background);
+            assert!(muted >= 4.5, "{name}: 次文本对比度 {muted:.2} 应 ≥4.5:1");
+            let primary = relative_contrast(theme.primary, theme.primary_foreground);
+            assert!(
+                primary >= 4.5,
+                "{name}: 主按钮文字对比度 {primary:.2} 应 ≥4.5:1"
+            );
+            let ring = relative_contrast(theme.background.mix(theme.ring, 0.9), theme.background);
+            assert!(ring >= 3.0, "{name}: 焦点环对比度 {ring:.2} 应 ≥3:1");
+            for (label, color) in [
+                ("destructive", theme.destructive),
+                ("success", theme.success),
+                ("warning", theme.warning),
+            ] {
+                let ratio = relative_contrast(color, theme.background);
+                assert!(ratio >= 3.0, "{name}: {label} 对比度 {ratio:.2} 应 ≥3:1");
+            }
+        }
     }
 
     #[test]
