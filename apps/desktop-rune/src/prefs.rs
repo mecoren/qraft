@@ -126,8 +126,12 @@ pub struct Prefs {
     /// small / standard / large / xlarge / xxlarge
     pub font_scale: String,
     /// UI 字族；空串表示跟随系统默认（Segoe UI）。
+    /// `fontUi` 是 GPUI `prefs.json` 的字段名，读取时兼容，写出仍用 `fontFamily`。
+    #[serde(alias = "fontUi")]
     pub font_family: String,
     /// 代码字族；空串表示 Cascadia Code。
+    /// `fontMono` 是 GPUI `prefs.json` 的字段名，读取时兼容，写出仍用 `codeFontFamily`。
+    #[serde(alias = "fontMono")]
     pub code_font_family: String,
     /// light / regular / medium / semibold / bold
     pub font_weight: String,
@@ -647,7 +651,11 @@ pub fn import_from_shells() -> Result<ImportSummary, String> {
     let appdata = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .ok_or_else(|| "APPDATA is not set".to_string())?;
-    let dir = appdata.join("cn.wait.qraft");
+    import_from_dir(&appdata.join("cn.wait.qraft"))
+}
+
+/// 从指定共享数据目录只读导入；测试与无头验证用。
+fn import_from_dir(dir: &std::path::Path) -> Result<ImportSummary, String> {
     let mut summary = ImportSummary::default();
 
     if let Ok(text) = fs::read_to_string(dir.join("prefs.json"))
@@ -1030,6 +1038,94 @@ mod tests {
         assert_eq!(summary.palette.as_deref(), Some("obsidian"));
         assert!(summary.sources.contains(&"GPUI".to_string()));
         assert!(summary.sources.contains(&"Tauri".to_string()));
+    }
+
+    #[test]
+    fn from_export_json_accepts_gpui_prefs_shape_without_changing_published_keys() {
+        let gpui = serde_json::json!({
+            "version": 1,
+            "language": "en-US",
+            "palette": "deep-sea",
+            "themeMode": "dark",
+            "sidebarCollapsed": true,
+            "favorites": ["base64_codec"],
+            "recents": ["json_formatter"],
+            "expandedCategories": ["text"],
+            "smartDetection": true,
+            "fontUi": "Inter",
+            "fontMono": "JetBrains Mono",
+            "fontScale": "large",
+            "fontWeight": "semibold",
+            "windows": { "main": { "x": 1 } },
+            "updatedAt": 42,
+            "source": "gpui"
+        });
+        let imported = Prefs::from_export_json(&gpui.to_string()).expect("GPUI prefs should parse");
+        assert_eq!(imported.language, "en-US");
+        assert_eq!(imported.palette, "deep-sea");
+        assert!(imported.sidebar_collapsed);
+        assert_eq!(imported.favorites, vec!["base64_codec"]);
+        assert_eq!(imported.recents, vec!["json_formatter"]);
+        assert_eq!(imported.expanded_categories, vec!["text"]);
+        assert!(imported.smart_detection);
+        assert_eq!(imported.font_family, "Inter");
+        assert_eq!(imported.code_font_family, "JetBrains Mono");
+        assert_eq!(imported.font_scale, "large");
+        assert_eq!(imported.font_weight, "semibold");
+
+        // Published Rune format keeps its own field names and version.
+        let value = serde_json::to_value(&imported).expect("serialize");
+        assert_eq!(value["version"], PREFS_VERSION);
+        assert_eq!(value["fontFamily"], "Inter");
+        assert_eq!(value["codeFontFamily"], "JetBrains Mono");
+        assert!(value.get("fontUi").is_none());
+        assert!(value.get("fontMono").is_none());
+    }
+
+    #[test]
+    fn import_from_dir_reads_gpui_and_tauri_without_writing_back() {
+        let dir = TempDataDir::new("import-shells");
+        let gpui_prefs = dir.path().join("prefs.json");
+        let tauri_config = dir.path().join("config.json");
+        let gpui_text = serde_json::json!({
+            "version": 1,
+            "favorites": ["base64_codec", "unknown_tool"],
+            "recents": ["json_formatter"],
+            "palette": "obsidian",
+            "fontUi": "Inter"
+        })
+        .to_string();
+        let tauri_text = serde_json::json!({
+            "favorites": [{"toolId": "certificate_decoder"}],
+            "tool_prefs": { "shell_ui": { "recents": ["base64_codec"] } }
+        })
+        .to_string();
+        fs::write(&gpui_prefs, &gpui_text).expect("write gpui");
+        fs::write(&tauri_config, &tauri_text).expect("write tauri");
+
+        let summary = import_from_dir(dir.path()).expect("import");
+        assert_eq!(
+            summary.favorites,
+            vec![
+                "base64_codec".to_string(),
+                "certificate_decoder".to_string()
+            ]
+        );
+        assert_eq!(
+            summary.recents,
+            vec!["json_formatter".to_string(), "base64_codec".to_string()]
+        );
+        assert_eq!(summary.palette.as_deref(), Some("obsidian"));
+        assert!(summary.sources.contains(&"GPUI".to_string()));
+        assert!(summary.sources.contains(&"Tauri".to_string()));
+        assert_eq!(
+            fs::read_to_string(&gpui_prefs).expect("unchanged"),
+            gpui_text
+        );
+        assert_eq!(
+            fs::read_to_string(&tauri_config).expect("unchanged"),
+            tauri_text
+        );
     }
 
     #[test]

@@ -3310,10 +3310,7 @@ fn write_pdf(app: &mut QraftApp, tx: &mut Tx, bytes: Vec<u8>, saved_label: &'sta
                 state.pdf_edit_status = None;
                 stash_active_pdf(state);
             }
-            app.notify(
-                bi(app.lang, saved_label, "Saved").to_string(),
-                path.display().to_string(),
-            );
+            app.notify(saved_label.to_string(), path.display().to_string());
             // 写入内容流/表单后重渲染当前页，预览立刻反映落盘结果。
             let index = app
                 .tools
@@ -3362,7 +3359,8 @@ pub fn save_pdf_form(app: &mut QraftApp, tx: &mut Tx) {
                 state.pdf_edit_status =
                     (!outcome.errors.is_empty()).then(|| outcome.errors.join("; "));
             }
-            write_pdf(app, tx, outcome.bytes, "表单已保存");
+            let label = bi(app.lang, "表单已保存", "Form saved");
+            write_pdf(app, tx, outcome.bytes, label);
         }
         Err(error) => {
             if let Some(state) = app.tools.get_mut("pdf_editor") {
@@ -3415,7 +3413,8 @@ pub fn write_pdf_overlays(app: &mut QraftApp, tx: &mut Tx) {
                 state.pdf_edit_status =
                     (!outcome.errors.is_empty()).then(|| outcome.errors.join("; "));
             }
-            write_pdf(app, tx, outcome.bytes, "标注已写入");
+            let label = bi(app.lang, "标注已写入", "Annotations written");
+            write_pdf(app, tx, outcome.bytes, label);
         }
         Err(error) => {
             if let Some(state) = app.tools.get_mut("pdf_editor") {

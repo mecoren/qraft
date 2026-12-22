@@ -381,6 +381,53 @@ pub struct CompletionState {
     pub prefix: String,
 }
 
+/// 悬停符号的语义分类（提示卡徽标与内建文档匹配用）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoverCategory {
+    Keyword,
+    Builtin,
+    Function,
+    Property,
+    Identifier,
+    Number,
+    String,
+}
+
+/// 一次指针悬停解析出的符号信息。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HoverInfo {
+    /// 悬停词（标识符、数字字面量或带引号字符串）。
+    pub word: String,
+    /// 词在正文中的字节范围 `[start, end)`，用于锚定提示卡矩形。
+    pub span_start: usize,
+    pub span_end: usize,
+    /// 1-based 行号。
+    pub line: usize,
+    /// 全文出现次数（数字与字符串字面量为 1）。
+    pub occurrences: usize,
+    pub category: HoverCategory,
+    /// 内建说明 `(中文, 英文)`。
+    pub doc: Option<(&'static str, &'static str)>,
+}
+
+/// 粘性作用域头的类别（Markdown 标题 / 声明头 / 普通块）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopeKind {
+    Heading,
+    Declaration,
+    Block,
+}
+
+/// 编辑器顶部粘性作用域条的内容。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopeHeader {
+    /// 头部所在 0-based 行号。
+    pub line: usize,
+    /// 归一化后的单行头文本。
+    pub text: String,
+    pub kind: ScopeKind,
+}
+
 /// 文档缩略图（Minimap）单桶：`indent` / `width` 均为 0–1 归一化值。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MinimapBucket {
@@ -417,6 +464,8 @@ pub struct EditorWorkspace {
     pub goto: GotoLine,
     /// 词级补全弹层（`Ctrl+Space` / 工具栏触发）。
     pub completion: CompletionState,
+    /// 指针悬停符号提示（`None` 表示未悬停在可解析 token 上）。
+    pub hover: Option<HoverInfo>,
     /// `CodeEditor` 布局/滚动句柄（缩略图视口高亮与跳转行定位）。
     pub layout: rune_kit::CodeLayoutHandle,
     pub highlighter: Highlighter,
@@ -463,6 +512,7 @@ impl Default for EditorWorkspace {
             find: FindOptions::default(),
             goto: GotoLine::default(),
             completion: CompletionState::default(),
+            hover: None,
             layout: rune_kit::CodeLayoutHandle::new(),
             highlighter: Highlighter::builtin(),
             sidebar_visible: true,
@@ -1556,6 +1606,7 @@ pub fn new_tab(app: &mut QraftApp) {
     stash_active(app);
     record_nav(app);
     app.editor.completion = CompletionState::default();
+    app.editor.hover = None;
     let index = app.editor.tabs.len() + 1;
     let id = app.editor.alloc_id();
     let indent = default_indent(app);
@@ -1578,6 +1629,7 @@ pub fn switch(app: &mut QraftApp, index: usize) {
     record_nav(app);
     app.editor.active = index;
     app.editor.completion = CompletionState::default();
+    app.editor.hover = None;
     app.editor.external_change = None;
     let text = app.editor.tabs[index].text.clone();
     let path = app.editor.tabs[index].path.clone();
@@ -2542,6 +2594,7 @@ pub fn close_tab(app: &mut QraftApp, index: usize) -> bool {
     if index >= app.editor.tabs.len() {
         return !app.editor.tabs.is_empty();
     }
+    app.editor.hover = None;
     // 活动标签以 ToolState 为准；关闭前把它并入已关闭快照，供 Ctrl+Shift+T 重开。
     let active_text = if index == app.editor.active {
         Some(current_text(app))
@@ -3156,6 +3209,2238 @@ pub fn accept_completion_at(app: &mut QraftApp, index: usize) -> bool {
     }
     app.editor.completion.selected = index;
     accept_completion(app)
+}
+
+/// 悬停提示内建文档条目：按语言族命中，`word` 精确匹配。
+struct HoverDoc {
+    word: &'static str,
+    family: &'static str,
+    category: HoverCategory,
+    zh: &'static str,
+    en: &'static str,
+}
+
+use HoverCategory::{Builtin as DocBuiltin, Keyword as DocKeyword};
+
+/// 悬停提示的内建关键字 / 类型 / 标准库文档表。
+const HOVER_DOCS: &[HoverDoc] = &[
+    // Rust
+    HoverDoc {
+        word: "fn",
+        family: "rust",
+        category: DocKeyword,
+        zh: "函数定义",
+        en: "Function definition",
+    },
+    HoverDoc {
+        word: "let",
+        family: "rust",
+        category: DocKeyword,
+        zh: "绑定不可变变量",
+        en: "Bind an immutable variable",
+    },
+    HoverDoc {
+        word: "mut",
+        family: "rust",
+        category: DocKeyword,
+        zh: "声明可变绑定",
+        en: "Mark a binding as mutable",
+    },
+    HoverDoc {
+        word: "pub",
+        family: "rust",
+        category: DocKeyword,
+        zh: "公开可见性修饰符",
+        en: "Public visibility modifier",
+    },
+    HoverDoc {
+        word: "struct",
+        family: "rust",
+        category: DocKeyword,
+        zh: "定义结构体",
+        en: "Define a struct",
+    },
+    HoverDoc {
+        word: "enum",
+        family: "rust",
+        category: DocKeyword,
+        zh: "定义枚举",
+        en: "Define an enum",
+    },
+    HoverDoc {
+        word: "trait",
+        family: "rust",
+        category: DocKeyword,
+        zh: "定义特征（接口）",
+        en: "Define a trait",
+    },
+    HoverDoc {
+        word: "impl",
+        family: "rust",
+        category: DocKeyword,
+        zh: "为类型实现方法或特征",
+        en: "Implement methods or traits for a type",
+    },
+    HoverDoc {
+        word: "match",
+        family: "rust",
+        category: DocKeyword,
+        zh: "穷尽式模式匹配",
+        en: "Exhaustive pattern matching",
+    },
+    HoverDoc {
+        word: "if",
+        family: "rust",
+        category: DocKeyword,
+        zh: "条件分支",
+        en: "Conditional branch",
+    },
+    HoverDoc {
+        word: "else",
+        family: "rust",
+        category: DocKeyword,
+        zh: "否则分支",
+        en: "Fallback branch",
+    },
+    HoverDoc {
+        word: "while",
+        family: "rust",
+        category: DocKeyword,
+        zh: "条件循环",
+        en: "Conditional loop",
+    },
+    HoverDoc {
+        word: "for",
+        family: "rust",
+        category: DocKeyword,
+        zh: "遍历迭代器",
+        en: "Iterate over an iterator",
+    },
+    HoverDoc {
+        word: "loop",
+        family: "rust",
+        category: DocKeyword,
+        zh: "无限循环",
+        en: "Infinite loop",
+    },
+    HoverDoc {
+        word: "return",
+        family: "rust",
+        category: DocKeyword,
+        zh: "提前返回",
+        en: "Return early",
+    },
+    HoverDoc {
+        word: "use",
+        family: "rust",
+        category: DocKeyword,
+        zh: "导入路径到作用域",
+        en: "Bring a path into scope",
+    },
+    HoverDoc {
+        word: "mod",
+        family: "rust",
+        category: DocKeyword,
+        zh: "定义或声明模块",
+        en: "Define or declare a module",
+    },
+    HoverDoc {
+        word: "crate",
+        family: "rust",
+        category: DocKeyword,
+        zh: "当前 crate 根路径",
+        en: "Path rooted at the current crate",
+    },
+    HoverDoc {
+        word: "super",
+        family: "rust",
+        category: DocKeyword,
+        zh: "父模块路径",
+        en: "Parent module path",
+    },
+    HoverDoc {
+        word: "self",
+        family: "rust",
+        category: DocKeyword,
+        zh: "当前实例或模块自身",
+        en: "Current instance or module",
+    },
+    HoverDoc {
+        word: "Self",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "当前实现类型的别名",
+        en: "Alias for the implementing type",
+    },
+    HoverDoc {
+        word: "async",
+        family: "rust",
+        category: DocKeyword,
+        zh: "异步函数或代码块",
+        en: "Asynchronous function or block",
+    },
+    HoverDoc {
+        word: "await",
+        family: "rust",
+        category: DocKeyword,
+        zh: "等待异步结果",
+        en: "Await an asynchronous result",
+    },
+    HoverDoc {
+        word: "move",
+        family: "rust",
+        category: DocKeyword,
+        zh: "按值捕获到闭包",
+        en: "Capture variables by value in a closure",
+    },
+    HoverDoc {
+        word: "dyn",
+        family: "rust",
+        category: DocKeyword,
+        zh: "动态分发特征对象",
+        en: "Dynamic dispatch trait object",
+    },
+    HoverDoc {
+        word: "where",
+        family: "rust",
+        category: DocKeyword,
+        zh: "泛型约束子句",
+        en: "Generic bounds clause",
+    },
+    HoverDoc {
+        word: "unsafe",
+        family: "rust",
+        category: DocKeyword,
+        zh: "标记需要人工保证安全性的代码",
+        en: "Mark code whose safety must be upheld manually",
+    },
+    HoverDoc {
+        word: "const",
+        family: "rust",
+        category: DocKeyword,
+        zh: "编译期常量或常量函数",
+        en: "Compile-time constant or const fn",
+    },
+    HoverDoc {
+        word: "static",
+        family: "rust",
+        category: DocKeyword,
+        zh: "全局静态项",
+        en: "Global static item",
+    },
+    HoverDoc {
+        word: "type",
+        family: "rust",
+        category: DocKeyword,
+        zh: "类型别名",
+        en: "Type alias",
+    },
+    HoverDoc {
+        word: "ref",
+        family: "rust",
+        category: DocKeyword,
+        zh: "模式中按引用绑定",
+        en: "Bind by reference in a pattern",
+    },
+    HoverDoc {
+        word: "as",
+        family: "rust",
+        category: DocKeyword,
+        zh: "类型转换或导入别名",
+        en: "Type cast or import alias",
+    },
+    HoverDoc {
+        word: "Option",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "可选值：`Some(T)` 或 `None`",
+        en: "Optional value: `Some(T)` or `None`",
+    },
+    HoverDoc {
+        word: "Result",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "可失败结果：`Ok(T)` 或 `Err(E)`",
+        en: "Fallible result: `Ok(T)` or `Err(E)`",
+    },
+    HoverDoc {
+        word: "Vec",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "可增长堆分配数组",
+        en: "Growable heap-allocated vector",
+    },
+    HoverDoc {
+        word: "String",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "拥有所有权的 UTF-8 字符串",
+        en: "Owned UTF-8 string",
+    },
+    HoverDoc {
+        word: "Box",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "堆分配且拥有所有权的指针",
+        en: "Owned heap-allocated pointer",
+    },
+    HoverDoc {
+        word: "Rc",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "单线程引用计数智能指针",
+        en: "Single-threaded reference-counted pointer",
+    },
+    HoverDoc {
+        word: "Arc",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "原子引用计数智能指针",
+        en: "Atomically reference-counted pointer",
+    },
+    HoverDoc {
+        word: "HashMap",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "哈希表映射",
+        en: "Hash map",
+    },
+    HoverDoc {
+        word: "Some",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "`Option` 的有值分支",
+        en: "Present variant of `Option`",
+    },
+    HoverDoc {
+        word: "None",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "`Option` 的空值分支",
+        en: "Empty variant of `Option`",
+    },
+    HoverDoc {
+        word: "Ok",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "`Result` 的成功分支",
+        en: "Success variant of `Result`",
+    },
+    HoverDoc {
+        word: "Err",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "`Result` 的错误分支",
+        en: "Error variant of `Result`",
+    },
+    HoverDoc {
+        word: "usize",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "指针宽度无符号整数",
+        en: "Pointer-sized unsigned integer",
+    },
+    HoverDoc {
+        word: "u32",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "32 位无符号整数",
+        en: "32-bit unsigned integer",
+    },
+    HoverDoc {
+        word: "i32",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "32 位有符号整数",
+        en: "32-bit signed integer",
+    },
+    HoverDoc {
+        word: "f64",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "64 位双精度浮点数",
+        en: "64-bit floating point number",
+    },
+    HoverDoc {
+        word: "bool",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "布尔类型：`true` / `false`",
+        en: "Boolean type: `true` / `false`",
+    },
+    HoverDoc {
+        word: "str",
+        family: "rust",
+        category: DocBuiltin,
+        zh: "不可变 UTF-8 字符串切片",
+        en: "Immutable UTF-8 string slice",
+    },
+    // JavaScript / TypeScript
+    HoverDoc {
+        word: "function",
+        family: "js",
+        category: DocKeyword,
+        zh: "函数声明或表达式",
+        en: "Function declaration or expression",
+    },
+    HoverDoc {
+        word: "const",
+        family: "js",
+        category: DocKeyword,
+        zh: "块级只读常量绑定",
+        en: "Block-scoped constant binding",
+    },
+    HoverDoc {
+        word: "let",
+        family: "js",
+        category: DocKeyword,
+        zh: "块级可变变量绑定",
+        en: "Block-scoped mutable binding",
+    },
+    HoverDoc {
+        word: "var",
+        family: "js",
+        category: DocKeyword,
+        zh: "函数作用域变量声明",
+        en: "Function-scoped variable declaration",
+    },
+    HoverDoc {
+        word: "class",
+        family: "js",
+        category: DocKeyword,
+        zh: "类声明",
+        en: "Class declaration",
+    },
+    HoverDoc {
+        word: "extends",
+        family: "js",
+        category: DocKeyword,
+        zh: "继承父类",
+        en: "Extend a base class",
+    },
+    HoverDoc {
+        word: "implements",
+        family: "js",
+        category: DocKeyword,
+        zh: "实现接口（TypeScript）",
+        en: "Implement an interface (TypeScript)",
+    },
+    HoverDoc {
+        word: "interface",
+        family: "js",
+        category: DocKeyword,
+        zh: "接口声明（TypeScript）",
+        en: "Interface declaration (TypeScript)",
+    },
+    HoverDoc {
+        word: "type",
+        family: "js",
+        category: DocKeyword,
+        zh: "类型别名（TypeScript）",
+        en: "Type alias (TypeScript)",
+    },
+    HoverDoc {
+        word: "import",
+        family: "js",
+        category: DocKeyword,
+        zh: "导入模块",
+        en: "Import a module",
+    },
+    HoverDoc {
+        word: "export",
+        family: "js",
+        category: DocKeyword,
+        zh: "导出模块成员",
+        en: "Export module members",
+    },
+    HoverDoc {
+        word: "from",
+        family: "js",
+        category: DocKeyword,
+        zh: "导入来源子句",
+        en: "Import source clause",
+    },
+    HoverDoc {
+        word: "default",
+        family: "js",
+        category: DocKeyword,
+        zh: "默认导出或 switch 默认分支",
+        en: "Default export or switch fallback",
+    },
+    HoverDoc {
+        word: "async",
+        family: "js",
+        category: DocKeyword,
+        zh: "异步函数",
+        en: "Asynchronous function",
+    },
+    HoverDoc {
+        word: "await",
+        family: "js",
+        category: DocKeyword,
+        zh: "等待 Promise 完成",
+        en: "Wait for a Promise to settle",
+    },
+    HoverDoc {
+        word: "return",
+        family: "js",
+        category: DocKeyword,
+        zh: "返回函数结果",
+        en: "Return a function result",
+    },
+    HoverDoc {
+        word: "if",
+        family: "js",
+        category: DocKeyword,
+        zh: "条件分支",
+        en: "Conditional branch",
+    },
+    HoverDoc {
+        word: "else",
+        family: "js",
+        category: DocKeyword,
+        zh: "否则分支",
+        en: "Fallback branch",
+    },
+    HoverDoc {
+        word: "for",
+        family: "js",
+        category: DocKeyword,
+        zh: "循环语句",
+        en: "Loop statement",
+    },
+    HoverDoc {
+        word: "while",
+        family: "js",
+        category: DocKeyword,
+        zh: "条件循环",
+        en: "Conditional loop",
+    },
+    HoverDoc {
+        word: "switch",
+        family: "js",
+        category: DocKeyword,
+        zh: "多分支选择",
+        en: "Multi-way branch",
+    },
+    HoverDoc {
+        word: "case",
+        family: "js",
+        category: DocKeyword,
+        zh: "switch 分支标签",
+        en: "Switch case label",
+    },
+    HoverDoc {
+        word: "try",
+        family: "js",
+        category: DocKeyword,
+        zh: "异常捕获块",
+        en: "Exception handling block",
+    },
+    HoverDoc {
+        word: "catch",
+        family: "js",
+        category: DocKeyword,
+        zh: "捕获异常",
+        en: "Catch an exception",
+    },
+    HoverDoc {
+        word: "throw",
+        family: "js",
+        category: DocKeyword,
+        zh: "抛出异常",
+        en: "Throw an error",
+    },
+    HoverDoc {
+        word: "new",
+        family: "js",
+        category: DocKeyword,
+        zh: "构造实例",
+        en: "Construct an instance",
+    },
+    HoverDoc {
+        word: "this",
+        family: "js",
+        category: DocKeyword,
+        zh: "当前调用上下文",
+        en: "Current invocation context",
+    },
+    HoverDoc {
+        word: "super",
+        family: "js",
+        category: DocKeyword,
+        zh: "父类引用",
+        en: "Base class reference",
+    },
+    HoverDoc {
+        word: "typeof",
+        family: "js",
+        category: DocKeyword,
+        zh: "运行时类型查询",
+        en: "Runtime type query",
+    },
+    HoverDoc {
+        word: "instanceof",
+        family: "js",
+        category: DocKeyword,
+        zh: "原型链类型判断",
+        en: "Prototype chain check",
+    },
+    HoverDoc {
+        word: "in",
+        family: "js",
+        category: DocKeyword,
+        zh: "属性存在或遍历键",
+        en: "Property check or key iteration",
+    },
+    HoverDoc {
+        word: "of",
+        family: "js",
+        category: DocKeyword,
+        zh: "遍历可迭代值",
+        en: "Iterate over an iterable",
+    },
+    HoverDoc {
+        word: "void",
+        family: "js",
+        category: DocKeyword,
+        zh: "无返回值类型或求值丢弃",
+        en: "No-return type or discard a value",
+    },
+    HoverDoc {
+        word: "null",
+        family: "js",
+        category: DocKeyword,
+        zh: "显式空值",
+        en: "Explicit empty value",
+    },
+    HoverDoc {
+        word: "undefined",
+        family: "js",
+        category: DocKeyword,
+        zh: "未定义值",
+        en: "Undefined value",
+    },
+    HoverDoc {
+        word: "string",
+        family: "js",
+        category: DocBuiltin,
+        zh: "字符串类型",
+        en: "String type",
+    },
+    HoverDoc {
+        word: "number",
+        family: "js",
+        category: DocBuiltin,
+        zh: "双精度数字类型",
+        en: "Double-precision number type",
+    },
+    HoverDoc {
+        word: "boolean",
+        family: "js",
+        category: DocBuiltin,
+        zh: "布尔类型",
+        en: "Boolean type",
+    },
+    HoverDoc {
+        word: "unknown",
+        family: "js",
+        category: DocBuiltin,
+        zh: "安全未知类型（TypeScript）",
+        en: "Safe unknown type (TypeScript)",
+    },
+    HoverDoc {
+        word: "never",
+        family: "js",
+        category: DocBuiltin,
+        zh: "永不返回的类型（TypeScript）",
+        en: "Never-returning type (TypeScript)",
+    },
+    HoverDoc {
+        word: "any",
+        family: "js",
+        category: DocBuiltin,
+        zh: "关闭类型检查的任意类型（TypeScript）",
+        en: "Unchecked any type (TypeScript)",
+    },
+    HoverDoc {
+        word: "Promise",
+        family: "js",
+        category: DocBuiltin,
+        zh: "异步结果容器",
+        en: "Asynchronous result container",
+    },
+    HoverDoc {
+        word: "Array",
+        family: "js",
+        category: DocBuiltin,
+        zh: "数组类型与构造器",
+        en: "Array type and constructor",
+    },
+    HoverDoc {
+        word: "Record",
+        family: "js",
+        category: DocBuiltin,
+        zh: "键值映射类型（TypeScript）",
+        en: "Key-value record type (TypeScript)",
+    },
+    HoverDoc {
+        word: "Map",
+        family: "js",
+        category: DocBuiltin,
+        zh: "键值映射集合",
+        en: "Key-value map collection",
+    },
+    HoverDoc {
+        word: "Set",
+        family: "js",
+        category: DocBuiltin,
+        zh: "唯一值集合",
+        en: "Collection of unique values",
+    },
+    HoverDoc {
+        word: "JSON",
+        family: "js",
+        category: DocBuiltin,
+        zh: "JSON 序列化与解析全局对象",
+        en: "Global JSON serialization and parsing object",
+    },
+    // Python
+    HoverDoc {
+        word: "def",
+        family: "python",
+        category: DocKeyword,
+        zh: "定义函数",
+        en: "Define a function",
+    },
+    HoverDoc {
+        word: "class",
+        family: "python",
+        category: DocKeyword,
+        zh: "定义类",
+        en: "Define a class",
+    },
+    HoverDoc {
+        word: "import",
+        family: "python",
+        category: DocKeyword,
+        zh: "导入模块",
+        en: "Import a module",
+    },
+    HoverDoc {
+        word: "from",
+        family: "python",
+        category: DocKeyword,
+        zh: "从模块导入名称",
+        en: "Import names from a module",
+    },
+    HoverDoc {
+        word: "as",
+        family: "python",
+        category: DocKeyword,
+        zh: "导入或上下文别名",
+        en: "Import or context alias",
+    },
+    HoverDoc {
+        word: "return",
+        family: "python",
+        category: DocKeyword,
+        zh: "返回函数结果",
+        en: "Return a function result",
+    },
+    HoverDoc {
+        word: "yield",
+        family: "python",
+        category: DocKeyword,
+        zh: "产出生成器值",
+        en: "Yield a generator value",
+    },
+    HoverDoc {
+        word: "if",
+        family: "python",
+        category: DocKeyword,
+        zh: "条件分支",
+        en: "Conditional branch",
+    },
+    HoverDoc {
+        word: "elif",
+        family: "python",
+        category: DocKeyword,
+        zh: "否则如果分支",
+        en: "Else-if branch",
+    },
+    HoverDoc {
+        word: "else",
+        family: "python",
+        category: DocKeyword,
+        zh: "否则分支",
+        en: "Fallback branch",
+    },
+    HoverDoc {
+        word: "for",
+        family: "python",
+        category: DocKeyword,
+        zh: "遍历可迭代对象",
+        en: "Iterate over an iterable",
+    },
+    HoverDoc {
+        word: "while",
+        family: "python",
+        category: DocKeyword,
+        zh: "条件循环",
+        en: "Conditional loop",
+    },
+    HoverDoc {
+        word: "in",
+        family: "python",
+        category: DocKeyword,
+        zh: "成员或遍历判断",
+        en: "Membership test or iteration",
+    },
+    HoverDoc {
+        word: "not",
+        family: "python",
+        category: DocKeyword,
+        zh: "逻辑非",
+        en: "Logical negation",
+    },
+    HoverDoc {
+        word: "and",
+        family: "python",
+        category: DocKeyword,
+        zh: "逻辑与",
+        en: "Logical and",
+    },
+    HoverDoc {
+        word: "or",
+        family: "python",
+        category: DocKeyword,
+        zh: "逻辑或",
+        en: "Logical or",
+    },
+    HoverDoc {
+        word: "is",
+        family: "python",
+        category: DocKeyword,
+        zh: "对象身份比较",
+        en: "Identity comparison",
+    },
+    HoverDoc {
+        word: "None",
+        family: "python",
+        category: DocKeyword,
+        zh: "空值单例",
+        en: "Null singleton",
+    },
+    HoverDoc {
+        word: "True",
+        family: "python",
+        category: DocKeyword,
+        zh: "布尔真值",
+        en: "Boolean true",
+    },
+    HoverDoc {
+        word: "False",
+        family: "python",
+        category: DocKeyword,
+        zh: "布尔假值",
+        en: "Boolean false",
+    },
+    HoverDoc {
+        word: "async",
+        family: "python",
+        category: DocKeyword,
+        zh: "异步函数或上下文",
+        en: "Asynchronous function or context",
+    },
+    HoverDoc {
+        word: "await",
+        family: "python",
+        category: DocKeyword,
+        zh: "等待协程结果",
+        en: "Await a coroutine",
+    },
+    HoverDoc {
+        word: "lambda",
+        family: "python",
+        category: DocKeyword,
+        zh: "匿名函数表达式",
+        en: "Anonymous function expression",
+    },
+    HoverDoc {
+        word: "try",
+        family: "python",
+        category: DocKeyword,
+        zh: "异常捕获块",
+        en: "Exception handling block",
+    },
+    HoverDoc {
+        word: "except",
+        family: "python",
+        category: DocKeyword,
+        zh: "捕获异常分支",
+        en: "Exception handler",
+    },
+    HoverDoc {
+        word: "finally",
+        family: "python",
+        category: DocKeyword,
+        zh: "收尾执行块",
+        en: "Cleanup block",
+    },
+    HoverDoc {
+        word: "raise",
+        family: "python",
+        category: DocKeyword,
+        zh: "抛出异常",
+        en: "Raise an exception",
+    },
+    HoverDoc {
+        word: "with",
+        family: "python",
+        category: DocKeyword,
+        zh: "上下文管理器块",
+        en: "Context manager block",
+    },
+    HoverDoc {
+        word: "pass",
+        family: "python",
+        category: DocKeyword,
+        zh: "空语句占位",
+        en: "No-op placeholder statement",
+    },
+    HoverDoc {
+        word: "list",
+        family: "python",
+        category: DocBuiltin,
+        zh: "有序可变列表",
+        en: "Mutable ordered list",
+    },
+    HoverDoc {
+        word: "dict",
+        family: "python",
+        category: DocBuiltin,
+        zh: "键值字典",
+        en: "Key-value dictionary",
+    },
+    HoverDoc {
+        word: "set",
+        family: "python",
+        category: DocBuiltin,
+        zh: "唯一值集合",
+        en: "Set of unique values",
+    },
+    HoverDoc {
+        word: "tuple",
+        family: "python",
+        category: DocBuiltin,
+        zh: "不可变元组",
+        en: "Immutable tuple",
+    },
+    HoverDoc {
+        word: "str",
+        family: "python",
+        category: DocBuiltin,
+        zh: "Unicode 字符串类型",
+        en: "Unicode string type",
+    },
+    HoverDoc {
+        word: "int",
+        family: "python",
+        category: DocBuiltin,
+        zh: "任意精度整数类型",
+        en: "Arbitrary-precision integer type",
+    },
+    HoverDoc {
+        word: "float",
+        family: "python",
+        category: DocBuiltin,
+        zh: "浮点数类型",
+        en: "Floating-point type",
+    },
+    HoverDoc {
+        word: "bool",
+        family: "python",
+        category: DocBuiltin,
+        zh: "布尔类型",
+        en: "Boolean type",
+    },
+    HoverDoc {
+        word: "self",
+        family: "python",
+        category: DocKeyword,
+        zh: "实例方法的首个参数",
+        en: "First parameter of an instance method",
+    },
+    // Go
+    HoverDoc {
+        word: "func",
+        family: "go",
+        category: DocKeyword,
+        zh: "函数或方法定义",
+        en: "Function or method definition",
+    },
+    HoverDoc {
+        word: "package",
+        family: "go",
+        category: DocKeyword,
+        zh: "包声明",
+        en: "Package declaration",
+    },
+    HoverDoc {
+        word: "import",
+        family: "go",
+        category: DocKeyword,
+        zh: "导入包",
+        en: "Import packages",
+    },
+    HoverDoc {
+        word: "var",
+        family: "go",
+        category: DocKeyword,
+        zh: "变量声明",
+        en: "Variable declaration",
+    },
+    HoverDoc {
+        word: "const",
+        family: "go",
+        category: DocKeyword,
+        zh: "常量声明",
+        en: "Constant declaration",
+    },
+    HoverDoc {
+        word: "type",
+        family: "go",
+        category: DocKeyword,
+        zh: "类型定义或别名",
+        en: "Type definition or alias",
+    },
+    HoverDoc {
+        word: "struct",
+        family: "go",
+        category: DocKeyword,
+        zh: "结构体类型",
+        en: "Struct type",
+    },
+    HoverDoc {
+        word: "interface",
+        family: "go",
+        category: DocKeyword,
+        zh: "接口类型",
+        en: "Interface type",
+    },
+    HoverDoc {
+        word: "map",
+        family: "go",
+        category: DocKeyword,
+        zh: "映射类型",
+        en: "Map type",
+    },
+    HoverDoc {
+        word: "chan",
+        family: "go",
+        category: DocKeyword,
+        zh: "通道类型",
+        en: "Channel type",
+    },
+    HoverDoc {
+        word: "go",
+        family: "go",
+        category: DocKeyword,
+        zh: "启动并发协程",
+        en: "Start a concurrent goroutine",
+    },
+    HoverDoc {
+        word: "defer",
+        family: "go",
+        category: DocKeyword,
+        zh: "延迟到函数返回时执行",
+        en: "Defer execution until function return",
+    },
+    HoverDoc {
+        word: "select",
+        family: "go",
+        category: DocKeyword,
+        zh: "多通道等待选择",
+        en: "Wait on multiple channel operations",
+    },
+    HoverDoc {
+        word: "range",
+        family: "go",
+        category: DocKeyword,
+        zh: "遍历切片、映射或通道",
+        en: "Iterate over a slice, map, or channel",
+    },
+    HoverDoc {
+        word: "return",
+        family: "go",
+        category: DocKeyword,
+        zh: "返回函数结果",
+        en: "Return a function result",
+    },
+    HoverDoc {
+        word: "nil",
+        family: "go",
+        category: DocKeyword,
+        zh: "零值空引用",
+        en: "Zero value null reference",
+    },
+    HoverDoc {
+        word: "error",
+        family: "go",
+        category: DocBuiltin,
+        zh: "标准错误接口",
+        en: "Standard error interface",
+    },
+    HoverDoc {
+        word: "string",
+        family: "go",
+        category: DocBuiltin,
+        zh: "不可变字节字符串",
+        en: "Immutable byte string",
+    },
+    HoverDoc {
+        word: "int",
+        family: "go",
+        category: DocBuiltin,
+        zh: "平台相关有符号整数",
+        en: "Platform-sized signed integer",
+    },
+    HoverDoc {
+        word: "float64",
+        family: "go",
+        category: DocBuiltin,
+        zh: "64 位浮点数",
+        en: "64-bit floating-point number",
+    },
+    HoverDoc {
+        word: "bool",
+        family: "go",
+        category: DocBuiltin,
+        zh: "布尔类型",
+        en: "Boolean type",
+    },
+    HoverDoc {
+        word: "make",
+        family: "go",
+        category: DocBuiltin,
+        zh: "创建切片、映射或通道",
+        en: "Allocate a slice, map, or channel",
+    },
+    HoverDoc {
+        word: "len",
+        family: "go",
+        category: DocBuiltin,
+        zh: "返回长度",
+        en: "Return the length",
+    },
+    HoverDoc {
+        word: "append",
+        family: "go",
+        category: DocBuiltin,
+        zh: "向切片追加元素",
+        en: "Append elements to a slice",
+    },
+    // JSON / YAML
+    HoverDoc {
+        word: "true",
+        family: "json",
+        category: DocKeyword,
+        zh: "布尔真值",
+        en: "Boolean true",
+    },
+    HoverDoc {
+        word: "false",
+        family: "json",
+        category: DocKeyword,
+        zh: "布尔假值",
+        en: "Boolean false",
+    },
+    HoverDoc {
+        word: "null",
+        family: "json",
+        category: DocKeyword,
+        zh: "空值",
+        en: "Null value",
+    },
+    HoverDoc {
+        word: "true",
+        family: "yaml",
+        category: DocKeyword,
+        zh: "布尔真值",
+        en: "Boolean true",
+    },
+    HoverDoc {
+        word: "false",
+        family: "yaml",
+        category: DocKeyword,
+        zh: "布尔假值",
+        en: "Boolean false",
+    },
+    HoverDoc {
+        word: "null",
+        family: "yaml",
+        category: DocKeyword,
+        zh: "空值",
+        en: "Null value",
+    },
+    // SQL
+    HoverDoc {
+        word: "select",
+        family: "sql",
+        category: DocKeyword,
+        zh: "查询结果集",
+        en: "Query a result set",
+    },
+    HoverDoc {
+        word: "from",
+        family: "sql",
+        category: DocKeyword,
+        zh: "指定数据来源表",
+        en: "Specify source tables",
+    },
+    HoverDoc {
+        word: "where",
+        family: "sql",
+        category: DocKeyword,
+        zh: "过滤行条件",
+        en: "Filter rows",
+    },
+    HoverDoc {
+        word: "insert",
+        family: "sql",
+        category: DocKeyword,
+        zh: "插入行",
+        en: "Insert rows",
+    },
+    HoverDoc {
+        word: "into",
+        family: "sql",
+        category: DocKeyword,
+        zh: "指定目标表",
+        en: "Specify the target table",
+    },
+    HoverDoc {
+        word: "values",
+        family: "sql",
+        category: DocKeyword,
+        zh: "插入值列表",
+        en: "Inserted value list",
+    },
+    HoverDoc {
+        word: "update",
+        family: "sql",
+        category: DocKeyword,
+        zh: "更新行",
+        en: "Update rows",
+    },
+    HoverDoc {
+        word: "set",
+        family: "sql",
+        category: DocKeyword,
+        zh: "指定更新列",
+        en: "Assign updated columns",
+    },
+    HoverDoc {
+        word: "delete",
+        family: "sql",
+        category: DocKeyword,
+        zh: "删除行",
+        en: "Delete rows",
+    },
+    HoverDoc {
+        word: "create",
+        family: "sql",
+        category: DocKeyword,
+        zh: "创建对象",
+        en: "Create an object",
+    },
+    HoverDoc {
+        word: "table",
+        family: "sql",
+        category: DocKeyword,
+        zh: "表对象",
+        en: "Table object",
+    },
+    HoverDoc {
+        word: "alter",
+        family: "sql",
+        category: DocKeyword,
+        zh: "修改对象结构",
+        en: "Alter an object definition",
+    },
+    HoverDoc {
+        word: "drop",
+        family: "sql",
+        category: DocKeyword,
+        zh: "删除对象",
+        en: "Drop an object",
+    },
+    HoverDoc {
+        word: "join",
+        family: "sql",
+        category: DocKeyword,
+        zh: "连接查询表",
+        en: "Join tables",
+    },
+    HoverDoc {
+        word: "on",
+        family: "sql",
+        category: DocKeyword,
+        zh: "连接或索引条件",
+        en: "Join or index condition",
+    },
+    HoverDoc {
+        word: "group",
+        family: "sql",
+        category: DocKeyword,
+        zh: "分组子句",
+        en: "Grouping clause",
+    },
+    HoverDoc {
+        word: "order",
+        family: "sql",
+        category: DocKeyword,
+        zh: "排序子句",
+        en: "Ordering clause",
+    },
+    HoverDoc {
+        word: "limit",
+        family: "sql",
+        category: DocKeyword,
+        zh: "限制返回行数",
+        en: "Limit returned rows",
+    },
+    HoverDoc {
+        word: "distinct",
+        family: "sql",
+        category: DocKeyword,
+        zh: "去重结果",
+        en: "Deduplicate results",
+    },
+    HoverDoc {
+        word: "count",
+        family: "sql",
+        category: DocBuiltin,
+        zh: "计数聚合函数",
+        en: "Count aggregate function",
+    },
+    // Shell
+    HoverDoc {
+        word: "export",
+        family: "shell",
+        category: DocKeyword,
+        zh: "导出环境变量",
+        en: "Export an environment variable",
+    },
+    HoverDoc {
+        word: "local",
+        family: "shell",
+        category: DocKeyword,
+        zh: "声明函数局部变量",
+        en: "Declare a function-local variable",
+    },
+    HoverDoc {
+        word: "readonly",
+        family: "shell",
+        category: DocKeyword,
+        zh: "声明只读变量",
+        en: "Declare a read-only variable",
+    },
+    HoverDoc {
+        word: "function",
+        family: "shell",
+        category: DocKeyword,
+        zh: "定义 Shell 函数",
+        en: "Define a shell function",
+    },
+    HoverDoc {
+        word: "echo",
+        family: "shell",
+        category: DocBuiltin,
+        zh: "输出文本",
+        en: "Print text",
+    },
+    HoverDoc {
+        word: "cd",
+        family: "shell",
+        category: DocBuiltin,
+        zh: "切换当前目录",
+        en: "Change the current directory",
+    },
+    HoverDoc {
+        word: "pwd",
+        family: "shell",
+        category: DocBuiltin,
+        zh: "输出当前目录",
+        en: "Print the current directory",
+    },
+    HoverDoc {
+        word: "source",
+        family: "shell",
+        category: DocBuiltin,
+        zh: "在当前 Shell 执行脚本",
+        en: "Execute a script in the current shell",
+    },
+    // C 系
+    HoverDoc {
+        word: "int",
+        family: "clike",
+        category: DocBuiltin,
+        zh: "整数类型",
+        en: "Integer type",
+    },
+    HoverDoc {
+        word: "long",
+        family: "clike",
+        category: DocBuiltin,
+        zh: "长整数类型",
+        en: "Long integer type",
+    },
+    HoverDoc {
+        word: "double",
+        family: "clike",
+        category: DocBuiltin,
+        zh: "双精度浮点类型",
+        en: "Double-precision float type",
+    },
+    HoverDoc {
+        word: "float",
+        family: "clike",
+        category: DocBuiltin,
+        zh: "单精度浮点类型",
+        en: "Single-precision float type",
+    },
+    HoverDoc {
+        word: "boolean",
+        family: "clike",
+        category: DocBuiltin,
+        zh: "布尔类型",
+        en: "Boolean type",
+    },
+    HoverDoc {
+        word: "void",
+        family: "clike",
+        category: DocBuiltin,
+        zh: "无返回值类型",
+        en: "No-return type",
+    },
+    HoverDoc {
+        word: "class",
+        family: "clike",
+        category: DocKeyword,
+        zh: "类定义",
+        en: "Class definition",
+    },
+    HoverDoc {
+        word: "interface",
+        family: "clike",
+        category: DocKeyword,
+        zh: "接口定义",
+        en: "Interface definition",
+    },
+    HoverDoc {
+        word: "struct",
+        family: "clike",
+        category: DocKeyword,
+        zh: "结构体定义",
+        en: "Struct definition",
+    },
+    HoverDoc {
+        word: "enum",
+        family: "clike",
+        category: DocKeyword,
+        zh: "枚举定义",
+        en: "Enum definition",
+    },
+    HoverDoc {
+        word: "public",
+        family: "clike",
+        category: DocKeyword,
+        zh: "公开访问修饰符",
+        en: "Public access modifier",
+    },
+    HoverDoc {
+        word: "private",
+        family: "clike",
+        category: DocKeyword,
+        zh: "私有访问修饰符",
+        en: "Private access modifier",
+    },
+    HoverDoc {
+        word: "protected",
+        family: "clike",
+        category: DocKeyword,
+        zh: "受保护访问修饰符",
+        en: "Protected access modifier",
+    },
+    HoverDoc {
+        word: "static",
+        family: "clike",
+        category: DocKeyword,
+        zh: "静态成员修饰符",
+        en: "Static member modifier",
+    },
+    HoverDoc {
+        word: "final",
+        family: "clike",
+        category: DocKeyword,
+        zh: "不可重写或常量修饰符",
+        en: "Final or constant modifier",
+    },
+    HoverDoc {
+        word: "const",
+        family: "clike",
+        category: DocKeyword,
+        zh: "常量修饰符",
+        en: "Constant modifier",
+    },
+    HoverDoc {
+        word: "return",
+        family: "clike",
+        category: DocKeyword,
+        zh: "返回函数结果",
+        en: "Return a function result",
+    },
+    HoverDoc {
+        word: "import",
+        family: "clike",
+        category: DocKeyword,
+        zh: "导入声明",
+        en: "Import declaration",
+    },
+    HoverDoc {
+        word: "package",
+        family: "clike",
+        category: DocKeyword,
+        zh: "包声明",
+        en: "Package declaration",
+    },
+    HoverDoc {
+        word: "new",
+        family: "clike",
+        category: DocKeyword,
+        zh: "构造实例",
+        en: "Construct an instance",
+    },
+    HoverDoc {
+        word: "this",
+        family: "clike",
+        category: DocKeyword,
+        zh: "当前实例引用",
+        en: "Current instance reference",
+    },
+    HoverDoc {
+        word: "null",
+        family: "clike",
+        category: DocKeyword,
+        zh: "空引用",
+        en: "Null reference",
+    },
+    HoverDoc {
+        word: "true",
+        family: "clike",
+        category: DocKeyword,
+        zh: "布尔真值",
+        en: "Boolean true",
+    },
+    HoverDoc {
+        word: "false",
+        family: "clike",
+        category: DocKeyword,
+        zh: "布尔假值",
+        en: "Boolean false",
+    },
+    HoverDoc {
+        word: "try",
+        family: "clike",
+        category: DocKeyword,
+        zh: "异常处理块",
+        en: "Exception handling block",
+    },
+    HoverDoc {
+        word: "catch",
+        family: "clike",
+        category: DocKeyword,
+        zh: "捕获异常",
+        en: "Catch an exception",
+    },
+    HoverDoc {
+        word: "finally",
+        family: "clike",
+        category: DocKeyword,
+        zh: "收尾执行块",
+        en: "Cleanup block",
+    },
+    HoverDoc {
+        word: "throw",
+        family: "clike",
+        category: DocKeyword,
+        zh: "抛出异常",
+        en: "Throw an exception",
+    },
+    HoverDoc {
+        word: "override",
+        family: "clike",
+        category: DocKeyword,
+        zh: "重写父类成员",
+        en: "Override a base member",
+    },
+    // CSS（常用属性）
+    HoverDoc {
+        word: "display",
+        family: "css",
+        category: DocBuiltin,
+        zh: "设置元素盒模型显示方式",
+        en: "Set the element's display box type",
+    },
+    HoverDoc {
+        word: "position",
+        family: "css",
+        category: DocBuiltin,
+        zh: "设置元素定位方式",
+        en: "Set the element positioning scheme",
+    },
+    HoverDoc {
+        word: "color",
+        family: "css",
+        category: DocBuiltin,
+        zh: "设置文本前景色",
+        en: "Set the text foreground color",
+    },
+    HoverDoc {
+        word: "background",
+        family: "css",
+        category: DocBuiltin,
+        zh: "设置背景样式",
+        en: "Set background styles",
+    },
+    HoverDoc {
+        word: "margin",
+        family: "css",
+        category: DocBuiltin,
+        zh: "设置元素外边距",
+        en: "Set outer margins",
+    },
+    HoverDoc {
+        word: "padding",
+        family: "css",
+        category: DocBuiltin,
+        zh: "设置元素内边距",
+        en: "Set inner padding",
+    },
+    HoverDoc {
+        word: "border",
+        family: "css",
+        category: DocBuiltin,
+        zh: "设置边框样式",
+        en: "Set border styles",
+    },
+    HoverDoc {
+        word: "flex",
+        family: "css",
+        category: DocBuiltin,
+        zh: "弹性盒布局属性",
+        en: "Flexible box layout property",
+    },
+    HoverDoc {
+        word: "grid",
+        family: "css",
+        category: DocBuiltin,
+        zh: "网格布局属性",
+        en: "Grid layout property",
+    },
+    HoverDoc {
+        word: "overflow",
+        family: "css",
+        category: DocBuiltin,
+        zh: "控制内容溢出行为",
+        en: "Control content overflow behavior",
+    },
+];
+
+/// 语言 id 到内建文档族。
+fn hover_family(language: Option<&str>) -> Option<&'static str> {
+    Some(match language? {
+        "rust" => "rust",
+        "javascript" | "typescript" => "js",
+        "python" => "python",
+        "go" => "go",
+        "json" => "json",
+        "yaml" => "yaml",
+        "java" | "c" | "cpp" | "csharp" | "kotlin" | "swift" | "dart" | "php" => "clike",
+        "shell" | "powershell" | "cmd" => "shell",
+        "sql" => "sql",
+        "css" => "css",
+        _ => return None,
+    })
+}
+
+fn builtin_doc(word: &str, family: Option<&'static str>) -> Option<&'static HoverDoc> {
+    let family = family?;
+    HOVER_DOCS
+        .iter()
+        .find(|doc| doc.word == word && doc.family == family)
+}
+
+/// 悬停词的分类双语标签。
+#[must_use]
+pub fn hover_category_label(category: HoverCategory, lang: crate::i18n::Lang) -> &'static str {
+    match category {
+        HoverCategory::Keyword => bi(lang, "关键字", "Keyword"),
+        HoverCategory::Builtin => bi(lang, "内建", "Built-in"),
+        HoverCategory::Function => bi(lang, "函数", "Function"),
+        HoverCategory::Property => bi(lang, "对象键名", "Object key"),
+        HoverCategory::Identifier => bi(lang, "标识符", "Identifier"),
+        HoverCategory::Number => bi(lang, "数字", "Number"),
+        HoverCategory::String => bi(lang, "字符串", "String"),
+    }
+}
+
+fn is_hover_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_' || ch == '$'
+}
+
+fn clamp_probe(text: &str, byte: usize) -> Option<usize> {
+    if text.is_empty() {
+        return None;
+    }
+    let mut probe = byte.min(text.len());
+    while probe > 0 && !text.is_char_boundary(probe) {
+        probe -= 1;
+    }
+    if probe == text.len() {
+        if probe == 0 {
+            return None;
+        }
+        let prev = text[..probe].chars().next_back()?;
+        probe -= prev.len_utf8();
+    }
+    Some(probe)
+}
+
+/// 取 `byte` 处的标识符（字母 / 下划线 / `$` 开头，可含数字与 Unicode 字母）。
+#[must_use]
+pub fn identifier_at(text: &str, byte: usize) -> Option<(usize, usize, &str)> {
+    let probe = clamp_probe(text, byte)?;
+    let ch = text[probe..].chars().next()?;
+    if !is_hover_word_char(ch) || ch.is_numeric() {
+        return None;
+    }
+    let mut start = probe;
+    for (index, candidate) in text[..probe].char_indices().rev() {
+        if is_hover_word_char(candidate) {
+            start = index;
+        } else {
+            break;
+        }
+    }
+    let after = probe + ch.len_utf8();
+    let mut end = after;
+    for (index, candidate) in text[after..].char_indices() {
+        if is_hover_word_char(candidate) {
+            end = after + index + candidate.len_utf8();
+        } else {
+            break;
+        }
+    }
+    Some((start, end, &text[start..end]))
+}
+
+fn number_at(text: &str, byte: usize) -> Option<(usize, usize, &str)> {
+    let probe = clamp_probe(text, byte)?;
+    let ch = text[probe..].chars().next()?;
+    if !(ch.is_ascii_digit() || ch == '.') {
+        return None;
+    }
+    let is_num_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.');
+    let mut start = probe;
+    for (index, candidate) in text[..probe].char_indices().rev() {
+        if is_num_char(candidate) {
+            start = index;
+        } else {
+            break;
+        }
+    }
+    let after = probe + ch.len_utf8();
+    let mut end = after;
+    for (index, candidate) in text[after..].char_indices() {
+        if is_num_char(candidate) {
+            end = after + index + candidate.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let raw = &text[start..end];
+    let first = raw.chars().next()?;
+    let valid = (first.is_ascii_digit() || first == '.') && raw.chars().any(|c| c.is_ascii_digit());
+    valid.then_some((start, end, raw))
+}
+
+/// 取同一行内包含 `byte` 的引号字符串（跳过转义引号）；第四项表示后面紧跟 `:`（对象键）。
+fn string_at(text: &str, byte: usize) -> Option<(usize, usize, &str, bool)> {
+    let probe = clamp_probe(text, byte)?;
+    let line_start = text[..probe].rfind('\n').map_or(0, |index| index + 1);
+    let line_end = text[probe..]
+        .find('\n')
+        .map_or(text.len(), |index| probe + index);
+    let line = &text[line_start..line_end];
+    let local = probe - line_start;
+    let bytes = line.as_bytes();
+    let mut quote: Option<(usize, u8)> = None;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte == b'\\' {
+            index += 2;
+            continue;
+        }
+        if matches!(byte, b'"' | b'\'' | b'`') {
+            if let Some((open, kind)) = quote {
+                if kind == byte {
+                    if local >= open && local <= index {
+                        let raw = &line[open..=index];
+                        let after = line[index + 1..].trim_start();
+                        return Some((
+                            line_start + open,
+                            line_start + index + 1,
+                            raw,
+                            after.starts_with(':'),
+                        ));
+                    }
+                    quote = None;
+                }
+            } else {
+                quote = Some((index, byte));
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
+fn is_yaml_key(text: &str, end: usize) -> bool {
+    let line_end = text[end..]
+        .find('\n')
+        .map_or(text.len(), |index| end + index);
+    text[end..line_end].trim_start().starts_with(':')
+}
+
+fn is_call_site(text: &str, end: usize) -> bool {
+    text[end..].trim_start().starts_with('(')
+}
+
+fn count_word_occurrences(text: &str, word: &str) -> usize {
+    if word.is_empty() {
+        return 0;
+    }
+    let mut count = 0usize;
+    let mut from = 0usize;
+    while let Some(rel) = text[from..].find(word) {
+        let start = from + rel;
+        let end = start + word.len();
+        let before_ok = text[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|ch| !is_hover_word_char(ch));
+        let after_ok = text[end..]
+            .chars()
+            .next()
+            .is_none_or(|ch| !is_hover_word_char(ch));
+        if before_ok && after_ok {
+            count += 1;
+        }
+        from = end.max(start + 1);
+    }
+    count
+}
+
+/// 解析指针所在字节的悬停信息（标识符 / 关键字 / 数字 / 字符串 / 对象键）。
+#[must_use]
+pub fn hover_info(text: &str, byte: usize, language: Option<&str>) -> Option<HoverInfo> {
+    let family = hover_family(language);
+    if let Some((start, end, word)) = identifier_at(text, byte) {
+        let line = line_of_offset(text, start) + 1;
+        let occurrences = count_word_occurrences(text, word);
+        let quoted_bounds = string_at(text, start)
+            .filter(|(quote_start, quote_end, _, _)| start >= *quote_start && end <= *quote_end);
+        let quoted = quoted_bounds.is_some();
+        let quoted_key = quoted_bounds.is_some_and(|(_, _, _, is_key)| is_key);
+        let yaml_key = language == Some("yaml") && is_yaml_key(text, end);
+        let (category, doc) = if quoted_key || yaml_key {
+            (HoverCategory::Property, Some(("对象键名", "Object key")))
+        } else if quoted {
+            (
+                HoverCategory::String,
+                Some(("字符串字面量", "String literal")),
+            )
+        } else if let Some(doc) = builtin_doc(word, family) {
+            (doc.category, Some((doc.zh, doc.en)))
+        } else if is_call_site(text, end) {
+            (HoverCategory::Function, None)
+        } else {
+            (HoverCategory::Identifier, None)
+        };
+        return Some(HoverInfo {
+            word: word.to_string(),
+            span_start: start,
+            span_end: end,
+            line,
+            occurrences,
+            category,
+            doc,
+        });
+    }
+    if let Some((start, end, raw)) = number_at(text, byte) {
+        let line = line_of_offset(text, start) + 1;
+        return Some(HoverInfo {
+            word: truncate_chars(raw, 80),
+            span_start: start,
+            span_end: end,
+            line,
+            occurrences: 1,
+            category: HoverCategory::Number,
+            doc: Some(("数字字面量", "Numeric literal")),
+        });
+    }
+    if let Some((start, end, raw, is_key)) = string_at(text, byte) {
+        let line = line_of_offset(text, start) + 1;
+        let (category, doc) = if is_key {
+            (HoverCategory::Property, Some(("对象键名", "Object key")))
+        } else {
+            (
+                HoverCategory::String,
+                Some(("字符串字面量", "String literal")),
+            )
+        };
+        return Some(HoverInfo {
+            word: truncate_chars(raw, 160),
+            span_start: start,
+            span_end: end,
+            line,
+            occurrences: 1,
+            category,
+            doc,
+        });
+    }
+    None
+}
+
+/// 处理 `CodeEditor::on_hover_offset`：同一符号内移动不重绘，换词或离开时触发局
+/// 部重绘（`Tx::local_only`，不唤醒共享窗口）。
+pub fn update_hover(app: &mut QraftApp, offset: Option<usize>, tx: &mut Tx) {
+    let changed = match offset {
+        None => app.editor.hover.take().is_some(),
+        Some(byte) => {
+            if app
+                .editor
+                .hover
+                .as_ref()
+                .is_some_and(|info| byte >= info.span_start && byte < info.span_end)
+            {
+                false
+            } else {
+                let info = {
+                    let text = app
+                        .tools
+                        .get("text_editor")
+                        .map_or("", |state| state.input.text.as_str());
+                    hover_info(text, byte, active_language(app))
+                };
+                let changed = app.editor.hover != info;
+                if changed {
+                    app.editor.hover = info;
+                }
+                changed
+            }
+        }
+    };
+    if changed {
+        tx.local_only();
+    }
+}
+
+/// 编辑器文本变化后丢弃旧悬停信息（不触发额外重绘）。
+pub fn clear_hover(app: &mut QraftApp) {
+    app.editor.hover = None;
+}
+
+fn normalize_scope_text(text: &str) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    truncate_chars(collapsed.trim_end_matches('{').trim(), 120)
+}
+
+fn indent_width(line: &str) -> usize {
+    line.chars()
+        .take_while(|ch| *ch == ' ' || *ch == '\t')
+        .map(|ch| if ch == '\t' { 4 } else { 1 })
+        .sum()
+}
+
+fn markdown_scope(lines: &[&str], target: usize) -> Option<ScopeHeader> {
+    let mut in_fence = false;
+    let mut heading: Option<ScopeHeader> = None;
+    for (index, raw) in lines.iter().enumerate().take(target + 1) {
+        let trimmed = raw.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let hashes = trimmed.bytes().take_while(|byte| *byte == b'#').count();
+        if (1..=6).contains(&hashes) && trimmed.as_bytes().get(hashes) == Some(&b' ') {
+            let title = trimmed[hashes..].trim();
+            if !title.is_empty() {
+                heading = Some(ScopeHeader {
+                    line: index,
+                    text: normalize_scope_text(&format!("{} {}", "#".repeat(hashes), title)),
+                    kind: ScopeKind::Heading,
+                });
+            }
+        }
+    }
+    heading
+}
+
+fn python_scope(lines: &[&str], target: usize) -> Option<ScopeHeader> {
+    let target_indent = indent_width(lines[target]);
+    for index in (0..=target).rev() {
+        let raw = lines[index];
+        let trimmed = raw.trim_start();
+        let is_decl = trimmed.starts_with("def ")
+            || trimmed.starts_with("async def ")
+            || trimmed.starts_with("class ");
+        if !is_decl {
+            continue;
+        }
+        if index == target || indent_width(raw) < target_indent {
+            return Some(ScopeHeader {
+                line: index,
+                text: normalize_scope_text(trimmed.trim_end_matches(':')),
+                kind: ScopeKind::Declaration,
+            });
+        }
+    }
+    None
+}
+
+fn is_declaration_header(line: &str) -> bool {
+    let trimmed = line.trim_start_matches(['}', ' ', '\t']);
+    if trimmed.is_empty() || trimmed.starts_with('.') || trimmed.starts_with('|') {
+        return false;
+    }
+    let words: Vec<&str> = trimmed
+        .split(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+        .filter(|word| !word.is_empty())
+        .take(8)
+        .collect();
+    if words.iter().any(|word| {
+        matches!(
+            *word,
+            "fn" | "function"
+                | "def"
+                | "func"
+                | "class"
+                | "struct"
+                | "enum"
+                | "trait"
+                | "impl"
+                | "interface"
+                | "type"
+                | "namespace"
+                | "module"
+                | "mod"
+                | "object"
+                | "record"
+                | "protocol"
+                | "extension"
+                | "actor"
+                | "union"
+                | "constructor"
+        )
+    }) {
+        return true;
+    }
+    let first = words.first().copied().unwrap_or("");
+    let control = matches!(
+        first,
+        "if" | "else"
+            | "for"
+            | "while"
+            | "loop"
+            | "match"
+            | "switch"
+            | "do"
+            | "try"
+            | "catch"
+            | "finally"
+            | "select"
+            | "when"
+            | "with"
+            | "unless"
+            | "return"
+            | "yield"
+            | "await"
+    );
+    if control {
+        return false;
+    }
+    trimmed.contains('(')
+        || (trimmed.contains("=>")
+            && words
+                .iter()
+                .any(|word| matches!(*word, "const" | "let" | "var" | "function")))
+}
+
+fn open_brace_header(lines: &[&str], line_index: usize, col: usize) -> String {
+    let prefix = lines.get(line_index).map_or("", |line| &line[..col]).trim();
+    if !prefix.is_empty() && !matches!(prefix, "{" | "else" | "do" | "try" | "finally") {
+        return prefix.to_string();
+    }
+    let mut pieces = Vec::new();
+    let mut index = line_index;
+    while index > 0 && pieces.len() < 3 {
+        index -= 1;
+        let trimmed = lines[index].trim();
+        if trimmed.is_empty() || trimmed == "{" {
+            continue;
+        }
+        if trimmed.ends_with(';')
+            || trimmed.ends_with('}')
+            || trimmed.starts_with('}')
+            || trimmed.starts_with("//")
+            || trimmed.starts_with('#')
+        {
+            break;
+        }
+        pieces.push(trimmed);
+        if trimmed.contains('(')
+            || trimmed.starts_with("fn ")
+            || trimmed.starts_with("impl ")
+            || trimmed.starts_with("pub ")
+        {
+            break;
+        }
+    }
+    pieces.reverse();
+    if pieces.is_empty() {
+        prefix.to_string()
+    } else {
+        pieces.join(" ")
+    }
+}
+
+fn brace_scope(lines: &[&str], target: usize) -> Option<ScopeHeader> {
+    let mut stack: Vec<(usize, String)> = Vec::new();
+    let mut in_block_comment = false;
+    for (index, raw) in lines.iter().enumerate().take(target + 1) {
+        let bytes = raw.as_bytes();
+        let mut col = 0usize;
+        let mut in_double = false;
+        let mut in_backtick = false;
+        while col < bytes.len() {
+            let byte = bytes[col];
+            if in_block_comment {
+                if byte == b'*' && bytes.get(col + 1) == Some(&b'/') {
+                    in_block_comment = false;
+                    col += 2;
+                    continue;
+                }
+                col += 1;
+                continue;
+            }
+            if in_double || in_backtick {
+                if byte == b'\\' {
+                    col += 2;
+                    continue;
+                }
+                if (in_double && byte == b'"') || (in_backtick && byte == b'`') {
+                    in_double = false;
+                    in_backtick = false;
+                }
+                col += 1;
+                continue;
+            }
+            if byte == b'/' && bytes.get(col + 1) == Some(&b'/') {
+                break;
+            }
+            if byte == b'/' && bytes.get(col + 1) == Some(&b'*') {
+                in_block_comment = true;
+                col += 2;
+                continue;
+            }
+            if byte == b'"' {
+                in_double = true;
+                col += 1;
+                continue;
+            }
+            if byte == b'`' {
+                in_backtick = true;
+                col += 1;
+                continue;
+            }
+            if byte == b'{' {
+                stack.push((index, open_brace_header(lines, index, col)));
+            } else if byte == b'}' {
+                stack.pop();
+            }
+            col += 1;
+        }
+    }
+    if stack.is_empty() {
+        let trimmed = lines[target].trim();
+        return is_declaration_header(trimmed).then(|| ScopeHeader {
+            line: target,
+            text: normalize_scope_text(trimmed),
+            kind: ScopeKind::Declaration,
+        });
+    }
+    if let Some((line, header)) = stack
+        .iter()
+        .rev()
+        .find(|(_, header)| is_declaration_header(header))
+    {
+        return Some(ScopeHeader {
+            line: *line,
+            text: normalize_scope_text(header),
+            kind: ScopeKind::Declaration,
+        });
+    }
+    let (line, header) = stack.last()?;
+    Some(ScopeHeader {
+        line: *line,
+        text: normalize_scope_text(header),
+        kind: ScopeKind::Block,
+    })
+}
+
+/// 计算 `line` 处所在的作用域头（Markdown 标题 / Python def / 花括号声明或块）。
+#[must_use]
+pub fn enclosing_scope(text: &str, line: usize, language: Option<&str>) -> Option<ScopeHeader> {
+    if text.is_empty() {
+        return None;
+    }
+    let lines: Vec<&str> = text.split('\n').collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let target = line.min(lines.len() - 1);
+    if language == Some("markdown") {
+        return markdown_scope(&lines, target);
+    }
+    if language == Some("python") {
+        return python_scope(&lines, target);
+    }
+    brace_scope(&lines, target)
+}
+
+/// 顶部粘性条内容：仅当作用域头已滚出视口顶缘（`scope.line < top_line`）时显示。
+#[must_use]
+pub fn sticky_scope(text: &str, top_line: usize, language: Option<&str>) -> Option<ScopeHeader> {
+    let scope = enclosing_scope(text, top_line, language)?;
+    (scope.line < top_line).then_some(scope)
 }
 
 /// 命名风格（与 Tauri `naming-convention.ts` 的 7 种一致）。
@@ -5034,5 +7319,99 @@ mod history_tests {
             Some(text.as_str())
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn hover_info_resolves_keywords_identifiers_literals_and_json_keys() {
+        let rust = "fn main() {\n    let alpha = 42;\n    alpha + alpha;\n}\n";
+        let fn_offset = rust.find("fn").expect("fn");
+        let info = hover_info(rust, fn_offset, Some("rust")).expect("fn info");
+        assert_eq!(info.word, "fn");
+        assert_eq!(info.category, HoverCategory::Keyword);
+        assert_eq!(info.line, 1);
+        assert!(info.doc.is_some());
+
+        let alpha = rust.find("alpha").expect("alpha");
+        let info = hover_info(rust, alpha + 1, Some("rust")).expect("alpha info");
+        assert_eq!(info.word, "alpha");
+        assert_eq!(info.category, HoverCategory::Identifier);
+        assert_eq!(info.line, 2);
+        assert_eq!(info.occurrences, 3);
+        assert_eq!((info.span_start, info.span_end), (alpha, alpha + 5));
+
+        let number = rust.find("42").expect("42");
+        let info = hover_info(rust, number, Some("rust")).expect("number info");
+        assert_eq!(info.word, "42");
+        assert_eq!(info.category, HoverCategory::Number);
+        assert_eq!(info.line, 2);
+
+        let json = "{\n  \"title\": \"hello world\",\n  \"flag\": true\n}\n";
+        let key = json.find("title").expect("title");
+        let info = hover_info(json, key, Some("json")).expect("key info");
+        assert_eq!(info.word, "title");
+        assert_eq!(info.category, HoverCategory::Property);
+        assert_eq!(info.line, 2);
+
+        let value = json.find("hello").expect("hello");
+        let info = hover_info(json, value, Some("json")).expect("string info");
+        assert_eq!(info.category, HoverCategory::String);
+
+        let world = json.find("world").expect("world");
+        let info = hover_info(json, world, Some("json")).expect("identifier in string");
+        assert_eq!(info.category, HoverCategory::String);
+        let space = json.find("hello world").expect("hello world") + "hello".len();
+        let info = hover_info(json, space, Some("json")).expect("string_at info");
+        assert_eq!(info.word, "\"hello world\"");
+        assert_eq!(info.category, HoverCategory::String);
+
+        let flag = json.find("true").expect("true");
+        let info = hover_info(json, flag, Some("json")).expect("bool info");
+        assert_eq!(info.category, HoverCategory::Keyword);
+        assert!(info.doc.is_some());
+
+        let ts = "function greet(name: string) { return name; }";
+        let call = ts.find("greet").expect("greet");
+        let info = hover_info(ts, call, Some("typescript")).expect("fn ident");
+        assert_eq!(info.category, HoverCategory::Function);
+        let last_name = ts.rfind("name").expect("last name");
+        assert_eq!(
+            identifier_at(ts, last_name + 1),
+            Some((last_name, last_name + 4, "name"))
+        );
+        assert!(identifier_at(ts, ts.len() - 1).is_none());
+    }
+
+    #[test]
+    fn enclosing_scope_tracks_rust_python_and_markdown() {
+        let rust = "impl Foo {\n    fn bar(&self) {\n        if self.ok {\n            let x = 1;\n        }\n    }\n}\n";
+        let scope = enclosing_scope(rust, 3, Some("rust")).expect("rust scope");
+        assert_eq!(scope.line, 1);
+        assert_eq!(scope.kind, ScopeKind::Declaration);
+        assert!(scope.text.contains("fn bar(&self)"));
+        assert_eq!(sticky_scope(rust, 3, Some("rust")).map(|s| s.line), Some(1));
+        assert!(sticky_scope(rust, 1, Some("rust")).is_none());
+        assert!(enclosing_scope("", 0, Some("rust")).is_none());
+
+        let python = "class Foo:\n    def bar(self):\n        x = 1\n";
+        let scope = enclosing_scope(python, 2, Some("python")).expect("python scope");
+        assert_eq!(scope.line, 1);
+        assert_eq!(scope.text, "def bar(self)");
+        assert!(sticky_scope(python, 2, Some("python")).is_some());
+        assert!(sticky_scope(python, 1, Some("python")).is_none());
+
+        let markdown = "# Title\n\nintro\n## Section\n\nbody\n```md\n# not heading\n```\n";
+        let scope = enclosing_scope(markdown, 2, Some("markdown")).expect("title scope");
+        assert_eq!(scope.text, "# Title");
+        assert_eq!(scope.kind, ScopeKind::Heading);
+        let scope = enclosing_scope(markdown, 5, Some("markdown")).expect("section scope");
+        assert_eq!(scope.line, 3);
+        assert_eq!(scope.text, "## Section");
+        let scope = enclosing_scope(markdown, 8, Some("markdown")).expect("fenced scope");
+        assert_eq!(scope.text, "## Section");
+        assert_eq!(
+            sticky_scope(markdown, 5, Some("markdown")).map(|s| s.line),
+            Some(3)
+        );
+        assert!(sticky_scope(markdown, 0, Some("markdown")).is_none());
     }
 }

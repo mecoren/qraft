@@ -6,8 +6,8 @@
 use rune::{El, FileDialogOptions, Key, KeyEvent, LineFill, ScrollSpec, Tx, col, row};
 use rune_kit::shell::SplitPane;
 use rune_kit::{
-    Kit, Menu, MenuEntry, MenuItem, NumberField, Progress, ScrollBar as _, SegmentedControl,
-    Select, Switch, TextArea, TextInput,
+    HoverCard, Kit, Menu, MenuEntry, MenuItem, NumberField, Progress, ScrollBar as _,
+    SegmentedControl, Select, Switch, TextArea, TextInput,
 };
 
 use crate::app::{EditorMenu, QraftApp};
@@ -6311,6 +6311,15 @@ fn editor_card(
 
     let text = &state.input.text;
     let language = crate::tools::editor::active_language(app);
+    let top_line = app.editor.layout.read_anchor().map_or_else(
+        || crate::tools::editor::line_of_offset(text, state.input.focus),
+        |anchor| anchor.line,
+    );
+    let sticky_scope = crate::tools::editor::sticky_scope(text, top_line, language);
+    if sticky_scope.is_some() {
+        content_height = (content_height - 24.0).max(100.0);
+    }
+    let editor_height = content_height.max(160.0);
     let mut spans = if text.len() <= 1_500_000 {
         rune_kit::syntax::SyntaxTheme::from_kit(kit)
             .spans(&app.editor.highlighter.highlight(language, text), 0)
@@ -6364,7 +6373,7 @@ fn editor_card(
         .label("Text")
         .style(rune::TextStyle::new(13.0, 400.0).lh(20.0).mono())
         .width(None)
-        .height(content_height.max(160.0))
+        .height(editor_height)
         .line_numbers(app.prefs.editor_line_numbers && line_count <= 20_000)
         .highlight_active_line(false)
         .highlight_matching_brackets(true)
@@ -6394,6 +6403,10 @@ fn editor_card(
         .on_edit(|app: &mut QraftApp| &mut app.tool_state("text_editor").input)
         .on_change(|app: &mut QraftApp, _tx: &mut Tx| {
             crate::tools::editor::refresh_completion(app);
+            crate::tools::editor::clear_hover(app);
+        })
+        .on_hover_offset(|app: &mut QraftApp, offset: Option<usize>, tx: &mut Tx| {
+            crate::tools::editor::update_hover(app, offset, tx);
         })
         .build(kit);
 
@@ -6401,26 +6414,16 @@ fn editor_card(
         && line_count <= crate::tools::editor::MINIMAP_LINE_LIMIT
         && text.len() <= crate::tools::editor::MINIMAP_BYTE_LIMIT;
     let editor_area = if show_minimap {
-        let top_line = app.editor.layout.read_anchor().map_or_else(
-            || crate::tools::editor::line_of_offset(text, state.input.focus),
-            |anchor| anchor.line,
-        );
         row()
             .key("editor-code-row")
             .w_full()
-            .h(content_height.max(160.0))
+            .h(editor_height)
             .min_h(0.0)
             .min_w(0.0)
             .child(col().grow(1.0).min_w(0.0).min_h(0.0).h_full().child(area))
-            .child(editor_minimap(
-                text,
-                top_line,
-                content_height.max(160.0),
-                theme,
-                lang,
-            ))
+            .child(editor_minimap(text, top_line, editor_height, theme, lang))
     } else {
-        area.w_full().h(content_height.max(160.0))
+        area.w_full().h(editor_height)
     };
 
     let mut card = col()
@@ -6535,8 +6538,136 @@ fn editor_card(
     if app.editor.completion.open {
         card = card.child(editor_completion_bar(app, theme, lang));
     }
+    if let Some(scope) = sticky_scope.as_ref() {
+        card = card.child(editor_sticky_scope(scope, theme, lang));
+    }
+    editor_hover_overlay(app, theme, kit, lang, layers);
     card.child(editor_area)
         .child(editor_status_bar(app, state, theme, kit, lang, layers))
+}
+
+/// 编辑器顶部粘性作用域条：显示已滚出视口的作用域头（函数 / 类型 / 标题）。
+fn editor_sticky_scope(scope: &crate::tools::editor::ScopeHeader, theme: &Theme, lang: Lang) -> El {
+    let kind = match scope.kind {
+        crate::tools::editor::ScopeKind::Heading => bi(lang, "标题", "Heading"),
+        crate::tools::editor::ScopeKind::Declaration => bi(lang, "声明", "Declaration"),
+        crate::tools::editor::ScopeKind::Block => bi(lang, "代码块", "Block"),
+    };
+    let line = if lang.is_zh() {
+        format!("第 {} 行", scope.line + 1)
+    } else {
+        format!("Line {}", scope.line + 1)
+    };
+    row()
+        .key("editor-sticky-scope")
+        .role("status")
+        .label(format!("{kind} {line}"))
+        .w_full()
+        .h(24.0)
+        .min_w(0.0)
+        .items_center()
+        .gap(6.0)
+        .px(10.0)
+        .fill(theme.card)
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+        .child(glyph(&icons::ChevronRight, 12.0, theme.primary))
+        .child(
+            rune::text(scope.text.clone())
+                .font(ui::code())
+                .color(theme.muted_foreground)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate()
+                .help_when_truncated(scope.text.clone()),
+        )
+        .child(rune::text(line).font(ui::small()).color(theme.ink_3))
+}
+
+/// 悬停符号提示卡：按布局句柄定位到当前 token 的矩形并作为浮层挂载。
+fn editor_hover_overlay(
+    app: &QraftApp,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    layers: &mut Vec<El>,
+) {
+    let Some(info) = app.editor.hover.as_ref() else {
+        return;
+    };
+    let Some(rect) = app.editor.layout.text_rect() else {
+        return;
+    };
+    let (Some(start), Some(end)) = (
+        app.editor.layout.position_for_byte(info.span_start),
+        app.editor.layout.position_for_byte(info.span_end),
+    ) else {
+        return;
+    };
+    let x = rect[0] + start[0];
+    let y = rect[1] + start[1];
+    let width = if (start[1] - end[1]).abs() < 0.5 {
+        (end[0] - start[0]).max(6.0)
+    } else {
+        6.0
+    };
+    let category = crate::tools::editor::hover_category_label(info.category, lang);
+    let mut content = col().gap(4.0).child(
+        row()
+            .items_center()
+            .gap(6.0)
+            .child(
+                rune::text(info.word.clone())
+                    .font(ui::code())
+                    .color(theme.foreground)
+                    .max_w(320.0)
+                    .truncate(),
+            )
+            .child(
+                rune::text(category)
+                    .font(ui::small())
+                    .color(theme.accent_ink),
+            ),
+    );
+    if let Some((zh, en)) = info.doc {
+        content = content.child(
+            rune::text(bi(lang, zh, en))
+                .font(ui::small())
+                .color(theme.muted_foreground),
+        );
+    }
+    let line = if lang.is_zh() {
+        format!("第 {} 行", info.line)
+    } else {
+        format!("Line {}", info.line)
+    };
+    let occurrences = if lang.is_zh() {
+        format!("出现 {} 次", info.occurrences)
+    } else if info.occurrences == 1 {
+        "1 occurrence".to_string()
+    } else {
+        format!("{} occurrences", info.occurrences)
+    };
+    content = content.child(
+        rune::text(format!("{line} · {occurrences}"))
+            .font(ui::small())
+            .color(theme.ink_3),
+    );
+    HoverCard::new("editor-hover")
+        .anchor_rect([x, y, width.max(8.0), 20.0])
+        .open(true)
+        .placement(rune_kit::Placement::Top)
+        .gutter(6.0)
+        .min_width(180.0)
+        .max_width(420.0)
+        .role("tooltip")
+        .label(info.word.clone())
+        .surface_fill(theme.popover)
+        .on_escape(|app: &mut QraftApp, tx: &mut Tx| {
+            app.editor.hover = None;
+            tx.local_only();
+        })
+        .child(content)
+        .build_overlay(kit, layers);
 }
 
 /// 编辑器词级补全条：候选水平滚动列表 + 当前序号 + 关闭按钮。

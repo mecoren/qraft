@@ -431,6 +431,7 @@ if (args.has('--release')) {
     ],
     ['主题生成物一致', () => runNode('scripts/gen-gpui-theme.mjs', '--check')],
     ['i18n 生成物一致', () => runNode('scripts/gen-gpui-i18n.mjs', '--check')],
+    ['双语缺失独立扫描', () => runNode('scripts/check-rune-i18n.mjs')],
   ];
   for (const [label, ok] of checks) {
     releaseRows.push({ label, ok: ok() });

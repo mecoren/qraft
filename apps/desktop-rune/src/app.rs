@@ -672,6 +672,7 @@ impl QraftApp {
         if !catalog::is_available(tool_id) {
             return;
         }
+        crate::tools::editor::clear_hover(self);
         if self.current_tool == Some("text_editor") && tool_id != "text_editor" {
             crate::tools::editor::persist_drafts(self);
         }

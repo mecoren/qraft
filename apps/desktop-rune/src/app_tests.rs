@@ -446,6 +446,59 @@ fn editor_tree_and_modals_render() {
 }
 
 #[test]
+fn editor_hover_card_and_sticky_scope_render() {
+    let dir = std::env::temp_dir().join(format!(
+        "qraft-rune-editor-hover-tests-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create hover test dir");
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    let long_text = format!("fn main() {{\n{}}}\n", "    let alpha = 1;\n".repeat(60));
+    let alpha_offset = long_text.find("alpha").expect("alpha in test source");
+    let hover_text = long_text.clone();
+    runtime.update(move |state, _| {
+        state.open_tool("text_editor");
+        state
+            .tools
+            .get_mut("text_editor")
+            .expect("editor state")
+            .input = rune::TextEdit::new(long_text);
+        let active = state.editor.active;
+        if let Some(tab) = state.editor.tabs.get_mut(active) {
+            tab.language = Some("rust".to_string());
+        }
+        state.editor.hover =
+            crate::tools::editor::hover_info(&hover_text, alpha_offset, Some("rust"));
+    });
+    runtime.frame(0.0);
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("editor-hover-card").is_some(),
+        "hover card overlay did not mount after layout settled"
+    );
+
+    runtime.update(|state, _| {
+        state.editor.layout.set_scroll_offset([0.0, 260.0]);
+    });
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("editor-sticky-scope").is_some(),
+        "sticky scope bar did not render after scrolling past fn header"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn typed_toasts_render() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-toast-tests-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
