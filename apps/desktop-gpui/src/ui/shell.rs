@@ -2707,6 +2707,187 @@ impl QraftShell {
         cx.notify();
     }
 
+    /// 从 Rune 默认数据目录只读导入偏好，并在设置页弹出结果 Toast。
+    pub fn import_rune_prefs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = crate::state::prefs::rune_data_dir();
+        if let Err(error) = self.import_rune_prefs_from_dir(&dir, window, cx) {
+            let message = if matches!(self.lang, Lang::EnUs) {
+                format!("Import from Rune failed: {error}")
+            } else {
+                format!("从 Rune 导入失败：{error}")
+            };
+            self.push_toast(message, ToastKind::Error, window, cx);
+        }
+    }
+
+    /// 从指定目录只读导入 Rune `prefs.json` 并立即应用，返回迁移摘要。
+    ///
+    /// 保留 GPUI 自己的 `windows` 窗口几何；主题/语言/字体/侧栏/收藏/最近使用
+    /// 写入本壳偏好，编辑器展示、快捷键与通用项同步到共享 `config.json`，
+    /// 不写回 Rune 数据目录。错误以可读字符串返回；设置页入口负责弹错误 Toast。
+    ///
+    /// # Errors
+    ///
+    /// Rune 目录缺 `prefs.json`、JSON 非法或版本不受支持时返回可读错误。
+    #[allow(clippy::too_many_lines)]
+    pub fn import_rune_prefs_from_dir(
+        &mut self,
+        dir: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<crate::state::prefs::RuneImportSummary, String> {
+        let backup = crate::state::prefs::read_rune_backup_dir(dir)?;
+        let previous_sidebar = self.sidebar_collapsed;
+        let previous_smart = self.is_smart_detection_enabled();
+        let previous_lang = self.lang;
+        let summary = self.prefs.apply_rune_backup(&backup);
+
+        if let Some(accent) = &backup.custom_accent
+            && let Some(value) = parse_accent_hex(accent)
+        {
+            let normalized = format!("#{value:06X}");
+            self.config.theme.accent_color.clone_from(&normalized);
+            self.accent_input.update(cx, |state, cx| {
+                state.set_value(normalized.clone(), window, cx);
+            });
+            self.accent_picker.update(cx, |picker, cx| {
+                picker.set_value(Hsla::from(gpui::rgb(value)), window, cx);
+            });
+            self.set_config_value(
+                "theme.accent_color",
+                serde_json::Value::String(normalized),
+                window,
+                cx,
+            );
+        }
+
+        let palette = PaletteId::from_str(&backup.prefs.palette);
+        self.set_palette(palette, window, cx);
+
+        let lang = Lang::from_code(&backup.prefs.language);
+        if lang != previous_lang {
+            let row = usize::from(matches!(lang, Lang::EnUs));
+            self.language_select.update(cx, |state, cx| {
+                state.set_selected_index(Some(IndexPath::default().row(row)), window, cx);
+            });
+            self.set_language(lang, window, cx);
+        }
+        if self.config.general.language != lang.code() {
+            self.config.general.language = lang.code().to_string();
+            self.set_config_value(
+                "general.language",
+                serde_json::Value::String(lang.code().to_string()),
+                window,
+                cx,
+            );
+        }
+
+        self.set_fonts(
+            Some(backup.prefs.font_ui.clone()),
+            Some(backup.prefs.font_mono.clone()),
+            Some(backup.prefs.font_scale.clone()),
+            Some(backup.prefs.font_weight.clone()),
+            cx,
+        );
+
+        if self.prefs.data().sidebar_collapsed != previous_sidebar {
+            self.toggle_sidebar(cx);
+        }
+        if self.is_smart_detection_enabled() != previous_smart {
+            let enabled = self.is_smart_detection_enabled();
+            self.set_smart_detection(enabled, window, cx);
+        }
+
+        let mut shortcuts_value = serde_json::to_value(&self.config.shortcuts).unwrap_or_default();
+        if let Some(object) = shortcuts_value.as_object_mut() {
+            for (action, combo) in &backup.shortcuts {
+                object.insert(action.clone(), serde_json::Value::String(combo.clone()));
+            }
+        }
+        if let Ok(updated) = serde_json::from_value(shortcuts_value.clone()) {
+            self.config.shortcuts = updated;
+            self.set_config_value("shortcuts", shortcuts_value, window, cx);
+            actions::apply_config(cx, &self.config.shortcuts);
+        }
+
+        let display = backup.editor;
+        if self.config.editor.display.minimap != display.minimap {
+            self.set_editor_display(
+                "minimap",
+                serde_json::Value::Bool(display.minimap),
+                window,
+                cx,
+            );
+        }
+        if self.config.editor.display.word_wrap != display.word_wrap {
+            self.set_editor_display(
+                "wordWrap",
+                serde_json::Value::Bool(display.word_wrap),
+                window,
+                cx,
+            );
+        }
+        if self.config.editor.display.insert_spaces != display.insert_spaces {
+            self.set_editor_display(
+                "insertSpaces",
+                serde_json::Value::Bool(display.insert_spaces),
+                window,
+                cx,
+            );
+        }
+        if self.config.editor.display.tab_size != display.tab_size {
+            self.set_editor_display(
+                "tabSize",
+                serde_json::Value::from(display.tab_size),
+                window,
+                cx,
+            );
+        }
+
+        if let Some(limit) = backup.max_history
+            && self.config.general.max_history != limit
+        {
+            self.config.general.max_history = limit;
+            self.max_history_input.update(cx, |state, cx| {
+                state.set_value(limit.to_string(), window, cx);
+            });
+            self.set_config_value(
+                "general.max_history",
+                serde_json::Value::from(limit),
+                window,
+                cx,
+            );
+        }
+        if let Some(confirm) = backup.confirm_on_clear
+            && self.confirm_on_clear != confirm
+        {
+            self.confirm_on_clear = confirm;
+            self.config.general.confirm_on_clear = confirm;
+            self.set_config_value(
+                "general.confirm_on_clear",
+                serde_json::Value::Bool(confirm),
+                window,
+                cx,
+            );
+        }
+
+        self.refresh_all_regions(cx);
+        cx.notify();
+        let message = if matches!(lang, Lang::EnUs) {
+            format!(
+                "Imported {} favorites, {} recents, {} shortcuts from Rune",
+                summary.favorites, summary.recents, summary.shortcuts
+            )
+        } else {
+            format!(
+                "已从 Rune 导入 {} 个收藏、{} 条最近记录、{} 项快捷键",
+                summary.favorites, summary.recents, summary.shortcuts
+            )
+        };
+        self.push_toast(message, ToastKind::Success, window, cx);
+        Ok(summary)
+    }
+
     /// 安装系统外观监听（跟随系统主题）；由窗口创建方在实体建立后调用一次。
     pub fn install_appearance_observer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
@@ -3993,6 +4174,11 @@ impl QraftShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // 测试进程共享同一 ToolService/真实配置目录；单元测试只验证内存态，
+        // 由用例自身断言 `self.config`，不得把临时偏好写进用户真实 config.json。
+        if cfg!(test) {
+            return;
+        }
         if let Some(service) = ToolService::global() {
             cx.spawn_in(window, async move |this, async_cx| {
                 let result = service.config_set(key, value).await;
@@ -7938,6 +8124,114 @@ mod tests {
             output.contains("\"a\": 1") && output.contains("\"b\": ["),
             "YAML 输入应本地智能解析为 JSON，实际: {output}"
         );
+    }
+
+    #[gpui::test]
+    fn settings_imports_rune_backup_read_only(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let rune_dir = dir.path().join("rune");
+        std::fs::create_dir_all(&rune_dir).unwrap();
+        let rune_text = serde_json::json!({
+            "version": 1,
+            "language": "en-US",
+            "palette": "obsidian",
+            "sidebarCollapsed": true,
+            "favorites": ["base64_codec", "unknown_tool", "base64_codec"],
+            "recents": ["json_formatter", "unknown_tool"],
+            "expandedCategories": ["text"],
+            "smartDetection": false,
+            "fontScale": "large",
+            "fontFamily": "Inter",
+            "codeFontFamily": "JetBrains Mono",
+            "fontWeight": "semibold",
+            "editorMinimap": false,
+            "editorWordWrap": false,
+            "editorInsertSpaces": false,
+            "editorTabSize": 4,
+            "historyMax": 320,
+            "confirmClearHistory": false,
+            "shortcuts": {
+                "open_command_palette": "mod+shift+k",
+                "diff_prev_change": "f7",
+                "unknown_action": "mod+x"
+            }
+        })
+        .to_string();
+        std::fs::write(rune_dir.join("prefs.json"), &rune_text).unwrap();
+
+        let (handle, shell) = open_shell(cx, dir.path());
+        let _ = cx.update_window(handle.into(), |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.prefs
+                    .data_mut()
+                    .windows
+                    .insert("main".to_string(), serde_json::json!({"x": 1}));
+                this.prefs.data_mut().smart_detection = true;
+                this.open_overlay(Overlay::Settings, window, cx);
+                this.set_settings_menu(SettingsMenu::General, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("settings-import-rune").is_some(),
+                "通用设置应显示从 Rune 导入按钮"
+            );
+
+            let result = shell.update(cx, |this, cx| {
+                this.import_rune_prefs_from_dir(&rune_dir, window, cx)
+            });
+            let summary = result.expect("import Rune backup");
+            assert_eq!(summary.favorites, 1);
+            assert_eq!(summary.recents, 1);
+            assert_eq!(summary.shortcuts, 2);
+            assert_eq!(summary.language, "en-US");
+            assert_eq!(summary.palette, "obsidian");
+
+            let state = shell.read(cx);
+            assert_eq!(state.palette(), crate::theme::PaletteId::Obsidian);
+            assert_eq!(state.lang(), crate::i18n::Lang::EnUs);
+            assert_eq!(state.favorites(), ["base64_codec".to_string()]);
+            assert_eq!(state.recents(), ["json_formatter".to_string()]);
+            assert!(state.sidebar_collapsed());
+            assert!(state.is_category_expanded("text"));
+            assert!(!state.is_smart_detection_enabled());
+            assert_eq!(state.prefs.data().font_ui, "Inter");
+            assert_eq!(state.prefs.data().font_mono, "JetBrains Mono");
+            assert_eq!(state.prefs.data().font_scale, "large");
+            assert_eq!(state.prefs.data().font_weight, "semibold");
+            assert_eq!(
+                state.prefs.data().windows.get("main"),
+                Some(&serde_json::json!({"x": 1})),
+                "GPUI 窗口几何必须保留"
+            );
+
+            let config = state.user_config();
+            assert_eq!(config.general.language, "en-US");
+            assert_eq!(config.general.max_history, 320);
+            assert!(!config.general.confirm_on_clear);
+            assert!(!config.editor.display.minimap);
+            assert!(!config.editor.display.word_wrap);
+            assert!(!config.editor.display.insert_spaces);
+            assert_eq!(config.editor.display.tab_size, 4);
+            assert_eq!(config.shortcuts.open_command_palette, "Ctrl+Shift+K");
+            assert_eq!(config.shortcuts.diff_prev_change, "F7");
+            assert_eq!(
+                state.toasts().last().map(|toast| toast.kind),
+                Some(ToastKind::Success)
+            );
+
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("settings-panel").is_some());
+        });
+        assert_eq!(
+            std::fs::read_to_string(rune_dir.join("prefs.json")).unwrap(),
+            rune_text,
+            "导入不得改写 Rune 数据目录"
+        );
+
+        // 快捷键注册表是进程级全局状态，导入测试改写了它，必须恢复默认绑定，
+        // 否则同进程后续用例（如 Ctrl+K 打开命令面板）会被污染。
+        let defaults = qraft_runtime::store::config::UserConfig::default();
+        cx.update(|cx| crate::state::actions::apply_config(cx, &defaults.shortcuts));
     }
 
     #[gpui::test]

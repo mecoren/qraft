@@ -133,6 +133,280 @@ impl Prefs {
     }
 }
 
+/// Rune 偏好备份的版本上限（与 `apps/desktop-rune/src/prefs.rs` 的 `PREFS_VERSION` 同步）。
+pub const RUNE_PREFS_VERSION: u32 = 1;
+
+/// 从 Rune 备份解析出的编辑器展示设置（映射到 `config.json#editor.display`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuneEditorImport {
+    pub minimap: bool,
+    pub word_wrap: bool,
+    pub insert_spaces: bool,
+    pub tab_size: u32,
+}
+
+/// 从 Rune 偏好 JSON / `prefs.json` 解析出的跨壳迁移载荷。
+#[derive(Debug, Clone)]
+pub struct RuneBackup {
+    pub prefs: Prefs,
+    pub editor: RuneEditorImport,
+    /// 已转换为 GPUI 显示格式（`Ctrl+Shift+F`）的快捷键；仅含本壳认识的动作。
+    pub shortcuts: Vec<(String, String)>,
+    pub max_history: Option<usize>,
+    pub confirm_on_clear: Option<bool>,
+    pub custom_accent: Option<String>,
+}
+
+/// 一次 Rune → GPUI 迁移的摘要（设置页 Toast 与测试断言用）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RuneImportSummary {
+    pub favorites: usize,
+    pub recents: usize,
+    pub shortcuts: usize,
+    pub language: String,
+    pub palette: String,
+}
+
+/// Rune 导出/落盘 JSON 的解析视图；字段与 Rune `Prefs` 的 camelCase 键一致。
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct RunePrefsFile {
+    language: String,
+    palette: String,
+    sidebar_collapsed: bool,
+    favorites: Vec<String>,
+    recents: Vec<String>,
+    expanded_categories: Vec<String>,
+    smart_detection: bool,
+    font_scale: String,
+    font_family: String,
+    code_font_family: String,
+    font_weight: String,
+    custom_accent: String,
+    editor_minimap: Option<bool>,
+    editor_word_wrap: Option<bool>,
+    editor_insert_spaces: Option<bool>,
+    editor_tab_size: Option<u8>,
+    history_max: Option<u32>,
+    confirm_clear_history: Option<bool>,
+    shortcuts: std::collections::BTreeMap<String, String>,
+}
+
+/// 只保留目录中仍存在、未砍掉且不是默认欢迎页的工具 id，并去重。
+fn filter_tool_ids(ids: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for id in ids {
+        let valid = crate::catalog::find(&id).is_some_and(|entry| {
+            !crate::catalog::is_cut(entry.id) && entry.id != crate::catalog::DEFAULT_TOOL_ID
+        });
+        if valid && !out.iter().any(|existing| existing == &id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+/// Rune 快捷键（`mod+shift+k` / `comma` / `escape`）→ GPUI 显示格式（`Ctrl+Shift+K`）。
+fn convert_rune_shortcut(chord: &str) -> Option<String> {
+    let parts: Vec<&str> = chord
+        .split('+')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect();
+    let (key_raw, modifiers) = parts.split_last()?;
+
+    let (mut ctrl, mut alt, mut shift, mut sup) = (false, false, false, false);
+    for modifier in modifiers {
+        match modifier.to_ascii_lowercase().as_str() {
+            "mod" | "ctrl" | "control" => ctrl = true,
+            "alt" | "option" => alt = true,
+            "shift" => shift = true,
+            "meta" | "cmd" | "command" | "super" | "platform" | "win" => sup = true,
+            _ => return None,
+        }
+    }
+
+    let lower = key_raw.to_ascii_lowercase();
+    let key = match lower.as_str() {
+        "comma" => ",".to_string(),
+        "period" | "dot" => ".".to_string(),
+        "slash" => "/".to_string(),
+        "backslash" => "\\".to_string(),
+        "semicolon" => ";".to_string(),
+        "quote" | "apostrophe" => "'".to_string(),
+        "backtick" | "grave" => "`".to_string(),
+        "minus" => "-".to_string(),
+        "equal" | "equals" => "=".to_string(),
+        "bracketleft" | "leftbracket" => "[".to_string(),
+        "bracketright" | "rightbracket" => "]".to_string(),
+        "space" => "Space".to_string(),
+        "enter" | "return" => "Enter".to_string(),
+        "escape" | "esc" => "Esc".to_string(),
+        "tab" => "Tab".to_string(),
+        "backspace" => "Backspace".to_string(),
+        "delete" | "del" => "Delete".to_string(),
+        "insert" | "ins" => "Insert".to_string(),
+        "home" => "Home".to_string(),
+        "end" => "End".to_string(),
+        "pageup" => "PageUp".to_string(),
+        "pagedown" => "PageDown".to_string(),
+        "up" | "arrowup" => "Up".to_string(),
+        "down" | "arrowdown" => "Down".to_string(),
+        "left" | "arrowleft" => "Left".to_string(),
+        "right" | "arrowright" => "Right".to_string(),
+        other if other.len() == 1 => other.to_ascii_uppercase(),
+        other if other.starts_with('f') && other[1..].chars().all(|ch| ch.is_ascii_digit()) => {
+            other.to_ascii_uppercase()
+        }
+        _ => return None,
+    };
+
+    let mut combo = String::new();
+    if ctrl {
+        combo.push_str("Ctrl+");
+    }
+    if alt {
+        combo.push_str("Alt+");
+    }
+    if shift {
+        combo.push_str("Shift+");
+    }
+    if sup {
+        combo.push_str("Super+");
+    }
+    combo.push_str(&key);
+    Some(combo)
+}
+
+/// 解析 Rune 偏好导出 JSON / `prefs.json`。
+///
+/// 要求存在 `version` 且不高于 [`RUNE_PREFS_VERSION`]，未来版本直接拒绝；
+/// 只读解析，不接触 Rune 数据目录。未知工具 id 会被过滤，快捷键转换为
+/// GPUI 显示格式，编辑器/历史字段作为返回值附带，由调用方写入共享配置。
+///
+/// # Errors
+/// JSON 非法、缺少/不支持 `version` 或字段类型不匹配时返回可读错误。
+pub fn parse_rune_backup(text: &str) -> Result<RuneBackup, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|error| format!("invalid JSON: {error}"))?;
+    let version = value
+        .get("version")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| "missing version field".to_string())?;
+    if version > u64::from(RUNE_PREFS_VERSION) {
+        return Err(format!(
+            "unsupported Rune preferences version {version} (max {RUNE_PREFS_VERSION})"
+        ));
+    }
+    let file: RunePrefsFile = serde_json::from_value(value)
+        .map_err(|error| format!("invalid Rune preferences: {error}"))?;
+
+    let defaults = Prefs::default();
+    let palette = if file.palette.trim().is_empty() {
+        defaults.palette
+    } else {
+        file.palette
+    };
+    let theme_mode = match palette.as_str() {
+        "obsidian" | "deep-sea" | "twilight" | "emerald-night" => "dark",
+        "system" | "custom" => palette.as_str(),
+        _ => "light",
+    };
+    let prefs = Prefs {
+        version: PREFS_VERSION,
+        language: if file.language.trim().is_empty() {
+            defaults.language
+        } else {
+            file.language
+        },
+        palette: palette.clone(),
+        theme_mode: theme_mode.to_string(),
+        sidebar_collapsed: file.sidebar_collapsed,
+        favorites: filter_tool_ids(file.favorites),
+        recents: filter_tool_ids(file.recents)
+            .into_iter()
+            .take(MAX_RECENTS)
+            .collect(),
+        expanded_categories: file.expanded_categories,
+        smart_detection: file.smart_detection,
+        font_ui: file.font_family,
+        font_mono: file.code_font_family,
+        font_scale: if file.font_scale.trim().is_empty() {
+            defaults.font_scale
+        } else {
+            file.font_scale
+        },
+        font_weight: if file.font_weight.trim().is_empty() {
+            defaults.font_weight
+        } else {
+            file.font_weight
+        },
+        windows: HashMap::new(),
+        updated_at: 0,
+        source: String::new(),
+    };
+    let mut shortcuts: Vec<(String, String)> = file
+        .shortcuts
+        .iter()
+        .filter(|(action, _)| {
+            crate::ui::shell::QraftShell::SHORTCUT_FIELDS
+                .iter()
+                .any(|(known, _)| known == action)
+        })
+        .filter_map(|(action, chord)| {
+            convert_rune_shortcut(chord).map(|combo| (action.clone(), combo))
+        })
+        .collect();
+    shortcuts.sort_by(|left, right| left.0.cmp(&right.0));
+    let editor = RuneEditorImport {
+        minimap: file.editor_minimap.unwrap_or(true),
+        word_wrap: file.editor_word_wrap.unwrap_or(true),
+        insert_spaces: file.editor_insert_spaces.unwrap_or(true),
+        tab_size: u32::from(file.editor_tab_size.unwrap_or(2).clamp(1, 8)),
+    };
+    let max_history = file
+        .history_max
+        .map(|value| usize::try_from(value).unwrap_or(usize::MAX))
+        .filter(|value| *value > 0 && *value <= 10_000);
+    let custom_accent = (palette == "custom" && !file.custom_accent.trim().is_empty())
+        .then_some(file.custom_accent);
+    Ok(RuneBackup {
+        prefs,
+        editor,
+        shortcuts,
+        max_history,
+        confirm_on_clear: file.confirm_clear_history,
+        custom_accent,
+    })
+}
+
+/// Rune 壳数据目录（只读）：优先 `QRAFT_RUNE_DATA_DIR`，否则与 Rune 自身同样解析。
+pub fn rune_data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("QRAFT_RUNE_DATA_DIR") {
+        return PathBuf::from(dir);
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        return PathBuf::from(appdata).join("cn.wait.qraft.rune");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home)
+            .join(".config")
+            .join("cn.wait.qraft.rune");
+    }
+    PathBuf::from(".qraft-rune")
+}
+
+/// 只读读取 `<dir>/prefs.json` 并解析；不写回 Rune 目录。
+///
+/// # Errors
+/// 文件缺失/不可读或内容非法时返回可读错误。
+pub fn read_rune_backup_dir(dir: &Path) -> Result<RuneBackup, String> {
+    let path = dir.join("prefs.json");
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+    parse_rune_backup(&text)
+}
+
 /// Tauri 写入 `config.json` 的跨壳偏好快照（`tool_prefs.shell_ui`）。
 ///
 /// 字段全部可选：旧版本可能只写其中一部分，缺失项保持 GPUI 默认值。
@@ -315,6 +589,27 @@ impl PrefsStore {
     #[allow(dead_code)] // 诊断/后续导入导出
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// 把解析好的 Rune 备份合并进本壳偏好：保留 GPUI 专属窗口表，
+    /// `updatedAt` / `source` 在下次 `save()` 统一盖章；返回迁移摘要。
+    pub fn apply_rune_backup(&mut self, backup: &RuneBackup) -> RuneImportSummary {
+        let windows = std::mem::take(&mut self.data.windows);
+        let updated_at = self.data.updated_at;
+        let source = self.data.source.clone();
+        self.data = Prefs {
+            windows,
+            updated_at,
+            source,
+            ..backup.prefs.clone()
+        };
+        RuneImportSummary {
+            favorites: self.data.favorites.len(),
+            recents: self.data.recents.len(),
+            shortcuts: backup.shortcuts.len(),
+            language: self.data.language.clone(),
+            palette: self.data.palette.clone(),
+        }
     }
 
     /// 原子写盘；失败只记日志，不阻断 UI。
@@ -560,6 +855,122 @@ mod tests {
             serde_json::json!(["json_formatter"])
         );
         assert_eq!(config["tool_prefs"]["shell_ui"]["source"], "tauri");
+    }
+
+    #[test]
+    fn imports_rune_backup_preserves_gpui_windows_and_published_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let rune_dir = dir.path().join("rune");
+        std::fs::create_dir_all(&rune_dir).unwrap();
+        let rune_text = serde_json::json!({
+            "version": 1,
+            "language": "en-US",
+            "palette": "emerald-night",
+            "customAccent": "#112233",
+            "sidebarCollapsed": true,
+            "favorites": ["base64_codec", "unknown_tool", "base64_codec"],
+            "recents": ["json_formatter", "unknown_tool"],
+            "expandedCategories": ["text"],
+            "smartDetection": true,
+            "fontScale": "large",
+            "fontFamily": "Inter",
+            "codeFontFamily": "JetBrains Mono",
+            "fontWeight": "semibold",
+            "editorMinimap": false,
+            "editorWordWrap": false,
+            "editorInsertSpaces": false,
+            "editorTabSize": 4,
+            "historyMax": 320,
+            "confirmClearHistory": false,
+            "shortcuts": {
+                "open_command_palette": "mod+shift+k",
+                "toggle_settings": "mod+comma",
+                "navigate_edit_back": "alt+left",
+                "diff_prev_change": "f7",
+                "unknown_action": "mod+x"
+            }
+        })
+        .to_string();
+        std::fs::write(rune_dir.join("prefs.json"), &rune_text).unwrap();
+
+        let backup = read_rune_backup_dir(&rune_dir).expect("parse Rune backup");
+        assert_eq!(backup.prefs.language, "en-US");
+        assert_eq!(backup.prefs.palette, "emerald-night");
+        assert_eq!(backup.prefs.theme_mode, "dark");
+        assert!(backup.prefs.sidebar_collapsed);
+        assert_eq!(backup.prefs.favorites, vec!["base64_codec"]);
+        assert_eq!(backup.prefs.recents, vec!["json_formatter"]);
+        assert_eq!(backup.prefs.expanded_categories, vec!["text"]);
+        assert!(backup.prefs.smart_detection);
+        assert_eq!(backup.prefs.font_ui, "Inter");
+        assert_eq!(backup.prefs.font_mono, "JetBrains Mono");
+        assert_eq!(backup.prefs.font_scale, "large");
+        assert_eq!(backup.prefs.font_weight, "semibold");
+        assert_eq!(
+            backup.editor,
+            RuneEditorImport {
+                minimap: false,
+                word_wrap: false,
+                insert_spaces: false,
+                tab_size: 4,
+            }
+        );
+        assert_eq!(backup.max_history, Some(320));
+        assert_eq!(backup.confirm_on_clear, Some(false));
+        assert!(backup.custom_accent.is_none());
+        assert_eq!(
+            backup.shortcuts,
+            vec![
+                ("diff_prev_change".to_string(), "F7".to_string()),
+                ("navigate_edit_back".to_string(), "Alt+Left".to_string()),
+                (
+                    "open_command_palette".to_string(),
+                    "Ctrl+Shift+K".to_string()
+                ),
+                ("toggle_settings".to_string(), "Ctrl+,".to_string()),
+            ]
+        );
+
+        let mut store = PrefsStore::load(dir.path().join("prefs.json"));
+        store
+            .data_mut()
+            .windows
+            .insert("main".to_string(), serde_json::json!({"x": 10}));
+        let summary = store.apply_rune_backup(&backup);
+        assert_eq!(summary.favorites, 1);
+        assert_eq!(summary.recents, 1);
+        assert_eq!(summary.shortcuts, 4);
+        assert_eq!(summary.language, "en-US");
+        assert_eq!(summary.palette, "emerald-night");
+        assert!(store.data().is_favorite("base64_codec"));
+        assert!(!store.data().is_favorite("unknown_tool"));
+
+        store.save();
+        let saved: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join("prefs.json")).unwrap())
+                .unwrap();
+        assert_eq!(saved["windows"]["main"]["x"], 10);
+        assert_eq!(saved["source"], "gpui");
+        assert!(saved["updatedAt"].as_u64().unwrap() > 0);
+        assert_eq!(saved["version"], PREFS_VERSION);
+        assert_eq!(saved["fontUi"], "Inter");
+        assert_eq!(saved["fontMono"], "JetBrains Mono");
+    }
+
+    #[test]
+    fn rune_backup_rejects_missing_or_future_version_and_bad_json() {
+        assert!(parse_rune_backup("{not json").is_err());
+        assert!(parse_rune_backup("{\"palette\":\"daylight\"}").is_err());
+        assert!(
+            parse_rune_backup("{\"version\":999}").is_err(),
+            "未来版本必须拒绝"
+        );
+        let custom = parse_rune_backup(
+            "{\"version\":1,\"palette\":\"custom\",\"customAccent\":\"#0a0b0c\"}",
+        )
+        .expect("custom palette");
+        assert_eq!(custom.prefs.theme_mode, "custom");
+        assert_eq!(custom.custom_accent.as_deref(), Some("#0a0b0c"));
     }
 
     #[test]

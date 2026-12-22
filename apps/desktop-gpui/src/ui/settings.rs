@@ -960,6 +960,7 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
 fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
+    let is_en = matches!(lang, Lang::EnUs);
 
     let content = div()
         .flex()
@@ -1028,6 +1029,51 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         .checked(shell.is_smart_detection_enabled())
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.toggle_smart_detection(window, cx);
+                        })),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .p(px(12.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(theme.border)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(theme.foreground)
+                                .child(if is_en {
+                                    "Import from Rune"
+                                } else {
+                                    "从 Rune 导入偏好"
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(theme.muted_foreground)
+                                .child(if is_en {
+                                    "Reads Rune's prefs.json once (theme, language, fonts, favorites, recents, shortcuts, editor display) without modifying it."
+                                } else {
+                                    "只读导入 Rune 的 prefs.json（主题、语言、字体、收藏、最近使用、快捷键、编辑器展示），不改写 Rune 数据。"
+                                }),
+                        ),
+                )
+                .child(
+                    Button::new("settings-import-rune")
+                        .outline()
+                        .label(if is_en { "Import" } else { "导入" })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.import_rune_prefs(window, cx);
                         })),
                 ),
         )
