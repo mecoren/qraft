@@ -397,3 +397,14 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 | Rune 0.3.8（第 57 轮 eae114dd07 重建） | exe 78,626,304 B / zip 31,658,703 B / Setup 23,640,066 B | 77（147/60/77） | 30.3（30.3/28.3/33.7） | 71.42（71.55/70.96/71.42） | 0 | 2%→4% | 预算全过（≤550ms/≤100MB/≤1%）；首轮 147ms 为 Defender 冷扫；独立复测中位 78ms / 35.5ms / 71.74MB / 0%（负载 1%→15%） |
 
 - 本轮落盘：`dist/perf-2026-12-22-rune.json`、`dist/rune-r57/rune-perf-r57.json`。
+
+## 第 58 轮 Rune release 性能复测（2026-12-22）
+
+> 口径同前：`three-shell-perf.ps1 -Shell rune -Rounds 3 -IdleSeconds 10`（external→主窗口 / firstFrame 启动 trace / 可见后 8s 整树 RSS / 10s 空闲 CPU）；隔离 `%TEMP%\qraft-rune-perf-data`，每轮前清理无关旧进程；首扫/高负载采样作废，定稿为安静窗口 3 轮（负载 before 4% → after 12%）。
+
+| 壳 | 产物 | externalMs 中位 | firstFrameMs 中位 | RSS MB | 空闲 CPU % | 系统负载 | 结论 |
+| --- | --- | ---: | ---: | ---: | ---: | --- | --- |
+| Rune 0.3.8（第 58 轮 9c801146bf 重建） | exe 78,819,840 B / 便携 zip 约 31.75MB（30.28MiB）/ Setup 23,718,428 B | 60（163/60/60） | 30.6（25.3/33.5/30.6） | 71.56（71.56/71.56/71.67） | 0（0/0/0） | 4%→12% | 预算全过（≤550ms/≤100MB/≤1%）；首轮 163ms 为冷启动首扫；`check.sh`×2 613 passed、69 场景宽+窄 138/138 截图非空 |
+
+- 本轮落盘：`dist/perf-2026-12-22-rune.json`、`dist/rune-r58/rune-perf-r58.json`。
+- 优化：Markdown 大纲/字数统计按 `(标签 id, TextEdit revision, 长度)` 缓存（`markdown_derived_cache_reuses_and_invalidates_on_revision`）；Markdown 查找/外部修改轮询与补全均按需/节流；release 构建 29m26s，exe 较第 57 轮 +193,536 B，RSS 较第 57 轮 71.42MB 基本持平（+0.14MB）。
