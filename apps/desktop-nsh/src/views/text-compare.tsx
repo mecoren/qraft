@@ -13,7 +13,7 @@ import * as api from "../api";
 import { consumeHandoffPayload, handoff } from "../handoff";
 import { pick, t } from "../i18n";
 import { toast, toastError } from "../state";
-import { copyText } from "../tool-session";
+import { copyText, registerToolActions } from "../tool-session";
 import { Btn, Icon, SmallField } from "../ui";
 import { TabStrip, ToolHeader } from "../workspace-chrome";
 
@@ -496,6 +496,19 @@ async function runDiff(): Promise<void> {
 
 export function TextCompareView(props: { entry: api.CatalogEntry }) {
   let diffRef!: DiffViewRef;
+  effect(() =>
+    registerToolActions("text_compare", {
+      execute: () => void runDiff(),
+      clearInput: () => {
+        setActiveCompareSides("", "");
+        diffSig.set(null);
+      },
+      copyOutput: () => {
+        const patch = diffSig()?.text ?? "";
+        if (patch) void copyText(patch);
+      },
+    }),
+  );
   effect(() => {
     const timer = setTimeout(() => void ensureCompareHydrated(), 0);
     return () => clearTimeout(timer);

@@ -6,7 +6,7 @@ import { Input, ResizablePanel, ResizablePanelGroup, Select } from "nsh/base";
 import * as api from "../api";
 import { consumeHandoff, handoff } from "../handoff";
 import { pick, t } from "../i18n";
-import { copyText } from "../tool-session";
+import { copyText, registerToolActions } from "../tool-session";
 import { shell, toast } from "../state";
 import { Btn, Icon, SmallField } from "../ui";
 import { TabStrip, ToolHeader } from "../workspace-chrome";
@@ -573,6 +573,20 @@ function JsonNode(props: { value: unknown; label?: string; path: string; depth: 
 }
 
 export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
+  effect(() =>
+    registerToolActions("json_formatter", {
+      execute: () => void runFormat(),
+      clearInput: () => {
+        setActiveContent("");
+        outputSig.set("");
+        errorSig.set(null);
+      },
+      copyOutput: () => {
+        const value = outputSig();
+        if (value) void copyText(value);
+      },
+    }),
+  );
   effect(() => {
     const timer = setTimeout(() => void ensureDocsHydrated(), 0);
     return () => clearTimeout(timer);
