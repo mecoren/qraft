@@ -335,7 +335,7 @@ function OptionControl(props: { id: string; option: OptionSpec; value: () => str
   if (option.kind === "text") {
     if (option.multiline) {
       return (
-        <Input
+        <Input autoCorrect={false}
           multiline
           value={props.value()}
           onChange={({ value }) => setParam(props.id, option.key, value)}
@@ -532,7 +532,7 @@ function InputPanel(props: {
         <Text class="text-[11px] font-mono text-muted-foreground">{stats()}</Text>
       </PanelHeader>
       <View class="flex-1 min-h-0 w-full p-1.5">
-        <Input
+        <Input autoCorrect={false}
           multiline
           value={props.session().input}
           onChange={({ value }) => setInput(id, value)}
@@ -619,7 +619,7 @@ function OutputPanel(props: {
       </If>
       <If when={!hasRows() && !hasTable()}>
         <View class="flex-1 min-h-0 w-full p-1.5">
-          <Input
+          <Input autoCorrect={false}
             multiline
             readonly
             value={outputText()}

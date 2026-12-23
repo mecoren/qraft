@@ -1,6 +1,6 @@
 {
   "name": "Qraft",
-  "nsh": ">=0.10.1",
+  "nsh": ">=0.11.0",
   "id": "cn.wait.qraft",
   "version": "0.3.8",
   "build": 1,

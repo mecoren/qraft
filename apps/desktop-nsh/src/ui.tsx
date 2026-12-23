@@ -120,7 +120,7 @@ export function Field(props: {
   style?: Record<string, unknown>;
 }) {
   return (
-    <Input
+    <Input autoCorrect={false}
       value={props.value ?? ""}
       onChange={({ value }) => props.onChange?.(value)}
       onSubmit={() => props.onSubmit?.()}

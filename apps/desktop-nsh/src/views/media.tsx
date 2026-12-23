@@ -240,7 +240,7 @@ export function QrCodeView(props: { entry: api.CatalogEntry }) {
             </Btn>
           </PanelHeader>
           <View class="flex-1 min-h-0 w-full p-1.5">
-            <Input
+            <Input autoCorrect={false}
               multiline
               value={session().input}
               onChange={({ value }) => {
@@ -306,7 +306,7 @@ export function QrCodeView(props: { entry: api.CatalogEntry }) {
           </If>
           <If when={action() === "read" || previewSrc() === ""}>
             <View class="flex-1 min-h-0 w-full p-1.5">
-              <Input
+              <Input autoCorrect={false}
                 multiline
                 readonly
                 value={action() === "read" ? session().output : session().output}
@@ -742,7 +742,7 @@ function ImageWorkbench(props: {
             </Btn>
           </PanelHeader>
           <View class="flex-1 min-h-0 w-full p-1.5">
-            <Input
+            <Input autoCorrect={false}
               multiline
               value={session().input}
               onChange={({ value }) => {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * desktop-nsh Windows 便携打包（TSX 混合壳，nsh 0.10.1）。
+ * desktop-nsh Windows 便携打包（TSX 混合壳，nsh 0.11.0）。
  *
  * 用法（在仓库根目录）：
  *   node apps/desktop-nsh/scripts/package-windows.mjs
@@ -178,7 +178,7 @@ const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('he
 const zipSha = sha(zipOut);
 const manifest = {
   version,
-  notes: 'desktop-nsh: Native Shell 0.10.1 (TSX shell + Rust nshm), release build.',
+  notes: 'desktop-nsh: Native Shell 0.11.0 (TSX shell + Rust nshm), release build.',
   platforms: {
     'windows-x86_64': {
       url: `${baseUrl.replace(/\/$/, '')}/${zipName}`,

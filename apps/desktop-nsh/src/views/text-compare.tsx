@@ -594,7 +594,7 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
           </Btn>
         </View>
         <View class="flex-1 min-h-0 w-full p-1.5">
-          <Input
+          <Input autoCorrect={false}
             multiline
             value={value()}
             onChange={({ value: next }) => setValue(next)}

@@ -91,7 +91,7 @@ function FormatterWorkbench(props: {
             </Text>
           </PanelHeader>
           <View class="flex-1 min-h-0 w-full p-1.5">
-            <Input
+            <Input autoCorrect={false}
               multiline
               value={props.input}
               onChange={({ value }) => setInput(props.id, value)}
@@ -141,7 +141,7 @@ function FormatterWorkbench(props: {
             </View>
           </If>
           <View class="flex-1 min-h-0 w-full p-1.5">
-            <Input
+            <Input autoCorrect={false}
               multiline
               readonly
               value={props.error !== "" ? "" : props.output}
@@ -537,7 +537,7 @@ export function XmlXsdTesterView(props: { entry: api.CatalogEntry }) {
             </Text>
           </PanelHeader>
           <View class="flex-1 min-h-0 w-full p-1.5">
-            <Input
+            <Input autoCorrect={false}
               multiline
               value={params().xsd ?? ""}
               onChange={({ value }) => setParam(id, "xsd", value)}
@@ -554,7 +554,7 @@ export function XmlXsdTesterView(props: { entry: api.CatalogEntry }) {
             </Text>
           </PanelHeader>
           <View class="flex-1 min-h-0 w-full p-1.5">
-            <Input
+            <Input autoCorrect={false}
               multiline
               value={session().input}
               onChange={({ value }) => setInput(id, value)}

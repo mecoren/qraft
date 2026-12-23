@@ -16,7 +16,7 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
-nsh-core = "0.10.1"
+nsh-core = "0.11.0"
 qraft-core = { path = "../../../../crates/qraft-core" }
 qraft-runtime = { path = "../../../../crates/qraft-runtime" }
 anyhow = "1"

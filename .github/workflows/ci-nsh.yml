@@ -43,10 +43,10 @@ jobs:
           key: nsh-ci
           cache-on-failure: true
 
-      - name: Install nsh 0.10.1
+      - name: Install nsh 0.11.0
         run: |
-          if ! command -v nsh >/dev/null 2>&1 || ! nsh --version | grep -q '0\.10\.1'; then
-            cargo install nsh-cli --version 0.10.1 --locked --force
+          if ! command -v nsh >/dev/null 2>&1 || ! nsh --version | grep -q '0\.11\.0'; then
+            cargo install nsh-cli --version 0.11.0 --locked --force
           fi
           nsh --version
 
