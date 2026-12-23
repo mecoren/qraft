@@ -1,8 +1,8 @@
 # Qraft · desktop-nsh
 
-Qraft 的第四原生桌面壳：基于 **Native Shell (nsh) 0.10.1** 与 **nsh Kit**（TSX 界面 + `nsh/base` 组件层）
+Qraft 的第四原生桌面壳：基于 **Native Shell (nsh) 0.11.0** 与 **nsh Kit**（TSX 界面 + `nsh/base` 组件层）
 的 Windows 桌面实现，无 WebView；界面与交互全部写在 TSX（`App.tsx` + `src/`），工具引擎、文件、
-文档工作区与平台能力收在应用自带的 Rust nshm `ext/qraft-native`（`nsh-core 0.10.1` + `qraft-core` +
+文档工作区与平台能力收在应用自带的 Rust nshm `ext/qraft-native`（`nsh-core 0.11.0` + `qraft-core` +
 `qraft-runtime`）。布局对齐 Qraft Tauri / GPUI，组件工艺以现有 Linear 设计语言为准。
 
 ## 构建与运行
@@ -135,7 +135,7 @@ nsh test                     # 320 项（Rust 277 + TSX 43）：页面 / 工具 
 
 ## 已登记边界
 
-- 仅 Windows x64 发布资产（`nsh 0.10.1` 桌面后端）；`nsh-hosted-compile.yml` 在 Ubuntu / macOS 做
+- 仅 Windows x64 发布资产（`nsh 0.11.0` 桌面后端）；`nsh-hosted-compile.yml` 在 Ubuntu / macOS 做
   `cargo check` 诊断（continue-on-error），Linux / macOS 真正运行与发布需对应 nsh 后端 runner 验收。
 - 安装器未签名；不消费系统默认打开方式（仅 OpenWith 注册，可撤销）；更新清单已配置 `updater.publicKey`
   并由本地签名链路生成 `latest.json.sig`（真实 GitHub Release 下载→验签→安装仍需发布端到端执行，外部 gate）。

@@ -1,15 +1,12 @@
 //! 原生文件交互：系统打开 / 保存 / 文件夹对话框、拖放路径解析、文件读写与扩展名路由。
 //!
-//! 对话框经 nsh 的 `pick_paths` / `pick_save_path`（系统原生 IFileDialog），由
+//! 对话框经 nsh 的 `file_dialog()`（系统原生 IFileDialog），由
 //! `bridge` 的异步路由 await 结果；拖放 URI 用 `nsh_core::access::file_url_path`
 //! 解码。所有入口最终汇聚到路由函数，TSX 侧据此打开对应工作区。
 
 use std::path::{Path, PathBuf};
 
-use nsh_core::{
-    element::{pick_paths, pick_save_path},
-    file_dialog::{FileFilter, OpenDialog, SaveDialog},
-};
+use nsh_core::{element::file_dialog, file_dialog::FileFilter};
 use serde::Deserialize;
 
 use crate::i18n::tr;
@@ -92,20 +89,25 @@ pub fn is_text_extension(ext: &str) -> bool {
 ///
 /// 平台无法显示对话框时返回可读错误；用户取消返回 `Ok(None)`。
 pub async fn choose_files(request: OpenRequest) -> Result<Option<Vec<PathBuf>>, String> {
-    let mut dialog = OpenDialog::files().title(tr_string(&request.title));
-    if request.multiple {
-        dialog = dialog.multiple(true);
-    }
+    let mut dialog = file_dialog().title(tr_string(&request.title));
     if !request.extensions.is_empty() {
         dialog = dialog.filter(FileFilter::new(
             tr_string(&request.filter_name),
             request.extensions,
         ));
     }
-    match pick_paths(dialog).await {
-        Ok(Some(paths)) if !paths.is_empty() => Ok(Some(paths)),
-        Ok(_) => Ok(None),
-        Err(error) => Err(error),
+    if request.multiple {
+        match dialog.open_files().await {
+            Ok(paths) if !paths.is_empty() => Ok(Some(paths)),
+            Ok(_) => Ok(None),
+            Err(error) => Err(error),
+        }
+    } else {
+        match dialog.open_file().await {
+            Ok(Some(path)) => Ok(Some(vec![path])),
+            Ok(None) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -115,10 +117,9 @@ pub async fn choose_files(request: OpenRequest) -> Result<Option<Vec<PathBuf>>, 
 ///
 /// 平台无法显示对话框时返回可读错误；用户取消返回 `Ok(None)`。
 pub async fn choose_folder(title: &str) -> Result<Option<PathBuf>, String> {
-    let dialog = OpenDialog::folders().title(tr_string(title));
-    match pick_paths(dialog).await {
-        Ok(Some(paths)) => Ok(paths.into_iter().next()),
-        Ok(None) => Ok(None),
+    let dialog = file_dialog().title(tr_string(title));
+    match dialog.open_folder().await {
+        Ok(path) => Ok(path),
         Err(error) => Err(error),
     }
 }
@@ -129,7 +130,7 @@ pub async fn choose_folder(title: &str) -> Result<Option<PathBuf>, String> {
 ///
 /// 平台无法显示对话框时返回可读错误；用户取消返回 `Ok(None)`。
 pub async fn save_file(request: SaveRequest) -> Result<Option<PathBuf>, String> {
-    let mut dialog = SaveDialog::new()
+    let mut dialog = file_dialog()
         .title(tr_string(&request.title))
         .file_name(request.default_name);
     if !request.extensions.is_empty() {
@@ -138,7 +139,7 @@ pub async fn save_file(request: SaveRequest) -> Result<Option<PathBuf>, String> 
             request.extensions,
         ));
     }
-    match pick_save_path(dialog).await {
+    match dialog.save_file().await {
         Ok(path) => Ok(path),
         Err(error) => Err(error),
     }

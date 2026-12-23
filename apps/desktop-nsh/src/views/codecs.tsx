@@ -276,7 +276,7 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
             </Text>
           </PanelHeader>
           <View class="flex-1 min-h-0 w-full p-1.5">
-            <Input
+            <Input autoCorrect={false}
               multiline
               value={session().input}
               onChange={({ value }) => setInput(id, value)}
@@ -335,7 +335,7 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
             </View>
           </If>
           <View class="flex-1 min-h-0 w-full p-1.5">
-            <Input
+            <Input autoCorrect={false}
               multiline
               readonly
               value={
@@ -469,7 +469,7 @@ export function HashView(props: { entry: api.CatalogEntry }) {
         </View>
         <If when={source() === "text"}>
           <View class="flex-1 min-h-0 w-full">
-            <Input
+            <Input autoCorrect={false}
               multiline
               value={session().input}
               onChange={({ value }) => setInput(id, value)}
@@ -497,7 +497,7 @@ export function HashView(props: { entry: api.CatalogEntry }) {
               <Text class="text-[12px] text-muted-foreground">{pick("复制", "Copy")}</Text>
             </Btn>
           </View>
-          <Input
+          <Input autoCorrect={false}
             multiline
             readonly
             value={session().output}
@@ -623,7 +623,7 @@ function StructuredKeyView(props: {
             </Text>
           </PanelHeader>
           <View class="flex-1 min-h-0 w-full p-1.5">
-            <Input
+            <Input autoCorrect={false}
               multiline
               value={session().input}
               onChange={({ value }) => updateInput(value)}

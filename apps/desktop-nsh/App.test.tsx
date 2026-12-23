@@ -16,6 +16,7 @@ import {
 } from "./src/workspaces/editor-language";
 import { editorWordCompletions } from "./src/workspaces/editor";
 import { decodeHtmlBlocks, encodeHtmlBlocks } from "./src/workspaces/markdown";
+import { sheetGridLayout } from "./src/workspaces/office";
 
 const DESKTOP = { width: 1200, height: 800, platform: "windows" as const };
 
@@ -303,6 +304,7 @@ test("global search supports feature and text modes", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await app.keyboard.press("ctrl+shift+f");
   await app.waitFor("id:search-input");
+  await app.press("id:search-mode-feature");
   await app.type("id:search-input", "accent");
   await app.waitFor("id:search-hit-setting-accent");
   await app.press("id:search-hit-setting-accent");
@@ -319,8 +321,7 @@ test("global search supports feature and text modes", async () => {
   await app.waitFor("id:search-input");
   await app.press("id:search-mode-text");
   await app.waitFor("id:search-opt-case");
-  await app.type("id:search-input", "hello");
-  await app.waitFor("id:search-text-hit");
+  await app.type("id:search-input", "hello");  await app.waitFor("id:search-text-hit");
   await app.type("id:search-replace", "hi");
   await app.press("id:search-replace-all");
   await app.waitUntil(() => app.texts().some((text) => text.includes("已替换 1 处")));
@@ -1404,4 +1405,161 @@ test("high contrast system colors reach the app root when forced", async () => {
     (app.viewStyle("id:app-root")?.backgroundColor ?? "").toLowerCase().startsWith("#000000"),
   );
   expect((app.viewStyle("id:app-root")?.backgroundColor ?? "").toLowerCase()).toContain("#000000");
+});
+
+test("rail category expands sidebar and escape leaves auxiliary views without clearing input", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  if (!app.shows("id:sidebar-search")) {
+    await app.press("id:sidebar-toggle");
+    await app.waitFor("id:sidebar-search");
+  }
+  await app.press("id:sidebar-toggle");
+  await app.waitFor("id:rail-category-encoder");
+  await app.press("id:rail-category-encoder");
+  await app.waitFor("id:sidebar-search");
+  await app.waitFor("id:sidebar-tool-base64_codec");
+
+  await app.press("id:sidebar-tool-base64_codec");
+  await app.waitFor("id:b64-input");
+  await app.type("id:b64-input", "keep me");
+
+  await app.keyboard.press("ctrl+h");
+  await app.waitFor("id:history-page");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:history-page"));
+  await app.waitFor("id:b64-input");
+  expect(app.value("id:b64-input")).toBe("keep me");
+});
+
+test("font weight setting selects bold and restores regular", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.keyboard.press("ctrl+,");
+  await app.waitFor("id:settings-nav-font");
+  await app.press("id:settings-nav-font");
+  await app.waitFor("id:font-weight-regular");
+  await app.press("id:font-weight-bold");
+  await app.waitUntil(() => app.accessibility("id:font-weight-bold")?.selected === true);
+  expect(app.accessibility("id:font-weight-regular")?.selected).not.toBe(true);
+  await app.press("id:font-weight-regular");
+  await app.waitUntil(() => app.accessibility("id:font-weight-regular")?.selected === true);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:overlay-scrim"));
+});
+
+test("global search indexes tool sections and setting fields with anchor jumps", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.keyboard.press("ctrl+shift+f");
+  await app.waitFor("id:search-input");
+  await app.press("id:search-mode-feature");
+  await app.type("id:search-input", "font size");
+  await app.waitFor("id:search-hit-setting-font-size");
+  await app.press("id:search-hit-setting-font-size");
+  await app.waitFor("id:setting-row-font-size");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:overlay-scrim"));
+
+  await app.keyboard.press("ctrl+shift+f");
+  await app.waitFor("id:search-input");
+  await app.press("id:search-mode-feature");
+  await app.type("id:search-input", "json indent");
+  await app.waitFor("id:search-hit-setting-json-indent");
+  await app.press("id:search-hit-setting-json-indent");
+  await app.waitFor("id:setting-row-json-indent");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:overlay-scrim"));
+
+  await app.keyboard.press("ctrl+shift+f");
+  await app.waitFor("id:search-input");
+  await app.press("id:search-mode-feature");
+  await app.type("id:search-input", "base64 config");
+  await app.waitFor("id:search-hit-base64_codec-config");
+  await app.press("id:search-hit-base64_codec-config");
+  await app.waitFor("id:b64-input");
+});
+
+test("editor close all closes every tab after discard", async () => {
+  await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
+  const app = await open("./App.tsx", DESKTOP);
+  await app.press("id:sidebar-tool-text_editor");
+  await app.waitFor("id:editor-workspace");
+  await app.clear("id:editor-workspace");
+  await app.type("id:editor-workspace", "dirty one");
+  await app.press("id:editor-new");
+  await app.waitUntil(() => app.shows("id:tab-item-1"));
+  await app.type("id:editor-workspace", "dirty two");
+  await app.keyboard.press("ctrl+shift+w");
+  await app.waitFor("id:close-confirm-bar");
+  await app.waitUntil(() => app.texts().every((text) => !text.includes("保存并关闭")));
+  await app.press("text:不保存");
+  await app.waitUntil(() => !app.shows("id:tab-item-1"));
+  await app.waitUntil(() => !app.shows("id:close-confirm-bar"));
+});
+
+test("editor save and close reopens in clean state", async () => {
+  await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
+  const app = await open("./App.tsx", DESKTOP);
+  const path = await writeTempFixture("n12-save-close.txt", "baseline");
+  await app.press("id:sidebar-tool-text_editor");
+  await app.waitFor("id:editor-workspace");
+  await app.dropFiles("id:app-root", [fileUrlFor(path)]);
+  await app.waitFor("id:editor-workspace");
+  await app.clear("id:editor-workspace");
+  await app.paste("id:editor-workspace", { text: "edited content" });
+  await app.keyboard.press("ctrl+w");
+  await app.waitFor("id:close-confirm-bar");
+  await app.press("text:保存并关闭");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("已保存")));
+  await app.keyboard.press("ctrl+shift+t");
+  await app.waitFor("id:editor-workspace");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("已保存")));
+  expect(app.texts().some((text) => text.includes("未保存"))).toBe(false);
+  await deleteTempFixture(path);
+});
+
+test("editor dismiss silences repeated external modification prompt", async () => {
+  await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
+  const app = await open("./App.tsx", DESKTOP);
+  const path = await writeTempFixture("n12-ext-dismiss.txt", "base");
+  await app.dropFiles("id:app-root", [fileUrlFor(path)]);
+  await app.waitFor("id:editor-workspace");
+  await Qraft.request(
+    "files.write_text",
+    JSON.stringify({ path, content: "changed once" }),
+  );
+  await app.waitFor("id:editor-external-bar", { timeout: 9000 });
+  await app.press("id:editor-external-dismiss");
+  await app.waitUntil(() => !app.shows("id:editor-external-bar"));
+  await new Promise((resolve) => setTimeout(resolve, 4300));
+  expect(app.shows("id:editor-external-bar")).toBe(false);
+  await deleteTempFixture(path);
+});
+
+test("markdown tab switch clears rename and conflict bars", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.keyboard.press("ctrl+k");
+  await app.waitFor("id:palette-input");
+  await app.type("id:palette-input", "markdown");
+  await app.waitFor("id:palette-item-markdown_editor");
+  await app.press("id:palette-item-markdown_editor");
+  await app.waitFor("id:md-rename");
+  await app.press("id:md-rename");
+  await app.waitFor("id:md-rename-input");
+  await app.press("text:新建");
+  await app.waitUntil(() => !app.shows("id:md-rename-input"));
+});
+
+test("office sheet grid windows large workbooks", () => {
+  const rows = Array.from({ length: 2000 }, (_, r) => [
+    `r${r}`,
+    ...Array.from({ length: 99 }, (_, c) => `v${r}-${c}`),
+  ]);
+  const top = sheetGridLayout({ rows }, undefined, 2000, 100, 0, 0);
+  expect(top.cells.length).toBeLessThan(4000);
+  expect(top.cells.some((cell) => cell.row === 0 && cell.col === 0)).toBe(true);
+  expect(top.cells.some((cell) => cell.row === 1999)).toBe(false);
+  expect(top.cells.some((cell) => cell.col === 99)).toBe(false);
+  const far = sheetGridLayout({ rows }, undefined, 2000, 100, 1990 * 26, 7000);
+  expect(far.cells.some((cell) => cell.row === 1999)).toBe(true);
+  expect(far.cells.some((cell) => cell.col === 99)).toBe(true);
+  expect(far.cells.some((cell) => cell.row === 0)).toBe(false);
 });

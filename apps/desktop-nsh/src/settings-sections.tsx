@@ -301,7 +301,11 @@ function ThemeSection() {
         title={t("settings.theme_title")}
         desc={pick("色彩系统，跟随系统 / 亮色 / 暗色外观", "Color system with system / light / dark appearance")}
       />
-      <PreferenceRow title={t("settings.theme_mode")}>
+      <PreferenceRow
+        title={t("settings.theme_mode")}
+        anchor="setting-theme-mode"
+        testID="setting-row-theme-mode"
+      >
         <ModeTabs
           options={THEME_MODES.map((option) => ({
             value: option.value,
@@ -319,6 +323,8 @@ function ThemeSection() {
           "7 套预设 + 跟随系统 + 自定义强调色（Linear 为当前默认外观）",
           "Seven presets + Follow system + custom accent (Linear remains the default)",
         )}
+        anchor="setting-palette"
+        testID="setting-row-palette"
       >
         <View class="flex-row items-center flex-wrap gap-1">
           <Btn
@@ -363,7 +369,12 @@ function ThemeSection() {
         </View>
       </PreferenceRow>
       <View class="w-full flex-col gap-3 p-3 rounded-[14px] border border-border bg-card">
-        <PreferenceRow title={t("settings.accent_label")} summary={pick("覆盖主操作 / 选中态强调色", "Overrides primary action and selection accent")}>
+        <PreferenceRow
+          title={t("settings.accent_label")}
+          summary={pick("覆盖主操作 / 选中态强调色", "Overrides primary action and selection accent")}
+          anchor="setting-accent"
+          testID="setting-row-accent"
+        >
           <SmallField
             value={draft()}
             onChange={onAccentInput}
@@ -494,6 +505,8 @@ function FontSection() {
                 `${fonts().length} system fonts`,
               )
         }
+        anchor="setting-font-ui"
+        testID="setting-row-font-ui"
       >
         <SettingsSelect
           value={shell().fontUi}
@@ -504,7 +517,12 @@ function FontSection() {
           accessibilityLabel={t("settings.font_ui_label")}
         />
       </PreferenceRow>
-      <PreferenceRow title={t("settings.font_mono_label")} summary={t("settings.font_mono_hint")}>
+      <PreferenceRow
+        title={t("settings.font_mono_label")}
+        summary={t("settings.font_mono_hint")}
+        anchor="setting-font-mono"
+        testID="setting-row-font-mono"
+      >
         <SettingsSelect
           value={shell().fontMono}
           items={monoItems()}
@@ -514,7 +532,11 @@ function FontSection() {
           accessibilityLabel={t("settings.font_mono_label")}
         />
       </PreferenceRow>
-      <PreferenceRow title={t("settings.font_size_label")}>
+      <PreferenceRow
+        title={t("settings.font_size_label")}
+        anchor="setting-font-size"
+        testID="setting-row-font-size"
+      >
         <View class="flex-row items-center gap-1">
           <Each of={FONT_SIZE_LEVELS} key={(level) => level.id}>
             {(level) => {
@@ -524,6 +546,7 @@ function FontSection() {
                 <Btn
                   onPress={() => setFontScaleLevel(current.id)}
                   testID={`font-size-${current.id}`}
+                  accessibilityState={{ selected: active() }}
                   classList={{
                     "border-primary bg-sidebar-accent": active(),
                     "border-border": !active(),
@@ -545,7 +568,11 @@ function FontSection() {
           </Each>
         </View>
       </PreferenceRow>
-      <PreferenceRow title={t("settings.font_weight_label")}>
+      <PreferenceRow
+        title={t("settings.font_weight_label")}
+        anchor="setting-font-weight"
+        testID="setting-row-font-weight"
+      >
         <View class="flex-row items-center gap-1">
           <Each of={FONT_WEIGHT_LEVELS} key={(level) => level.id}>
             {(level) => {
@@ -555,6 +582,7 @@ function FontSection() {
                 <Btn
                   onPress={() => setFontWeightLevel(current.id)}
                   testID={`font-weight-${current.id}`}
+                  accessibilityState={{ selected: active() }}
                   classList={{
                     "border-primary bg-sidebar-accent": active(),
                     "border-border": !active(),
@@ -576,7 +604,12 @@ function FontSection() {
           </Each>
         </View>
       </PreferenceRow>
-      <PreferenceRow title={t("减少动效")} summary={t("settings.font_mono_hint")}>
+      <PreferenceRow
+        title={t("减少动效")}
+        summary={t("settings.font_mono_hint")}
+        anchor="setting-animations"
+        testID="setting-row-animations"
+      >
         <Toggle
           checked={shell().animations}
           onChange={setAnimations}
@@ -603,6 +636,8 @@ function GeneralSection() {
         <PreferenceRow
           title={t("settings.max_history")}
           summary={pick("范围 0–10000", "Range 0–10000")}
+          anchor="setting-max-history"
+          testID="setting-row-max-history"
         >
           <SmallField
             value={String(shell().maxHistory)}
@@ -613,7 +648,11 @@ function GeneralSection() {
             testID="general-max-history"
           />
         </PreferenceRow>
-        <PreferenceRow title={t("settings.confirm_clear")}>
+        <PreferenceRow
+          title={t("settings.confirm_clear")}
+          anchor="setting-confirm-clear"
+          testID="setting-row-confirm-clear"
+        >
           <Toggle
             checked={shell().confirmOnClear}
             onChange={setConfirmOnClear}
@@ -621,7 +660,12 @@ function GeneralSection() {
             testID="confirm-clear-toggle"
           />
         </PreferenceRow>
-        <PreferenceRow title={t("settings.smart_detect")} summary={t("settings.smart_detect_hint")}>
+        <PreferenceRow
+          title={t("settings.smart_detect")}
+          summary={t("settings.smart_detect_hint")}
+          anchor="setting-smart-detect"
+          testID="setting-row-smart-detect"
+        >
           <Toggle
             checked={shell().smartDetection}
             onChange={setSmartDetection}
@@ -629,7 +673,11 @@ function GeneralSection() {
             testID="smart-detect-toggle"
           />
         </PreferenceRow>
-        <PreferenceRow title={t("settings.language_label")}>
+        <PreferenceRow
+          title={t("settings.language_label")}
+          anchor="setting-language"
+          testID="setting-row-language"
+        >
           <ModeTabs
             options={[
               { value: "zh-CN", label: "简体中文", testID: "language-zh" },
@@ -680,6 +728,11 @@ function GeneralSection() {
 
 const settingsToolsTab = signal<"editor" | "json_formatter">("editor");
 
+/** 全局搜索跳转工具设置字段时切换到对应子页签。 */
+export function selectSettingsToolTab(tab: "editor" | "json_formatter"): void {
+  settingsToolsTab.set(tab);
+}
+
 function ToolsSection() {
   return (
     <View class="w-full flex-col gap-3">
@@ -725,9 +778,10 @@ function SwitchRow(props: {
   checked: boolean;
   onChange: (checked: boolean) => void;
   testID?: string;
+  anchor?: string;
 }) {
   return (
-    <PreferenceRow title={props.title} summary={props.summary}>
+    <PreferenceRow title={props.title} summary={props.summary} anchor={props.anchor}>
       <Toggle
         checked={props.checked}
         onChange={props.onChange}
@@ -785,10 +839,16 @@ function EditorSection() {
               checked={display()[item().key]}
               onChange={(checked) => setEditorDisplay({ [item().key]: checked })}
               testID={`editor-display-${item().key}`}
+              anchor={`setting-editor-${item().key}`}
             />
           )}
         </Each>
-        <PreferenceRow title={t("settings.editor_fontSize")} summary={t("settings.editor_fontSize_hint")}>
+        <PreferenceRow
+          title={t("settings.editor_fontSize")}
+          summary={t("settings.editor_fontSize_hint")}
+          anchor="setting-editor-font-size"
+          testID="setting-row-editor-font-size"
+        >
           <SettingsSelect
             value={String(display().fontSize)}
             items={EDITOR_FONT_SIZES.map((size) => ({ value: String(size), title: `${size} px` }))}
@@ -797,7 +857,12 @@ function EditorSection() {
             testID="editor-font-size"
           />
         </PreferenceRow>
-        <PreferenceRow title={t("settings.editor_tabSize")} summary={t("settings.editor_tabSize_hint")}>
+        <PreferenceRow
+          title={t("settings.editor_tabSize")}
+          summary={t("settings.editor_tabSize_hint")}
+          anchor="setting-editor-tab-size"
+          testID="setting-row-editor-tab-size"
+        >
           <SettingsSelect
             value={String(display().tabSize)}
             items={EDITOR_TAB_SIZES.map((size) => ({ value: String(size), title: String(size) }))}
@@ -905,7 +970,12 @@ function JsonFormatterSection() {
         {t("settings.tools_tab_json_formatter")}
       </Text>
       <Text class="text-[12px] text-muted-foreground">{t("settings.json_formatter_desc")}</Text>
-      <PreferenceRow title={t("settings.json_indent")} summary={pick("缩进空格数 0–8", "Indent size 0–8")}>
+      <PreferenceRow
+        title={t("settings.json_indent")}
+        summary={pick("缩进空格数 0–8", "Indent size 0–8")}
+        anchor="setting-json-indent"
+        testID="setting-row-json-indent"
+      >
         <SmallField
           value={String(indent().size)}
           onChange={(value) => {
@@ -917,7 +987,12 @@ function JsonFormatterSection() {
           testID="json-indent-size"
         />
       </PreferenceRow>
-      <PreferenceRow title={t("settings.json_use_tabs")} summary={t("settings.json_use_tabs_hint")}>
+      <PreferenceRow
+        title={t("settings.json_use_tabs")}
+        summary={t("settings.json_use_tabs_hint")}
+        anchor="setting-json-use-tabs"
+        testID="setting-row-json-use-tabs"
+      >
         <Toggle
           checked={indent().useTabs}
           onChange={(checked) => setJsonIndent({ useTabs: checked })}

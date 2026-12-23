@@ -92,6 +92,8 @@ struct WorkspaceTab {
     #[serde(default)]
     large_file: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    mtime_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     saved_content: Option<String>,
 }
 
@@ -207,11 +209,13 @@ pub fn load_editor_workspace() -> Value {
                 "title": title,
                 "pinned": tab.pinned,
                 "language": language,
+                "languageAuto": tab.language_auto,
                 "wordWrap": tab.word_wrap,
                 "indent": tab.indent,
                 "encoding": tab.encoding.unwrap_or_else(|| "utf-8".to_owned()),
                 "eol": tab.eol.unwrap_or_else(|| "lf".to_owned()),
                 "largeFile": tab.large_file,
+                "mtimeMs": tab.mtime_ms.unwrap_or(0.0),
                 "savedContent": saved_content,
             })
         })
@@ -269,13 +273,15 @@ pub fn save_editor_workspace(body: &Value) -> Result<(), String> {
     let tabs: Vec<WorkspaceTab> = docs
         .iter()
         .map(|doc| {
-            let draft: String = doc
-                .get("draft")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .chars()
-                .take(WORKSPACE_MAX_CHARS)
-                .collect();
+            let raw_draft = doc.get("draft").and_then(Value::as_str).unwrap_or("");
+            // 超限草稿整份剥离（与 Tauri / VSCode 备份语义一致）：不落截断前缀，
+            // 有路径的标签恢复时按磁盘重读；无路径的未保存草稿不落盘。
+            let oversized = raw_draft.chars().count() > WORKSPACE_MAX_CHARS;
+            let draft: String = if oversized {
+                String::new()
+            } else {
+                raw_draft.chars().take(WORKSPACE_MAX_CHARS).collect()
+            };
             WorkspaceTab {
                 path: doc.get("path").and_then(Value::as_str).map(str::to_owned),
                 draft,
@@ -287,7 +293,10 @@ pub fn save_editor_workspace(body: &Value) -> Result<(), String> {
                     .get("language")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
-                language_auto: false,
+                language_auto: doc
+                    .get("languageAuto")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
                 word_wrap: doc.get("wordWrap").and_then(Value::as_bool),
                 indent: doc.get("indent").cloned().filter(|value| !value.is_null()),
                 encoding: Some(
@@ -306,10 +315,14 @@ pub fn save_editor_workspace(body: &Value) -> Result<(), String> {
                     .get("largeFile")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
-                saved_content: doc
-                    .get("savedContent")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
+                mtime_ms: doc.get("mtimeMs").and_then(Value::as_f64),
+                saved_content: if oversized {
+                    None
+                } else {
+                    doc.get("savedContent")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                },
             }
         })
         .collect();
@@ -1475,5 +1488,61 @@ mod tests {
     fn session_tables_start_empty_of_foreign_ids() {
         let (pdfs, offices) = session_counts();
         assert!(pdfs < 1000 && offices < 1000);
+    }
+
+    #[test]
+    fn editor_workspace_roundtrips_mtime_and_strips_oversized_draft() {
+        let dir = tempfile::tempdir().expect("temp");
+        let workspace = dir.path().join("editor-workspace.json");
+        let previous = std::env::var_os("QRAFT_NSH_WORKSPACE");
+        unsafe {
+            std::env::set_var("QRAFT_NSH_WORKSPACE", &workspace);
+        }
+        let oversized = "x".repeat(WORKSPACE_MAX_CHARS + 1);
+        let body = json!({
+            "tabs": [
+                {
+                    "path": "C:/tmp/normal.rs",
+                    "draft": "fn main() {}",
+                    "dirty": false,
+                    "title": "normal.rs",
+                    "language": "rust",
+                    "languageAuto": false,
+                    "mtimeMs": 1234.5,
+                    "savedContent": "fn main() {}",
+                    "encoding": "utf-8",
+                    "eol": "lf",
+                },
+                {
+                    "path": "C:/tmp/huge.txt",
+                    "draft": oversized,
+                    "dirty": true,
+                    "title": "huge.txt",
+                    "language": "plaintext",
+                    "languageAuto": true,
+                    "mtimeMs": 99.0,
+                    "savedContent": oversized,
+                }
+            ],
+            "active": 0,
+            "sidebarVisible": true,
+            "sidebarWidth": 220,
+        });
+        save_editor_workspace(&body).expect("save");
+        let loaded = load_editor_workspace();
+        let tabs = loaded["tabs"].as_array().expect("tabs");
+        assert_eq!(tabs[0]["languageAuto"], false);
+        assert_eq!(tabs[0]["mtimeMs"], 1234.5);
+        assert_eq!(tabs[1]["draft"], "");
+        assert_eq!(tabs[1]["savedContent"], "");
+        assert_eq!(tabs[1]["mtimeMs"], 99.0);
+        match previous {
+            Some(value) => unsafe {
+                std::env::set_var("QRAFT_NSH_WORKSPACE", value);
+            },
+            None => unsafe {
+                std::env::remove_var("QRAFT_NSH_WORKSPACE");
+            },
+        }
     }
 }

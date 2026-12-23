@@ -133,7 +133,9 @@ interface EditorState {
   replaceQuery: string;
   matchCount: number;
   closeConfirm: number | null;
+  closeAll: boolean;
   conflict: { id: number; mode: "modified" | "external"; diskMtimeMs: number } | null;
+  externalDismissed: { id: number; mtimeMs: number } | null;
   rename: { id: number; value: string } | null;
   recentlyClosed: EditorDoc[];
   sidebarOpen: boolean;
@@ -199,7 +201,9 @@ export const editorState = signal<EditorState>({
   replaceQuery: "",
   matchCount: 0,
   closeConfirm: null,
+  closeAll: false,
   conflict: null,
+  externalDismissed: null,
   rename: null,
   recentlyClosed: [],
   sidebarOpen: true,
@@ -325,6 +329,8 @@ export async function persistNow(): Promise<void> {
       encoding: doc.encoding,
       eol: doc.eol,
       largeFile: doc.largeFile,
+      languageAuto: doc.languageAuto,
+      mtimeMs: doc.mtimeMs,
       savedContent: doc.savedContent,
     })),
     active,
@@ -344,6 +350,50 @@ export async function persistNow(): Promise<void> {
 
 let hydrateStarted = false;
 
+/**
+ * 恢复被备份剥离内容的有路径标签：按磁盘重读内容与 mtime，避免显示空文档或保存截断前缀。
+ * 仅在用户仍未改动该标签时生效。
+ */
+async function hydrateDocFromDisk(id: number): Promise<void> {
+  const doc = editorState().docs.find((item) => item.id === id);
+  if (!doc?.path || doc.content !== "" || doc.savedContent !== "") return;
+  try {
+    const file = await api.request<{
+      content: string;
+      bytes: number;
+      mtimeMs: number;
+      encoding: string;
+    }>("files.read_text_encoded", {
+      path: doc.path,
+      maxBytes: MAX_EDITOR_BYTES,
+      encoding: "",
+    });
+    const state = editorState();
+    const current = state.docs.find((item) => item.id === id);
+    if (!current || current.content !== "" || current.savedContent !== "") return;
+    const normalized = normalizeEol(file.content);
+    patch({
+      docs: state.docs.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              content: normalized.content,
+              savedContent: normalized.content,
+              eol: normalized.eol,
+              encoding: file.encoding || item.encoding,
+              indent: detectIndent(normalized.content),
+              mtimeMs: file.mtimeMs,
+              largeFile: file.bytes > LARGE_FILE_BYTES,
+            }
+          : item,
+      ),
+    });
+    void persistNow();
+  } catch {
+    /* 文件已删除或不可读时保留空标签 */
+  }
+}
+
 async function ensureHydrated(): Promise<void> {
   if (hydrateStarted) return;
   hydrateStarted = true;
@@ -358,10 +408,12 @@ async function ensureHydrated(): Promise<void> {
         pinned?: boolean;
         language: string;
         wordWrap: boolean | null;
+        languageAuto?: boolean;
         indent?: string | null;
         encoding?: string;
         eol?: string;
         largeFile?: boolean;
+        mtimeMs?: number;
         savedContent: string;
       }>;
       activeIndex: number;
@@ -377,7 +429,7 @@ async function ensureHydrated(): Promise<void> {
       path: tab.path,
       title: tab.title || t("未命名.txt"),
       language: tab.language || "plaintext",
-      languageAuto: true,
+      languageAuto: tab.languageAuto ?? true,
       content: tab.draft ?? "",
       savedContent: tab.savedContent ?? (tab.dirty ? "" : tab.draft ?? ""),
       savedAtMs: 0,
@@ -388,7 +440,7 @@ async function ensureHydrated(): Promise<void> {
       encoding: tab.encoding ?? "utf-8",
       eol: tab.eol === "crlf" ? "crlf" : "lf",
       indent: tab.indent === "4" || tab.indent === "tab" ? tab.indent : "2",
-      mtimeMs: 0,
+      mtimeMs: tab.mtimeMs ?? 0,
       largeFile: tab.largeFile ?? false,
     }));
     const state = editorState();
@@ -440,6 +492,13 @@ async function ensureHydrated(): Promise<void> {
           ? loaded.expandedDirs
           : state.expandedDirs,
     });
+    if (docs.length > 0 && docsUntouched) {
+      for (const doc of docs) {
+        if (doc.path && doc.content === "" && doc.savedContent === "") {
+          void hydrateDocFromDisk(doc.id);
+        }
+      }
+    }
   } catch {
     patch({ hydrated: true });
   }
@@ -451,7 +510,14 @@ export async function openEditorPath(path: string, allowLossy = false): Promise<
   const state = editorState();
   const existing = state.docs.find((doc) => doc.path === path);
   if (existing) {
-    patch({ active: existing.id, closeConfirm: null, conflict: null, rename: null });
+    patch({
+      active: existing.id,
+      closeConfirm: null,
+      closeAll: false,
+      conflict: null,
+      externalDismissed: null,
+      rename: null,
+    });
     return;
   }
   try {
@@ -590,7 +656,14 @@ export function openEditorText(text: string): void {
 export function selectEditorTab(id: number): void {
   const state = editorState();
   if (state.docs.some((doc) => doc.id === id)) {
-    patch({ active: id, closeConfirm: null, conflict: null, rename: null });
+    patch({
+      active: id,
+      closeConfirm: null,
+      closeAll: false,
+      conflict: null,
+      externalDismissed: null,
+      rename: null,
+    });
     historyPanel.set(null);
     historyCompare.set(null);
     tabCompare.set(null);
@@ -602,7 +675,7 @@ export function selectEditorTab(id: number): void {
 export function requestCloseEditorTab(id: number): void {
   const doc = editorState().docs.find((item) => item.id === id);
   if (doc && isDirty(doc)) {
-    patch({ closeConfirm: id });
+    patch({ closeConfirm: id, closeAll: false });
   } else {
     closeEditorNow(id);
   }
@@ -633,7 +706,15 @@ export function closeEditorNow(id: number): void {
   } else if (active === id) {
     active = docs[docs.length - 1].id;
   }
-  patch({ docs, active, closeConfirm: null, conflict: null, rename: null });
+  patch({
+    docs,
+    active,
+    closeConfirm: null,
+    closeAll: false,
+    conflict: null,
+    rename: null,
+    externalDismissed: state.externalDismissed?.id === id ? null : state.externalDismissed,
+  });
   void persistNow();
 }
 
@@ -734,27 +815,28 @@ async function writeEditorFile(
         force,
       },
     );
+    const state = editorState();
+    patch({
+      docs: state.docs.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              path,
+              title: api.fileTitle(path),
+              language: item.languageAuto ? api.languageForPath(path) : item.language,
+              savedContent: item.content,
+              savedAtMs: Date.now(),
+              mtimeMs: result.mtimeMs,
+              encoding: item.encoding || "utf-8",
+            }
+          : item,
+      ),
+      conflict: state.conflict?.id === id ? null : state.conflict,
+      externalDismissed: state.externalDismissed?.id === id ? null : state.externalDismissed,
+    });
     if (saveAndClose) {
       closeEditorNow(id);
     } else {
-      const state = editorState();
-      patch({
-        docs: state.docs.map((item) =>
-          item.id === id
-            ? {
-                ...item,
-                path,
-                title: api.fileTitle(path),
-                language: item.languageAuto ? api.languageForPath(path) : item.language,
-                savedContent: item.content,
-                savedAtMs: Date.now(),
-                mtimeMs: result.mtimeMs,
-                encoding: item.encoding || "utf-8",
-              }
-            : item,
-        ),
-        conflict: state.conflict?.id === id ? null : state.conflict,
-      });
       void persistNow();
     }
     toast("success", t("已保存"));
@@ -828,6 +910,7 @@ async function reloadEditorDoc(id: number): Promise<void> {
           : item,
       ),
       conflict: state.conflict?.id === id ? null : state.conflict,
+      externalDismissed: state.externalDismissed?.id === id ? null : state.externalDismissed,
     });
     void persistNow();
     toast("success", pick("已重新载入", "Reloaded"));
@@ -849,6 +932,12 @@ export async function checkExternalChange(): Promise<void> {
     );
     if (!stat.exists) return;
     if (stat.mtimeMs !== doc.mtimeMs) {
+      if (
+        state.externalDismissed?.id === doc.id &&
+        state.externalDismissed.mtimeMs === stat.mtimeMs
+      ) {
+        return;
+      }
       patch({
         conflict: { id: doc.id, mode: "external", diskMtimeMs: stat.mtimeMs },
       });
@@ -1852,26 +1941,44 @@ export function shortcutEditorSaveAll(): void {
   }
 }
 
-/** 全局快捷键 / 菜单：关闭全部标签（有脏标签时进入当前标签三选确认）。 */
+/** 全局快捷键 / 菜单：关闭全部非固定标签（有脏标签时先确认，不保存则整批关闭）。 */
 export function shortcutEditorCloseAll(): void {
   const state = editorState();
-  const dirty = state.docs.find((doc) => isDirty(doc));
+  const dirty = state.docs.find((doc) => isDirty(doc) && !doc.pinned);
   if (dirty) {
-    patch({ closeConfirm: dirty.id });
+    patch({ closeConfirm: dirty.id, closeAll: true });
     return;
   }
-  const fresh = untitledDoc();
+  closeAllEditorTabs();
+}
+
+/** 关闭全部非固定标签并保留固定标签；无剩余标签时回到未命名标签。 */
+export function closeAllEditorTabs(): void {
+  const state = editorState();
+  const closing = state.docs.filter((doc) => !doc.pinned);
+  const pinned = state.docs.filter((doc) => doc.pinned);
+  let docs = pinned;
+  let active = docs[0]?.id ?? null;
+  if (docs.length === 0) {
+    const fresh = untitledDoc();
+    docs = [fresh];
+    active = fresh.id;
+  } else if (!docs.some((doc) => doc.id === state.active)) {
+    active = docs[docs.length - 1].id;
+  }
+  const recentlyClosed = [...closing.reverse(), ...state.recentlyClosed].slice(0, 20);
   comparePick.set([]);
   tabCompare.set(null);
   historyPanel.set(null);
   historyCompare.set(null);
   patch({
-    docs: [fresh],
-    active: fresh.id,
+    docs,
+    active: active ?? docs[0].id,
     closeConfirm: null,
+    closeAll: false,
     conflict: null,
     rename: null,
-    recentlyClosed: [],
+    recentlyClosed,
   });
   void persistNow();
 }
@@ -2055,7 +2162,12 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
               />
               <ActionButton
                 label={pick("忽略", "Dismiss")}
-                onPress={() => patch({ conflict: null })}
+                onPress={() =>
+                  patch({
+                    conflict: null,
+                    externalDismissed: { id, mtimeMs: conflict?.diskMtimeMs ?? 0 },
+                  })
+                }
                 testID="editor-external-dismiss"
               />
             </View>
@@ -2105,6 +2217,7 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
           return (
             <CloseConfirmBar
               title={doc?.title ?? ""}
+              hideSave={state().closeAll}
               onSaveClose={() => {
                 if (doc?.path) {
                   void writeEditorFile(id, doc.path, true);
@@ -2112,8 +2225,14 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                   void saveEditorAs(id);
                 }
               }}
-              onDiscard={() => closeEditorNow(id)}
-              onCancel={() => patch({ closeConfirm: null })}
+              onDiscard={() => {
+                if (state().closeAll) {
+                  closeAllEditorTabs();
+                } else {
+                  closeEditorNow(id);
+                }
+              }}
+              onCancel={() => patch({ closeConfirm: null, closeAll: false })}
             />
           );
         }}

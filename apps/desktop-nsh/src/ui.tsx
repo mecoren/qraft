@@ -1,11 +1,11 @@
 //! 自绘 UI 基座：Linear 设计语言的按钮、输入框、开关、分段控件、弹层卡片与图标。
 //! 只依赖 `nsh` 原语与 `nsh/base` 无外观行为组件，颜色全部走主题 token。
 
-import { Image, Text, View, reduceMotion, token, type JSX } from "nsh";
+import { Image, Text, View, effect, reduceMotion, token, type JSX, type ViewRef } from "nsh";
 import { Button, Input, Switch } from "nsh/base";
 
 import { iconDataUri } from "./icons";
-import { shell } from "./state";
+import { searchAnchor, shell } from "./state";
 
 export type TokenColor =
   | "foreground"
@@ -80,6 +80,7 @@ export function Btn(props: {
   onPress?: () => void;
   disabled?: boolean;
   accessibilityLabel?: string;
+  accessibilityState?: { selected?: boolean; checked?: boolean; disabled?: boolean };
   testID?: string;
   class?: string;
   classList?: Record<string, boolean>;
@@ -92,6 +93,7 @@ export function Btn(props: {
       onPress={() => props.onPress?.()}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={props.accessibilityState}
       testID={props.testID}
       class={`flex-row items-center justify-center ${BTN_BASE[variant]} ${props.class ?? ""}`}
       classList={props.classList}
@@ -120,7 +122,7 @@ export function Field(props: {
   style?: Record<string, unknown>;
 }) {
   return (
-    <Input
+    <Input autoCorrect={false}
       value={props.value ?? ""}
       onChange={({ value }) => props.onChange?.(value)}
       onSubmit={() => props.onSubmit?.()}
@@ -283,16 +285,58 @@ export function SectionTitle(props: { children: string }) {
 export function PreferenceRow(props: {
   title: string;
   summary?: string;
+  anchor?: string;
+  testID?: string;
   children?: JSX.Element | JSX.Element[];
 }) {
+  let node: ViewRef | null = null;
+  effect(() => {
+    if (props.anchor && searchAnchor() === props.anchor && node) {
+      node.reveal({ animated: true });
+    }
+  });
   return (
-    <View class="w-full flex-row items-center justify-between gap-3 py-2 px-2 rounded-[6px]">
+    <View
+      ref={(value) => {
+        node = value;
+      }}
+      testID={props.testID}
+      classList={{ "ring-2 ring-ring": props.anchor !== undefined && searchAnchor() === props.anchor }}
+      class="w-full flex-row items-center justify-between gap-3 py-2 px-2 rounded-[6px]"
+    >
       <View class="flex-1 min-w-0 flex-col gap-0.5">
         <Text class="text-[12px] font-medium text-foreground">{props.title}</Text>
         {props.summary ? (
           <Text class="text-[12px] text-muted-foreground">{props.summary}</Text>
         ) : null}
       </View>
+      {props.children}
+    </View>
+  );
+}
+
+/** 搜索跳转目标容器：锚点命中时滚动到位并短暂高亮。 */
+export function SearchAnchor(props: {
+  anchor: string;
+  class?: string;
+  testID?: string;
+  children?: JSX.Element | JSX.Element[];
+}) {
+  let node: ViewRef | null = null;
+  effect(() => {
+    if (searchAnchor() === props.anchor && node) {
+      node.reveal({ animated: true });
+    }
+  });
+  return (
+    <View
+      ref={(value) => {
+        node = value;
+      }}
+      testID={props.testID}
+      classList={{ "ring-2 ring-ring": searchAnchor() === props.anchor }}
+      class={props.class}
+    >
       {props.children}
     </View>
   );

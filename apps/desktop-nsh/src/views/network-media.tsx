@@ -469,7 +469,7 @@ export function VideoToGifView(props: { entry: api.CatalogEntry }) {
               </Btn>
             </PanelHeader>
             <View class="w-full p-1.5">
-              <Input
+              <Input autoCorrect={false}
                 multiline
                 readonly
                 value={error() !== "" ? "" : session().output}

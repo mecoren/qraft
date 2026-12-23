@@ -993,7 +993,7 @@ function PdfViewer(props: { tabId: number }) {
       }
     >
       <View class="flex-1 min-h-0 h-full w-full p-3">
-        <Input
+        <Input autoCorrect={false}
           multiline
           readonly
           value={
