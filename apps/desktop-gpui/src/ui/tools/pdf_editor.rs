@@ -302,6 +302,31 @@ pub struct PdfEditorView {
 
 #[allow(clippy::needless_pass_by_ref_mut)]
 impl PdfEditorView {
+    /// 切换语言后更新缓存文案，保留已打开文档与编辑态。
+    pub fn relocalize(
+        &mut self,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.lang = lang;
+        self.page_range.update(cx, |state, cx| {
+            state.set_placeholder(
+                i18n::t(lang, "tools.pdf_editor.pages_extract_hint"),
+                window,
+                cx,
+            );
+        });
+        self.overlay_text.update(cx, |state, cx| {
+            state.set_placeholder(
+                i18n::t(lang, "tools.pdf_editor.text_placeholder"),
+                window,
+                cx,
+            );
+        });
+        cx.notify();
+    }
+
     /// 创建视图。
     #[allow(clippy::too_many_lines)]
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {

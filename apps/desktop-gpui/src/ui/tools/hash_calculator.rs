@@ -60,6 +60,7 @@ impl HashCalculatorView {
         window: &mut Window,
         cx: &mut Context<ToolView>,
     ) {
+        self.mode = HashMode::Text;
         self.input
             .update(cx, |state, cx| state.set_value(text, window, cx));
         self.output
@@ -409,13 +410,19 @@ impl HashCalculatorView {
             .small()
             .segmented()
             .selected_index(usize::from(self.mode == HashMode::File))
-            .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
+            .on_click(cx.listener(|this: &mut ToolView, index, window, cx| {
                 if let Some(view) = this.hash_mut() {
-                    view.mode = if *index == 0 {
+                    let next = if *index == 0 {
                         HashMode::Text
                     } else {
                         HashMode::File
                     };
+                    if view.mode != next {
+                        view.mode = next;
+                        view.output
+                            .update(cx, |state, cx| state.set_value("", window, cx));
+                        view.error = None;
+                    }
                 }
                 cx.notify();
             }))

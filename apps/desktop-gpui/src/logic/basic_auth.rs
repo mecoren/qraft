@@ -15,13 +15,25 @@ pub struct Decoded {
     pub password: String,
 }
 
+/// 剥去大小写不敏感、任意空白的 `Basic` 认证方案前缀。
+fn strip_basic_scheme(input: &str) -> Option<&str> {
+    let scheme = input.get(..5)?;
+    if !scheme.eq_ignore_ascii_case("basic") {
+        return None;
+    }
+    let rest = &input[5..];
+    let first = rest.chars().next()?;
+    if !first.is_whitespace() {
+        return None;
+    }
+    let value = rest.trim_start();
+    (!value.is_empty()).then_some(value)
+}
+
 /// 解码 Authorization 头、裸 base64 或明文 `user:password`。
 pub fn decode(input: &str) -> Result<Decoded, &'static str> {
     let trimmed = input.trim();
-    let value = trimmed
-        .strip_prefix("Basic ")
-        .or_else(|| trimmed.strip_prefix("basic "))
-        .map_or(trimmed, str::trim);
+    let value = strip_basic_scheme(trimmed).unwrap_or(trimmed);
 
     let decoded = if value.contains(':') {
         value.to_string()
@@ -60,6 +72,8 @@ mod tests {
             password: "pass".into(),
         };
         assert_eq!(decode("Basic dXNlcjpwYXNz").unwrap(), expected);
+        assert_eq!(decode("BASIC dXNlcjpwYXNz").unwrap(), expected);
+        assert_eq!(decode("Basic\tdXNlcjpwYXNz").unwrap(), expected);
         assert_eq!(decode("dXNlcjpwYXNz").unwrap(), expected);
         let plain = decode("user:pass").unwrap();
         assert_eq!(plain.user, "user");

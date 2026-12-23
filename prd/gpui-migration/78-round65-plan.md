@@ -29,7 +29,7 @@
 | F1.4 壳层语言切换保留态 | `set_language` 不再清空全部工具视图；文档/编辑器工具 relocalize 保留内容与 Tab；其余工具维持重建 | 新增测试：Markdown 输入与文本编辑器 Tab 切换语言后保留；文档工具新语言生效 | 35 min |
 | F1.5 Popout Toast | 每个窗口（主窗 / popout）登记 Toast 接收方，`notify` 按活动窗口投递；popout 复制/错误反馈本窗可见 | 新增测试：popout 壳登记后 `toast_bus::notify` 路由到 popout | 20 min |
 | F1.6 壳层交互修复 | 快捷键录制点击外部取消/再次点击关闭；搜索替换框隔离方向键/Enter；标题栏最大化图标实时刷新；设置搜索跳转自动切工具子标签 | 定向单测 + 全量测试绿 | 35 min |
-| F1.7 搜索与快捷键补强 | 全局搜索功能模式模糊匹配 + 相关度排序；Ctrl+Enter 执行覆盖 AES/Gzip/HTML/SQL/XML/YAML/TOML/JWT/HMAC/OTP/IPv4/JSON-CSV/JSON 表格/BasicAuth/Regex 单测；更新检查按平台/架构取资产 + 安装方式标签 | 定向单测（模糊排序、setting tab 锚点、更新资产选择、快捷键分派）+ 全量测试绿 | 45 min |
+| F1.7 搜索与快捷键补强 | 全局搜索功能模式模糊匹配 + 相关度排序；核对 Tauri `useToolShortcutActions.execute` 实际仅注册 Base64/Hash/JsonFormatter/Nanoid/Ulid/Uuid 6 个工具（GPUI 已覆盖），补充 Regex 单元测试页签 Ctrl+Enter；更新检查按平台/架构取资产 + 安装方式标签 | 定向单测（模糊排序、setting tab 锚点、更新资产选择）+ 全量测试绿 | 45 min |
 | F1.8 JSON/Regex 对齐 | JSON 树视图与 JSONPath/JMESPath 使用智能解析输入；Tab 栏横向滚动并跟随活动 Tab；Regex 用例多行输入、会话持久化 mode、编译错误点击定位选中列 | 新增单测/UI 回归 + 全量测试绿 | 40 min |
 | F1.9 工具逻辑批 A | Base64 切方向清空输出并自动重算；Hash handoff 切文本模式/切模式清旧结果；Gzip Ctrl+L 清文件结果；QR 粘贴切扫描+大预览；HTML 希腊实体与 NBSP；XML 单根严格校验；Basic Auth 头大小写/空白；JWT nbf 有效态与浮点时间；XSD 输入上限 10MiB | 每项纯逻辑/路由单测 + 全量测试绿 | 45 min |
 | F1.10 Markdown 编辑增强 | Markdown 文件与格式快捷键（Ctrl+S/O/N/Shift+S/W、Ctrl+B/I/E、Ctrl+Alt+1/2）；粘贴/拖入图片保存到共享 `markdown_assets` 并插入引用 + `mdasset:` 预览解析；二进制文件「仍要打开」 | 新增单测/UI 回归（快捷键、图片落盘与解析、强制打开）+ 全量测试绿 | 45 min |

@@ -47,18 +47,45 @@ pub fn format_with(text: &str, mode: IndentMode, attr_newline: bool) -> Result<S
         Some((byte, count)) => Writer::new_with_indent(Cursor::new(Vec::new()), byte, count),
         None => Writer::new(Cursor::new(Vec::new())),
     };
-    let mut saw_root = false;
+    let mut root_closed = false;
     let mut depth = 0_i32;
     loop {
         match reader.read_event() {
             Ok(Event::Eof) => break,
             Ok(event) => {
-                match event {
+                match &event {
                     Event::Start(_) => {
-                        saw_root = true;
+                        if depth == 0 && root_closed {
+                            return Err("multiple root elements".to_string());
+                        }
                         depth += 1;
                     }
-                    Event::End(_) => depth -= 1,
+                    Event::End(_) => {
+                        depth -= 1;
+                        if depth < 0 {
+                            return Err("malformed XML".to_string());
+                        }
+                        if depth == 0 {
+                            root_closed = true;
+                        }
+                    }
+                    Event::Empty(_) => {
+                        if depth == 0 {
+                            if root_closed {
+                                return Err("multiple root elements".to_string());
+                            }
+                            root_closed = true;
+                        }
+                    }
+                    Event::Text(text) if depth == 0 => {
+                        let decoded = text.decode().map_err(|error| error.to_string())?;
+                        if !decoded.trim().is_empty() {
+                            return Err("text outside root element".to_string());
+                        }
+                    }
+                    Event::CData(_) if depth == 0 => {
+                        return Err("text outside root element".to_string());
+                    }
                     _ => {}
                 }
                 writer
@@ -68,7 +95,7 @@ pub fn format_with(text: &str, mode: IndentMode, attr_newline: bool) -> Result<S
             Err(error) => return Err(error.to_string()),
         }
     }
-    if !saw_root || depth != 0 {
+    if !root_closed || depth != 0 {
         return Err("malformed XML".to_string());
     }
     let bytes = writer.into_inner().into_inner();
@@ -179,6 +206,10 @@ mod tests {
         assert_eq!(format("  ").unwrap(), "");
         assert!(format("<root>").is_err());
         assert!(format("no xml").is_err());
+        assert!(format("<a/><b/>").is_err(), "multiple roots must fail");
+        assert!(format("<a/>text").is_err(), "text after root must fail");
+        assert!(format("text<a/>").is_err(), "text before root must fail");
+        assert!(format("<a/><!-- trailing -->").is_ok());
     }
 
     #[test]

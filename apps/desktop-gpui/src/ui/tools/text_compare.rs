@@ -304,6 +304,27 @@ pub struct TextCompareView {
 }
 
 impl TextCompareView {
+    /// 切换语言后更新视角缓存语言与两侧占位文案，保留文档内容与差异结果。
+    pub fn relocalize(
+        &mut self,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.lang = lang;
+        let original = i18n::t(lang, "tools.text_compare.placeholder_original");
+        let modified = i18n::t(lang, "tools.text_compare.placeholder_modified");
+        for doc in &self.docs {
+            doc.original.update(cx, |state, cx| {
+                state.set_placeholder(original, window, cx);
+            });
+            doc.modified.update(cx, |state, cx| {
+                state.set_placeholder(modified, window, cx);
+            });
+        }
+        cx.notify();
+    }
+
     /// 构造比较工作区：先建一个空文档保证首帧可用，再异步还原持久化数据。
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let window_handle = window.window_handle();

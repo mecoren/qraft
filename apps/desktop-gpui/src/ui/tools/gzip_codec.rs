@@ -196,6 +196,8 @@ impl GzipCodecView {
         self.input
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.clear_output(window, cx);
+        self.file_result = None;
+        self.file_status = None;
         self.error = None;
         cx.notify();
     }

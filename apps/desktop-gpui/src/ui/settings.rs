@@ -84,7 +84,15 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
         .border_color(theme.border)
         .bg(theme.background)
         .shadow(crate::theme::overlay_shadow())
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                if this.capturing_shortcut().is_some() {
+                    this.cancel_shortcut_capture(cx);
+                }
+                cx.stop_propagation();
+            }),
+        )
         .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "tab" {
                 cx.stop_propagation();
@@ -116,6 +124,9 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                     cx.listener(
                         |this: &mut QraftShell, event: &gpui::MouseDownEvent, window, cx| {
                             cx.stop_propagation();
+                            if this.capturing_shortcut().is_some() {
+                                this.cancel_shortcut_capture(cx);
+                            }
                             let viewport = crate::ui::tools::config::viewport_size(window);
                             this.begin_overlay_move(
                                 Overlay::Settings,
@@ -1689,7 +1700,11 @@ fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
                                 this.font_family(theme.mono_font_family.clone())
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.begin_shortcut_capture(key, cx);
+                                if capturing {
+                                    this.cancel_shortcut_capture(cx);
+                                } else {
+                                    this.begin_shortcut_capture(key, cx);
+                                }
                             }))
                             .child(if capturing {
                                 i18n::t(lang, "settings.shortcut_capture").to_string()

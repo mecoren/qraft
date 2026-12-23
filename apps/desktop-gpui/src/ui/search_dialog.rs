@@ -13,8 +13,9 @@ use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::{ActiveTheme, Disableable, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, TestSupportExt, Window, div, px,
+    AnyElement, Context, Focusable as _, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement, StatefulInteractiveElement, Styled, TestSupportExt, Window, div,
+    px,
 };
 
 use crate::i18n;
@@ -246,20 +247,27 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         .shadow(crate::theme::palette_shadow())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            let replace_focused = this.global_show_replace()
+                && this.global_mode() == SearchMode::Text
+                && this
+                    .global_replace_input()
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window);
             match event.keystroke.key.as_str() {
                 "escape" => {
                     cx.stop_propagation();
                     this.close_overlay(window, cx);
                 }
-                "down" => {
+                "down" if !replace_focused => {
                     cx.stop_propagation();
                     this.move_global_selection(1, cx);
                 }
-                "up" => {
+                "up" if !replace_focused => {
                     cx.stop_propagation();
                     this.move_global_selection(-1, cx);
                 }
-                "enter" => {
+                "enter" if !replace_focused => {
                     cx.stop_propagation();
                     this.confirm_global_search(window, cx);
                 }

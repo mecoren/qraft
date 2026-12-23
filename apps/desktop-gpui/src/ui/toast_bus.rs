@@ -1,37 +1,53 @@
-//! 工具视图 → 主壳 Toast 的单向通知总线。
+//! 工具视图 → 所属壳窗口 Toast 的单向通知总线。
 //!
 //! 工具实体不持有 `QraftShell`（主窗与 popout 共用同一工具实体），复制反馈等
-//! 全局提示经 App 级 `Global` 登记的主壳 `WeakEntity` 回投。主窗在创建时安装；
-//! 没有活动窗口（无头测试）时静默丢弃，不影响剪贴板写入本身。
+//! 全局提示经 App 级 `Global` 登记的窗口 `WeakEntity` 回投：每个窗口（主窗 /
+//! popout）创建时按窗口句柄登记，`notify` 按当前活动窗口路由到对应壳，popout
+//! 内的反馈在本窗显示。没有活动窗口（无头测试）时静默丢弃，不影响剪贴板写入。
 
-use gpui::{App, Global, WeakEntity};
+use gpui::{AnyWindowHandle, App, Global, WeakEntity};
 
 use super::shell::{QraftShell, ToastKind};
 use crate::i18n;
 
 #[derive(Clone)]
 struct ToastBus {
-    shell: WeakEntity<QraftShell>,
+    /// 窗口句柄 → 该窗口的壳实体；同一句柄重复登记时覆盖。
+    shells: Vec<(AnyWindowHandle, WeakEntity<QraftShell>)>,
 }
 
 impl Global for ToastBus {}
 
-/// 主窗创建后登记 Toast 接收方。
-pub fn install(shell: WeakEntity<QraftShell>, cx: &mut App) {
-    cx.set_global(ToastBus { shell });
+/// 登记某个窗口的 Toast 接收壳（主窗与 popout 创建时调用）。
+pub fn install(window: AnyWindowHandle, shell: WeakEntity<QraftShell>, cx: &mut App) {
+    let mut shells = cx
+        .try_global::<ToastBus>()
+        .map(|bus| bus.shells.clone())
+        .unwrap_or_default();
+    if let Some((_, existing)) = shells.iter_mut().find(|(handle, _)| *handle == window) {
+        *existing = shell;
+    } else {
+        shells.push((window, shell));
+    }
+    cx.set_global(ToastBus { shells });
 }
 
-/// 推送一条提示（无活动窗口时静默）。
+/// 推送一条提示（无活动窗口或窗口未登记时静默）。
 pub fn notify(cx: &mut App, title: impl Into<String>, detail: Option<String>, kind: ToastKind) {
-    let Some(bus) = cx.try_global::<ToastBus>().cloned() else {
+    let Some(handle) = cx.active_window() else {
         return;
     };
-    let Some(handle) = cx.active_window() else {
+    let Some(shell) = cx.try_global::<ToastBus>().and_then(|bus| {
+        bus.shells
+            .iter()
+            .find(|(registered, _)| *registered == handle)
+            .map(|(_, shell)| shell.clone())
+    }) else {
         return;
     };
     let title = title.into();
     let _ = handle.update(cx, |_, window, cx| {
-        let _ = bus.shell.update(cx, |shell, cx| {
+        let _ = shell.update(cx, |shell, cx| {
             shell.push_toast_with_detail(title, detail, kind, window, cx);
         });
     });

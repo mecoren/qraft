@@ -27,9 +27,12 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     TestSupportExt as _,
     AnyElement, AppContext as _, Context, Entity, Focusable as _, FontStyle, FontWeight,
-    HighlightStyle, InteractiveElement, IntoElement, MouseButton, ParentElement, ScrollHandle,
-    SharedString, StatefulInteractiveElement, StrikethroughStyle, Styled, StyledImage, StyledText,
-    Subscription, Task, Window, div, img, px, rgb,
+    HighlightStyle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
+    ScrollHandle, SharedString, StatefulInteractiveElement, StrikethroughStyle, Styled,
+    StyledImage, StyledText, Subscription, Task, Window, div, img, px, rgb,
+};
+use qraft_runtime::media::text_encoding::{
+    ENCODING_IDS, decode_text, detect_encoding, encode_text,
 };
 use qraft_runtime::store::config::{ConfigStore as _, JsonConfigStore};
 use serde::{Deserialize, Serialize};
@@ -71,9 +74,11 @@ struct LoadedDoc {
     path: PathBuf,
     text: String,
     mtime_ms: Option<u64>,
+    encoding: String,
 }
 
 /// 打开文件失败的结构化原因。
+#[derive(Debug)]
 enum LoadError {
     TooLarge(String),
     Binary,
@@ -410,8 +415,10 @@ pub struct MarkdownEditorView {
     /// 最近一次已保存/载入的文本；用于判断脏标并避免载入时误标脏。
     baseline: String,
     dirty: bool,
-    /// 已检测到磁盘外部修改；第二次保存才覆盖。
+    /// 已检测到磁盘外部修改；保存前需用户选择覆盖 / 重载 / 对比。
     conflict: bool,
+    /// 二进制文件被拦截时的路径；错误条提供「仍要打开」入口。
+    pending_force_path: Option<PathBuf>,
     status: Option<String>,
     error: Option<String>,
     preview_generation: u64,
@@ -568,6 +575,7 @@ impl MarkdownEditorView {
             baseline: String::new(),
             dirty: false,
             conflict: false,
+            pending_force_path: None,
             status: None,
             error: None,
             preview_generation: 0,
@@ -610,6 +618,36 @@ impl MarkdownEditorView {
         view
     }
 
+    /// 切换语言后更新视图内缓存的文案（编辑器占位、主题下拉），保留文档与编辑态。
+    pub fn relocalize(
+        &mut self,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.lang = lang;
+        let labels: Vec<String> = PreviewTheme::ALL
+            .iter()
+            .map(|theme| i18n::t(lang, theme.label_key()).to_string())
+            .collect();
+        let selected = PreviewTheme::ALL
+            .iter()
+            .position(|theme| *theme == self.preview_theme)
+            .unwrap_or(0);
+        self.theme_select.update(cx, |state, cx| {
+            state.set_items(SearchableVec::new(labels), window, cx);
+            state.set_selected_index(Some(IndexPath::default().row(selected)), window, cx);
+        });
+        self.source.update(cx, |state, cx| {
+            state.set_placeholder(
+                i18n::t(lang, "tools.markdown_editor.editor_placeholder"),
+                window,
+                cx,
+            );
+        });
+        cx.notify();
+    }
+
     /// 打开文件对话框选择 Markdown。
     fn pick_file(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let picked = rfd::FileDialog::new()
@@ -636,11 +674,45 @@ impl MarkdownEditorView {
     /// 后台读取并应用 Markdown 文件；拖放与对话框共用。
     fn load_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<ToolView>) {
         self.error = None;
+        self.pending_force_path = None;
         let path = path.to_path_buf();
+        let error_path = path.clone();
         self.load_task = Some(cx.spawn_in(window, async move |this, async_cx| {
             let result = async_cx
                 .background_executor()
                 .spawn(async move { load_file(&path) })
+                .await;
+            let _ = this.update_in(async_cx, |this, window, cx| {
+                let Some(view) = this.markdown_mut() else {
+                    return;
+                };
+                match result {
+                    Ok(doc) => view.apply_doc(doc, window, cx),
+                    Err(error) => {
+                        if matches!(error, LoadError::Binary) {
+                            view.pending_force_path = Some(error_path);
+                        }
+                        view.error = Some(load_error_text(view.lang, &error));
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+    }
+
+    /// 「仍要打开」：跳过二进制检查，按编码有损解码后载入文档。
+    pub fn force_open_path(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.error = None;
+        self.pending_force_path = None;
+        self.load_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let result = async_cx
+                .background_executor()
+                .spawn(async move { load_file_with_mode(&path, true) })
                 .await;
             let _ = this.update_in(async_cx, |this, window, cx| {
                 let Some(view) = this.markdown_mut() else {
@@ -698,7 +770,7 @@ impl MarkdownEditorView {
             tab.mtime_ms = doc.mtime_ms;
             tab.dirty = false;
             tab.conflict = false;
-            tab.encoding = Some("utf-8".to_string());
+            tab.encoding = Some(doc.encoding);
         }
         self.active = index;
         self.path = Some(doc.path);
@@ -717,6 +789,7 @@ impl MarkdownEditorView {
         self.rename_sub = None;
         self.dirty = false;
         self.conflict = false;
+        self.pending_force_path = None;
         self.status = None;
         self.error = None;
         self.active_outline = None;
@@ -1605,17 +1678,120 @@ impl MarkdownEditorView {
             return;
         };
         let text = self.source.read(cx).value().to_string();
-        if !self.conflict && self.mtime_ms.is_some() && file_mtime_ms(&path) != self.mtime_ms {
+        if self.mtime_ms.is_some() && file_mtime_ms(&path) != self.mtime_ms {
             self.conflict = true;
             self.close_after_save = None;
-            self.error = Some(
-                i18n::t(self.lang, "tools.markdown_editor.external_modified_hint")
-                    .replace("{{title}}", &file_name(&path)),
-            );
+            self.error = None;
+            if let Some(tab) = self.tabs.get_mut(self.active) {
+                tab.conflict = true;
+            }
             cx.notify();
             return;
         }
-        self.save_to(path, text, window, cx);
+        self.conflict = false;
+        let encoding = self
+            .active_tab()
+            .and_then(|tab| tab.encoding.clone())
+            .unwrap_or_else(|| "utf-8".to_string());
+        self.save_to(path, text, encoding, window, cx);
+    }
+
+    /// 冲突处理「覆盖保存」：丢弃磁盘外部改动，以当前编辑内容写盘。
+    pub fn confirm_conflict_overwrite(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        let text = self.source.read(cx).value().to_string();
+        let encoding = self
+            .active_tab()
+            .and_then(|tab| tab.encoding.clone())
+            .unwrap_or_else(|| "utf-8".to_string());
+        self.conflict = false;
+        self.error = None;
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.conflict = false;
+        }
+        self.mtime_ms = file_mtime_ms(&path);
+        self.save_to(path, text, encoding, window, cx);
+    }
+
+    /// 冲突处理「重新加载」：丢弃本地未保存改动，以磁盘内容覆盖编辑器。
+    pub fn reload_conflict_disk(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        self.conflict = false;
+        self.error = None;
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.conflict = false;
+        }
+        self.load_path(&path, window, cx);
+    }
+
+    /// 冲突处理「对比磁盘副本」：把磁盘最新内容开成新的草稿 Tab，供与当前编辑对照。
+    pub fn compare_conflict_disk(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        let name = self
+            .active_tab()
+            .map_or_else(|| file_name(&path), |tab| tab.title.clone());
+        let snapshot_title = i18n::t_with(
+            self.lang,
+            "tools.markdown_editor.modified_disk_copy",
+            &[("name", &name)],
+        );
+        self.conflict = false;
+        self.error = None;
+        cx.spawn_in(window, async move |this, async_cx| {
+            let result = async_cx
+                .background_executor()
+                .spawn(async move { load_file(&path) })
+                .await;
+            let _ = this.update_in(async_cx, |this, window, cx| {
+                let Some(view) = this.markdown_mut() else {
+                    return;
+                };
+                match result {
+                    Ok(doc) => {
+                        view.sync_active_tab(cx);
+                        let seq = view.next_tab_seq;
+                        view.next_tab_seq += 1;
+                        let content = format!("{snapshot_title}\n\n{}", doc.text);
+                        let saved_content = content.clone();
+                        let mut tab = MdTab::draft(
+                            new_tab_id(seq),
+                            format!("md-{seq}"),
+                            content,
+                        );
+                        tab.title = snapshot_title;
+                        tab.auto_title = None;
+                        tab.saved_content = saved_content;
+                        tab.dirty = false;
+                        view.tabs.push(tab);
+                        let index = view.tabs.len() - 1;
+                        view.activate_tab(index, window, cx);
+                        view.touch_docs(cx);
+                    }
+                    Err(error) => {
+                        view.error = Some(load_error_text(view.lang, &error));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 关闭冲突提示条，保留当前编辑与脏标。
+    pub fn cancel_conflict(&mut self, cx: &mut Context<ToolView>) {
+        self.conflict = false;
+        self.error = None;
+        cx.notify();
     }
 
     fn save_as(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
@@ -1635,24 +1811,42 @@ impl MarkdownEditorView {
             return;
         };
         let text = self.source.read(cx).value().to_string();
-        self.save_to(path, text, window, cx);
+        let encoding = self
+            .active_tab()
+            .and_then(|tab| tab.encoding.clone())
+            .unwrap_or_else(|| "utf-8".to_string());
+        self.save_to(path, text, encoding, window, cx);
     }
 
     fn save_to(
         &mut self,
         path: PathBuf,
         text: String,
+        encoding: String,
         window: &mut Window,
         cx: &mut Context<ToolView>,
     ) {
-        let saved_text = text.clone();
+        let saved_text = text;
+        let saved_encoding = encoding;
         let display = file_name(&path);
         let target_id = self.active_tab().map(|tab| tab.id.clone());
+        let bytes = match encode_text(&saved_text, &saved_encoding) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.close_after_save = None;
+                self.error = Some(format!(
+                    "{}: {error}",
+                    i18n::t(self.lang, "tools.markdown_editor.err_save")
+                ));
+                cx.notify();
+                return;
+            }
+        };
         self.load_task = Some(cx.spawn_in(window, async move |this, async_cx| {
             let path_for_write = path.clone();
             let result = async_cx
                 .background_executor()
-                .spawn(async move { std::fs::write(&path_for_write, text) })
+                .spawn(async move { std::fs::write(&path_for_write, bytes) })
                 .await;
             let _ = this.update_in(async_cx, |this, window, cx| {
                 let Some(view) = this.markdown_mut() else {
@@ -1673,7 +1867,7 @@ impl MarkdownEditorView {
                             tab.content.clone_from(&saved_text);
                             tab.dirty = false;
                             tab.conflict = false;
-                            tab.encoding = Some("utf-8".to_string());
+                            tab.encoding = Some(saved_encoding.clone());
                         }
                         let still_active = target_id
                             .as_deref()
@@ -1752,6 +1946,155 @@ impl MarkdownEditorView {
             let handle = state.focus_handle(cx);
             window.focus(&handle, cx);
         });
+    }
+
+    /// 在当前选区替换插入 Markdown 片段并把焦点还给源码编辑器。
+    fn insert_markdown_snippet(
+        &mut self,
+        snippet: &str,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.source.update(cx, |state, cx| {
+            state.replace(snippet.to_string(), window, cx);
+            let handle = state.focus_handle(cx);
+            window.focus(&handle, cx);
+        });
+    }
+
+    /// 粘贴截图：剪贴板含位图时落盘为共享资产并插入 `mdasset:` 引用，返回是否已处理。
+    fn insert_clipboard_image_if_any(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) -> bool {
+        let Some(rgba) = config::clipboard_rgba() else {
+            return false;
+        };
+        let Some(bytes) = config::rgba_to_png(&rgba) else {
+            self.error = Some(format!(
+                "{}: image encode failed",
+                i18n::t(self.lang, "tools.markdown_editor.err_open_file")
+            ));
+            cx.notify();
+            return true;
+        };
+        self.insert_image_asset_bytes(&bytes, "png", window, cx);
+        true
+    }
+
+    /// 拖入/选择图片文件：读取字节落盘为共享资产并插入引用，返回是否已处理。
+    fn insert_image_file(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) -> bool {
+        let ext = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(str::to_ascii_lowercase);
+        let Some(ext) = ext.filter(|ext| {
+            matches!(
+                ext.as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff"
+            )
+        }) else {
+            return false;
+        };
+        match std::fs::read(path) {
+            Ok(bytes) if bytes.len() <= 16 * 1024 * 1024 => {
+                self.insert_image_asset_bytes(&bytes, &ext, window, cx);
+            }
+            Ok(_) => {
+                self.error = Some(format!(
+                    "{}: image too large (max 16MB)",
+                    i18n::t(self.lang, "tools.markdown_editor.err_open_file")
+                ));
+                cx.notify();
+            }
+            Err(error) => {
+                self.error = Some(format!(
+                    "{}: {error}",
+                    i18n::t(self.lang, "tools.markdown_editor.err_open_file")
+                ));
+                cx.notify();
+            }
+        }
+        true
+    }
+
+    fn insert_image_asset_bytes(
+        &mut self,
+        bytes: &[u8],
+        ext: &str,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        match save_markdown_asset(bytes, ext) {
+            Ok(name) => {
+                let snippet = format!("![image](mdasset:{name})");
+                self.insert_markdown_snippet(&snippet, window, cx);
+            }
+            Err(error) => {
+                self.error = Some(format!(
+                    "{}: {error}",
+                    i18n::t(self.lang, "tools.markdown_editor.err_open_file")
+                ));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Markdown 编辑器快捷键：文件动作走 GPUI action，格式与图片粘贴在此拦截。
+    fn handle_editor_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) -> bool {
+        let modifiers = &event.keystroke.modifiers;
+        if !(modifiers.control || modifiers.platform) {
+            return false;
+        }
+        let key = event.keystroke.key.to_ascii_lowercase();
+        if key == "v" && !modifiers.alt && !modifiers.shift {
+            return self.insert_clipboard_image_if_any(window, cx);
+        }
+        if modifiers.alt && !modifiers.shift && matches!(key.as_str(), "1" | "2") {
+            let prefix = if key == "1" { "# " } else { "## " };
+            self.prefix_marker(prefix, window, cx);
+            return true;
+        }
+        if modifiers.shift && !modifiers.alt {
+            if key == "x" {
+                let placeholder = i18n::t(self.lang, "tools.markdown_editor.ph_strike").to_string();
+                self.wrap_marker("~~", "~~", &placeholder, window, cx);
+                return true;
+            }
+            return false;
+        }
+        if modifiers.alt {
+            return false;
+        }
+        match key.as_str() {
+            "b" => {
+                let placeholder = i18n::t(self.lang, "tools.markdown_editor.ph_bold").to_string();
+                self.wrap_marker("**", "**", &placeholder, window, cx);
+                true
+            }
+            "i" => {
+                let placeholder = i18n::t(self.lang, "tools.markdown_editor.ph_italic").to_string();
+                self.wrap_marker("*", "*", &placeholder, window, cx);
+                true
+            }
+            "e" => {
+                let placeholder = i18n::t(self.lang, "tools.markdown_editor.ph_code").to_string();
+                self.wrap_marker("`", "`", &placeholder, window, cx);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// 复制当前 Markdown 源码。
@@ -1978,6 +2321,9 @@ impl MarkdownEditorView {
         if let Some(bar) = self.close_confirm_bar(lang, cx) {
             main = main.child(bar);
         }
+        if let Some(bar) = self.conflict_bar(lang, cx) {
+            main = main.child(bar);
+        }
         let path_label = self.path.as_ref().map_or_else(
             || {
                 self.active_tab().map_or_else(
@@ -2023,6 +2369,30 @@ impl MarkdownEditorView {
                 div()
                     .flex_shrink_0()
                     .child(config::error_banner(error, cx)),
+            );
+        }
+        if let Some(path) = self.pending_force_path.clone() {
+            main = main.child(
+                div()
+                    .id("md-open-anyway-bar")
+                    .test_support()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .pb(px(4.))
+                    .child(
+                        Button::new("md-open-anyway")
+                            .small()
+                            .outline()
+                            .label(i18n::t(lang, "tools.markdown_editor.open_anyway"))
+                            .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                                if let Some(view) = this.markdown_mut() {
+                                    view.force_open_path(path.clone(), window, cx);
+                                }
+                            })),
+                    ),
             );
         }
         if let Some(status) = self.status.as_deref() {
@@ -2086,8 +2456,44 @@ impl MarkdownEditorView {
         div()
             .id("markdown-editor")
             .test_support()
+            .key_context(crate::state::actions::EDITOR_KEY_CONTEXT)
+            .on_action(
+                cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorNewTab, window, cx| {
+                    this.markdown_new_document(window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorOpenFile, window, cx| {
+                    this.markdown_open_file(window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorSaveFile, window, cx| {
+                    this.markdown_save(window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorSaveAll, window, cx| {
+                    this.markdown_save_as(window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorCloseTab, window, cx| {
+                    this.markdown_close(window, cx);
+                }),
+            )
+            .capture_key_down(cx.listener(|this: &mut ToolView, event: &KeyDownEvent, window, cx| {
+                if let Some(view) = this.markdown_mut()
+                    && view.handle_editor_key(event, window, cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
             .on_drop(config::drop_paths(cx, |this, path, window, cx| {
                 if let Some(view) = this.markdown_mut() {
+                    if view.insert_image_file(&path, window, cx) {
+                        return;
+                    }
                     view.load_path(&path, window, cx);
                 }
             }))
@@ -2113,7 +2519,7 @@ impl MarkdownEditorView {
     #[allow(clippy::too_many_lines, clippy::option_if_let_else)]
     fn status_bar(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
-        let content = self.source.read(cx).value().to_string();
+        let content = self.source.read(cx).value();
         let stats = self.stats;
         let (cursor, selection_range) = self.read_cursor_selection(cx);
         let selection = selection_range.and_then(|(start, end)| {
@@ -2124,9 +2530,9 @@ impl MarkdownEditorView {
         });
         let encoding = self
             .active_tab()
-            .and_then(|tab| tab.encoding.clone())
-            .unwrap_or_else(|| "utf-8".to_string())
-            .to_uppercase();
+            .and_then(|tab| tab.encoding.as_deref())
+            .map_or("UTF-8", encoding_label)
+            .to_string();
         let size = human_bytes(u64::try_from(content.len()).unwrap_or(u64::MAX));
         let summary = i18n::t_with(
             lang,
@@ -2416,6 +2822,109 @@ impl MarkdownEditorView {
                         ),
                 )
                 .child(buttons)
+                .into_any_element(),
+        )
+    }
+
+    /// 外部修改冲突条：覆盖 / 对比磁盘快照 / 重新加载 / 取消。
+    fn conflict_bar(&self, lang: Lang, cx: &Context<ToolView>) -> Option<AnyElement> {
+        if !self.conflict {
+            return None;
+        }
+        let theme = cx.theme();
+        let name = self
+            .path
+            .as_ref()
+            .map_or_else(|| "untitled.md".to_string(), |path| file_name(path));
+        let desc = i18n::t_with(
+            lang,
+            "tools.text_editor.modified_desc",
+            &[("name", &name)],
+        );
+        let button = |id: &'static str,
+                      label: &'static str,
+                      on_click: fn(&mut ToolView, &mut Window, &mut Context<ToolView>)| {
+            div().id(id).test_support().child(
+                Button::new(gpui::SharedString::from(format!("{id}-btn")))
+                    .small()
+                    .label(label)
+                    .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                        on_click(this, window, cx);
+                    })),
+            )
+        };
+        Some(
+            div()
+                .id("md-conflict-bar")
+                .test_support()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(6.))
+                .border_b_1()
+                .border_color(theme.warning.opacity(0.5))
+                .bg(theme.warning.opacity(0.1))
+                .child(
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .flex_1()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.foreground)
+                                .child(i18n::t(lang, "tools.text_editor.modified_title")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(theme.muted_foreground)
+                                .child(desc),
+                        ),
+                )
+                .child(button(
+                    "md-conflict-cancel",
+                    i18n::t(lang, "tools.text_editor.cancel"),
+                    |this, _, cx| {
+                        if let Some(view) = this.markdown_mut() {
+                            view.cancel_conflict(cx);
+                        }
+                    },
+                ))
+                .child(button(
+                    "md-conflict-reload",
+                    i18n::t(lang, "tools.text_editor.modified_reload"),
+                    |this, window, cx| {
+                        if let Some(view) = this.markdown_mut() {
+                            view.reload_conflict_disk(window, cx);
+                        }
+                    },
+                ))
+                .child(button(
+                    "md-conflict-compare",
+                    i18n::t(lang, "tools.text_editor.modified_compare"),
+                    |this, window, cx| {
+                        if let Some(view) = this.markdown_mut() {
+                            view.compare_conflict_disk(window, cx);
+                        }
+                    },
+                ))
+                .child(div().id("md-conflict-overwrite").test_support().child(
+                    Button::new("md-conflict-overwrite-btn")
+                        .small()
+                        .primary()
+                        .label(i18n::t(lang, "tools.text_editor.modified_overwrite"))
+                        .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                            if let Some(view) = this.markdown_mut() {
+                                view.confirm_conflict_overwrite(window, cx);
+                            }
+                        })),
+                ))
                 .into_any_element(),
         )
     }
@@ -3540,9 +4049,13 @@ fn image_placeholder(source: &str, alt: &str, size: f32, style: &PreviewStyle) -
         .into_any_element()
 }
 
-/// 解析图片源：相对路径基于 Markdown 文件目录；远程/`data:` 一律拒绝。
+/// 解析图片源：`mdasset:` 指向共享资产目录；相对路径基于 Markdown 文件目录；
+/// 远程 / `data:` 一律拒绝。
 fn resolve_image_source(base: Option<&Path>, source: &str) -> Option<PathBuf> {
     let source = source.trim();
+    if let Some(name) = source.strip_prefix("mdasset:") {
+        return valid_asset_name(name).then(|| markdown_assets_dir().join(name));
+    }
     if source.is_empty()
         || source.starts_with("http://")
         || source.starts_with("https://")
@@ -3564,6 +4077,47 @@ fn resolve_image_source(base: Option<&Path>, source: &str) -> Option<PathBuf> {
         return Some(path);
     }
     Some(base?.parent()?.join(path))
+}
+
+/// 资产目录：与 Tauri `app_data_dir/markdown_assets` 同路径、同命名白名单。
+fn markdown_assets_dir() -> PathBuf {
+    #[cfg(test)]
+    if let Some(dir) = std::env::var_os("QRAFT_GPUI_MARKDOWN_ASSETS") {
+        return PathBuf::from(dir);
+    }
+    qraft_runtime::paths::data_dir().join("markdown_assets")
+}
+
+/// 资产文件名白名单：仅 ASCII 字母数字与 `. _ -`，禁止 `..` 与路径分隔符。
+fn valid_asset_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+}
+
+/// 写入一张图片资产并返回文件名（`img-<时间戳>-<随机>.<ext>`）。
+fn save_markdown_asset(bytes: &[u8], ext: &str) -> Result<String, String> {
+    let dir = markdown_assets_dir();
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_millis());
+    let mut attempts = 0_u32;
+    loop {
+        let random = rand::random::<u32>();
+        let name = format!("img-{millis:x}-{random:08x}.{ext}");
+        if !dir.join(&name).exists() {
+            std::fs::write(dir.join(&name), bytes).map_err(|error| error.to_string())?;
+            return Ok(name);
+        }
+        attempts += 1;
+        if attempts > 8 {
+            return Err("asset name collision".to_string());
+        }
+    }
 }
 
 /// 行内公式栅格化：按（公式 / 字号 / DPI / 前景色）缓存，失败返回 `None`。
@@ -3907,6 +4461,10 @@ fn prefix_lines_text(
 }
 
 fn load_file(path: &Path) -> Result<LoadedDoc, LoadError> {
+    load_file_with_mode(path, false)
+}
+
+fn load_file_with_mode(path: &Path, force_binary: bool) -> Result<LoadedDoc, LoadError> {
     let metadata = std::fs::metadata(path).map_err(|error| LoadError::Io(error.to_string()))?;
     if metadata.len() > MAX_BYTES {
         let name = path.file_name().map_or_else(
@@ -3916,14 +4474,25 @@ fn load_file(path: &Path) -> Result<LoadedDoc, LoadError> {
         return Err(LoadError::TooLarge(name));
     }
     let bytes = std::fs::read(path).map_err(|error| LoadError::Io(error.to_string()))?;
-    if bytes.contains(&0) {
+    let encoding = detect_encoding(&bytes);
+    let is_utf16 = matches!(encoding, "utf-16le" | "utf-16be");
+    if !force_binary && !is_utf16 && bytes.contains(&0) {
         return Err(LoadError::Binary);
     }
     Ok(LoadedDoc {
         path: path.to_path_buf(),
-        text: String::from_utf8_lossy(&bytes).into_owned(),
+        text: decode_text(&bytes, encoding),
         mtime_ms: file_mtime_ms(path),
+        encoding: encoding.to_string(),
     })
+}
+
+/// 编码标识 → 状态栏显示名（与 Tauri `TEXT_ENCODINGS` 对齐；未知标识回退 UTF-8）。
+fn encoding_label(id: &str) -> &str {
+    ENCODING_IDS
+        .iter()
+        .find_map(|(known, label)| (*known == id).then_some(*label))
+        .unwrap_or("UTF-8")
 }
 
 fn load_error_text(lang: Lang, error: &LoadError) -> String {
@@ -4406,9 +4975,20 @@ impl MarkdownEditorView {
         self.dirty
     }
 
+    pub fn test_save(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.save(window, cx);
+    }
+
+    pub const fn test_conflict(&self) -> bool {
+        self.conflict
+    }
+
+    pub const fn test_lang(&self) -> Lang {
+        self.lang
+    }
+
     /// 无头测试：把当前文档绑定到磁盘路径（不实际写盘）。
-    pub fn test_bind_path(&mut self, path: &Path, cx: &mut Context<ToolView>) {
-        let text = self.source.read(cx).value().to_string();
+    pub fn test_bind_path(&mut self, path: &Path, cx: &mut Context<ToolView>) {        let text = self.source.read(cx).value().to_string();
         self.path = Some(path.to_path_buf());
         self.mtime_ms = file_mtime_ms(path);
         self.baseline = text.clone();
@@ -4430,7 +5010,9 @@ impl MarkdownEditorView {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{MATH_FONT_SIZE, prefix_lines_text, resolve_image_source, wrap_text};
+    use super::{
+        MATH_FONT_SIZE, prefix_lines_text, resolve_image_source, valid_asset_name, wrap_text,
+    };
 
     #[test]
     fn resolves_local_image_and_rejects_remote() {
@@ -4441,6 +5023,40 @@ mod tests {
         );
         assert_eq!(resolve_image_source(Some(base), "https://x/y.png"), None);
         assert_eq!(resolve_image_source(None, "img/a.png"), None);
+        let asset = resolve_image_source(None, "mdasset:img-abc.png").expect("mdasset path");
+        assert!(asset.ends_with("markdown_assets/img-abc.png"), "{asset:?}");
+        assert_eq!(resolve_image_source(None, "mdasset:../escape.png"), None);
+        assert!(valid_asset_name("img-1.png"));
+        assert!(!valid_asset_name("img/1.png"));
+    }
+
+    #[test]
+    fn load_file_preserves_legacy_encodings_and_handles_utf16_bom() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("legacy.md");
+        let bytes = qraft_runtime::media::text_encoding::encode_text("# 中文标题\n", "gb18030")
+            .expect("encode gb18030");
+        std::fs::write(&path, bytes).expect("write gb18030");
+        let doc = super::load_file(&path).expect("load gb18030");
+        assert_eq!(doc.encoding, "gb18030");
+        assert_eq!(doc.text, "# 中文标题\n");
+
+        let utf16 = dir.path().join("utf16.md");
+        let bytes = qraft_runtime::media::text_encoding::encode_text("hello 世界", "utf-16le")
+            .expect("encode utf16");
+        std::fs::write(&utf16, bytes).expect("write utf16");
+        let doc = super::load_file(&utf16).expect("load utf16");
+        assert_eq!(doc.encoding, "utf-16le");
+        assert_eq!(doc.text, "hello 世界");
+
+        let binary = dir.path().join("binary.md");
+        std::fs::write(&binary, [0_u8, 1, 2, 3]).expect("write binary");
+        assert!(matches!(
+            super::load_file(&binary),
+            Err(super::LoadError::Binary)
+        ));
+        let forced = super::load_file_with_mode(&binary, true).expect("force load binary");
+        assert_eq!(forced.text.chars().count(), 4);
     }
 
     #[test]

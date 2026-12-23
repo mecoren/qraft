@@ -150,7 +150,26 @@ pub fn update_dialog(
                     "settings.current_version",
                     &[("version", env!("CARGO_PKG_VERSION"))],
                 )),
-        );
+        )
+        .child({
+            let install_mode_key = if can_auto_install {
+                "settings.install_mode_auto"
+            } else {
+                "settings.install_mode_manual"
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .text_size(px(12.))
+                .text_color(theme.muted_foreground)
+                .child(i18n::t(lang, "settings.install_mode_label"))
+                .child(
+                    div()
+                        .text_color(theme.foreground)
+                        .child(i18n::t(lang, install_mode_key)),
+                )
+        });
     if !notes.is_empty() {
         card = card.child(
             div()

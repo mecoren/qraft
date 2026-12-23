@@ -99,6 +99,22 @@ impl ToolView {
         }
     }
 
+    /// 切换界面语言后刷新视图缓存的文案；未实现的语言无关视图直接忽略。
+    pub fn relocalize(
+        &mut self,
+        lang: crate::i18n::Lang,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self {
+            Self::Markdown(view) => view.relocalize(lang, window, cx),
+            Self::Pdf(view) => view.relocalize(lang, window, cx),
+            Self::Office(view) => view.relocalize(lang, window, cx),
+            Self::TextCompare(view) => view.relocalize(lang, window, cx),
+            _ => {}
+        }
+    }
+
     /// 关闭窗口前冲刷文本编辑器工作区；其余工具无持久化草稿。
     pub fn flush_workspace(&mut self, cx: &mut Context<Self>) {
         if let Self::TextEditor(view) = self {
@@ -234,6 +250,9 @@ impl ToolView {
             Self::Nanoid(view) => view.shortcut_execute(window, cx),
             Self::Ulid(view) => view.shortcut_execute(window, cx),
             Self::Uuid(view) => view.shortcut_execute(window, cx),
+            Self::Regex(view) => view.shortcut_execute(window, cx),
+            // 与 Tauri `useToolShortcutActions.execute` 覆盖一致：仅上述工具注册；
+            // 其余工具均为输入即算，无独立执行按钮。
             _ => {}
         }
     }

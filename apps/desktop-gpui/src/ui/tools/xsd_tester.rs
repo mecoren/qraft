@@ -22,8 +22,8 @@ use crate::ui::tools::config;
 /// 自动校验防抖（与 Tauri 一致）。
 const VALIDATE_DEBOUNCE_MS: u64 = 400;
 
-/// 单侧输入上限：2 MB；超限直接提示，不进入校验。
-const MAX_INPUT_BYTES: usize = 2 * 1024 * 1024;
+/// 单侧输入上限：10 MB（与 JSON 后端上限一致）；超限直接提示，不进入校验。
+const MAX_INPUT_BYTES: usize = 10 * 1024 * 1024;
 
 /// 结论区状态（`Running` 由视图维护，其余对应逻辑层结果）。
 enum Verdict {

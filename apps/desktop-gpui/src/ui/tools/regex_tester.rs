@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use gpui::component::input::{
     EditorState, FoldRange, HighlightStyleResolver, Input, InputEdit, InputEvent,
-    InputHighlighter, InputState, Rope,
+    InputHighlighter, InputState, Rope, Textarea, TextareaState,
 };
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, Icon, Sizable};
@@ -225,6 +225,26 @@ enum RegexMode {
 }
 
 impl RegexMode {
+    #[cfg(not(test))]
+    const fn as_session(self) -> &'static str {
+        match self {
+            Self::Match => "match",
+            Self::Replace => "replace",
+            Self::UnitTests => "tests",
+            Self::Tools => "tools",
+        }
+    }
+
+    fn from_session(value: &str) -> Option<Self> {
+        match value {
+            "match" => Some(Self::Match),
+            "replace" => Some(Self::Replace),
+            "tests" => Some(Self::UnitTests),
+            "tools" => Some(Self::Tools),
+            _ => None,
+        }
+    }
+
     const fn tab_key(self) -> &'static str {
         match self {
             Self::Match => "tools.regex_tester.tab_match",
@@ -268,6 +288,8 @@ struct RegexSession {
     replacement: String,
     #[serde(default)]
     cases: Vec<RegexSessionCase>,
+    #[serde(default)]
+    mode: String,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -310,7 +332,7 @@ impl RegexSession {
 struct TestCaseRow {
     id: u64,
     description: gpui::Entity<InputState>,
-    text: gpui::Entity<InputState>,
+    text: gpui::Entity<TextareaState>,
     should_match: bool,
     result: Option<RegexTestResult>,
 }
@@ -417,6 +439,7 @@ impl RegexTesterView {
                 Ok("replace") => RegexMode::Replace,
                 Ok("tests") => RegexMode::UnitTests,
                 Ok("tools") => RegexMode::Tools,
+                Err(_) => RegexMode::from_session(&session.mode).unwrap_or(RegexMode::Match),
                 _ => RegexMode::Match,
             },
             replacement,
@@ -467,7 +490,7 @@ impl RegexTesterView {
                 state
             });
             let text = cx.new(|cx| {
-                let mut state = InputState::new(window, cx)
+                let mut state = TextareaState::new(window, cx)
                     .placeholder(i18n::t(lang, "tools.regex_tester.case_text_placeholder"));
                 if !case_text.is_empty() {
                     state.set_value(case_text.clone(), window, cx);
@@ -587,6 +610,7 @@ impl RegexTesterView {
                     should_match: row.should_match,
                 })
                 .collect(),
+            mode: self.mode.as_session().to_string(),
         }
     }
 
@@ -614,6 +638,15 @@ impl RegexTesterView {
     #[cfg(test)]
     #[allow(clippy::unused_self, clippy::missing_const_for_fn)]
     fn persist_session(&self, _cx: &Context<ToolView>) {}
+
+    /// 全局 Ctrl+Enter：单元测试页签运行全部用例，其余页签重跑匹配/替换分析。
+    pub fn shortcut_execute(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        if self.mode == RegexMode::UnitTests {
+            self.run_tests(i18n::current(), window, cx);
+        } else {
+            self.run(i18n::current(), window, cx);
+        }
+    }
 
     /// 本地计算一次 Regex Lab 输出；后台执行，避免大文本阻塞首帧。
     pub fn run(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
@@ -748,7 +781,7 @@ impl RegexTesterView {
                 .placeholder(i18n::t(lang, "tools.regex_tester.case_description"))
         });
         let text = cx.new(|cx| {
-            InputState::new(window, cx)
+            TextareaState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.regex_tester.case_text_placeholder"))
         });
         let id = self.next_case_id;
@@ -1697,7 +1730,8 @@ impl RegexTesterView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&row.text).small()),
+                            .h(px(48.))
+                            .child(Textarea::new(&row.text).h_full().w_full()),
                     )
                     .child(
                         div()
@@ -2199,10 +2233,24 @@ fn compile_error_bar(error: &str, column: Option<usize>, cx: &Context<ToolView>)
         .text_size(px(12.))
         .text_color(theme.danger)
         .cursor_pointer()
-        .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+        .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
             if let Some(view) = this.regex_mut() {
                 let handle = view.pattern.read(cx).focus_handle(cx);
                 window.focus(&handle, cx);
+                if let Some(column) = column {
+                    view.pattern.update(cx, |state, cx| {
+                        let text = state.value().to_string();
+                        let offset = text
+                            .char_indices()
+                            .nth(column.saturating_sub(1))
+                            .map_or(text.len(), |(index, _)| index);
+                        let end = text[offset..]
+                            .chars()
+                            .next()
+                            .map_or(offset, |ch| offset + ch.len_utf8());
+                        state.set_selected_range(offset..end, cx);
+                    });
+                }
             }
         }))
         .child(

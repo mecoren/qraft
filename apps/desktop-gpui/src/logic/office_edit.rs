@@ -24,7 +24,8 @@ pub fn extract_docx_paragraphs(bytes: &[u8]) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// 按段落顺序写回文本；`texts` 少于段落数时其余段落保持不变。
+/// 按段落顺序写回文本；文本与原文相同的段落原样保留（不压平多 run 样式），
+/// `texts` 少于段落数时其余段落保持不变。
 ///
 /// # Errors
 ///
@@ -39,13 +40,15 @@ pub fn rewrite_docx_paragraphs(bytes: &[u8], texts: &[String]) -> Result<Vec<u8>
     let mut cursor = 0;
     for (index, paragraph) in found.iter().enumerate() {
         out.push_str(&xml[cursor..paragraph.start]);
-        let text = texts
-            .get(index)
-            .map_or(paragraph.text.as_str(), String::as_str);
-        out.push_str(&render_paragraph(
-            &xml[paragraph.start..paragraph.end],
-            text,
-        ));
+        match texts.get(index) {
+            Some(text) if text != &paragraph.text => {
+                out.push_str(&render_paragraph(
+                    &xml[paragraph.start..paragraph.end],
+                    text,
+                ));
+            }
+            _ => out.push_str(&xml[paragraph.start..paragraph.end]),
+        }
         cursor = paragraph.end;
     }
     out.push_str(&xml[cursor..]);
@@ -238,5 +241,34 @@ mod tests {
         let xml = read_document_xml(&rewritten).expect("xml");
         assert!(xml.contains("<w:jc w:val=\"center\"/>"), "pPr preserved");
         assert!(xml.contains("<w:b/>"), "rPr preserved");
+    }
+
+    #[test]
+    fn unchanged_paragraph_keeps_all_runs_and_links() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Bold</w:t></w:r><w:r><w:t xml:space="preserve"> plain </w:t></w:r><w:hyperlink r:id="rId1"><w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>link</w:t></w:r></w:hyperlink></w:p>
+<w:p><w:r><w:t>Keep me</w:t></w:r></w:p>
+</w:body></w:document>"#;
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file(DOCUMENT_XML, SimpleFileOptions::default())
+            .expect("start");
+        writer.write_all(xml.as_bytes()).expect("write");
+        let original = writer.finish().expect("finish").into_inner();
+
+        let rewritten = rewrite_docx_paragraphs(
+            &original,
+            &["Bold plain link".to_string(), "Edited".to_string()],
+        )
+        .expect("rewrite");
+        let next = read_document_xml(&rewritten).expect("xml");
+        assert!(
+            next.contains("<w:hyperlink r:id=\"rId1\">"),
+            "unchanged paragraph must keep rich runs and links: {next}"
+        );
+        assert!(next.contains("<w:b/>"), "unchanged run style preserved");
+        assert!(next.contains(">Edited<"), "edited paragraph rewritten");
+        assert!(!next.contains("Keep me"), "edited paragraph replaced");
     }
 }

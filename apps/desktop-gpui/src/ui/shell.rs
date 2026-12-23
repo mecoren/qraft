@@ -343,14 +343,28 @@ impl SettingsMenu {
     }
 }
 
+/// 切换界面语言时保留状态（未保存内容 / Tab / 草稿）的工具集合。
+const PRESERVED_TOOL_VIEWS: [&str; 6] = [
+    "text_editor",
+    "markdown_editor",
+    "pdf_editor",
+    "office_editor",
+    "text_compare",
+    "json_formatter",
+];
+
 /// 设置字段锚点的近似滚动偏移（逻辑像素）。
 ///
 /// 设置区不是 uniform list，无法按行精确测量；按生成索引顺序估算行高，
 /// 足以把目标字段滚入视口，并配合整卡高亮提示落点。
 fn settings_anchor_offset(menu: SettingsMenu, anchor: &str) -> f32 {
+    let anchor_tab = tools_tab_for_anchor(anchor);
     let index = catalog::SETTING_FIELDS
         .iter()
         .filter(|field| field.menu_id == menu.id())
+        .filter(|field| {
+            menu != SettingsMenu::Tools || tools_tab_for_anchor(field.key) == anchor_tab
+        })
         .position(|field| field.key == anchor)
         .unwrap_or(0);
     let row_height = match menu {
@@ -361,6 +375,15 @@ fn settings_anchor_offset(menu: SettingsMenu, anchor: &str) -> f32 {
     };
     let index = f32::from(u16::try_from(index).unwrap_or(0));
     index.mul_add(row_height, 24.)
+}
+
+/// 工具设置字段的锚点 → 二级标签页：`json_formatter:` 归 JSON，其余归编辑器。
+fn tools_tab_for_anchor(anchor: &str) -> ToolsTab {
+    if anchor.starts_with("json_formatter:") {
+        ToolsTab::Json
+    } else {
+        ToolsTab::Editor
+    }
 }
 
 /// 「工具设置」内的二级标签页。
@@ -587,6 +610,8 @@ pub struct QraftShell {
     surface_translucent: bool,
     /// 当前窗口句柄；字号档位变化时用于更新 content zoom。
     window_handle: AnyWindowHandle,
+    /// 上次观察到的窗口最大化状态；变化时刷新标题栏窗控图标。
+    window_maximized: bool,
     tracked: bool,
     _search_sub: Subscription,
     _palette_sub: Subscription,
@@ -1083,6 +1108,7 @@ impl QraftShell {
                 gpui::WindowBackgroundAppearance::MicaBackdrop
             ),
             window_handle: window.window_handle(),
+            window_maximized: window.is_maximized(),
             tracked: false,
             _search_sub: search_sub,
             _palette_sub: palette_sub,
@@ -1300,6 +1326,8 @@ impl QraftShell {
             }
         }
         crate::boot::startup::mark("shell:ready");
+        // 每个窗口（主窗 / popout）都登记 Toast 接收方，按活动窗口路由。
+        crate::ui::toast_bus::install(window.window_handle(), cx.entity().downgrade(), cx);
         shell
     }
 
@@ -3169,6 +3197,11 @@ impl QraftShell {
                 self.open_overlay(Overlay::Settings, window, cx);
                 self.settings_menu = menu;
                 self.settings_anchor = anchor;
+                if menu == SettingsMenu::Tools
+                    && let Some(anchor) = anchor
+                {
+                    self.settings_tools_tab = tools_tab_for_anchor(anchor);
+                }
                 if let Some(anchor) = anchor {
                     let offset = settings_anchor_offset(menu, anchor);
                     self.settings_scroll
@@ -3229,7 +3262,7 @@ impl QraftShell {
                 "settings" => "settings",
                 _ => "info",
             };
-            if !query.is_empty() && !search_haystack(&[title, desc], page.keywords, query) {
+            if !query.is_empty() && search_score(&[title, desc], page.keywords, query).is_none() {
                 continue;
             }
             results.push(SearchResult {
@@ -3250,11 +3283,12 @@ impl QraftShell {
             let title = pick_lang(lang, anchor.title_zh, anchor.title_en);
             let desc = pick_lang(lang, anchor.desc_zh, anchor.desc_en);
             if !query.is_empty()
-                && !search_haystack(
+                && search_score(
                     &[title, desc, catalog::name(tool, lang)],
                     anchor.keywords,
                     query,
                 )
+                .is_none()
             {
                 continue;
             }
@@ -3281,7 +3315,7 @@ impl QraftShell {
                 SettingsMenu::Shortcuts => ("keyboard", "settings.shortcut_title"),
             };
             let title = i18n::t(lang, key);
-            if matches_query(title, query) {
+            if search_score(&[title], &[], query).is_some() {
                 results.push(SearchResult {
                     title: format!("{} · {}", i18n::t(lang, "settings.title"), title),
                     subtitle: i18n::t(lang, "settings.theme_desc").to_string(),
@@ -3300,7 +3334,7 @@ impl QraftShell {
             };
             let title = pick_lang(lang, field.title_zh, field.title_en);
             let desc = pick_lang(lang, field.desc_zh, field.desc_en);
-            if !query.is_empty() && !search_haystack(&[title, desc], field.keywords, query) {
+            if !query.is_empty() && search_score(&[title, desc], field.keywords, query).is_none() {
                 continue;
             }
             let menu_key = match menu {
@@ -3333,7 +3367,7 @@ impl QraftShell {
         let lang = self.lang;
 
         for entry in catalog::visible_tools() {
-            if !query.is_empty() && !catalog::matches(entry, query.as_str()) {
+            if !query.is_empty() && catalog_fuzzy_score(entry, &query).is_none() {
                 continue;
             }
             let category_key = format!("catalog.categories.{}", entry.category.id());
@@ -3358,7 +3392,7 @@ impl QraftShell {
                 AboutSection::Capabilities => ("list-checks", "chrome.about.nav_capabilities"),
             };
             let title = i18n::t(lang, key);
-            if matches_query(title, &query) {
+            if search_score(&[title], &[], &query).is_some() {
                 results.push(SearchResult {
                     title: format!("{} · {}", i18n::t(lang, "chrome.about.title"), title),
                     subtitle: i18n::t(lang, "chrome.about.info_desc").to_string(),
@@ -3370,8 +3404,25 @@ impl QraftShell {
             }
         }
 
-        // 与 Tauri `SEARCH_ENTRY_KINDS` 同序：工具 → 工具区块 → 设置 → 设置项 → 页面。
-        results.sort_by_key(|result| result.kind);
+        // 与 Tauri `SEARCH_ENTRY_KINDS` 同序：工具 → 工具区块 → 设置 → 设置项 → 页面；
+        // 同一类内按模糊相关度降序（同分保持生成顺序）。
+        results.sort_by_key(|result| {
+            let score = if query.is_empty() {
+                0
+            } else {
+                search_score(
+                    &[
+                        result.title.as_str(),
+                        result.subtitle.as_str(),
+                        result.group.as_str(),
+                    ],
+                    &[],
+                    &query,
+                )
+                .unwrap_or(0)
+            };
+            (result.kind, std::cmp::Reverse(score))
+        });
         results
     }
 
@@ -4259,12 +4310,24 @@ impl QraftShell {
         });
         gpui::component::set_locale(lang.code());
         i18n::set_current(lang);
-        // 视图在构造时缓存了占位文案；换语言后重建当前工具，避免旧语言残留。
-        self.tool_views.clear();
-        self.tool_view_order.clear();
+        // 文档/编辑类工具保留未保存内容与 Tab：只刷新缓存文案；其余轻量工具重建。
+        let mut kept = HashMap::new();
+        for (id, view) in self.tool_views.drain() {
+            if PRESERVED_TOOL_VIEWS.contains(&id) {
+                view.update(cx, |view, cx| view.relocalize(lang, window, cx));
+                kept.insert(id, view);
+            }
+        }
+        self.tool_views = kept;
+        self.tool_view_order
+            .retain(|id| self.tool_views.contains_key(id));
         if let Some(entry) = self.current_tool {
-            let view = self.ensure_tool_view(entry.id, window, cx);
-            self.tool_view = Some(view);
+            if let Some(view) = self.tool_views.get(entry.id).cloned() {
+                self.tool_view = Some(view);
+            } else {
+                let view = self.ensure_tool_view(entry.id, window, cx);
+                self.tool_view = Some(view);
+            }
         }
         self.refresh_all_regions(cx);
         cx.notify();
@@ -4272,6 +4335,71 @@ impl QraftShell {
 
     pub const fn update_checking(&self) -> bool {
         self.update_checking
+    }
+
+    /// 当前平台在 `latest.json` 中的平台键（与 Tauri updater 命名一致）。
+    pub const fn update_platform_key() -> &'static str {
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        {
+            "windows-x86_64"
+        }
+        #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+        {
+            "windows-aarch64"
+        }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            "darwin-aarch64"
+        }
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        {
+            "darwin-x86_64"
+        }
+        #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+        {
+            "linux-aarch64"
+        }
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        {
+            "linux-x86_64"
+        }
+        #[cfg(not(any(
+            all(
+                target_os = "windows",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            ),
+            all(
+                target_os = "macos",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            ),
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            ),
+        )))]
+        {
+            "unknown"
+        }
+    }
+
+    /// 当前平台键前缀（`windows` / `darwin` / `linux`），用于匹配 `-nsis` 等变体。
+    const fn update_platform_prefix() -> &'static str {
+        #[cfg(target_os = "windows")]
+        {
+            "windows-"
+        }
+        #[cfg(target_os = "macos")]
+        {
+            "darwin-"
+        }
+        #[cfg(target_os = "linux")]
+        {
+            "linux-"
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+        {
+            ""
+        }
     }
 
     /// 更新弹窗是否应显示：检查到新版本（「稍后再说」清空状态即关闭）。
@@ -4425,35 +4553,23 @@ impl QraftShell {
                         .get("pub_date")
                         .and_then(serde_json::Value::as_str)
                         .map(ToString::to_string);
-                    let size = json
-                        .get("platforms")
-                        .and_then(serde_json::Value::as_object)
-                        .and_then(|platforms| {
+                    let platforms = json.get("platforms").and_then(serde_json::Value::as_object);
+                    let platform = platforms.and_then(|platforms| {
+                        platforms.get(Self::update_platform_key()).or_else(|| {
                             platforms
-                                .get("windows-x86_64")
-                                .or_else(|| platforms.values().next())
+                                .iter()
+                                .find(|(key, _)| key.starts_with(Self::update_platform_prefix()))
+                                .map(|(_, value)| value)
                         })
+                    });
+                    let size = platform
                         .and_then(|platform| platform.get("size"))
                         .and_then(serde_json::Value::as_u64);
-                    let url = json
-                        .get("platforms")
-                        .and_then(serde_json::Value::as_object)
-                        .and_then(|platforms| {
-                            platforms
-                                .get("windows-x86_64")
-                                .or_else(|| platforms.values().next())
-                        })
+                    let url = platform
                         .and_then(|platform| platform.get("url"))
                         .and_then(serde_json::Value::as_str)
                         .map(ToString::to_string);
-                    let signature = json
-                        .get("platforms")
-                        .and_then(serde_json::Value::as_object)
-                        .and_then(|platforms| {
-                            platforms
-                                .get("windows-x86_64")
-                                .or_else(|| platforms.values().next())
-                        })
+                    let signature = platform
                         .and_then(|platform| platform.get("signature"))
                         .and_then(serde_json::Value::as_str)
                         .map(ToString::to_string);
@@ -4991,7 +5107,12 @@ impl QraftShell {
 
         let label = self.window_label();
         let shared = self.shared.clone();
-        self.bounds_sub = Some(cx.observe_window_bounds(window, move |_this, window, _cx| {
+        self.bounds_sub = Some(cx.observe_window_bounds(window, move |this, window, cx| {
+            let maximized = window.is_maximized();
+            if this.window_maximized != maximized {
+                this.window_maximized = maximized;
+                this.refresh_region(RegionKind::Titlebar, cx);
+            }
             let mut state = shared.window_state.borrow_mut();
             state.record_window(&label, window);
             state.save_throttled();
@@ -5742,26 +5863,48 @@ pub fn apply_typography(prefs: &PrefsStore, cx: &mut gpui::App) {
     Theme::sync_base(cx);
 }
 
-/// 结果标题是否命中查询词（空查询恒真）。
-fn matches_query(text: &str, query: &str) -> bool {
-    query.is_empty() || text.to_lowercase().contains(query)
-}
-
 /// 生成索引的双语字段按当前语言取值。
 fn pick_lang<'a>(lang: Lang, zh: &'a str, en: &'a str) -> &'a str {
     if lang == Lang::EnUs { en } else { zh }
 }
 
-/// 标题 / 说明 / 关键词是否命中查询（关键词为补充匹配域）。
-fn search_haystack(texts: &[&str], keywords: &[&str], query: &str) -> bool {
+/// 标题 / 说明 / 关键词的模糊匹配得分（空查询恒命中，0 分）。
+fn search_score(texts: &[&str], keywords: &[&str], query: &str) -> Option<i32> {
     if query.is_empty() {
-        return true;
+        return Some(0);
     }
-    texts
-        .iter()
-        .copied()
-        .chain(keywords.iter().copied())
-        .any(|text| text.to_lowercase().contains(query))
+    let query = query.to_lowercase();
+    let mut best: Option<i32> = None;
+    for text in texts.iter().copied().chain(keywords.iter().copied()) {
+        let target = text.to_lowercase();
+        if let Some(score) = catalog::fuzzy_score(&query, &target) {
+            best = Some(best.map_or(score, |current| current.max(score)));
+        }
+    }
+    best
+}
+
+/// 工具目录条目的模糊得分：名称 / 描述 / id / 关键词任一命中。
+fn catalog_fuzzy_score(entry: &'static catalog::Entry, query: &str) -> Option<i32> {
+    if query.is_empty() {
+        return Some(0);
+    }
+    let query = query.to_lowercase();
+    let keywords = entry.keywords.join(" ");
+    let mut best: Option<i32> = None;
+    for field in [
+        entry.id,
+        entry.name_zh,
+        entry.name_en,
+        entry.description_zh,
+        entry.description_en,
+        keywords.as_str(),
+    ] {
+        if let Some(score) = catalog::fuzzy_score(&query, &field.to_lowercase()) {
+            best = Some(best.map_or(score, |current| current.max(score)));
+        }
+    }
+    best
 }
 
 /// 把 GPUI keystroke 转成设置页的 `Ctrl+Shift+F` 形式；纯修饰键返回 `None`。
@@ -7352,6 +7495,99 @@ mod tests {
             assert!(stats.0 > 10);
             assert!(window.try_find("md-statusbar").is_some());
         });
+    }
+
+    /// 外部修改冲突：首次保存拦截、冲突条展示四选，覆盖后写盘并收起提示条。
+    #[gpui::test]
+    fn markdown_external_conflict_requires_choice_and_overwrites(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("conflict.md");
+        std::fs::write(&path, "# Original\n").unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("markdown_editor", window, cx));
+            let view = shell.read(cx).tool_view().expect("markdown view").clone();
+            view.update(cx, |this, cx| {
+                let md = this.markdown_mut().expect("markdown view");
+                md.test_set_document("# Original\n", window, cx);
+                md.test_bind_path(&path, cx);
+                md.test_type_text("# Local edit\n", window, cx);
+            });
+            window.draw(cx).clear(cx);
+            view
+        });
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&path, "# Disk edit\n").unwrap();
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                let md = this.markdown_mut().expect("markdown view");
+                md.test_save(window, cx);
+                assert!(md.test_conflict(), "disk change must open conflict bar");
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("md-conflict-bar").is_some());
+            assert!(window.try_find("md-conflict-overwrite").is_some());
+            assert!(window.try_find("md-conflict-reload").is_some());
+            assert!(window.try_find("md-conflict-compare").is_some());
+            assert!(window.try_find("md-conflict-cancel").is_some());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Disk edit\n");
+        });
+        let overwrite = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("md-conflict-overwrite")
+                .expect("overwrite")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(overwrite, gpui::Modifiers::default());
+        for _ in 0..100 {
+            visual.run_until_parked();
+            if std::fs::read_to_string(&path).is_ok_and(|text| text == "# Local edit\n") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Local edit\n");
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("md-conflict-bar").is_none());
+        });
+    }
+
+    /// 语言切换的 relocalize 保留当前文档内容并更新视图语言。
+    #[gpui::test]
+    fn markdown_relocalize_keeps_document_and_updates_language(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("markdown_editor", window, cx));
+            let tool = shell.read(cx).tool_view().expect("markdown view").clone();
+            tool.update(cx, |view, cx| {
+                let md = view.markdown_mut().expect("markdown view");
+                md.test_set_document("# 保留内容\n\n- item\n", window, cx);
+                md.relocalize(crate::i18n::Lang::EnUs, window, cx);
+                assert_eq!(md.test_lang(), crate::i18n::Lang::EnUs);
+                assert_eq!(md.test_document_text(cx), "# 保留内容\n\n- item\n");
+            });
+        });
+    }
+
+    #[test]
+    fn global_search_scores_tools_and_features_with_fuzzy_matching() {
+        let entry = crate::catalog::find("json_formatter").expect("json formatter");
+        assert!(
+            super::catalog_fuzzy_score(entry, "jsf").is_some(),
+            "abbreviation must fuzzy-match tool id"
+        );
+        assert!(super::catalog_fuzzy_score(entry, "zzzzz").is_none());
+        assert!(super::search_score(&["JSON 格式化器", "格式化 JSON 数据"], &[], "json").is_some());
+        let high = super::search_score(&["JSON 格式化器"], &[], "json").unwrap();
+        let low = super::search_score(&["j_s_o_n unrelated"], &[], "json").unwrap_or(0);
+        assert!(high >= low);
     }
 
     /// 大纲宽度/显隐偏好还原并夹取；宽度超出范围回退边界值。
@@ -10554,7 +10790,19 @@ mod tests {
                 .center()
         });
         visual.simulate_click(save, gpui::Modifiers::default());
-        visual.run_until_parked();
+        // 保存在后台线程执行：按 Tab 关闭状态轮询，避免慢机器上断言抢在写盘完成前。
+        for _ in 0..200 {
+            visual.run_until_parked();
+            let save_finished = visual.update(|_, cx| {
+                view.update(cx, |this, _| {
+                    this.pdf_mut().is_some_and(|pdf| pdf.test_tabs().is_empty())
+                })
+            });
+            if save_finished {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         visual.update(|window, cx| {
             window.draw(cx).clear(cx);
             view.update(cx, |this, _| {
@@ -10590,7 +10838,18 @@ mod tests {
                 pdf.test_extract(window, cx);
             });
         });
-        visual.run_until_parked();
+        for _ in 0..200 {
+            visual.run_until_parked();
+            let ready = visual.update(|_, cx| {
+                view.update(cx, |this, _| {
+                    this.pdf_mut().is_some_and(|pdf| pdf.test_tabs().len() == 3)
+                })
+            });
+            if ready {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         visual.update(|window, cx| {
             window.draw(cx).clear(cx);
             view.update(cx, |this, cx| {
@@ -10613,8 +10872,18 @@ mod tests {
                 .center()
         });
         visual.simulate_click(merge_button, gpui::Modifiers::default());
-        visual.run_until_parked();
-        visual.run_until_parked();
+        for _ in 0..200 {
+            visual.run_until_parked();
+            let ready = visual.update(|_, cx| {
+                view.update(cx, |this, _| {
+                    this.pdf_mut().is_some_and(|pdf| pdf.test_tabs().len() == 4)
+                })
+            });
+            if ready {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         visual.update(|window, cx| {
             window.draw(cx).clear(cx);
             view.update(cx, |this, cx| {
