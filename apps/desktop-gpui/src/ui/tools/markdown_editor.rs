@@ -9,7 +9,7 @@
 //! 文件读写沿用文本编辑器的安全口径：打开记录 mtime，保存前发现磁盘变化
 //! 先拦截一次，再次保存才覆盖；所有读写在后台线程执行。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -36,9 +36,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::i18n::{self, Lang};
 use crate::logic::markdown::{self, Block, InlineRun};
+use crate::logic::markdown_ext;
 use crate::logic::units::human_bytes;
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
+
+/// 预览块解析：剥离 front matter 与内联 HTML/alert 预处理后交给共享解析器。
+fn preview_blocks(source: &str, lang: Lang) -> Vec<Block> {
+    let (_, body) = markdown_ext::preview_markdown(source, lang);
+    markdown::parse_markdown(&body)
+}
 
 /// 单文件读取上限（与 Tauri `EDITOR_FILE_MAX_BYTES` 一致）；超过后提示改用文本编辑器的大文件只读视图。
 const MAX_BYTES: u64 = 20 * 1024 * 1024;
@@ -388,6 +395,7 @@ pub struct MarkdownEditorView {
     lang: Lang,
     source: gpui::Entity<EditorState>,
     blocks: Vec<Block>,
+    front_matter: Vec<markdown_ext::FrontMatterEntry>,
     tabs: Vec<MdTab>,
     active: usize,
     next_tab_seq: u64,
@@ -509,6 +517,7 @@ impl MarkdownEditorView {
             lang,
             source,
             blocks: Vec::new(),
+            front_matter: Vec::new(),
             tabs: vec![MdTab::draft(
                 new_tab_id(1),
                 "md-1".to_string(),
@@ -657,7 +666,7 @@ impl MarkdownEditorView {
         self.path = Some(doc.path);
         self.mtime_ms = doc.mtime_ms;
         self.baseline.clone_from(&doc.text);
-        self.blocks = markdown::parse_markdown(&doc.text);
+        self.set_preview_source(&doc.text);
         self.stats = compute_stats(&doc.text);
         self.source
             .update(cx, |state, cx| state.set_value(&doc.text, window, cx));
@@ -683,6 +692,35 @@ impl MarkdownEditorView {
     /// 当前活动文档的 Tab 记录。
     fn active_tab(&self) -> Option<&MdTab> {
         self.tabs.get(self.active)
+    }
+
+    /// 重建预览块与 front matter：剥离 YAML front matter、白名单内联 HTML 与
+    /// GitHub alerts 后交给共享解析器。
+    fn set_preview_source(&mut self, source: &str) {
+        let (front_matter, body) = markdown_ext::preview_markdown(source, self.lang);
+        self.front_matter = front_matter.unwrap_or_default();
+        self.blocks = markdown::parse_markdown(&body);
+    }
+
+    /// 预览任务框点击：按任务序号回写源码并刷新预览。
+    fn toggle_preview_task(
+        &mut self,
+        ordinal: usize,
+        checked: bool,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let text = self.source.read(cx).value().to_string();
+        let Some(next) = markdown_ext::toggle_task_by_ordinal(&text, ordinal, checked) else {
+            return;
+        };
+        self.source
+            .update(cx, |state, cx| state.set_value(next.clone(), window, cx));
+        self.set_preview_source(&next);
+        self.apply_active_text(next);
+        self.touch_docs(cx);
+        self.schedule_preview(window, cx);
+        cx.notify();
     }
 
     /// Tab 显示顺序：固定 Tab 在前，其余按创建顺序。
@@ -764,7 +802,7 @@ impl MarkdownEditorView {
         self.baseline.clone_from(&tab.saved_content);
         self.dirty = tab.content != tab.saved_content;
         self.conflict = tab.conflict;
-        self.blocks = markdown::parse_markdown(&tab.content);
+        self.set_preview_source(&tab.content);
         self.stats = compute_stats(&tab.content);
         self.source
             .update(cx, |state, cx| state.set_value(&tab.content, window, cx));
@@ -998,7 +1036,7 @@ impl MarkdownEditorView {
                     return;
                 }
                 let text = view.source.read(cx).value().to_string();
-                view.blocks = markdown::parse_markdown(&text);
+                view.set_preview_source(&text);
                 cx.notify();
             });
         }));
@@ -1233,7 +1271,7 @@ impl MarkdownEditorView {
                 tab.title = derive_md_title(sample).unwrap_or(auto);
             }
         }
-        self.blocks = markdown::parse_markdown(sample);
+        self.set_preview_source(sample);
         self.stats = compute_stats(sample);
         self.source
             .update(cx, |state, cx| state.set_value(sample.to_string(), window, cx));
@@ -1280,7 +1318,7 @@ impl MarkdownEditorView {
     /// 导出独立 HTML 文件（标题栏 File 菜单 / 导出菜单）。
     pub fn export_html(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let source = self.source.read(cx).value().to_string();
-        let blocks = markdown::parse_markdown(&source);
+        let blocks = preview_blocks(&source, self.lang);
         let title = self.document_title();
         let html = markdown::to_html_document(&title, &blocks);
         let name = self.path.as_ref().map_or_else(
@@ -1387,7 +1425,9 @@ impl MarkdownEditorView {
             return;
         };
         self.active_outline = Some(index);
-        self.preview_scroll.scroll_to_item(item.block_index);
+        let front_matter_offset = usize::from(!self.front_matter.is_empty());
+        self.preview_scroll
+            .scroll_to_item(item.block_index + front_matter_offset);
         let text = self.source.read(cx).value().to_string();
         let offset = line_start_offset(&text, item.line);
         let line_height = self.source.read(cx).line_height().map_or(20., f32::from);
@@ -1597,7 +1637,7 @@ impl MarkdownEditorView {
     /// 复制富文本（HTML + 纯文本回退）到系统剪贴板。
     pub fn copy_rich(&mut self, cx: &mut Context<ToolView>) {
         let source = self.source.read(cx).value().to_string();
-        let blocks = markdown::parse_markdown(&source);
+        let blocks = preview_blocks(&source, self.lang);
         let html = markdown::to_html_fragment(&blocks);
         match arboard::Clipboard::new().and_then(|mut clipboard| {
             clipboard.set_html(html, Some(source))
@@ -1620,7 +1660,7 @@ impl MarkdownEditorView {
     /// 复制 HTML 源码到剪贴板。
     pub fn copy_html_source(&mut self, cx: &mut Context<ToolView>) {
         let source = self.source.read(cx).value().to_string();
-        let blocks = markdown::parse_markdown(&source);
+        let blocks = preview_blocks(&source, self.lang);
         let html = markdown::to_html_fragment(&blocks);
         match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(html)) {
             Ok(()) => {
@@ -1700,8 +1740,10 @@ impl MarkdownEditorView {
                 ))
                 .into_any_element()
         } else {
-            // 滚动容器的直接子元素就是预览块，大纲跳转可按块下标 scroll_to_item。
-            div()
+            // 滚动容器的直接子元素是 front matter 卡片 + 预览块，大纲跳转按块下标
+            // 加上 front matter 偏移执行 scroll_to_item。
+            let task_counter = Cell::new(0_usize);
+            let mut body = div()
                 .id("markdown-preview-body")
                 .flex()
                 .flex_col()
@@ -1713,13 +1755,50 @@ impl MarkdownEditorView {
                 .vertical_scrollbar(&self.preview_scroll)
                 .bg(style.background)
                 .text_color(style.foreground)
-                .p(px(18.))
-                .children(
-                    self.blocks
-                        .iter()
-                        .map(|block| render_block(self, block, dpr, &style, cx)),
-                )
-                .into_any_element()
+                .p(px(18.));
+            if !self.front_matter.is_empty() {
+                let mut card = div()
+                    .id("md-front-matter")
+                    .test_support()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x(px(14.))
+                    .gap_y(px(4.))
+                    .p(px(10.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(style.border)
+                    .bg(style.accent)
+                    .text_size(px(12.));
+                for entry in &self.front_matter {
+                    card = card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(style.muted)
+                                    .child(format!("{}:", entry.key)),
+                            )
+                            .child(div().text_color(style.foreground).child(entry.value.clone())),
+                    );
+                }
+                body = body.child(card.into_any_element());
+            }
+            body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .children(
+                        self.blocks
+                            .iter()
+                            .map(|block| render_block(self, block, dpr, &style, &task_counter, cx)),
+                    ),
+            )
+            .into_any_element()
         };
         let preview_pane = div()
             .flex()
@@ -3001,6 +3080,7 @@ fn render_block(
     block: &Block,
     dpr: f32,
     style: &PreviewStyle,
+    tasks: &Cell<usize>,
     cx: &Context<ToolView>,
 ) -> AnyElement {
     let foreground = style.foreground;
@@ -3057,7 +3137,7 @@ fn render_block(
             .children(
                 inner
                     .iter()
-                    .map(|block| render_block(view, block, dpr, style, cx)),
+                    .map(|block| render_block(view, block, dpr, style, tasks, cx)),
             )
             .into_any_element(),
         Block::List {
@@ -3090,23 +3170,51 @@ fn render_block(
                             .text_color(muted)
                             .child(number),
                     );
+                } else if let Some(checked) = item.checked {
+                    let ordinal = tasks.get();
+                    tasks.set(ordinal + 1);
+                    let hover_bg = style.accent;
+                    row = row.child(
+                        div()
+                            .id(SharedString::from(format!("md-task-{ordinal}")))
+                            .test_support()
+                            .role(gpui::Role::Button)
+                            .aria_label(if checked {
+                                if matches!(view.lang, Lang::EnUs) {
+                                    "Uncheck task"
+                                } else {
+                                    "取消勾选任务"
+                                }
+                            } else if matches!(view.lang, Lang::EnUs) {
+                                "Check task"
+                            } else {
+                                "勾选任务"
+                            })
+                            .flex_shrink_0()
+                            .min_w(px(18.))
+                            .text_color(if checked { style.primary } else { muted })
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                                if let Some(view) = this.markdown_mut() {
+                                    view.toggle_preview_task(ordinal, !checked, window, cx);
+                                }
+                            }))
+                            .child(marker),
+                    );
                 } else {
                     row = row.child(
                         div()
                             .flex_shrink_0()
                             .min_w(px(18.))
-                            .text_color(if item.checked == Some(true) {
-                                style.primary
-                            } else {
-                                muted
-                            })
+                            .text_color(muted)
                             .child(marker),
                     );
                 }
                 row = row.child(div().flex().flex_col().gap(px(4.)).children(
                     item.blocks
                         .iter()
-                        .map(|block| render_block(view, block, dpr, style, cx)),
+                        .map(|block| render_block(view, block, dpr, style, tasks, cx)),
                 ));
                 list = list.child(row);
             }
@@ -3920,7 +4028,7 @@ impl MarkdownEditorView {
         self.baseline = text.to_string();
         self.dirty = false;
         self.conflict = false;
-        self.blocks = markdown::parse_markdown(text);
+        self.set_preview_source(text);
         self.active_outline = None;
         self.apply_active_text(text.to_string());
         if let Some(tab) = self.tabs.get_mut(self.active) {
@@ -3936,7 +4044,7 @@ impl MarkdownEditorView {
     pub fn test_type_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<ToolView>) {
         self.source
             .update(cx, |state, cx| state.set_value(text.to_string(), window, cx));
-        self.blocks = markdown::parse_markdown(text);
+        self.set_preview_source(text);
         self.apply_active_text(text.to_string());
         self.touch_docs(cx);
         cx.notify();

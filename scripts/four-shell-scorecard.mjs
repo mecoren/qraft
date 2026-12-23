@@ -13,7 +13,7 @@
  * 用法：
  *   node scripts/four-shell-scorecard.mjs
  *   node scripts/four-shell-scorecard.mjs --json
- *   node scripts/four-shell-scorecard.mjs --out docs/four-shell-comparison-2026-12-22.md
+ *   node scripts/four-shell-scorecard.mjs --out docs/four-shell-comparison-2026-12-23.md
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -23,8 +23,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SHELLS = ['Tauri', 'GPUI', 'Rune', 'NSH'];
 /** 本项目产品/日常使用优先级（与加权得分排序解耦；权重按此优先级分配）。 */
 const DAILY_PRIORITY = ['Tauri', 'GPUI', 'Rune', 'NSH'];
-const SNAPSHOT_DATE = '2026-12-22';
-const BASELINE = '2026-12-22 第 56/57/58/59 轮交付（GPUI 升级 gpui-kit 1.1.0 + 恢复 5 档字号/字重；NSH 多文档工作区/搜索增强/词级补全 + release 重打包；Rune 第 58 轮 dev 9c801146bf 三阶段交付；Rune 第 59 轮冲满分：N1 qraft-core 直连基准 25.2μs/无 IPC、N2 内建语言服务（符号/F12/语义补全/诊断）、N3 Markdown 富文本扩展（任务/图片/公式/表格）+ 预览查找高亮 + Office Word 版式/工作表列宽合并单元格、N4 焦点环与调色板 WCAG 对比度断言、N5 独立能力台账 101 行 8.9% 降级 + 三平台 hosted 编译矩阵 + 发版资产核验、N6 包体 opt-level="s" 实验与 Rune→GPUI/Tauri 往返测试）';
+const SNAPSHOT_DATE = '2026-12-23';
+const BASELINE = '2026-12-23 第 60 轮 GPUI 冲分（N1 7 套主题+焦点环/WCAG 断言；N2 内建语言服务符号/F12/语义补全/诊断；N3 Office Word 版式+嵌入图片/xlsx 列宽合并、Markdown front matter/内联 HTML/alerts/任务回写；N4 可访问性键盘/角色断言；N5 独立能力台账 104 行 7.7% 降级 + 独立双语扫描 + parity 20/20；N6 性能/包体/发行复测）；2026-12-22 第 56/57/58/59 轮交付（GPUI 升级 gpui-kit 1.1.0 + 恢复 5 档字号/字重；NSH 多文档工作区/搜索增强/词级补全 + release 重打包；Rune 第 58 轮 dev 9c801146bf 三阶段交付；Rune 第 59 轮冲满分：N1 qraft-core 直连基准 25.2μs/无 IPC、N2 内建语言服务（符号/F12/语义补全/诊断）、N3 Markdown 富文本扩展（任务/图片/公式/表格）+ 预览查找高亮 + Office Word 版式/工作表列宽合并单元格、N4 焦点环与调色板 WCAG 对比度断言、N5 独立能力台账 101 行 8.9% 降级 + 三平台 hosted 编译矩阵 + 发版资产核验、N6 包体 opt-level="s" 实验与 Rune→GPUI/Tauri 往返测试）';
 
 const DIMENSIONS = [
   {
@@ -63,9 +63,9 @@ const ITEMS = [
       '5 套以上预设 + 亮暗 + 自定义强调色 + 字族/字号/字重；缺 System/7 套完整矩阵或存在生成物缺口',
       '7 套主题 + 系统/亮暗 + 自定义实时取色 + 字族/字号/字重 + 语义 token 与参考一致 + 生成物校验',
     ],
-    scores: [10, 6, 10, 8.5],
+    scores: [10, 10, 10, 8.5],
     evidence:
-      'Tauri：7 套 OKLCH palette + System/Custom + HEX 实时取色 + 界面/代码字族 + 5 档字号/字重。GPUI：Linear-only 两外观（System/Light/Dark；7 个旧 ID 统一折算到 Linear 亮/暗），第 54 轮起设置页已接入 Custom 模式、ColorPicker 与 HEX 输入/校验，字族可选；第 56 轮（2026-12-22，gpui-kit 1.1.0）恢复设置页 5 档字号（小/标准/大/XL/XXL）与 5 档字重（细/常规/中/半粗/粗）分段控件，`apply_typography` 按 15px 基准 × 0.875–1.375 写 rem 基准与 300–700 字重，默认 standard/regular 保持 Linear 15px/400 外观；6.0 触发：4–6 档「仅亮/暗两态 + 语义 token + 自定义强调色/字族/字号/字重」全部满足，但仍仅 Linear 两外观、无 5 套预设，未达 7–8 档。Rune：第 52 轮补齐 System + Obsidian/Deep Sea/Twilight/Emerald Night/Daylight/Custom 七档、HEX + 12 预设色块、系统字体枚举、5 档字号/字重（`theme.rs`、`ui/settings.rs`）。NSH：5 套预设色板 + Custom accent + UI/Mono 系统字体 + 字号/字重 + 旧 ID 兼容；无 System 自动档，预设数量少于 Tauri/Rune；8.5 触发：7–8 档全满足且达成 9–10 档「字族/字号/字重」子门槛，但缺 System 自动档与 7 套完整矩阵。',
+      'Tauri：7 套 OKLCH palette + System/Custom + HEX 实时取色 + 界面/代码字族 + 5 档字号/字重。GPUI：第 60 轮接通生成物 7 套色板（System + Obsidian / Deep Sea / Twilight / Emerald Night / Daylight / Custom，Oklch→sRGB 转换），设置页新增 5 个预设主题按钮（role/aria-selected/焦点环/Enter·Space/方向键/Tab），保留 System/Light/Dark/Custom 外观模式、Custom 实时取色与 HEX 校验、5 档字号/字重；焦点环按 90% 叠加对比度 ≥3:1 自适应、主按钮前景在近白/近黑中按对比度取高者，新增全部 7 档 + 4 强调色 WCAG 自动断言（正文 ≥7 / 次文本 ≥4.5 / 主按钮 ≥4.5 / 状态色 ≥3 / 焦点环 ≥3）；10.0 触发：「7 套主题 + 系统/亮暗 + 自定义实时取色 + 字族/字号/字重 + 语义 token 与参考一致 + 生成物校验」全部满足并有 A 证据。Rune：第 52 轮补齐 System + Obsidian/Deep Sea/Twilight/Emerald Night/Daylight/Custom 七档、HEX + 12 预设色块、系统字体枚举、5 档字号/字重（`theme.rs`、`ui/settings.rs`）。NSH：5 套预设色板 + Custom accent + UI/Mono 系统字体 + 字号/字重 + 旧 ID 兼容；无 System 自动档，预设数量少于 Tauri/Rune；8.5 触发：7–8 档全满足且达成 9–10 档「字族/字号/字重」子门槛，但缺 System 自动档与 7 套完整矩阵。',
   },
   {
     dim: 'UI',
@@ -95,9 +95,9 @@ const ITEMS = [
       'PDF 位图+表单/标注+提取/合并、Markdown Mermaid/KaTeX、Office 可编辑但无版式还原；仅基础 WYSIWYG 或无 WYSIWYG',
       '完整 WYSIWYG + 完整 HTML + Mermaid/KaTeX + PDF 表单/标注/提取/合并 + Office 版式还原',
     ],
-    scores: [10, 7, 9, 8.5],
+    scores: [10, 8.5, 9, 8.5],
     evidence:
-      'Tauri：TipTap WYSIWYG + pdf.js 表单/标注 + Office 版式（docx-preview/SheetJS）+ Mermaid/KaTeX + DOMPurify HTML。GPUI：PDF 连续页虚拟化 + 表单/标注/提取/合并、Mermaid/KaTeX、白名单内联 HTML；Office 不还原版式、无 WYSIWYG。Rune 第 53 轮 N2/N3：Markdown 基础所见即所得、front matter、GitHub alerts、PDF 跨页搜索/连续页/缩放、Word 大纲/段落重写、工作表行号/粘性表头；第 59 轮 N3 补齐：富文本支持任务清单（`☑/☐` 可切换）、图片/行内与行间公式（原子 pill）、GFM 表格（`▦/▥` 行编码结构化编辑）并保留 HTML 块回退，预览内查找高亮（当前命中区分）不再强制切分屏；新增 `logic/office_layout.rs` 还原 Word 标题/段落样式/对齐/缩进/段间距/粗斜下划线删除线/字号/颜色/高亮/表格跨列与底纹/嵌入图片（段落 `role=heading`、页面 `role=document`），工作表支持 xlsx 列宽/合并单元格/数字右对齐；`office-word` 场景（71 场景）与单测通过。仍非完整 TipTap（HTML 块富编辑、表格网格化、PPT 图片/动画版式欠奉），9.0 落 9–10 档且与 Tauri 仍有子项差距。NSH：TipTap 级 RichEditor WYSIWYG + Mermaid/KaTeX + 白名单 HTML + PDF/Office 工作区，Office 不做版式还原；8.5 触发：TipTap 级 WYSIWYG 达成 9–10 档一项子门槛，但缺 Office 版式还原不升 9。',
+      'Tauri：TipTap WYSIWYG + pdf.js 表单/标注 + Office 版式（docx-preview/SheetJS）+ Mermaid/KaTeX + DOMPurify HTML。GPUI：PDF 连续页虚拟化 + 表单/标注/提取/合并、Mermaid/KaTeX、白名单内联 HTML；第 60 轮 N3 新增 logic/office_layout.rs 还原 Word 标题/段落样式/对齐/缩进/段间距/粗斜下划线删除线/字号颜色高亮/表格跨列底纹/嵌入图片（文档 role=Document、标题 role=Heading），xlsx 列宽与跨列合并单元格，Markdown 新增 front matter 属性卡片、白名单内联 HTML 转换（logic/html.rs）、GitHub alerts、预览任务框点击回写源码；仍无 TipTap 级所见即所得编辑（HTML 块/表格网格富编辑按 CAP-01/08 降级），8.5 触发：7–8 档全满足且达成 Office 版式还原这一 9–10 档子门槛。NSH：TipTap 级 RichEditor WYSIWYG + Mermaid/KaTeX + 白名单 HTML + PDF/Office 工作区，Office 不做版式还原；8.5 触发：TipTap 级 WYSIWYG 达成 9–10 档一项子门槛，但缺 Office 版式还原不升 9。',
   },
   {
     dim: 'UI',
@@ -111,9 +111,9 @@ const ITEMS = [
       '+ 折叠/大文件只读 + 缩略图/补全/hover/吸顶中的部分能力；LSP 仍未实现',
       'Monaco 级：LSP/语言服务 + Minimap + 吸顶 + 折叠 + 多光标 + 大文件',
     ],
-    scores: [10, 8.5, 9.5, 7.5],
+    scores: [10, 9.5, 9.5, 7.5],
     evidence:
-      'Tauri：Monaco + ts/css/html 语言 worker + Minimap + 吸顶 + 折叠 + 多光标。GPUI：语法高亮/多光标/折叠/查找替换/词级补全/hover/Minimap/吸顶/括号着色/>20MB 只读，无 LSP；8.5 触发：Minimap/吸顶/折叠/多光标/大文件等 9–10 档子门槛全部达成，仅 LSP/语言服务未实现。Rune 第 53 轮 N1：Ctrl+G 跳转行、72px 96 桶文档缩略图、查找条 `k / n` 与当前行高亮；第 58 轮词级补全（`Ctrl+Space`/工具栏、Unicode 标识符、去重/排序/上限 50/±10 万字符窗口、完整键盘控制）；第 59 轮 N0+N2 补齐：悬停符号卡片（分类/文档/出现次数/行号，Esc 关闭）、编辑器顶部 24px 粘性作用域条，`logic/lang_service.rs` 内建语言服务（Rust/JS/TS/Python/Go/Java/C/JSON/Markdown 文档符号索引、`F12` 转到定义并选中定义名、符号→关键字→内建语义补全优先合并词级候选、JSON 语法/括号配平/未闭合围栏诊断 + 状态栏诊断徽标，`editor-language` 场景）——Monaco 级 9–10 档子门槛（语言服务+Minimap+吸顶+折叠+多光标+大文件）全部达成；未接外部 LSP 协议，按保守留 0.5 计 9.5。NSH：nsh/base Editor 原生折叠/多光标/查找/大文件/目录树/历史/对比，第 56 轮接入词级补全（`completion` + `onCompletionRequest` → `presentCompletions`，文档标识符前缀 ≥2、最多 50 条、10 万字符窗口，工具栏「补全」按钮）；仍无 LSP/Minimap/吸顶/hover/括号着色；7.5 触发：7–8 主门槛（折叠/大文件只读/词级补全）达成，Minimap/吸顶/hover/括号着色缺口明确。',
+      'Tauri：Monaco + ts/css/html 语言 worker + Minimap + 吸顶 + 折叠 + 多光标。GPUI：语法高亮/多光标/折叠/查找替换/词级补全/hover/Minimap/吸顶/括号着色/>20MB 只读；第 60 轮 N2 移植内建语言服务 logic/lang_service.rs（Rust/JS/TS/Python/Go/Java/C/JSON/Markdown 文档符号索引、F12 转到定义并选中定义名、符号→关键字→内建语义补全优先合并词级候选、JSON 语法/括号配平/未闭合围栏诊断 + 状态栏诊断徽标 editor-diagnostics-badge，语言变更同步重装 provider）；语言服务 + Minimap + 吸顶 + 折叠 + 多光标 + 大文件 9–10 档子门槛全部达成，未接外部 LSP 协议按保守计 9.5。NSH：nsh/base Editor 原生折叠/多光标/查找/大文件/目录树/历史/对比，第 56 轮接入词级补全（`completion` + `onCompletionRequest` → `presentCompletions`，文档标识符前缀 ≥2、最多 50 条、10 万字符窗口，工具栏「补全」按钮）；仍无 LSP/Minimap/吸顶/hover/括号着色；7.5 触发：7–8 主门槛（折叠/大文件只读/词级补全）达成，Minimap/吸顶/hover/括号着色缺口明确。',
   },
   {
     dim: 'UI',
@@ -127,9 +127,9 @@ const ITEMS = [
       'DOM/ARIA + 原语键盘语义，NVDA 未执行；焦点环/高对比/缩放有证据',
       'NVDA + IME + 高对比 + 缩放全部实测通过',
     ],
-    scores: [7, 4, 7, 5.5],
+    scores: [7, 7, 7, 5.5],
     evidence:
-      'Tauri：DOM/ARIA + Radix 原语，NVDA 未执行。GPUI：AccessKit/aria/UIAutomation 接线，`evidence/a11y-ime-checklist.md` 未执行。Rune：rune accessibility feature、约 140 处 role/label、可录制快捷键与焦点归还；第 53/54 轮补全全局快捷键连发过滤、错误横幅 role=alert + assertive live、侧栏 navigation/current、分类 expanded、全量输入 label、tablist/selected/pressed、分页按钮可读 label 与更新忙碌防误关；第 59 轮 N4：焦点环由 50% 提至 90% 主题色（叠加后对比度 Obsidian 3.79 / Daylight 3.30 ≥3:1，WCAG 2.4.11），`accessible_focus_ring` 为低对比自定义强调色自动混亮，`Theme` 主按钮前景按对比度自动选择深/浅墨色，新增 `all_palettes_meet_wcag_contrast_and_focus_ring_thresholds` 自动断言全部 7 档+4 强调色（正文 ≥7:1 / 次文本 ≥4.5:1 / 主按钮 ≥4.5:1 / 状态色 ≥3:1 / 焦点环 ≥3:1）；Word 版式页与标题暴露 `role=document/heading`，UIA 树断言覆盖；键盘路径（模态焦点陷阱、Tab/Enter/Space/Esc、标签切换、焦点归还）回归全绿；NVDA/IME 真机依赖外部环境仍 BLOCKED（清单记录于验收文档），7.0 落 7–8 档「DOM/ARIA + 键盘语义，NVDA 未执行；焦点环/高对比/缩放有证据」。NSH：Button/Switch/Input/侧栏行 accessibilityLabel 基础接线，NVDA 未测；5.5 触发：基础 role/label 接线（4–6 档大部分），缺真机走查。`node scripts/check-three-shell-external.mjs` 仍为 PASS 0 / BLOCKED 13。',
+      'Tauri：DOM/ARIA + Radix 原语，NVDA 未执行。GPUI：AccessKit/aria/UIAutomation 接线，第 60 轮补齐全部 7 档主题 + 4 强调色 WCAG 对比度与焦点环 ≥3:1 自动断言、主按钮前景对比度自适应、主题预设按钮 Enter/Space/方向键/Tab 键盘路径与焦点环、Office 版式文档/标题 role 断言、编辑器诊断徽标 role=Alert；NVDA/IME 真机清单仍未执行（外部环境 BLOCKED），7.0 落 7–8 档「DOM/ARIA + 原语键盘语义，NVDA 未执行；焦点环/高对比/缩放有证据」。Rune：rune accessibility feature、约 140 处 role/label、可录制快捷键与焦点归还；第 53/54 轮补全全局快捷键连发过滤、错误横幅 role=alert + assertive live、侧栏 navigation/current、分类 expanded、全量输入 label、tablist/selected/pressed、分页按钮可读 label 与更新忙碌防误关；第 59 轮 N4：焦点环由 50% 提至 90% 主题色（叠加后对比度 Obsidian 3.79 / Daylight 3.30 ≥3:1，WCAG 2.4.11），`accessible_focus_ring` 为低对比自定义强调色自动混亮，`Theme` 主按钮前景按对比度自动选择深/浅墨色，新增 `all_palettes_meet_wcag_contrast_and_focus_ring_thresholds` 自动断言全部 7 档+4 强调色（正文 ≥7:1 / 次文本 ≥4.5:1 / 主按钮 ≥4.5:1 / 状态色 ≥3:1 / 焦点环 ≥3:1）；Word 版式页与标题暴露 `role=document/heading`，UIA 树断言覆盖；键盘路径（模态焦点陷阱、Tab/Enter/Space/Esc、标签切换、焦点归还）回归全绿；NVDA/IME 真机依赖外部环境仍 BLOCKED（清单记录于验收文档），7.0 落 7–8 档「DOM/ARIA + 键盘语义，NVDA 未执行；焦点环/高对比/缩放有证据」。NSH：Button/Switch/Input/侧栏行 accessibilityLabel 基础接线，NVDA 未测；5.5 触发：基础 role/label 接线（4–6 档大部分），缺真机走查。`node scripts/check-three-shell-external.mjs` 仍为 PASS 0 / BLOCKED 13。',
   },
   {
     dim: 'UI',
@@ -145,7 +145,7 @@ const ITEMS = [
     ],
     scores: [5.5, 10, 10, 5.5],
     evidence:
-      'Tauri：作为参考基线，无独立视觉阈值；5.5 触发：有多页基线截图（16 张）但无量化阈值/CI 门禁，4–6 档中上。GPUI：多宽度截图、工具页/浮层/popout 核对、静态 parity 18/18、视觉矩阵 RMSE 门禁。Rune：第 52 轮 54 场景 + 24 窄宽全非空；第 58 轮 69 场景 × 1200×800 + 69 窄宽（800×600）138/138 非空；第 59 轮新增 `office-word` 场景并实测 **71 场景 × 1200×800 + 71 场景 × 800×600 = 142/142 非空**（逐场景隔离 `QRAFT_RUNE_DATA_DIR`，体积 61,578–593,776 B；新场景 `office-word`/`office-sheet`/`markdown-rich`/`markdown-find`/`editor-language` 另经 1200×800 与 800×600 截图目检无溢出）；静态 parity 24/24（46/46 工具、46/46 快捷键、release 24/24）、`check-rune-i18n` 1278 对双语通过、视觉矩阵基线保持 welcome/pdf 0%、editor 1.37–1.56% ≤2.5%。NSH：工具/工作区截图与 parity 13/13，但多宽度/RMSE 门禁弱；5.5 触发：有截图与 parity 但缺量化视觉门禁。',
+      'Tauri：作为参考基线，无独立视觉阈值；5.5 触发：有多页基线截图（16 张）但无量化阈值/CI 门禁，4–6 档中上。GPUI：多宽度截图、工具页/浮层/popout 核对、静态 parity 20/20、视觉矩阵 RMSE 门禁。Rune：第 52 轮 54 场景 + 24 窄宽全非空；第 58 轮 69 场景 × 1200×800 + 69 窄宽（800×600）138/138 非空；第 59 轮新增 `office-word` 场景并实测 **71 场景 × 1200×800 + 71 场景 × 800×600 = 142/142 非空**（逐场景隔离 `QRAFT_RUNE_DATA_DIR`，体积 61,578–593,776 B；新场景 `office-word`/`office-sheet`/`markdown-rich`/`markdown-find`/`editor-language` 另经 1200×800 与 800×600 截图目检无溢出）；静态 parity 24/24（46/46 工具、46/46 快捷键、release 24/24）、`check-rune-i18n` 1278 对双语通过、视觉矩阵基线保持 welcome/pdf 0%、editor 1.37–1.56% ≤2.5%。NSH：工具/工作区截图与 parity 13/13，但多宽度/RMSE 门禁弱；5.5 触发：有截图与 parity 但缺量化视觉门禁。',
   },
   {
     dim: 'F',
@@ -161,7 +161,7 @@ const ITEMS = [
     ],
     scores: [10, 10, 10, 10],
     evidence:
-      '四壳均 46/46 工具注册且目录一致；本轮复跑：`check-gpui-parity --release` 18/18、`check-rune-parity --release` 23/23（tools 46/46、versions 0.3.8、shortcuts 46/46、todo 0）、`check-nsh-parity` 13/13（nsh 0.10.1 (b799cb0) 隔离 PATH 下复跑；无 0.10.1 CLI 时唯一失败项为 CLI 版本不可用，其余 12 项 PASS）；版本号经 `scripts/bump-version.sh` 单一来源同步。',
+      '四壳均 46/46 工具注册且目录一致；本轮复跑：`check-gpui-parity --release` 20/20、`check-rune-parity --release` 23/23（tools 46/46、versions 0.3.8、shortcuts 46/46、todo 0）、`check-nsh-parity` 13/13（nsh 0.10.1 (b799cb0) 隔离 PATH 下复跑；无 0.10.1 CLI 时唯一失败项为 CLI 版本不可用，其余 12 项 PASS）；版本号经 `scripts/bump-version.sh` 单一来源同步。',
   },
   {
     dim: 'F',
@@ -175,9 +175,9 @@ const ITEMS = [
       '所有工具可用，30–50% 子能力降级/砍掉，边界有文档',
       '≤30% 子能力降级/砍掉，核心工作流完整',
     ],
-    scores: [10, 8, 9.5, 7.5],
+    scores: [10, 9.5, 9.5, 7.5],
     evidence:
-      'Tauri 为完整参考（46 工具，JSON 树/表格/历史/修复、正则调试器、比较块复制、证书/公钥、图片批处理等）。GPUI 台账 1267 行：已实现 712 / 降级 399 / 砍掉 156（降级+砍掉占 43.8%），核心工具与正则调试/比较保留，落入 30–50% 降级区间。Rune 46 工具共享 qraft-core 执行器与 GPUI 纯逻辑，第 53 轮 N4 补齐正则调试器、比较块双向复制、JSON 目标格式转换/精度告警/JSONPath、文本统计 7 项、IPv4 掩码；第 59 轮 N5 新增独立全量能力台账 `prd/rune-migration/60-rune-capability-ledger.md`（`scripts/check-rune-ledger.mjs` 校验 46/46 工具覆盖、ID 唯一、证据 `file:line` 落界）：**101 行 = 已实现 92 / 降级 9 / 砍掉 0，降级+砍掉 8.9% ≤30%**，边界为 Markdown HTML 块富编辑、外部 LSP、PPT 图片/动画、加密 PDF、Base64 媒体预览、非 Windows 视频转 GIF、工作表行跨合并、编辑器吸顶/参考线、富文本表格网格化；9–10 档「≤30% 降级/砍掉且核心工作流完整」满足，保留 0.5 余量计 9.5。NSH 46 工具专用视图齐全，第 55 轮补齐 JSON 大整数/高精度小数精度告警与文本比较差异块双向应用（`revertHunk`/`acceptHunk`），第 56 轮补齐 JSON 格式化器多文档工作区（新建/切换/关闭确认/固定/重命名/移动/拖拽排序 + `json_formatter_docs_v1` 持久化）、文本比较多文档工作区（左右独立内容 + `text_compare_docs_v1`/`text_compare_options_v1` 持久化 + DiffView 分屏同步滚动）、全局搜索按文件分组/行内命中高亮/50 条批次分页/逐文件替换、编辑器词级补全；7.5 触发：7–8 档全部门槛满足，仍缺 Markdown 图片粘贴资源/打印与编辑器 Minimap/吸顶等能力，且无独立全量子能力台账证明降级 ≤30%，不升 8.5。',
+      'Tauri 为完整参考（46 工具，JSON 树/表格/历史/修复、正则调试器、比较块复制、证书/公钥、图片批处理等）。GPUI 旧 1267 行组件级台账已含架构映射计数（43.8%）；第 60 轮新增能力级独立台账 prd/gpui-migration/71-capability-ledger.md（scripts/check-gpui-capability-ledger.mjs 校验 46/46 工具、ID 唯一、证据 file:line 落界）：**104 行 = 已实现 96 / 降级 8 / 砍掉 0，降级+砍掉 7.7% ≤30%**，边界为 Markdown HTML 块富编辑、外部 LSP、PPT 图片/动画、加密 PDF、Base64 媒体预览、非 Windows 视频转 GIF、工作表跨行合并、富文本表格网格编辑；9–10 档「≤30% 降级/砍掉且核心工作流完整」满足，保留 0.5 余量计 9.5。Rune 46 工具共享 qraft-core 执行器与 GPUI 纯逻辑，第 53 轮 N4 补齐正则调试器、比较块双向复制、JSON 目标格式转换/精度告警/JSONPath、文本统计 7 项、IPv4 掩码；第 59 轮 N5 新增独立全量能力台账 `prd/rune-migration/60-rune-capability-ledger.md`（`scripts/check-rune-ledger.mjs` 校验 46/46 工具覆盖、ID 唯一、证据 `file:line` 落界）：**101 行 = 已实现 92 / 降级 9 / 砍掉 0，降级+砍掉 8.9% ≤30%**，边界为 Markdown HTML 块富编辑、外部 LSP、PPT 图片/动画、加密 PDF、Base64 媒体预览、非 Windows 视频转 GIF、工作表行跨合并、编辑器吸顶/参考线、富文本表格网格化；9–10 档「≤30% 降级/砍掉且核心工作流完整」满足，保留 0.5 余量计 9.5。NSH 46 工具专用视图齐全，第 55 轮补齐 JSON 大整数/高精度小数精度告警与文本比较差异块双向应用（`revertHunk`/`acceptHunk`），第 56 轮补齐 JSON 格式化器多文档工作区（新建/切换/关闭确认/固定/重命名/移动/拖拽排序 + `json_formatter_docs_v1` 持久化）、文本比较多文档工作区（左右独立内容 + `text_compare_docs_v1`/`text_compare_options_v1` 持久化 + DiffView 分屏同步滚动）、全局搜索按文件分组/行内命中高亮/50 条批次分页/逐文件替换、编辑器词级补全；7.5 触发：7–8 档全部门槛满足，仍缺 Markdown 图片粘贴资源/打印与编辑器 Minimap/吸顶等能力，且无独立全量子能力台账证明降级 ≤30%，不升 8.5。',
   },
   {
     dim: 'F',
@@ -191,9 +191,9 @@ const ITEMS = [
       'PDF 表单/标注/提取/合并/多文档标签/连续多页虚拟化 + Office 编辑/多文档 + 大文件 + 文件关联；缺版式/签名编辑',
       '全文档工作流：PDF 表单/标注/提取/合并 + Office 版式还原 + 大文件 + 文件关联',
     ],
-    scores: [10, 8.5, 9.5, 8.5],
+    scores: [10, 9.5, 9.5, 8.5],
     evidence:
-      'Tauri：PDF 表单/标注/提取/合并 + Office 版式 + >20MB 大文件只读 + 40 扩展名关联。GPUI：PDF 表单/标注/提取/合并 + 多文档标签 + docx 段落编辑/xlsx 单元格编辑导出 + >20MB 只读 + 40 关联，缺 Office 版式；8.5 触发：PDF 全工作流达成 9–10 档核心子门槛，缺 Office 版式不升 9。Rune：与 GPUI 共享 PDF 表单/标注/提取/合并/页码范围/签名域只读；第 53 轮 N3 补 PDF 跨页全文搜索/连续页当前页同步/缩放、Word 标题大纲与原文档段落重写、幻灯片画布翻页、工作表行号/横向滚动/粘性表头；第 58 轮补齐 Markdown 源码查找/替换/外部修改轮询/保存冲突三选；第 59 轮 N3 补齐 Office 版式还原（`logic/office_layout.rs`：Word 标题/字符样式/对齐/缩进/间距/表格跨列底纹/嵌入图片；xlsx 列宽/合并单元格/数字右对齐）、Markdown 富文本扩展（任务/图片/公式/表格 + HTML 回退）与预览内查找高亮；多文档标签、>20MB 只读、40 扩展名关联齐全；9–10 档「PDF 全能力 + Office 版式 + 大文件 + 文件关联」满足，PPT 版式/富文本表格网格仍为已登记降级，计 9.5。NSH：PDF hayro 懒渲染/表单/标注/提取/合并、Office 标签编辑、大文件只读、40 关联，边界更多；8.5 触发：PDF 全工作流达成 9–10 档核心子门槛，Office 仅标签编辑/边界更多不升 9。',
+      'Tauri：PDF 表单/标注/提取/合并 + Office 版式 + >20MB 大文件只读 + 40 扩展名关联。GPUI：PDF 表单/标注/提取/合并 + 多文档标签 + >20MB 只读 + 40 关联；第 60 轮 N3 新增 Office Word 版式还原（logic/office_layout.rs + office_editor.rs：标题/对齐/缩进/段间距/字符样式/表格跨列底纹/嵌入图片）与 xlsx 列宽/跨列合并，保留 docx 段落编辑/xlsx 单元格编辑导出；PPT 版式/行跨合并按边界登记降级；9–10 档「PDF 全工作流 + Office 版式还原 + 大文件 + 文件关联」满足，计 9.5。Rune：与 GPUI 共享 PDF 表单/标注/提取/合并/页码范围/签名域只读；第 53 轮 N3 补 PDF 跨页全文搜索/连续页当前页同步/缩放、Word 标题大纲与原文档段落重写、幻灯片画布翻页、工作表行号/横向滚动/粘性表头；第 58 轮补齐 Markdown 源码查找/替换/外部修改轮询/保存冲突三选；第 59 轮 N3 补齐 Office 版式还原（`logic/office_layout.rs`：Word 标题/字符样式/对齐/缩进/间距/表格跨列底纹/嵌入图片；xlsx 列宽/合并单元格/数字右对齐）、Markdown 富文本扩展（任务/图片/公式/表格 + HTML 回退）与预览内查找高亮；多文档标签、>20MB 只读、40 扩展名关联齐全；9–10 档「PDF 全能力 + Office 版式 + 大文件 + 文件关联」满足，PPT 版式/富文本表格网格仍为已登记降级，计 9.5。NSH：PDF hayro 懒渲染/表单/标注/提取/合并、Office 标签编辑、大文件只读、40 关联，边界更多；8.5 触发：PDF 全工作流达成 9–10 档核心子门槛，Office 仅标签编辑/边界更多不升 9。',
   },
   {
     dim: 'F',
@@ -239,9 +239,9 @@ const ITEMS = [
       '全量中英 + 生成物/目录/关于；存在生成物过期或接线缺口',
       '全量中英 + CI 扫描 + 双更新日志 + 文档',
     ],
-    scores: [10, 8.5, 9.5, 10],
+    scores: [10, 9.5, 9.5, 10],
     evidence:
-      'Tauri：2342 keys + `en-locale-sweep` 强制扫描 + 双更新日志。GPUI：2342 keys 生成式双语表 + 目录/关于，`gen-gpui-i18n --check` 一致；8.5 触发：全量 2342 键与生成物校验达成 9–10 档一项子门槛，缺独立中英缺失扫描不升 9。Rune：46 工具/壳层/浮层内联 `bi(lang, zh, en)` 双语成对 + 共享 GPUI 生成表（2342 键）用于工具目录/正则模板，`check-rune-parity --release` 校验生成物与双更新日志；第 59 轮 N0 新增独立 `scripts/check-rune-i18n.mjs` 扫描（**1278 对 bi + 21 处动态转发 + 27 快捷键 + 25 正则 + 2 模板 + 2342 生成键，全部通过**），并接入 `ci.yml` rune-static、`release.yml` rune-parity 与 `release.mjs --check`；9.5 计（全量中英 + CI 扫描 + 双日志/文档，保留 0.5 余量应对非 key 内联文案人工审校）。NSH：GPUI 2342 键 + 补充 512 条双语 + 13 项 parity 含 zh/en key 命中检查（nsh 0.10.1 (b799cb0) 环境 13/13，zh/en 2342 键一致 + EXTRA 512 + EXTRA_KEYS 13 全命中）。',
+      'Tauri：2342 keys + `en-locale-sweep` 强制扫描 + 双更新日志。GPUI：2342 keys 生成式双语表 + 目录/关于，gen-gpui-i18n --check 一致；第 60 轮 N5 新增 scripts/check-gpui-i18n.mjs 独立扫描（zh 2342 / en 2342 键集合一致、英文侧中文清洗、源码 i18n::t* 静态引用 1702 处全部命中、动态键 123 处明细），接入 ci.yml gpui-windows 生成物门禁与 check-gpui-parity（20/20）；9.5 计（全量中英 + CI 扫描 + 双日志/文档，保留 0.5 余量应对非 key 内联文案人工审校）。Rune：46 工具/壳层/浮层内联 `bi(lang, zh, en)` 双语成对 + 共享 GPUI 生成表（2342 键）用于工具目录/正则模板，`check-rune-parity --release` 校验生成物与双更新日志；第 59 轮 N0 新增独立 `scripts/check-rune-i18n.mjs` 扫描（**1278 对 bi + 21 处动态转发 + 27 快捷键 + 25 正则 + 2 模板 + 2342 生成键，全部通过**），并接入 `ci.yml` rune-static、`release.yml` rune-parity 与 `release.mjs --check`；9.5 计（全量中英 + CI 扫描 + 双日志/文档，保留 0.5 余量应对非 key 内联文案人工审校）。NSH：GPUI 2342 键 + 补充 512 条双语 + 13 项 parity 含 zh/en key 命中检查（nsh 0.10.1 (b799cb0) 环境 13/13，zh/en 2342 键一致 + EXTRA 512 + EXTRA_KEYS 13 全命中）。',
   },
   {
     dim: 'F',
@@ -273,7 +273,7 @@ const ITEMS = [
     ],
     scores: [9, 6, 9.5, 6],
     evidence:
-      'Tauri 164ms（热缓存，进程→主窗口）。GPUI：2026-12-22 以 gpui-kit 1.1.0 重建 release（exe 70,628,352 B）`gpui-perf.ps1` 3 轮 external 594/486/528ms、firstFrame 466/402/483ms，中位 **528ms / 466ms**（`dist/perf-2026-12-22-gpui.json`，采样时系统负载 71%；RSS 69.1MB、空闲 CPU 0.31%）——首次落在 550ms 门禁内，P1 自 5 分升至 6 分（300–600ms 档且门禁通过取 6）；2026-12-21 旧包为 585/610ms（A/B 旧默认档 634ms）。Rune：Round 58 release（78,819,840 B）统一协议 3 轮中位 60ms external / 30.6ms first frame（`dist/perf-2026-12-22-rune.json`）；第 59 轮 N6 以 `opt-level = "s"` 重建 release（exe 64,216,576 B）后，`three-shell-perf.ps1 -Shell rune -Rounds 3` 两次采样：`dist/rune-r59/rune-perf-r59.json`（负载 25%→74%）中位 192ms external / 113.5ms firstFrame / 69.54MB / 0%；`rune-perf-r59-retry.json`（负载 31%→13%）中位 272ms external（首轮冷扫 499ms，热轮 147/272ms）/ **110.3ms firstFrame** / 68.42MB / 0%。firstFrame 中位 110.3ms ≤180ms 且 ≤550ms 预算、RSS ≤100MB、CPU 0%，但 external 受负载/冷扫高于 180ms、相比 Round 58 的 30.6ms 首帧有明显回退，按 9–10 档留余量计 9.5。NSH：2026-12-22 第 56 轮刷新包（81,452,032 B）`nsh-perf.ps1` 3 轮中位 **346.7ms**（首轮 496.3 / 346.7 / 313.7，`dist/perf-2026-12-22-nsh.json`，预算 ≤550ms 内取 6）；首次采样受并发构建负载 55% 影响中位 1919ms 不作定稿。不同协议/负载读数保留口径，不直接相减排序。',
+      'Tauri 164ms（热缓存，进程→主窗口）。GPUI：GPUI：2026-12-23 第 60 轮 release（exe 71,003,136 B / 便携 zip 25,245,577 B）`gpui-perf.ps1` 3 轮 external 807/470/456ms、firstFrame 504/508/491ms，中位 **470ms / 504ms**（`dist/perf-2026-12-23-gpui.json`，采样时系统负载 8–9%；RSS 79.3MB、空闲 CPU 中位 0%）——仍在 550ms 门禁内，P1 维持 6 分（300–600ms 档且门禁通过取 6）；较第 56 轮 firstFrame 466ms 回退 38ms 已登记，external 中位 528→470ms。Rune：Round 58 release（78,819,840 B）统一协议 3 轮中位 60ms external / 30.6ms first frame（`dist/perf-2026-12-22-rune.json`）；第 59 轮 N6 以 `opt-level = "s"` 重建 release（exe 64,216,576 B）后，`three-shell-perf.ps1 -Shell rune -Rounds 3` 两次采样：`dist/rune-r59/rune-perf-r59.json`（负载 25%→74%）中位 192ms external / 113.5ms firstFrame / 69.54MB / 0%；`rune-perf-r59-retry.json`（负载 31%→13%）中位 272ms external（首轮冷扫 499ms，热轮 147/272ms）/ **110.3ms firstFrame** / 68.42MB / 0%。firstFrame 中位 110.3ms ≤180ms 且 ≤550ms 预算、RSS ≤100MB、CPU 0%，但 external 受负载/冷扫高于 180ms、相比 Round 58 的 30.6ms 首帧有明显回退，按 9–10 档留余量计 9.5。NSH：2026-12-22 第 56 轮刷新包（81,452,032 B）`nsh-perf.ps1` 3 轮中位 **346.7ms**（首轮 496.3 / 346.7 / 313.7，`dist/perf-2026-12-22-nsh.json`，预算 ≤550ms 内取 6）；首次采样受并发构建负载 55% 影响中位 1919ms 不作定稿。不同协议/负载读数保留口径，不直接相减排序。',
   },
   {
     dim: 'P',
@@ -289,7 +289,7 @@ const ITEMS = [
     ],
     scores: [2, 9, 10, 9],
     evidence:
-      'Tauri 全进程树 563–572MB / 7 进程（2026-12-16 同协议；旧单主进程 33.2MB + WebView2 约 350MB ≈ 383MB 口径不再单独使用）。GPUI 2026-12-22 重建包（gpui-kit 1.1.0）统一协议中位 **69.1MB**（三轮 69.5/69.1/69.0；2026-12-21 旧包 79.21MB，2026-12-16 包 80.01MB）。Rune 2026-12-22 统一协议：Round 58 中位 71.56MB；第 59 轮 N6 `opt-level = "s"` 新包两次 3 轮采样中位 69.54MB（69.54/68.42MB，三轮 67.56–69.55MB，≤100MB；历史 83–90MB 波动已登记）。NSH 2026-12-22 第 56 轮刷新包 **85.17MB**（2026-12-21 83.86MB / N11 记录 84.98MB）。四壳均无遥测后台常驻。',  },
+      'Tauri 全进程树 563–572MB / 7 进程（2026-12-16 同协议；旧单主进程 33.2MB + WebView2 约 350MB ≈ 383MB 口径不再单独使用）。GPUI 2026-12-23 第 60 轮重建包统一协议中位 **79.3MB**（三轮 81.1/79.3/79.3；`dist/perf-2026-12-23-gpui.json`，负载 8–9%，仍 ≤100MB）；2026-12-22 重建包 69.1MB（69.5/69.1/69.0），2026-12-21 旧包 79.21MB。Rune 2026-12-22 统一协议：Round 58 中位 71.56MB；第 59 轮 N6 `opt-level = "s"` 新包两次 3 轮采样中位 69.54MB（69.54/68.42MB，三轮 67.56–69.55MB，≤100MB；历史 83–90MB 波动已登记）。NSH 2026-12-22 第 56 轮刷新包 **85.17MB**（2026-12-21 83.86MB / N11 记录 84.98MB）。四壳均无遥测后台常驻。',  },
   {
     dim: 'P',
     id: 'P3',
@@ -302,9 +302,9 @@ const ITEMS = [
       '0.5–1%',
       '≤0.2%',
     ],
-    scores: [6, 9, 10, 10],
+    scores: [6, 9.5, 10, 10],
     evidence:
-      'Tauri 0.47–1.4%（同协议 0.31–1.25%，跨 4–6 与 7–8 两档取下档取 6）。GPUI 2026-12-22 重建包（gpui-kit 1.1.0）3 轮 0.16/0.31/0.31%（中位 **0.31%**，`dist/perf-2026-12-22-gpui.json`，采样时系统负载 71%；预算 ≤1%）；低负载历史 A 证据 0%（按需帧补丁生效），本次 0.31% 未达 9–10 档 ≤0.2% 门槛，落 7–8 档「0.5–1%」内上沿并留余量取 9.0。Rune 2026-12-22 3 轮均 0%（CPU-first 不透明表面规避 AMD DX12 驱动空转）。NSH 2026-12-22 刷新包 3 轮均 0%。',
+      'Tauri 0.47–1.4%（同协议 0.31–1.25%，跨 4–6 与 7–8 两档取下档取 6）。GPUI 2026-12-23 第 60 轮重建包 3 轮 0/0/0.31%（中位 **0%**，`dist/perf-2026-12-23-gpui.json`，采样负载 8–9%；预算 ≤1%）；低负载历史 A 证据 0%（按需帧补丁生效），按 ≤0.2% 门槛满足但单轮 0.31% 留 0.5 余量取 9.5。Rune 2026-12-22 3 轮均 0%（CPU-first 不透明表面规避 AMD DX12 驱动空转）。NSH 2026-12-22 刷新包 3 轮均 0%。',
   },
   {
     dim: 'P',
@@ -320,7 +320,7 @@ const ITEMS = [
     ],
     scores: [10, 8, 7, 4],
     evidence:
-      'Tauri Windows Setup 13.80MB / zip 15.80MB，6 平台/架构资产。GPUI 2026-12-22 以 gpui-kit 1.1.0 重建 release：exe **70,628,352 B（67.36MiB）/ 便携 zip 25,131,457 B（25.13MB / 23.96MiB，sha256 3e22841b…715f0）**，`check-gpui-budgets --strict` 通过（exe ≤90MB / zip ≤32MB）；Setup 18,031,313 B 仍为 2026-12-16 体积优化档包（`dist/gpui-pack-root-s`，未随本轮重打）；六平台 release workflow，实际只验 Windows。Rune 第 59 轮 N6 以 `opt-level = "s"` + fat LTO 重建 release（构建 33m40s）：exe **64,216,576 B（61.24MiB）**、便携 zip **25,732,248 B（24.54MiB，sha256 695c959a…413cd，较 Round 58 30.28MiB 降 5.74MiB）**、Setup **19,496,863 B（18.59MiB，降 4.03MiB，≤24MB）**，`verify-portable` 5/5、`check-rune-release-assets` 通过（SBOM 526 组件）；仅 Windows x64 发布（`rune-hosted-compile.yml` 已配 Linux/macOS release 编译诊断矩阵，未在外部 runner 实跑/产出资产）。7.0 触发：单平台 zip 落入 20–25MiB 档（≤31MiB 软目标余量 6.1MiB），Setup/SBOM/verify-portable/资产核验完整；无多平台发布资产与签名不升 8+。NSH 2026-12-22 第 56 轮刷新包 Qraft.exe **81,452,032 B（77.68MiB）/ 便携 zip 32,857,711 B（31.33MiB）/ 更新归档 34,007,302 B**（已按 features 剔除无 shader 视图的 dxcompiler.dll），仅 Windows x64；`check-nsh-release-assets` PASS / SBOM 465。',
+      'Tauri Windows Setup 13.80MB / zip 15.80MB，6 平台/架构资产。GPUI 2026-12-23 第 60 轮以 gpui-kit 1.1.0 重建 release：exe **71,003,136 B（67.71MiB）/ 便携 zip 25,245,577 B（25.25MB / 24.08MiB，sha256 a4f95d66…af425）**，`check-gpui-budgets --strict` 通过（exe 71.00≤90MB / zip 25.25≤32MB）；Setup 18,031,313 B 仍为 2026-12-16 体积优化档包（`dist/gpui-pack-root-s`，未随本轮重打）；六平台 release workflow，实际只验 Windows。Rune 第 59 轮 N6 以 `opt-level = "s"` + fat LTO 重建 release（构建 33m40s）：exe **64,216,576 B（61.24MiB）**、便携 zip **25,732,248 B（24.54MiB，sha256 695c959a…413cd，较 Round 58 30.28MiB 降 5.74MiB）**、Setup **19,496,863 B（18.59MiB，降 4.03MiB，≤24MB）**，`verify-portable` 5/5、`check-rune-release-assets` 通过（SBOM 526 组件）；仅 Windows x64 发布（`rune-hosted-compile.yml` 已配 Linux/macOS release 编译诊断矩阵，未在外部 runner 实跑/产出资产）。7.0 触发：单平台 zip 落入 20–25MiB 档（≤31MiB 软目标余量 6.1MiB），Setup/SBOM/verify-portable/资产核验完整；无多平台发布资产与签名不升 8+。NSH 2026-12-22 第 56 轮刷新包 Qraft.exe **81,452,032 B（77.68MiB）/ 便携 zip 32,857,711 B（31.33MiB）/ 更新归档 34,007,302 B**（已按 features 剔除无 shader 视图的 dxcompiler.dll），仅 Windows x64；`check-nsh-release-assets` PASS / SBOM 465。',
   },
   {
     dim: 'P',
@@ -334,9 +334,9 @@ const ITEMS = [
       '30–100ms@1MB 或 0.5–2ms 小输入（端到端）',
       '≤30ms@1MB 或 ≤0.2ms 小输入，且无 IPC',
     ],
-    scores: [8.5, 9.5, 10, 8],
+    scores: [8.5, 10, 10, 8],
     evidence:
-      'Tauri 小输入 0.59–0.79ms 端到端、1MB IPC 17.9–28.8ms（有 IPC，取 7–8 档上限）；8.5 触发：7–8 全满足且 1MB ≤30ms 达标，但有 IPC 不能升 9。GPUI 小输入 0.09–0.12ms、1MB 37.3ms（直连 qraft-core executor，无 IPC）；9.5 触发：小输入 ≤0.2ms + 无 IPC 达成 9–10 门槛，但 1MB 37.3ms 落 7–8 档，按 A 证据留 0.5 余量。Rune 与 GPUI 共用 `qraft-core` 执行器、无 IPC；第 59 轮 N1 独立复跑 `cargo bench -p qraft-core --bench tool_execute -- --quick`：小输入 **25.2μs（25.142–25.604μs）≤0.2ms 且无 IPC 往返**，1MB 38.5ms、10MB 387.3ms（低于 500ms 预算），A 证据满足 9–10 门槛，计 10.0。NSH Rust 工具直连 qraft-core + Rust 回退，TSX 重计算经 nshm 边界，小输入/大文件路径有额外序列化成本。',
+      'Tauri 小输入 0.59–0.79ms 端到端、1MB IPC 17.9–28.8ms（有 IPC，取 7–8 档上限）；8.5 触发：7–8 全满足且 1MB ≤30ms 达标，但有 IPC 不能升 9。GPUI 第 60 轮 N6 独立复跑 `cargo bench -p qraft-core --bench tool_execute -- --quick`（bench/release profile，直连 executor、无 IPC）：小输入 **26.5μs**（26.351–27.216μs）≤0.2ms，1MB 36.7ms（36.642–36.976ms），10MB 368.4ms（368.38–368.70ms，≤500ms 预算）；A 证据满足 9–10 档门槛，计 10.0。Rune 与 GPUI 共用 `qraft-core` 执行器、无 IPC；第 59 轮 N1 独立复跑 `cargo bench -p qraft-core --bench tool_execute -- --quick`：小输入 **25.2μs（25.142–25.604μs）≤0.2ms 且无 IPC 往返**，1MB 38.5ms、10MB 387.3ms（低于 500ms 预算），A 证据满足 9–10 门槛，计 10.0。NSH Rust 工具直连 qraft-core + Rust 回退，TSX 重计算经 nshm 边界，小输入/大文件路径有额外序列化成本。',
   },
   {
     dim: 'P',
@@ -352,7 +352,7 @@ const ITEMS = [
     ],
     scores: [8, 9.5, 10, 8.5],
     evidence:
-      'Tauri 长会话 3 轮共 36 次工具切换：全树 564→824MB / 7 进程，keepalive 8 名额使挂载工具恒为 5，增长 36–46% 后不再线性上升。GPUI 大文件只读视图 60 万行/39.4MB 仅增约 7MB，PDF 虚拟化/LRU 缓存/46 工具冒烟两轮；9.5 触发：大文件/虚拟化/长会话有 A 证据但多轮样本少于 Rune，留 0.5 余量。Rune 大文件行窗口、PDF 连续页只写可见页位图、虚拟列表有界挂载回归、第 54 轮 release 72.15MB 稳定（Round 52 57.23MB）。NSH 大文件流式行窗口、PDF 按可见页懒渲染、Mermaid 16 条缓存、虚拟列表，长会话以 N10/N11 性能采样为证；8.5 触发：流式/懒渲染/有界缓存有 A/B 证据，样本深度弱于 GPUI/Rune，按 8.5。',
+      'Tauri 长会话 3 轮共 36 次工具切换：全树 564→824MB / 7 进程，keepalive 8 名额使挂载工具恒为 5，增长 36–46% 后不再线性上升。GPUI 大文件只读视图 60 万行/39.4MB 仅增约 7MB，PDF 虚拟化/LRU 缓存/46 工具冒烟两轮；第 60 轮新增编辑器诊断按内容/语言缓存（渲染不重复扫描）与补全 10 万字符窗口；9.5 触发：大文件/虚拟化/长会话有 A 证据但多轮样本少于 Rune，留 0.5 余量。Rune 大文件行窗口、PDF 连续页只写可见页位图、虚拟列表有界挂载回归、第 54 轮 release 72.15MB 稳定（Round 52 57.23MB）。NSH 大文件流式行窗口、PDF 按可见页懒渲染、Mermaid 16 条缓存、虚拟列表，长会话以 N10/N11 性能采样为证；8.5 触发：流式/懒渲染/有界缓存有 A/B 证据，样本深度弱于 GPUI/Rune，按 8.5。',
   },
 ];
 
@@ -398,7 +398,7 @@ const SCENARIOS = [
   {
     title: '两类技术路线对比（WebView vs 原生）',
     body:
-      'WebView 路线（Tauri）优势是多平台/最小安装包/Web 富内容生态，代价是约 560MB 全进程树内存与 IPC；原生路线（GPUI/Rune/NSH）优势是 72–85MB 单进程 RSS、0% 空闲 CPU、无 IPC 直连 qraft-core，代价是文档版式/WYSIWYG 生态、跨平台实机与签名/可访问性真机验证成本。日常产品优先级保持 Tauri > GPUI > Rune > NSH；第 59 轮后本次加权得分排序为 Rune 93.50 > Tauri 89.00 > GPUI 83.40 > NSH 78.60（Rune 在 UI/功能/性能三维度均获提升：内建语言服务、Markdown 富文本+Office 版式、能力台账/i18n CI 门禁、P5 直连基准与 zip 24.54MiB 包体下探；Tauri 仍为冻结参考与默认产品优先级，Rune 仍仅 Windows x64 且签名/公证/NVDA/IME 外部 gate 未闭环），GPUI 第 56 轮升级 gpui-kit 1.1.0（启动 466ms 门禁通过、RSS 69.1MB）并恢复字号/字重档位，NSH 第 56 轮补齐多文档/搜索/补全后包体与发行闭环长尾仍待收口。',
+      'WebView 路线（Tauri）优势是多平台/最小安装包/Web 富内容生态，代价是约 560MB 全进程树内存与 IPC；原生路线（GPUI/Rune/NSH）优势是 72–85MB 单进程 RSS、0% 空闲 CPU、无 IPC 直连 qraft-core，代价是文档版式/WYSIWYG 生态、跨平台实机与签名/可访问性真机验证成本。日常产品优先级保持 Tauri > GPUI > Rune > NSH；第 60 轮后本次加权得分排序为 Rune 93.50 > GPUI 90.80 > Tauri 89.00 > NSH 78.60（GPUI 在 UI/功能/性能三维度均获提升：7 套预设主题+WCAG 焦点环/对比度断言、内建语言服务符号/F12/语义补全/诊断、Office Word 版式还原与 Markdown front matter/alerts/任务回写、独立能力台账 104 行 7.7% 降级与独立双语扫描、P5 直连基准 26.5μs 与 parity 20/20；仍有 P1 平台层启动 504ms、F7 仅 Windows 实测/未签名与 NVDA/IME 外部 gate 未闭环），NSH 第 56 轮补齐多文档/搜索/补全后包体与发行闭环长尾仍待收口。',
   },
 ];
 
@@ -629,7 +629,7 @@ function markdown(data) {
   return `# Qraft 四壳对比分析：Tauri / GPUI / Rune / NSH
 
 > 快照日期 **${data.snapshotDate}** · 代码基线 \`main @ ${data.baseline}\` · 版本 0.3.8
-> 本文件由 \`node scripts/four-shell-scorecard.mjs --out docs/four-shell-comparison-2026-12-22.md\` 生成，
+> 本文件由 \`node scripts/four-shell-scorecard.mjs --out docs/four-shell-comparison-2026-12-23.md\` 生成，
 > 评分数据、权重、1–10 分档规则与证据同源；复算命令：\`node scripts/four-shell-scorecard.mjs\`（或 \`--json\`）。
 > 说明：2026-12-20 第 52 轮四壳快照为 Tauri 88.55 / GPUI 82.20 / Rune 85.25 / NSH 77.85；2026-12-21 第 55 轮快照为
 > Tauri 89.00 / GPUI 82.70 / Rune 86.70 / NSH 77.75；本报告在 2026-12-22 第 56–59 轮（GPUI gpui-kit 1.1.0 + 字号/字重恢复、

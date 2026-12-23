@@ -1,11 +1,10 @@
-//! 编辑器词级 completion / hover 提供器。
+//! 编辑器补全 / hover 提供器（内建语言服务 + 词级回退）。
 //!
-//! GPUI 壳不引入 LSP 语言服务器；这里利用 `EditorState::lsp_mut()` 的
-//! `CompletionProvider` / `HoverProvider` 挂载点，提供与 Monaco 默认行为
-//! 接近的“当前文档词级补全 + 标识符悬浮”。它不追求语义补全：
-//! - 补全只在标识符字符上自动触发，前缀至少 2 个字符；
-//! - 候选来自当前文档（大文件只扫描光标附近 10 万字符）；
-//! - hover 返回标识符与“未接入 LSP”的说明。
+//! GPUI 壳不引入外部 LSP 进程；这里利用 `EditorState::lsp_mut()` 的
+//! `CompletionProvider` / `HoverProvider` 挂载点：
+//! - 补全优先返回内建语言服务的文档符号/关键字/内建语义候选，再合并当前文档词级候选；
+//! - 补全只在标识符字符上自动触发，前缀至少 2 个字符，大文件只扫描光标附近 10 万字符；
+//! - hover 显示标识符的符号种类、声明行号与出现次数，未识别时回退说明。
 //!
 //! 选择 `insert_text` 时只写前缀之后的 suffix，因为 gpui-base 的
 //! `insert_completion` 会把 `insert_text` 插在触发区间末尾。
@@ -23,6 +22,7 @@ use lsp_types::{
 };
 
 use crate::i18n;
+use crate::logic::lang_service;
 
 /// 自动触发所需的最小前缀字符数（单字符会弹出过多候选）。
 const MIN_PREFIX_CHARS: usize = 2;
@@ -33,15 +33,21 @@ const MAX_ITEMS: usize = 50;
 /// 大文件只扫描光标前后各 10 万字符，避免每次按键遍历整篇文档。
 const SCAN_RADIUS_CHARS: usize = 100_000;
 
-/// 给编辑器挂载词级 completion/hover。
-pub fn install(state: &mut EditorState) {
+/// 给编辑器挂载语言服务 completion/hover；语言 id 变化时重新安装。
+pub fn install(state: &mut EditorState, language: &str) {
     let lsp = state.lsp_mut();
-    lsp.completion_provider = Some(Rc::new(WordCompletionProvider));
-    lsp.hover_provider = Some(Rc::new(WordHoverProvider));
+    lsp.completion_provider = Some(Rc::new(WordCompletionProvider {
+        language: language.to_string(),
+    }));
+    lsp.hover_provider = Some(Rc::new(WordHoverProvider {
+        language: language.to_string(),
+    }));
 }
 
-/// 当前文档词级补全。
-pub struct WordCompletionProvider;
+/// 当前文档补全（语义候选优先 + 词级回退）。
+pub struct WordCompletionProvider {
+    language: String,
+}
 
 impl CompletionProvider for WordCompletionProvider {
     fn completions(
@@ -52,8 +58,11 @@ impl CompletionProvider for WordCompletionProvider {
         _window: &mut Window,
         _cx: &mut App,
     ) -> Task<Result<CompletionResponse>> {
-        let (window, window_offset) = rope_window(text, offset);
-        let Some((_, prefix)) = prefix_at(&window, window_offset) else {
+        let (document, caret) = rope_window_bytes(text, offset);
+        let char_caret = document
+            .get(..caret.min(document.len()))
+            .map_or(0, |slice| slice.chars().count());
+        let Some((_, prefix)) = prefix_at(&document, char_caret) else {
             return Task::ready(Ok(CompletionResponse::Array(Vec::new())));
         };
         if prefix.chars().count() < MIN_PREFIX_CHARS {
@@ -61,23 +70,7 @@ impl CompletionProvider for WordCompletionProvider {
         }
 
         let detail = i18n::t(i18n::current(), "tools.text_editor.completion_detail").to_string();
-        let items = collect_words(&window, &prefix, MAX_ITEMS)
-            .into_iter()
-            .map(|word| {
-                let sort_text = format!("{:04}{word}", word.chars().count());
-                let insert_text = word.get(prefix.len()..).unwrap_or_default().to_string();
-                CompletionItem {
-                    label: word.clone(),
-                    kind: Some(CompletionItemKind::TEXT),
-                    detail: Some(detail.clone()),
-                    insert_text: Some(insert_text),
-                    filter_text: Some(word),
-                    sort_text: Some(sort_text),
-                    ..CompletionItem::default()
-                }
-            })
-            .collect();
-
+        let items = completion_items(&document, caret, &self.language, &prefix, &detail);
         Task::ready(Ok(CompletionResponse::Array(items)))
     }
 
@@ -86,8 +79,10 @@ impl CompletionProvider for WordCompletionProvider {
     }
 }
 
-/// 标识符悬浮说明。
-pub struct WordHoverProvider;
+/// 标识符悬浮说明（符号种类/声明位置/出现次数）。
+pub struct WordHoverProvider {
+    language: String,
+}
 
 impl HoverProvider for WordHoverProvider {
     fn hover(
@@ -97,20 +92,21 @@ impl HoverProvider for WordHoverProvider {
         _window: &mut Window,
         _cx: &mut App,
     ) -> Task<Result<Option<Hover>>> {
-        let (window, window_offset) = rope_window(text, offset);
-        let Some(range) = word_at(&window, window_offset) else {
+        let (document, caret) = rope_window_bytes(text, offset);
+        let Some(range) = word_at(&document, caret) else {
             return Task::ready(Ok(None));
         };
-        let word = &window[range];
+        let word = &document[range];
         if word.chars().count() < 2 {
             return Task::ready(Ok(None));
         }
 
-        let body = i18n::t(i18n::current(), "tools.text_editor.hover_word").to_string();
+        let fallback = i18n::t(i18n::current(), "tools.text_editor.hover_word").to_string();
+        let value = hover_markdown(&document, word, &self.language, &fallback);
         let hover = Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
-                value: format!("**{word}**\n\n{body}"),
+                value,
             }),
             range: None,
         };
@@ -118,8 +114,80 @@ impl HoverProvider for WordHoverProvider {
     }
 }
 
-/// 取光标附近的文本窗口与窗口内字符偏移。
-fn rope_window(text: &Rope, offset: usize) -> (String, usize) {
+/// 合并语言服务语义候选与文档词级候选（去重、语义优先、上限 `MAX_ITEMS`）。
+fn completion_items(
+    document: &str,
+    caret: usize,
+    language: &str,
+    prefix: &str,
+    detail: &str,
+) -> Vec<CompletionItem> {
+    let semantic = lang_service::semantic_completions(document, caret, Some(language), MAX_ITEMS);
+    let semantic_set: HashSet<String> = semantic.iter().cloned().collect();
+    let mut words = collect_words(document, prefix, MAX_ITEMS);
+    words.retain(|word| !semantic_set.contains(word.as_str()));
+
+    let mut seen = HashSet::new();
+    let mut names = Vec::new();
+    for name in semantic.into_iter().chain(words) {
+        if names.len() >= MAX_ITEMS {
+            break;
+        }
+        if seen.insert(name.clone()) {
+            names.push(name);
+        }
+    }
+
+    names
+        .into_iter()
+        .map(|word| {
+            let is_semantic = semantic_set.contains(&word);
+            let sort_text = format!(
+                "{}{:04}{word}",
+                if is_semantic { '0' } else { '1' },
+                word.chars().count()
+            );
+            let insert_text = word.get(prefix.len()..).unwrap_or_default().to_string();
+            CompletionItem {
+                label: word.clone(),
+                kind: Some(if is_semantic {
+                    CompletionItemKind::FUNCTION
+                } else {
+                    CompletionItemKind::TEXT
+                }),
+                detail: Some(detail.to_string()),
+                insert_text: Some(insert_text),
+                filter_text: Some(word),
+                sort_text: Some(sort_text),
+                ..CompletionItem::default()
+            }
+        })
+        .collect()
+}
+
+/// hover Markdown：命中符号时展示种类、声明行列与出现次数，否则回退说明。
+fn hover_markdown(document: &str, word: &str, language: &str, fallback: &str) -> String {
+    let symbols = lang_service::document_symbols(document, Some(language));
+    let occurrences = document.matches(word).count();
+    let definition = symbols.iter().find(|symbol| symbol.name == word);
+    let Some(symbol) = definition else {
+        return format!("**{word}**\n\n{fallback}");
+    };
+    let count = if occurrences > 1 {
+        format!(" · {occurrences}×")
+    } else {
+        String::new()
+    };
+    format!(
+        "**{word}**  \n`{}` · line {}:{}{count}\n\n{fallback}",
+        symbol.kind.label(),
+        symbol.line,
+        symbol.column
+    )
+}
+
+/// 取光标附近的文本窗口与窗口内字节偏移（语义补全/诊断按字节定位）。
+fn rope_window_bytes(text: &Rope, offset: usize) -> (String, usize) {
     let char_offset = text.byte_to_char_idx(offset.min(text.len()));
     let start_char = char_offset.saturating_sub(SCAN_RADIUS_CHARS);
     let end_char = (char_offset + SCAN_RADIUS_CHARS).min(text.len_chars());
@@ -127,7 +195,7 @@ fn rope_window(text: &Rope, offset: usize) -> (String, usize) {
     let end_byte = text.char_to_byte_idx(end_char);
     (
         text.slice(start_byte..end_byte).to_string(),
-        char_offset - start_char,
+        offset.min(text.len()).saturating_sub(start_byte),
     )
 }
 
@@ -258,5 +326,34 @@ mod tests {
         let text = "中文 alpha 值";
         let start = text.find("alpha").unwrap();
         assert_eq!(word_at(text, start + 2), Some(start..start + 5));
+    }
+
+    #[test]
+    fn semantic_completions_rank_before_word_fallback_and_dedupe() {
+        let source = "fn format_json() {}\nlet formatter = 1;\nfn main() { fo";
+        let items = completion_items(source, source.len(), "rust", "fo", "detail");
+        assert_eq!(items[0].label, "format_json");
+        assert_eq!(items[0].kind, Some(CompletionItemKind::FUNCTION));
+        let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+        assert!(labels.contains(&"for"));
+        assert!(labels.contains(&"formatter"));
+        assert_eq!(
+            labels.iter().filter(|label| **label == "format_json").count(),
+            1
+        );
+        assert_eq!(items[0].insert_text.as_deref(), Some("rmat_json"));
+    }
+
+    #[test]
+    fn hover_markdown_reports_symbol_kind_line_and_fallback() {
+        let source = "fn helper() {}\nfn caller() { helper(); helper(); }\n";
+        let markdown = hover_markdown(source, "helper", "rust", "word info");
+        assert!(markdown.contains("**helper**"));
+        assert!(markdown.contains("`fn`"));
+        assert!(markdown.contains("line 1:4"));
+        assert!(markdown.contains("3×"));
+        assert!(markdown.contains("word info"));
+        let fallback = hover_markdown(source, "unknown", "rust", "word info");
+        assert_eq!(fallback, "**unknown**\n\nword info");
     }
 }

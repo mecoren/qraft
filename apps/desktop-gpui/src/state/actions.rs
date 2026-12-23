@@ -117,6 +117,7 @@ actions!(
         EditorFind,
         EditorReplace,
         EditorGoto,
+        EditorGotoDefinition,
         EditorNextTab,
         EditorPrevTab,
         EditorReopenClosed,
@@ -159,7 +160,7 @@ pub struct SendToTool {
 /// 启动时一次性注册全部全局键位。
 #[allow(clippy::too_many_lines)] // 一张扁平的 action → 键位表，拆开反而难核对
 pub fn init(cx: &mut App) {
-    cx.bind_keys([
+    cx.bind_keys(vec![
         KeyBinding::new("ctrl-b", ToggleSidebar, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-k", ToggleCommandPalette, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-p", ToggleCommandPalette, Some(KEY_CONTEXT)),
@@ -187,11 +188,13 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-f", EditorFind, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-h", EditorReplace, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-g", EditorGoto, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new("f12", EditorGotoDefinition, Some(EDITOR_KEY_CONTEXT)),
         // 编辑器内部 context：覆盖 gpui-base 的 Search / 词移动默认键位，
         // 让 Ctrl+F / Ctrl+H / Alt+←→ 走工作区自己的查找与位置历史。
         KeyBinding::new("ctrl-f", EditorFind, Some("Input && mode == editor")),
         KeyBinding::new("ctrl-h", EditorReplace, Some("Input && mode == editor")),
         KeyBinding::new("ctrl-g", EditorGoto, Some("Input && mode == editor")),
+        KeyBinding::new("f12", EditorGotoDefinition, Some("Input && mode == editor")),
         // 词级补全：Ctrl+Space 显式打开；输入标识符字符时由 provider 自动触发。
         KeyBinding::new(
             "ctrl-space",

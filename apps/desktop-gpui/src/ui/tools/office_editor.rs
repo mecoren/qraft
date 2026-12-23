@@ -1,14 +1,14 @@
-//! Office 阅读器（GPUI，CAP-03 的 CAP-B 档）：多文档标签（同路径复用刷新、
-//! 关闭激活相邻、每文档编辑态）+ 解析视图。
+//! Office 阅读器（GPUI）：多文档标签（同路径复用刷新、关闭激活相邻、每文档编辑态）
+//! + 解析视图（Word 版式还原 / 接头表列宽合并单元格）。
 //!
 //! xlsx 以表格展示，单元格可编辑并导出为 xlsx（截断的大表保持只读），docx
-//! 提取段落/表格文本并可逐段编辑后另存 DOCX，pptx 提取文本大纲；旧格式
-//! （doc/xls/ppt）显示转换指引。不还原版式；解析走 `logic::office`，DOCX
-//! 写回走 `logic::office_edit`，xlsx 导出走 `logic::office_export`。
+//! 按 `logic::office_layout` 还原标题/对齐/缩进/间距/字符样式/表格跨列底纹/嵌入图片，
+//! 同时保留逐段编辑另存 DOCX；pptx 提取文本大纲；旧格式显示转换指引。
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui::component::{ActiveTheme, Icon};
 use gpui::component::input::{EditorState, Input, InputEvent, InputState};
@@ -16,9 +16,10 @@ use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::Sizable as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, Context, Focusable as _, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
-    TestSupportExt as _, Window, div, px, uniform_list,
+    AnyElement, AppContext as _, Context, Focusable as _, FontStyle, FontWeight, HighlightStyle,
+    InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString,
+    StatefulInteractiveElement, StrikethroughStyle, Styled, StyledImage as _, StyledText,
+    Subscription, Task, TestSupportExt as _, UnderlineStyle, Window, div, img, px, uniform_list,
 };
 
 use crate::i18n::{self, Lang};
@@ -27,6 +28,9 @@ use crate::logic::office::{
 };
 use crate::logic::office_edit;
 use crate::logic::office_export;
+use crate::logic::office_layout::{
+    self, Alignment, LayoutBlock, LayoutParagraph, OfficeLayout, Run, SheetLayout, WordLayout,
+};
 use crate::logic::units::human_bytes;
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
@@ -40,6 +44,27 @@ struct LoadedOffice {
     extension: String,
     bytes_len: usize,
     doc: OfficeDoc,
+    layout: Option<OfficeLayout>,
+    word_images: HashMap<String, Arc<gpui::RenderImage>>,
+}
+
+/// 把版式模型里的嵌入图片解码为 GPUI 纹理（后台线程执行，避免渲染时反复解码）。
+fn decode_word_images(layout: Option<&OfficeLayout>) -> HashMap<String, Arc<gpui::RenderImage>> {
+    let mut images = HashMap::new();
+    let Some(word) = layout.and_then(|layout| layout.word.as_ref()) else {
+        return images;
+    };
+    for (key, image) in &word.images {
+        let Ok(decoded) = image::load_from_memory(&image.bytes) else {
+            continue;
+        };
+        let frame = image::Frame::new(decoded.to_rgba8());
+        images.insert(
+            key.clone(),
+            Arc::new(gpui::RenderImage::new(vec![frame])),
+        );
+    }
+    images
 }
 
 /// 非激活标签的完整工作区快照（文档、编辑矩阵、Word 编辑文本实体）。
@@ -261,11 +286,18 @@ impl OfficeEditorView {
                     let doc = std::panic::catch_unwind(|| office::load_office(&bytes, &extension))
                         .map_err(|_| OfficeError::Parse("Office parser panicked".to_string()))?
                         .map_err(OfficeError::Parse)?;
+                    let layout =
+                        std::panic::catch_unwind(|| office_layout::parse_office_layout(&bytes, &extension))
+                            .ok()
+                            .flatten();
+                    let word_images = decode_word_images(layout.as_ref());
                     Ok::<_, OfficeError>(LoadedOffice {
                         path,
                         extension,
                         bytes_len: bytes.len(),
                         doc,
+                        layout,
+                        word_images,
                     })
                 })
                 .await;
@@ -1008,6 +1040,12 @@ impl OfficeEditorView {
         let theme = cx.theme();
         let toolbar = self.toolbar(lang, cx);
         let tab_bar = self.tab_bar(lang, window, cx);
+        let word_layout = self
+            .doc
+            .as_ref()
+            .and_then(|doc| doc.layout.as_ref())
+            .and_then(|layout| layout.word.as_ref());
+        let word_images = self.doc.as_ref().map(|doc| &doc.word_images);
         let body = match self.doc.as_ref().map(|doc| &doc.doc) {
             Some(OfficeDoc::Word(word)) => {
                 if self.word_editing {
@@ -1019,10 +1057,10 @@ impl OfficeEditorView {
                             .child(config::editor(editor, true))
                             .into_any_element()
                     } else {
-                        word_body(word, lang, cx)
+                        word_body(word, word_layout, word_images, lang, cx)
                     }
                 } else {
-                    word_body(word, lang, cx)
+                    word_body(word, word_layout, word_images, lang, cx)
                 }
             }
             Some(OfficeDoc::Sheet(workbook)) => self.sheet_body(workbook, lang, window, cx),
@@ -1272,11 +1310,17 @@ impl OfficeEditorView {
             .then(|| i18n::t(lang, "tools.office_editor.edited_hint").to_string());
         let editable = !sheet.truncated;
         let rows = self.effective_rows(index, sheet).to_vec();
+        let layout = self
+            .doc
+            .as_ref()
+            .and_then(|doc| doc.layout.as_ref())
+            .and_then(|layout| layout.sheets.get(index));
         let table = sheet_table(
             rows,
             editable,
             self.editing_cell,
             &self.cell_input,
+            layout,
             lang,
             window,
             cx,
@@ -1476,12 +1520,16 @@ impl OfficeEditorView {
             ext.to_string_lossy().to_ascii_lowercase()
         });
         let doc = office::load_office(&bytes, &extension).expect("parse office sample");
+        let layout = office_layout::parse_office_layout(&bytes, &extension);
+        let word_images = decode_word_images(layout.as_ref());
         self.open_loaded(
             LoadedOffice {
                 path: path.to_path_buf(),
                 extension,
                 bytes_len: bytes.len(),
                 doc,
+                layout,
+                word_images,
             },
             cx,
         );
@@ -1568,12 +1616,17 @@ fn merge_edits(
     merged
 }
 
-#[allow(clippy::cast_precision_loss, clippy::too_many_lines)] // 单一表格视图树
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::too_many_lines,
+    clippy::too_many_arguments
+)] // 单一表格视图树
 fn sheet_table(
     rows: Vec<Vec<String>>,
     editable: bool,
     editing_cell: Option<(usize, usize)>,
     cell_input: &gpui::Entity<InputState>,
+    layout: Option<&SheetLayout>,
     lang: Lang,
     window: &Window,
     cx: &Context<ToolView>,
@@ -1590,7 +1643,15 @@ fn sheet_table(
     let muted = theme.muted_foreground;
     let active = theme.accent;
     let cols = rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
-    let content_width = (cols as f32).mul_add(110.0, 48.0);
+    let widths: Vec<f32> = (0..cols)
+        .map(|col| {
+            layout
+                .and_then(|layout| layout.col_widths.get(col))
+                .map_or(110.0, |chars| (chars.mul_add(7.2, 14.0)).clamp(48.0, 320.0))
+        })
+        .collect();
+    let merges = layout.map_or_else(Vec::new, |layout| layout.merges.clone());
+    let content_width = widths.iter().sum::<f32>() + 48.0;
     // `Scrollable` 的内容高度是 auto；给内部一个确定高度，uniform_list 的
     // `h_full` 才有底可依，否则数据行会整片空白（表头仍在）。
     let table_height = (config::viewport_size(window).1 - 250.0).max(160.0);
@@ -1611,7 +1672,7 @@ fn sheet_table(
         )
         .children((0..cols).map(|col| {
             div()
-                .w(px(110.))
+                .w(px(widths[col]))
                 .flex_shrink_0()
                 .px(px(6.))
                 .text_size(px(12.))
@@ -1641,7 +1702,17 @@ fn sheet_table(
                             .text_color(muted)
                             .child((index + 1).to_string()),
                     );
-                for col in 0..cols {
+                let mut col = 0_usize;
+                while col < cols {
+                    let merge = merges.iter().find(|range| range.contains(index, col));
+                    if let Some(range) = merge
+                        && (range.row != index || range.col != col)
+                    {
+                        col += 1;
+                        continue;
+                    }
+                    let span = merge.map_or(1, |range| range.col_span.max(1));
+                    let width: f32 = widths[col..(col + span).min(cols)].iter().sum();
                     let value = row.get(col).cloned().unwrap_or_default();
                     if editing_cell == Some((index, col)) {
                         element = element.child(
@@ -1650,7 +1721,7 @@ fn sheet_table(
                                 .test_support()
                                 .flex()
                                 .h(px(24.))
-                                .w(px(110.))
+                                .w(px(width))
                                 .flex_shrink_0()
                                 .items_center()
                                 .px(px(2.))
@@ -1674,7 +1745,7 @@ fn sheet_table(
                             div()
                                 .id(SharedString::from(format!("office-cell-{index}-{col}")))
                                 .test_support()
-                                .w(px(110.))
+                                .w(px(width))
                                 .flex_shrink_0()
                                 .px(px(6.))
                                 .truncate()
@@ -1692,6 +1763,7 @@ fn sheet_table(
                                 .child(value),
                         );
                     }
+                    col += span;
                 }
                 element.into_any_element()
             })
@@ -1727,7 +1799,18 @@ fn column_letter(index: usize) -> String {
     letters
 }
 
-fn word_body(word: &WordDoc, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+fn word_body(
+    word: &WordDoc,
+    layout: Option<&WordLayout>,
+    images: Option<&HashMap<String, Arc<gpui::RenderImage>>>,
+    lang: Lang,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    if let Some(layout) = layout
+        && !layout.blocks.is_empty()
+    {
+        return word_layout_body(layout, images, lang, cx);
+    }
     let theme = cx.theme();
     let mut body = div()
         .flex()
@@ -1817,6 +1900,374 @@ fn word_body(word: &WordDoc, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         .overflow_y_scroll()
         .child(body)
         .into_any_element()
+}
+
+/// Word 版式渲染：标题/对齐/缩进/段间距/字符样式/表格跨列底纹/嵌入图片。
+#[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
+fn word_layout_body(
+    layout: &WordLayout,
+    images: Option<&HashMap<String, Arc<gpui::RenderImage>>>,
+    lang: Lang,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let page_bg = if theme.background.l > 0.5 {
+        gpui::white()
+    } else {
+        theme.popover
+    };
+    let mut page = div()
+        .id("office-word-layout-page")
+        .test_support()
+        .role(gpui::Role::Document)
+        .aria_label(if matches!(lang, Lang::EnUs) {
+            "Word document layout"
+        } else {
+            "Word 文档版式"
+        })
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .w_full()
+        .max_w(px(860.))
+        .p(px(28.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(page_bg)
+        .text_color(theme.foreground);
+    for (index, block) in layout.blocks.iter().enumerate() {
+        let block_el = match block {
+            LayoutBlock::Paragraph(paragraph) => {
+                let content = word_layout_paragraph(paragraph, images, cx);
+                let tag = if paragraph.level > 0 {
+                    "office-word-heading"
+                } else {
+                    "office-word-paragraph"
+                };
+                let element = div()
+                    .id(SharedString::from(format!("{tag}-{index}")))
+                    .test_support()
+                    .when(paragraph.level > 0, |this| this.role(gpui::Role::Heading))
+                    .child(content);
+                div()
+                    .id(SharedString::from(format!("office-word-block-{index}")))
+                    .test_support()
+                    .w_full()
+                    .child(element)
+                    .into_any_element()
+            }
+            LayoutBlock::Table { rows } => word_layout_table(rows, images, cx)
+                .id(SharedString::from(format!("office-word-block-{index}")))
+                .test_support()
+                .into_any_element(),
+        };
+        page = page.child(block_el);
+    }
+    if layout.truncated {
+        page = page.child(
+            div()
+                .text_size(px(12.))
+                .text_color(theme.muted_foreground)
+                .child(i18n::t_with(
+                    lang,
+                    "tools.office_editor.word_truncated",
+                    &[("count", &office::MAX_WORD_BLOCKS.to_string())],
+                )),
+        );
+    }
+    div()
+        .id("office-word")
+        .flex()
+        .flex_1()
+        .min_h_0()
+        .justify_center()
+        .overflow_y_scroll()
+        .p(px(12.))
+        .child(page)
+        .into_any_element()
+}
+
+#[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
+fn word_layout_paragraph(
+    paragraph: &LayoutParagraph,
+    images: Option<&HashMap<String, Arc<gpui::RenderImage>>>,
+    cx: &Context<ToolView>,
+) -> gpui::Div {
+    let theme = cx.theme();
+    let (default_size, default_weight) = match paragraph.level {
+        1 => (24., FontWeight::SEMIBOLD),
+        2 => (20., FontWeight::SEMIBOLD),
+        3 => (17., FontWeight::SEMIBOLD),
+        4 => (15., FontWeight::SEMIBOLD),
+        5 | 6 => (14.5, FontWeight::SEMIBOLD),
+        _ => (14., FontWeight::NORMAL),
+    };
+    let before = (paragraph.space_before_twips as f32 / 15.0).clamp(0., 48.);
+    let after = (paragraph.space_after_twips as f32 / 15.0).clamp(0., 48.);
+    let indent = (paragraph.indent_left_twips as f32 / 15.0).clamp(0., 220.)
+        + if paragraph.list { 12. } else { 0. };
+    let align = paragraph.align;
+    let visible_images: Vec<&Run> = paragraph
+        .runs
+        .iter()
+        .filter(|run| {
+            run.image
+                .as_deref()
+                .is_some_and(|key| images.is_some_and(|map| map.contains_key(key)))
+        })
+        .collect();
+    let text_runs: Vec<&Run> = paragraph
+        .runs
+        .iter()
+        .filter(|run| !visible_images.iter().any(|shown| std::ptr::eq(*shown, *run)))
+        .collect();
+
+    let mut content = div().w_full();
+    if text_runs.is_empty() && visible_images.is_empty() {
+        content = content.child(div().h(px(4.)));
+    } else {
+        content = content
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .when(matches!(align, Alignment::Center), |this| {
+                this.items_center()
+            })
+            .when(matches!(align, Alignment::Right), |this| {
+                this.items_end()
+            });
+        for image_run in visible_images {
+            let Some(key) = image_run.image.as_deref() else {
+                continue;
+            };
+            let Some(image) = images.and_then(|map| map.get(key)) else {
+                continue;
+            };
+            let width = image_run
+                .image_width_pt
+                .map_or(360., |pt| (pt * 1.2).clamp(40., 720.));
+            let height = image_run
+                .image_height_pt
+                .map_or(width * 0.62, |pt| (pt * 1.2).clamp(24., 900.));
+            content = content.child(
+                div()
+                    .id(SharedString::from(format!("office-word-image-{key}")))
+                    .test_support()
+                    .w(px(width))
+                    .h(px(height))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .overflow_hidden()
+                    .child(
+                        img(image.clone())
+                            .size_full()
+                            .object_fit(ObjectFit::Contain),
+                    ),
+            );
+        }
+        if !text_runs.is_empty() {
+            content = content.child(word_runs_element(
+                &text_runs,
+                default_size,
+                default_weight,
+                align,
+                cx,
+            ));
+        }
+    }
+
+    if paragraph.list {
+        content = div()
+            .flex()
+            .w_full()
+            .items_start()
+            .gap(px(8.))
+            .child(
+                div()
+                    .text_size(px(default_size))
+                    .text_color(theme.muted_foreground)
+                    .child("•"),
+            )
+            .child(div().flex_1().min_w_0().child(content));
+    }
+
+    div()
+        .w_full()
+        .pl(px(indent))
+        .pt(px(before))
+        .pb(px((after + 6.).max(4.)))
+        .child(content)
+}
+
+/// 段落内文字 runs：同字号合并为单个 `StyledText`，混合字号按 run 分块保留行内流向。
+#[allow(clippy::cast_precision_loss)]
+fn word_runs_element(
+    runs: &[&Run],
+    default_size: f32,
+    default_weight: FontWeight,
+    align: Alignment,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let run_size = |run: &Run| {
+        run.style.size_half_points.map_or(default_size, |half_points| {
+            (f32::from(half_points) / 2. * 1.25).clamp(9., 48.)
+        })
+    };
+    let uniform = runs
+        .iter()
+        .all(|run| (run_size(run) - default_size).abs() < 0.01);
+    let justify = |element: gpui::Div| match align {
+        Alignment::Center => element.justify_center(),
+        Alignment::Right => element.justify_end(),
+        Alignment::Justify => element.justify_between(),
+        Alignment::Left => element.justify_start(),
+    };
+    if uniform {
+        let mut text = String::new();
+        let mut highlights = Vec::new();
+        for run in runs {
+            let start = text.len();
+            text.push_str(&run.text);
+            let end = text.len();
+            if start >= end {
+                continue;
+            }
+            if let Some(style) = word_highlight(run, default_weight, theme.foreground) {
+                highlights.push((start..end, style));
+            }
+        }
+        let styled = StyledText::new(text).with_highlights(highlights);
+        return justify(
+            div()
+                .w_full()
+                .text_size(px(default_size))
+                .line_height(px(default_size * 1.45))
+                .child(styled),
+        )
+        .into_any_element();
+    }
+    let mut row = justify(div().flex().w_full().flex_wrap().items_baseline());
+    for run in runs {
+        if run.text.is_empty() {
+            continue;
+        }
+        let size = run_size(run);
+        let styled = StyledText::new(run.text.clone());
+        let styled = if let Some(style) = word_highlight(run, default_weight, theme.foreground) {
+            let len = run.text.len();
+            styled.with_highlights(vec![(0..len, style)])
+        } else {
+            styled
+        };
+        row = row.child(
+            div()
+                .text_size(px(size))
+                .line_height(px(size * 1.45))
+                .child(styled),
+        );
+    }
+    row.into_any_element()
+}
+
+fn word_highlight(
+    run: &Run,
+    default_weight: FontWeight,
+    default_color: gpui::Hsla,
+) -> Option<HighlightStyle> {
+    if !run.style.bold
+        && !run.style.italic
+        && !run.style.underline
+        && !run.style.strike
+        && run.style.color.is_none()
+        && run.style.highlight.is_none()
+    {
+        return None;
+    }
+    let color = run
+        .style
+        .color
+        .as_deref()
+        .and_then(office_hex_color)
+        .unwrap_or(default_color);
+    let weight = if run.style.bold {
+        if default_weight == FontWeight::SEMIBOLD || default_weight == FontWeight::BOLD {
+            Some(FontWeight::BOLD)
+        } else {
+            Some(FontWeight::SEMIBOLD)
+        }
+    } else {
+        None
+    };
+    Some(HighlightStyle {
+        color: Some(color),
+        font_weight: weight,
+        font_style: run.style.italic.then_some(FontStyle::Italic),
+        background_color: run
+            .style
+            .highlight
+            .as_deref()
+            .and_then(office_hex_color),
+        underline: run.style.underline.then_some(UnderlineStyle {
+            thickness: px(1.),
+            color: Some(color),
+            wavy: false,
+        }),
+        strikethrough: run.style.strike.then_some(StrikethroughStyle {
+            thickness: px(1.),
+            color: Some(color),
+        }),
+        ..HighlightStyle::default()
+    })
+}
+
+fn office_hex_color(value: &str) -> Option<gpui::Hsla> {
+    let raw = value.trim().trim_start_matches('#');
+    if raw.len() != 6 || !raw.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(raw, 16).ok().map(|hex| gpui::rgb(hex).into())
+}
+
+fn word_layout_table(
+    rows: &[Vec<office_layout::LayoutCell>],
+    images: Option<&HashMap<String, Arc<gpui::RenderImage>>>,
+    cx: &Context<ToolView>,
+) -> gpui::Div {
+    let theme = cx.theme();
+    let mut table = div().w_full().pb(px(10.));
+    for (row_index, row_cells) in rows.iter().enumerate() {
+        let mut line = div().flex().w_full().items_stretch();
+        for (column, cell) in row_cells.iter().enumerate() {
+            let mut cell_el = div()
+                .id(SharedString::from(format!(
+                    "office-word-cell-{row_index}-{column}"
+                )))
+                .test_support()
+                .flex_grow(f32::from(cell.span.max(1)))
+                .min_w(px(70.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .px(px(8.))
+                .py(px(6.))
+                .border_1()
+                .border_color(theme.border);
+            if let Some(shading) = cell.shading.as_deref().and_then(office_hex_color) {
+                cell_el = cell_el.bg(shading).text_color(gpui::black());
+            } else if row_index == 0 {
+                cell_el = cell_el.bg(theme.secondary);
+            }
+            for paragraph in &cell.paragraphs {
+                cell_el = cell_el.child(word_layout_paragraph(paragraph, images, cx));
+            }
+            line = line.child(cell_el);
+        }
+        table = table.child(line);
+    }
+    table
 }
 
 fn legacy_body(extension: &str, lang: Lang, cx: &Context<ToolView>) -> AnyElement {

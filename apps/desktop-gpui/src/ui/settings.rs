@@ -455,7 +455,7 @@ fn hex_label(color: gpui::Hsla) -> String {
 }
 
 #[allow(clippy::too_many_lines)]
-fn theme_section(shell: &QraftShell, _window: &Window, cx: &Context<QraftShell>) -> AnyElement {
+fn theme_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
     let is_en = matches!(lang, Lang::EnUs);
@@ -595,6 +595,126 @@ fn theme_section(shell: &QraftShell, _window: &Window, cx: &Context<QraftShell>)
         );
     }
 
+    // 7 套预设：System / Light / Dark / Custom 由上方外观模式覆盖，这里补齐
+    // 4 个带色相的深色预设与 Daylight 预设（与 Tauri 色板矩阵同源）。
+    let preset_items = [
+        (PaletteId::Obsidian, "chrome.palette_name.obsidian"),
+        (PaletteId::DeepSea, "chrome.palette_name.deep_sea"),
+        (PaletteId::Twilight, "chrome.palette_name.twilight"),
+        (PaletteId::EmeraldNight, "chrome.palette_name.emerald_night"),
+        (PaletteId::Daylight, "chrome.palette_name.daylight"),
+    ];
+    let mut preset_grid = div()
+        .id("theme-preset-grid")
+        .test_support()
+        .flex()
+        .flex_wrap()
+        .gap(px(8.));
+    for (palette, label_key) in preset_items {
+        let active = shell.palette() == palette;
+        let swatch = theme::token(palette, "background").unwrap_or(theme.background);
+        let accent = theme::token(palette, "primary").unwrap_or(theme.primary);
+        let label = i18n::t(lang, label_key);
+        let preset_id = format!("settings-theme-preset-{}", palette.as_str());
+        let focus = shell.row_focus(preset_id.clone(), cx);
+        preset_grid = preset_grid.child(
+            div()
+                .id(gpui::SharedString::from(format!(
+                    "theme-preset-{}",
+                    palette.as_str()
+                )))
+                .accessibility_id(gpui::SharedString::from(preset_id))
+                .test_support()
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .aria_selected(active)
+                .relative()
+                .track_focus(&focus)
+                .when(focus.is_focused(window), |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .top(gpui::px(-2.))
+                            .left(gpui::px(-2.))
+                            .right(gpui::px(-2.))
+                            .bottom(gpui::px(-2.))
+                            .rounded(gpui::px(10.))
+                            .border_2()
+                            .border_color(theme.primary),
+                    )
+                })
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    match event.keystroke.key.as_str() {
+                        "tab" => {
+                            if event.keystroke.modifiers.shift {
+                                window.focus_prev(cx);
+                            } else {
+                                window.focus_next(cx);
+                            }
+                        }
+                        "enter" | "space" => this.set_palette(palette, window, cx),
+                        "right" | "down" => window.focus_next(cx),
+                        "left" | "up" => window.focus_prev(cx),
+                        _ => {}
+                    }
+                }))
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .h(px(30.))
+                .px(px(9.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(if active { theme.primary } else { theme.border })
+                .when(active, |this| this.bg(theme.popover))
+                .text_size(px(12.))
+                .text_color(if active {
+                    theme.foreground
+                } else {
+                    theme.muted_foreground
+                })
+                .hover(move |style| style.border_color(theme.primary))
+                .child(
+                    div()
+                        .size(px(14.))
+                        .flex_shrink_0()
+                        .rounded(px(7.))
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(swatch)
+                        .child(
+                            div()
+                                .absolute()
+                                .right(px(2.))
+                                .top(px(2.))
+                                .size(px(5.))
+                                .rounded(px(3.))
+                                .bg(accent),
+                        ),
+                )
+                .child(label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.set_palette(palette, window, cx);
+                })),
+        );
+    }
+    let preset_panel = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(
+            div()
+                .text_size(px(13.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme.muted_foreground)
+                .child(if is_en {
+                    "Preset themes"
+                } else {
+                    "预设主题"
+                }),
+        )
+        .child(preset_grid);
+
     let custom_panel = (shell.palette() == PaletteId::Custom).then(|| {
         let feedback = if shell.accent_invalid() {
             div()
@@ -678,6 +798,7 @@ fn theme_section(shell: &QraftShell, _window: &Window, cx: &Context<QraftShell>)
                 .child(hint),
         )
         .children(custom_panel)
+        .child(preset_panel)
         .child(swatches)
         .into_any_element();
 

@@ -2,15 +2,19 @@
 //!
 //! 暗色：暖黑画布 `#0E0E10`、表面 `#161618/#1D1D20`、7% 白发丝线、三档 ink、
 //! indigo `#5E6AD2`（仅选中态与唯一主按钮）。亮色：纸白画布 `#F7F8FA`、白色面板、
-//! `#EFF0F3` 抬升面、7% 墨色发丝线。旧调色板 ID 保留用于持久化兼容，统一落到
-//! Linear 暗色 / 亮色，不再维护第二份色表。
+//! `#EFF0F3` 抬升面、7% 墨色发丝线。Deep Sea / Twilight / Emerald Night 与
+//! Custom 使用 `generated.rs`（与 Tauri `globals.css` 同源）的色相预设；旧调色板 ID
+//! 继续兼容持久化值，System 按系统亮暗解析。
 
 #![allow(dead_code)]
 
-use gpui::Hsla;
+mod generated;
 
-/// 调色板 ID，与前端 `data-palette` 一致；Linear 下 System 跟随系统，
-/// Daylight 为 Linear 亮色，其余深色值落到 Linear 暗色。
+use generated::ColorSpec;
+use gpui::{Hsla, Rgba};
+
+/// 调色板 ID，与前端 `data-palette` 一致；System 跟随系统，Obsidian / Daylight
+/// 使用 Linear 规范色值，Deep Sea / Twilight / Emerald Night / Custom 使用生成物预设。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PaletteId {
     /// 跟随系统亮暗（Windows 应用主题）。
@@ -108,6 +112,146 @@ fn rgb(hex: u32) -> Hsla {
     gpui::rgb(hex).into()
 }
 
+fn srgb_gamma(value: f32) -> f32 {
+    let value = value.clamp(0., 1.);
+    if value <= 0.003_130_8 {
+        12.92 * value
+    } else {
+        1.055_f32.mul_add(value.powf(1.0 / 2.4), -0.055)
+    }
+}
+
+/// OKLCH → 线性 sRGB → Hsla（与 Tauri CSS `oklch()` 的视觉色一致）。
+#[allow(clippy::many_single_char_names, clippy::suboptimal_flops)]
+fn oklch_to_hsla(l: f32, c: f32, h: f32, a: f32) -> Hsla {
+    let hue = h.to_radians();
+    let (sin, cos) = hue.sin_cos();
+    let a_lab = c * cos;
+    let b_lab = c * sin;
+
+    let l_ = l + 0.396_337_78 * a_lab + 0.215_803_76 * b_lab;
+    let m_ = l - 0.105_561_346 * a_lab - 0.063_854_17 * b_lab;
+    let s_ = l - 0.089_484_18 * a_lab - 1.291_485_5 * b_lab;
+    let l3 = l_ * l_ * l_;
+    let m3 = m_ * m_ * m_;
+    let s3 = s_ * s_ * s_;
+
+    let linear_r = 4.076_741_7 * l3 - 3.307_711_6 * m3 + 0.230_969_94 * s3;
+    let linear_g = -1.268_438 * l3 + 2.609_757_4 * m3 - 0.341_319_4 * s3;
+    let linear_b = -0.004_196_086_3 * l3 - 0.703_418_6 * m3 + 1.707_614_7 * s3;
+
+    let rgba = Rgba {
+        r: srgb_gamma(linear_r),
+        g: srgb_gamma(linear_g),
+        b: srgb_gamma(linear_b),
+        a: a.clamp(0., 1.),
+    };
+    Hsla::from(rgba)
+}
+
+fn spec_to_hsla(spec: ColorSpec) -> Hsla {
+    match spec {
+        ColorSpec::Oklch(l, c, h, a) => oklch_to_hsla(l, c, h, a),
+        ColorSpec::Rgba(value) => {
+            let r = u8::try_from((value >> 24) & 0xFF).unwrap_or(0);
+            let g = u8::try_from((value >> 16) & 0xFF).unwrap_or(0);
+            let b = u8::try_from((value >> 8) & 0xFF).unwrap_or(0);
+            let a = u8::try_from(value & 0xFF).unwrap_or(255);
+            Hsla::from(Rgba {
+                r: f32::from(r) / 255.,
+                g: f32::from(g) / 255.,
+                b: f32::from(b) / 255.,
+                a: f32::from(a) / 255.,
+            })
+        }
+    }
+}
+
+fn generated_palette(palette: PaletteId) -> Option<&'static [(&'static str, ColorSpec)]> {
+    match palette {
+        PaletteId::DeepSea => Some(generated::DEEP_SEA),
+        PaletteId::Twilight => Some(generated::TWILIGHT),
+        PaletteId::EmeraldNight => Some(generated::EMERALD_NIGHT),
+        PaletteId::Custom => Some(generated::CUSTOM),
+        _ => None,
+    }
+}
+
+fn spec_color(palette: PaletteId, name: &str) -> Option<Hsla> {
+    let table = generated_palette(palette)?;
+    table
+        .iter()
+        .find(|(key, _)| *key == name)
+        .map(|(_, spec)| spec_to_hsla(*spec))
+}
+
+/// WCAG 2.x 相对亮度（sRGB 线性化）。
+#[allow(clippy::cast_precision_loss)]
+fn relative_luminance(color: Hsla) -> f64 {
+    let rgba = Rgba::from(color);
+    let channel = |value: f32| {
+        let value = f64::from(value.clamp(0., 1.));
+        if value <= 0.040_45 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126_f64.mul_add(
+        channel(rgba.r),
+        0.7152_f64.mul_add(channel(rgba.g), 0.0722 * channel(rgba.b)),
+    )
+}
+
+/// WCAG 两色相对对比度（1..=21）。
+#[allow(clippy::cast_possible_truncation)]
+pub fn relative_contrast(a: Hsla, b: Hsla) -> f32 {
+    let la = relative_luminance(a);
+    let lb = relative_luminance(b);
+    ((la.max(lb) + 0.05) / (la.min(lb) + 0.05)) as f32
+}
+
+/// sRGB 合成：把 `fg` 以 `alpha` 叠到不透明 `bg` 上。
+fn blend_over(bg: Hsla, fg: Hsla, alpha: f32) -> Hsla {
+    let bg = Rgba::from(bg);
+    let fg = Rgba::from(fg);
+    let alpha = (fg.a * alpha).clamp(0., 1.);
+    let mix = |a: f32, b: f32| (b - a).mul_add(alpha, a);
+    Hsla::from(Rgba {
+        r: mix(bg.r, fg.r),
+        g: mix(bg.g, fg.g),
+        b: mix(bg.b, fg.b),
+        a: 1.,
+    })
+}
+
+/// 焦点环：以 90% 不透明度叠在画布上仍达到 WCAG 2.4.11 的 3:1 对比度；
+/// 低对比强调色自动向近白混入。
+pub fn accessible_focus_ring(accent: Hsla, canvas: Hsla) -> Hsla {
+    if relative_contrast(blend_over(canvas, accent, 0.9), canvas) >= 3.0 {
+        return accent;
+    }
+    let light = rgb(0xFA_FA_FB);
+    for step in 1_u8..=10 {
+        let candidate = mix_color(accent, light, f32::from(step) * 0.08);
+        if relative_contrast(blend_over(canvas, candidate, 0.9), canvas) >= 3.0 {
+            return candidate;
+        }
+    }
+    light
+}
+
+/// 主按钮前景：在近白与近黑中选择与主色对比度更高者（WCAG AA 4.5:1）。
+pub fn primary_foreground_for(accent: Hsla) -> Hsla {
+    let light = rgb(0xFA_FA_FB);
+    let dark = rgb(0x0E_0E_10);
+    if relative_contrast(accent, light) >= relative_contrast(accent, dark) {
+        light
+    } else {
+        dark
+    }
+}
+
 fn linear_palette(palette: PaletteId) -> LinearPalette {
     let light = palette == PaletteId::Daylight;
     if light {
@@ -155,8 +299,91 @@ fn linear_palette(palette: PaletteId) -> LinearPalette {
     }
 }
 
+fn generated_token(palette: PaletteId, name: &str) -> Option<Hsla> {
+    let canvas = spec_color(palette, "background")?;
+    let primary = spec_color(palette, "primary").unwrap_or_else(|| rgb(0x5E_6A_D2));
+    let ink = spec_color(palette, "foreground").unwrap_or_else(|| rgb(0xED_ED_EF));
+    let muted = spec_color(palette, "muted-foreground").unwrap_or(ink);
+    let color =
+        match name {
+            "background" | "page" => canvas,
+            "sidebar" => spec_color(palette, "sidebar").unwrap_or(canvas),
+            "editor-gutter-bg" => spec_color(palette, "editor-gutter-bg").unwrap_or(canvas),
+            "foreground"
+            | "card-foreground"
+            | "popover-foreground"
+            | "secondary-foreground"
+            | "accent-foreground"
+            | "sidebar-accent-foreground"
+            | "sidebar-foreground" => ink,
+            "card" | "surface-1" => spec_color(palette, "card").unwrap_or(canvas),
+            "popover" => spec_color(palette, "popover").unwrap_or(canvas),
+            "muted" => spec_color(palette, "muted").unwrap_or(canvas),
+            "secondary" | "surface-2" => spec_color(palette, "secondary").unwrap_or(canvas),
+            "list-active" => spec_color(palette, "sidebar-accent").unwrap_or(primary),
+            "primary" | "sidebar-primary" => primary,
+            "primary-foreground" | "sidebar-primary-foreground" => primary_foreground_for(primary),
+            "ring" => accessible_focus_ring(primary, canvas),
+            "muted-foreground" => muted,
+            "ink-3" => spec_color(palette, "editor-gutter-fg")
+                .or_else(|| spec_color(palette, "muted-foreground"))
+                .unwrap_or(ink),
+            "editor-gutter-fg" => spec_color(palette, "editor-gutter-fg").unwrap_or(muted),
+            "accent" | "hover" => {
+                spec_color(palette, "accent").unwrap_or_else(|| ink.opacity(0.05))
+            }
+            "border" => spec_color(palette, "border").unwrap_or_else(|| ink.opacity(0.10)),
+            "input" => spec_color(palette, "input").unwrap_or_else(|| ink.opacity(0.15)),
+            "sidebar-border" => {
+                spec_color(palette, "sidebar-border").unwrap_or_else(|| ink.opacity(0.10))
+            }
+            "destructive" => spec_color(palette, "destructive").unwrap_or_else(|| rgb(0xF2_78_4B)),
+            "destructive-foreground" => {
+                spec_color(palette, "destructive-foreground").unwrap_or_else(|| rgb(0xFA_FA_FB))
+            }
+            "warning" => spec_color(palette, "warning").unwrap_or_else(|| rgb(0xF0_BF_4C)),
+            "success" => spec_color(palette, "success").unwrap_or_else(|| rgb(0x4C_B7_82)),
+            "info" => spec_color(palette, "info").unwrap_or(primary),
+            "sidebar-accent" | "selected" => {
+                spec_color(palette, "sidebar-accent").unwrap_or_else(|| primary.opacity(0.18))
+            }
+            "pressed" => ink.opacity(0.12),
+            "card-glow" => spec_color(palette, "card-glow").unwrap_or_else(gpui::transparent_black),
+            "scrollbar-slider-bg" => {
+                spec_color(palette, "scrollbar-slider-bg").unwrap_or_else(|| ink.opacity(0.14))
+            }
+            "scrollbar-slider-hover-bg" => spec_color(palette, "scrollbar-slider-hover-bg")
+                .unwrap_or_else(|| ink.opacity(0.22)),
+            "scrollbar-slider-active-bg" => spec_color(palette, "scrollbar-slider-active-bg")
+                .unwrap_or_else(|| ink.opacity(0.30)),
+            "diff-add-line" => spec_color(palette, "diff-add-line")
+                .unwrap_or_else(|| rgb(0x4C_B7_82).opacity(0.12)),
+            "diff-add-emph" => spec_color(palette, "diff-add-emph")
+                .unwrap_or_else(|| rgb(0x4C_B7_82).opacity(0.12)),
+            "diff-remove-line" => spec_color(palette, "diff-remove-line")
+                .unwrap_or_else(|| rgb(0xF2_78_4B).opacity(0.12)),
+            "diff-remove-emph" => spec_color(palette, "diff-remove-emph")
+                .unwrap_or_else(|| rgb(0xF2_78_4B).opacity(0.12)),
+            "editor-selection-bg" => {
+                spec_color(palette, "editor-selection-bg").unwrap_or_else(|| primary.opacity(0.24))
+            }
+            "editor-line-highlight-bg" => {
+                spec_color(palette, "editor-line-highlight-bg").unwrap_or_else(|| ink.opacity(0.04))
+            }
+            "editor-inactive-selection-bg" => spec_color(palette, "editor-inactive-selection-bg")
+                .unwrap_or_else(|| ink.opacity(0.06)),
+            "editor-bracket-match-bg" => spec_color(palette, "editor-bracket-match-bg")
+                .unwrap_or_else(|| primary.opacity(0.16)),
+            _ => return None,
+        };
+    Some(color)
+}
+
 /// 查一个颜色 token；不存在返回 None。
 pub fn token(palette: PaletteId, name: &str) -> Option<Hsla> {
+    if generated_palette(palette).is_some() {
+        return generated_token(palette, name);
+    }
     let p = linear_palette(palette);
     let color = match name {
         "background" | "page" | "sidebar" | "editor-gutter-bg" => p.canvas,
@@ -167,8 +394,9 @@ pub fn token(palette: PaletteId, name: &str) -> Option<Hsla> {
         | "sidebar-accent-foreground" => p.ink,
         "card" | "popover" | "muted" | "surface-1" => p.surface_1,
         "secondary" | "surface-2" | "list-active" => p.surface_2,
-        "primary" | "sidebar-primary" | "ring" => p.accent,
-        "primary-foreground" | "sidebar-primary-foreground" => p.on_accent,
+        "primary" | "sidebar-primary" => p.accent,
+        "ring" => accessible_focus_ring(p.accent, p.canvas),
+        "primary-foreground" | "sidebar-primary-foreground" => primary_foreground_for(p.accent),
         "muted-foreground" | "sidebar-foreground" => p.ink_2,
         "ink-3" | "editor-gutter-fg" => p.ink_3,
         "accent" | "hover" => p.hover,
@@ -194,14 +422,37 @@ pub fn token(palette: PaletteId, name: &str) -> Option<Hsla> {
     Some(color)
 }
 
-/// 按当前画布明暗取 Linear token（界面层只有 `cx.theme().background`，拿不到
-/// System 解析后的真实调色板，用亮度还原）。
+/// 按当前画布取 token（界面层只有 `cx.theme().background`，拿不到真实调色板）。
+///
+/// 生成物预设的 `background` 明度/色相各不相同：取与传入背景 HSV 距离最近的
+/// 预设即可还原出正确的 tinted token，不依赖全局可变状态。
+#[allow(clippy::suboptimal_flops)]
 pub fn token_for(background: Hsla, name: &str) -> Option<Hsla> {
-    let resolved = if background.l > 0.5 {
-        PaletteId::Daylight
-    } else {
-        PaletteId::Obsidian
+    let candidates = [
+        PaletteId::Obsidian,
+        PaletteId::DeepSea,
+        PaletteId::Twilight,
+        PaletteId::EmeraldNight,
+        PaletteId::Daylight,
+        PaletteId::Custom,
+    ];
+    let distance = |candidate: PaletteId| -> f32 {
+        let Some(canvas) = token(candidate, "background") else {
+            return f32::MAX;
+        };
+        let mut hue_delta = (canvas.h - background.h).abs();
+        if hue_delta > 0.5 {
+            hue_delta = 1.0 - hue_delta;
+        }
+        (canvas.l - background.l).powi(2) * 4.0
+            + (canvas.s - background.s).powi(2)
+            + hue_delta.powi(2) * 0.25
+            + (canvas.a - background.a).powi(2)
     };
+    let resolved = candidates
+        .into_iter()
+        .min_by(|left, right| distance(*left).total_cmp(&distance(*right)))
+        .unwrap_or(PaletteId::Daylight);
     token(resolved, name)
 }
 
@@ -313,20 +564,94 @@ mod tests {
     }
 
     #[test]
-    fn legacy_dark_palettes_stay_linear_dark() {
+    fn preset_palettes_are_distinct_and_tinted() {
+        let obsidian = token(PaletteId::Obsidian, "background").expect("obsidian");
         for palette_id in [
-            PaletteId::Obsidian,
             PaletteId::DeepSea,
             PaletteId::Twilight,
             PaletteId::EmeraldNight,
             PaletteId::Custom,
         ] {
             let color = token(palette_id, "background").expect("background");
-            assert_eq!(color, rgb(0x0E_0E_10));
+            assert_ne!(
+                color, obsidian,
+                "{palette_id:?} should not collapse to Linear dark"
+            );
         }
         assert_eq!(
             token(PaletteId::Daylight, "background").expect("background"),
             rgb(0xF7_F8_FA)
+        );
+    }
+
+    #[test]
+    fn all_palettes_meet_wcag_contrast_and_focus_ring_thresholds() {
+        let custom_accents = [
+            rgb(0x3B_82_F6),
+            rgb(0x0A_0B_0C),
+            rgb(0xFA_FA_FB),
+            rgb(0xFF_00_AA),
+        ];
+        for palette_id in [
+            PaletteId::Obsidian,
+            PaletteId::Daylight,
+            PaletteId::DeepSea,
+            PaletteId::Twilight,
+            PaletteId::EmeraldNight,
+            PaletteId::Custom,
+        ] {
+            assert_palette_contrast(palette_id);
+        }
+        for accent in custom_accents {
+            let foreground = primary_foreground_for(accent);
+            assert!(
+                relative_contrast(accent, foreground) >= 4.5,
+                "custom accent {accent:?} primary foreground contrast"
+            );
+            let canvas = token(PaletteId::Obsidian, "background").expect("canvas");
+            let ring = accessible_focus_ring(accent, canvas);
+            assert!(
+                relative_contrast(blend_over(canvas, ring, 0.9), canvas) >= 3.0,
+                "custom accent {accent:?} focus ring contrast"
+            );
+        }
+    }
+
+    fn assert_palette_contrast(palette_id: PaletteId) {
+        let canvas = token(palette_id, "background").expect("canvas");
+        let foreground = token(palette_id, "foreground").expect("foreground");
+        let muted = token(palette_id, "muted-foreground").expect("muted");
+        let primary = token(palette_id, "primary").expect("primary");
+        let primary_fg = token(palette_id, "primary-foreground").expect("primary-fg");
+        let ring = token(palette_id, "ring").expect("ring");
+
+        assert!(
+            relative_contrast(foreground, canvas) >= 7.0,
+            "{palette_id:?} foreground contrast {:.2}",
+            relative_contrast(foreground, canvas)
+        );
+        assert!(
+            relative_contrast(muted, canvas) >= 4.5,
+            "{palette_id:?} muted contrast {:.2}",
+            relative_contrast(muted, canvas)
+        );
+        assert!(
+            relative_contrast(primary, primary_fg) >= 4.5,
+            "{palette_id:?} primary contrast {:.2}",
+            relative_contrast(primary, primary_fg)
+        );
+        for status in ["destructive", "success", "warning"] {
+            let color = token(palette_id, status).expect("status token");
+            assert!(
+                relative_contrast(color, canvas) >= 3.0,
+                "{palette_id:?} {status} contrast {:.2}",
+                relative_contrast(color, canvas)
+            );
+        }
+        assert!(
+            relative_contrast(blend_over(canvas, ring, 0.9), canvas) >= 3.0,
+            "{palette_id:?} focus ring contrast {:.2}",
+            relative_contrast(blend_over(canvas, ring, 0.9), canvas)
         );
     }
 

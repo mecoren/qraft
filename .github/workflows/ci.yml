@@ -132,6 +132,8 @@ jobs:
           node scripts/gen-gpui-catalog.mjs --check
           node scripts/gen-gpui-about.mjs --check
           node scripts/check-gpui-ledger.mjs
+          node scripts/check-gpui-capability-ledger.mjs
+          node scripts/check-gpui-i18n.mjs
 
       - name: Cross-shell parity
         run: node scripts/check-gpui-parity.mjs

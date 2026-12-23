@@ -139,10 +139,11 @@ struct ClosedTab {
     encoding: String,
 }
 
-/// 编辑器内容分析缓存；`dirty` 在每次文本变化时置位，渲染/装饰刷新时重算。
+/// 编辑器内容分析缓存；`dirty` 在每次文本/语言变化时置位，渲染/装饰刷新时重算。
 struct AnalysisCache {
     dirty: bool,
     data: Rc<model::EditorAnalysis>,
+    diagnostics: Vec<crate::logic::lang_service::Diagnostic>,
 }
 
 impl Default for AnalysisCache {
@@ -150,6 +151,7 @@ impl Default for AnalysisCache {
         Self {
             dirty: true,
             data: Rc::new(model::EditorAnalysis::default()),
+            diagnostics: Vec::new(),
         }
     }
 }
@@ -221,17 +223,35 @@ impl EditorTab {
         }
         let state = editor.read(cx);
         let text_len = state.text().len();
-        let data = if text_len <= model::EDITOR_ANALYSIS_MAX_BYTES {
-            Rc::new(model::analyze(&state.value()))
+        let (data, diagnostics) = if text_len <= model::EDITOR_ANALYSIS_MAX_BYTES {
+            let value = state.value();
+            (
+                Rc::new(model::analyze(&value)),
+                crate::logic::lang_service::diagnostics(&value, Some(&self.language)),
+            )
         } else {
-            Rc::new(model::EditorAnalysis {
-                text_len,
-                ..model::EditorAnalysis::default()
-            })
+            (
+                Rc::new(model::EditorAnalysis {
+                    text_len,
+                    ..model::EditorAnalysis::default()
+                }),
+                Vec::new(),
+            )
         };
         cache.data = data.clone();
+        cache.diagnostics = diagnostics;
         cache.dirty = false;
         data
+    }
+
+    /// 取缓存的诊断结果；仅在内容/语言变化后的首次访问重算。
+    pub(super) fn cached_diagnostics(
+        &self,
+        editor: &gpui::Entity<EditorState>,
+        cx: &gpui::App,
+    ) -> Vec<crate::logic::lang_service::Diagnostic> {
+        let _ = self.analysis(editor, cx);
+        self.analysis.borrow().diagnostics.clone()
     }
 }
 
@@ -649,7 +669,7 @@ impl TextEditorView {
         let text = text.to_string();
         cx.new(|cx| {
             let mut state = EditorState::new(window, cx).line_number(true);
-            completion::install(&mut state);
+            completion::install(&mut state, language);
             state.set_tab_size(
                 TabSize {
                     tab_size: indent.tab_size,
@@ -720,6 +740,7 @@ impl TextEditorView {
                 tab.language = language.to_string();
                 editor.update(cx, |state, cx| {
                     state.set_highlighter(highlight_language(language), cx);
+                    completion::install(state, language);
                 });
             }
         }
@@ -1072,9 +1093,11 @@ impl TextEditorView {
         };
         if let Some(tab) = self.tab_mut(id) {
             tab.language.clone_from(&language);
+            tab.analysis.get_mut().dirty = true;
         }
         editor.update(cx, |state, cx| {
             state.set_highlighter(highlight_language(&language), cx);
+            completion::install(state, &language);
         });
     }
 
@@ -3510,14 +3533,61 @@ impl TextEditorView {
         };
         editor.update(cx, |state, cx| {
             state.set_highlighter(highlight_language(&chosen), cx);
+            completion::install(state, &chosen);
         });
         if let Some(tab) = self.tab_mut(id) {
             tab.language = chosen;
             tab.language_auto = language.is_none();
+            tab.analysis.get_mut().dirty = true;
         }
         self.workspace_dirty = true;
         self.picker = None;
         cx.notify();
+    }
+
+    /// F12 转到定义：命中标识符声明时选中定义名并滚动到声明行。
+    pub(super) fn goto_definition(&mut self, cx: &mut Context<ToolView>) -> bool {
+        let Some(tab) = self.active_tab() else {
+            return false;
+        };
+        if tab.is_large() {
+            return false;
+        }
+        let language = tab.language.clone();
+        let content = tab.content(cx);
+        let Some(editor) = tab.editor.clone() else {
+            return false;
+        };
+        let offset = editor.read(cx).selected_range().start;
+        let Some(definition) =
+            crate::logic::lang_service::definition_for(&content, offset, Some(&language))
+        else {
+            self.status = Some(if matches!(i18n::current(), Lang::EnUs) {
+                "No definition found".to_string()
+            } else {
+                "未找到定义".to_string()
+            });
+            cx.notify();
+            return false;
+        };
+        let start = line_column_to_offset(&content, definition.line, definition.column);
+        let end = (start + definition.name.len()).min(content.len());
+        let line_height = editor.read(cx).line_height().map_or(20., f32::from);
+        editor.update(cx, |state, cx| {
+            state.set_selected_range(start..end, cx);
+            state.set_scroll_y_f64(
+                f64::from(u32::try_from(definition.line.saturating_sub(1)).unwrap_or(0))
+                    * f64::from(line_height),
+                cx,
+            );
+        });
+        self.status = Some(format!(
+            "{} · {}:{}",
+            definition.name, definition.line, definition.column
+        ));
+        self.picker = None;
+        cx.notify();
+        true
     }
 
     /// 跳转到行/列（1-based）。
@@ -4377,7 +4447,24 @@ impl TextEditorView {
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.language = language.to_string();
             tab.language_auto = false;
+            tab.analysis.get_mut().dirty = true;
         }
+    }
+
+    /// 无头测试：触发 F12 转到定义，返回是否命中。
+    pub fn test_goto_definition(&mut self, cx: &mut Context<ToolView>) -> bool {
+        self.goto_definition(cx)
+    }
+
+    /// 无头测试：活动 Tab 的诊断数量（复用渲染缓存）。
+    pub fn test_diagnostics(&self, cx: &gpui::App) -> usize {
+        self.active_tab()
+            .and_then(|tab| {
+                tab.editor
+                    .as_ref()
+                    .map(|editor| tab.cached_diagnostics(editor, cx).len())
+            })
+            .unwrap_or(0)
     }
 
     /// 无头测试：折叠全部候选区域。

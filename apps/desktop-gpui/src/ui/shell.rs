@@ -5774,37 +5774,10 @@ pub fn parse_accent_hex(raw: &str) -> Option<u32> {
     u32::from_str_radix(&expanded, 16).ok()
 }
 
-/// sRGB 通道 → WCAG 2.x 线性亮度分量。
-#[allow(clippy::cast_precision_loss)] // 颜色计算只需 f64 展示精度
-fn linearize_channel(channel: u8) -> f64 {
-    let value = f64::from(channel) / 255.0;
-    if value <= 0.039_28 {
-        value / 12.92
-    } else {
-        ((value + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-/// 按 WCAG 3:1 选择 accent 之上的前景色（近白 / 近黑）。
-///
-/// 与 Tauri `pickAccentForeground` 同规则：浅色 accent 上白字不足 3:1
-/// 时切近黑，避免主按钮「白字浅底」不可读。
-#[allow(clippy::cast_precision_loss)]
+/// 按 WCAG 对比度选择 accent 之上的前景色（近白 / 近黑，取对比度更高者）。
 fn accent_foreground(value: u32) -> Hsla {
-    let r = u8::try_from((value >> 16) & 0xFF).unwrap_or(0);
-    let g = u8::try_from((value >> 8) & 0xFF).unwrap_or(0);
-    let b = u8::try_from(value & 0xFF).unwrap_or(0);
-    let luminance = 0.2126_f64.mul_add(
-        linearize_channel(r),
-        0.7152_f64.mul_add(linearize_channel(g), 0.0722 * linearize_channel(b)),
-    );
-    let light_luminance = 0.961; // 近白前景 oklch(0.99 0 0)
-    let contrast_on_light = (light_luminance + 0.05) / (luminance + 0.05);
-    if contrast_on_light >= 3.0 {
-        Hsla::from(gpui::rgb(0x00FB_FBFB))
-    } else {
-        Hsla::from(gpui::rgb(0x0026_2626))
-    }
+    let accent = Hsla::from(gpui::rgb(value));
+    theme::primary_foreground_for(accent)
 }
 
 /// 把自定义 accent 写进主题：primary / ring / sidebar 主色与可读前景，
@@ -5812,9 +5785,10 @@ fn accent_foreground(value: u32) -> Hsla {
 fn apply_accent_tokens(theme: &mut Theme, value: u32) {
     let accent = Hsla::from(gpui::rgb(value));
     let foreground = accent_foreground(value);
+    let ring = theme::accessible_focus_ring(accent, theme.background);
     theme.primary = accent;
     theme.primary_foreground = foreground;
-    theme.ring = accent;
+    theme.ring = ring;
     theme.sidebar_primary = accent;
     theme.sidebar_primary_foreground = foreground;
     theme.button_primary = accent;
@@ -5824,7 +5798,7 @@ fn apply_accent_tokens(theme: &mut Theme, value: u32) {
     theme.accent = accent.opacity(0.15);
     theme.sidebar_accent = accent.opacity(0.2);
     theme.tokens.primary = accent.into();
-    theme.tokens.ring = accent.into();
+    theme.tokens.ring = ring.into();
     theme.tokens.button_primary = accent.into();
     theme.tokens.button_primary_hover = accent.into();
     theme.tokens.button_primary_active = accent.into();
@@ -6859,6 +6833,57 @@ mod tests {
     }
 
     #[gpui::test]
+    fn markdown_front_matter_alerts_and_task_toggle(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+        let source = "---\ntitle: Demo\ntags: [a, b]\n---\n# Title\n\n<b>bold</b>\n\n> [!NOTE]\n> body\n\n- [ ] task\n";
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("markdown_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("markdown view").clone();
+            view.update(cx, |this, cx| {
+                this.markdown_mut()
+                    .expect("markdown view")
+                    .test_set_document(source, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("md-front-matter").is_some(),
+                "front matter 应显示属性卡片"
+            );
+            assert!(window.try_find("md-task-0").is_some(), "任务框应可点击");
+            view
+        });
+
+        let task = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("md-task-0")
+                .expect("task marker")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(task, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let text = view.update(cx, |this, cx| {
+                this.markdown_mut()
+                    .expect("markdown view")
+                    .test_document_text(cx)
+            });
+            assert!(text.contains("- [x] task"), "点击任务框应回写源码: {text}");
+            assert!(
+                text.starts_with("---\ntitle: Demo"),
+                "front matter 原样保留"
+            );
+        });
+    }
+
+    #[gpui::test]
     #[allow(clippy::too_many_lines)]
     fn markdown_tab_context_menu_rename_and_statusbar(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
@@ -7242,6 +7267,49 @@ mod tests {
                 let candidates = view.editor_test_fold_candidates(cx);
                 assert!(candidates > 0, "JSON 嵌套应产生折叠候选，实际 {candidates}");
             });
+        });
+    }
+
+    #[gpui::test]
+    fn editor_language_service_goto_definition_and_diagnostics(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let source = "fn helper() {}\nfn main() {\n    helper();\n}\nfn broken( {\n";
+        let call_offset = source.find("helper();").expect("call site") + 2;
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.editor_new_tab(window, cx);
+                view.editor_test_set_language("rust");
+                view.editor_test_set_text_cursor(source, call_offset, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            tool.update(cx, |view, cx| {
+                assert!(
+                    view.editor_test_goto_definition(cx),
+                    "F12 应命中 helper 定义"
+                );
+            });
+            let selection = tool
+                .read(cx)
+                .editor_test_selection(cx)
+                .expect("definition selection");
+            assert_eq!(&source[selection], "helper");
+            assert!(tool.read(cx).editor_test_diagnostics(cx) > 0);
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("editor-diagnostics-badge").is_some(),
+                "状态栏应显示诊断徽标"
+            );
         });
     }
 
@@ -8246,7 +8314,22 @@ mod tests {
             });
             window.draw(cx).clear(cx);
             assert!(window.try_find("settings-panel").is_some());
+            for preset in [
+                "theme-preset-obsidian",
+                "theme-preset-deep-sea",
+                "theme-preset-twilight",
+                "theme-preset-emerald-night",
+                "theme-preset-daylight",
+            ] {
+                assert!(window.try_find(preset).is_some(), "缺少预设主题 {preset}");
+            }
             assert_eq!(shell.read(cx).palette(), crate::theme::PaletteId::Daylight);
+
+            shell.update(cx, |this, cx| {
+                this.set_palette(crate::theme::PaletteId::DeepSea, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert_eq!(shell.read(cx).palette(), crate::theme::PaletteId::DeepSea);
 
             shell.update(cx, |this, cx| {
                 this.set_palette(crate::theme::PaletteId::Obsidian, window, cx);
@@ -8276,6 +8359,41 @@ mod tests {
             shell.update(cx, |this, cx| this.close_overlay(window, cx));
             window.draw(cx).clear(cx);
             assert_eq!(shell.read(cx).overlay(), None);
+        });
+    }
+
+    #[gpui::test]
+    fn theme_preset_buttons_are_keyboard_operable(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            shell.update(cx, |this, cx| {
+                this.open_overlay(Overlay::Settings, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            let focus = shell
+                .read(cx)
+                .row_focus("settings-theme-preset-deep-sea", cx);
+            window.focus(&focus, cx);
+        });
+        cx.simulate_keystrokes(any, "space");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(shell.read(cx).palette(), crate::theme::PaletteId::DeepSea);
+            let emerald = shell
+                .read(cx)
+                .row_focus("settings-theme-preset-emerald-night", cx);
+            window.focus(&emerald, cx);
+        });
+        cx.simulate_keystrokes(any, "enter");
+        let _ = cx.update_window(any, |_, _, cx| {
+            assert_eq!(
+                shell.read(cx).palette(),
+                crate::theme::PaletteId::EmeraldNight
+            );
         });
     }
 
@@ -8737,16 +8855,24 @@ mod tests {
 
     #[test]
     fn accent_foreground_uses_wcag_contrast() {
-        // 亮黄 accent：白字不足 3:1，切近黑。
+        // 亮黄 accent：白字不足 4.5:1，切近黑。
         assert_eq!(
             super::accent_foreground(0xFF_FF00),
-            gpui::Hsla::from(gpui::rgb(0x26_2626))
+            gpui::Hsla::from(gpui::rgb(0x0E_0E_10))
         );
         // 深蓝 accent：维持近白。
         assert_eq!(
             super::accent_foreground(0x00_0080),
-            gpui::Hsla::from(gpui::rgb(0xFB_FBFB))
+            gpui::Hsla::from(gpui::rgb(0xFA_FA_FB))
         );
+        for value in [0xFF_FF00, 0x00_0080, 0x3B_82_F6, 0xFA_FA_FB] {
+            let accent = gpui::Hsla::from(gpui::rgb(value));
+            let foreground = super::accent_foreground(value);
+            assert!(
+                crate::theme::relative_contrast(accent, foreground) >= 4.5,
+                "accent {value:#08X} should keep AA foreground contrast"
+            );
+        }
     }
 
     #[test]
@@ -9632,6 +9758,101 @@ mod tests {
         };
         assert_eq!(roundtrip.sheets[0].rows[1][1], "9", "编辑值应写入导出文件");
         assert_eq!(roundtrip.sheets[1].rows[0][0], "keep", "其它工作表保留");
+    }
+
+    /// 单页 docx 样本：标题样式、粗体有色 run、跨列底纹表格、嵌入式 PNG。
+    fn office_docx_layout_sample_bytes() -> Vec<u8> {
+        use std::io::{Cursor, Write as _};
+
+        let mut png = Cursor::new(Vec::new());
+        let image = image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 40, 40, 255]));
+        image::DynamicImage::ImageRgba8(image)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("encode png");
+        let png = png.into_inner();
+        let styles = r#"<?xml version="1.0"?>
+<w:styles xmlns:w="w">
+  <w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults>
+  <w:style w:type="paragraph" w:styleId="Heading1">
+    <w:name w:val="heading 1"/>
+    <w:rPr><w:b/><w:color w:val="1F4E79"/><w:sz w:val="32"/></w:rPr>
+  </w:style>
+</w:styles>"#;
+        let rels = r#"<?xml version="1.0"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId5" Type="image" Target="media/pic.png"/>
+</Relationships>"#;
+        let document = r#"<?xml version="1.0"?>
+<w:document xmlns:w="w" xmlns:r="r" xmlns:wp="wp" xmlns:a="a">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/><w:jc w:val="center"/></w:pPr><w:r><w:t>标题</w:t></w:r></w:p>
+    <w:p><w:pPr><w:ind w:left="360"/><w:spacing w:before="120" w:after="60"/></w:pPr>
+      <w:r><w:rPr><w:b/><w:sz w:val="28"/><w:color w:val="C00000"/></w:rPr><w:t>粗体</w:t></w:r>
+      <w:r><w:t xml:space="preserve"> 普通</w:t></w:r>
+    </w:p>
+    <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:drawing><wp:extent cx="1270000" cy="635000"/><wp:docPr descr="示意图"/><a:blip r:embed="rId5"/></w:drawing></w:r></w:p>
+    <w:tbl><w:tr>
+      <w:tc><w:tcPr><w:gridSpan w:val="2"/><w:shd w:fill="DDEBF7"/></w:tcPr><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>
+      <w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc>
+    </w:tr></w:tbl>
+  </w:body>
+</w:document>"#;
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for (name, content) in [
+            ("word/document.xml", document.as_bytes()),
+            ("word/styles.xml", styles.as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/media/pic.png", png.as_slice()),
+        ] {
+            writer.start_file(name, options).expect("start zip entry");
+            writer.write_all(content).expect("write zip entry");
+        }
+        writer.finish().expect("finish zip").into_inner()
+    }
+
+    #[gpui::test]
+    fn office_word_layout_renders_headings_tables_and_images(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("layout.docx");
+        std::fs::write(&path, office_docx_layout_sample_bytes()).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("office_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                this.office_mut()
+                    .expect("office view")
+                    .test_load_path(&path, cx);
+            });
+            window.draw(cx).clear(cx);
+            let page = window
+                .try_find("office-word-layout-page")
+                .expect("Word 版式页");
+            assert_eq!(page.role(), Some(gpui::Role::Document));
+            let heading = window.try_find("office-word-heading-0").expect("标题块");
+            assert_eq!(heading.role(), Some(gpui::Role::Heading));
+            assert!(
+                window.try_find("office-word-image-img-0").is_some(),
+                "嵌入图片应渲染"
+            );
+            let spanned = window
+                .try_find("office-word-cell-0-0")
+                .expect("跨列单元格")
+                .bounds();
+            let plain = window
+                .try_find("office-word-cell-0-1")
+                .expect("普通单元格")
+                .bounds();
+            assert!(
+                spanned.size.width.as_f32() > plain.size.width.as_f32() * 1.4,
+                "gridSpan=2 的单元格应展宽: {spanned:?} vs {plain:?}"
+            );
+        });
     }
 
     #[gpui::test]

@@ -43,3 +43,18 @@
 
 > 通过标准：A1–A6、I1–I5 全部无 P1/P2 问题；问题按 `prd/gpui-migration/42-parity-report.md`
 > 的格式登记，修复后重跑本清单。
+
+## 5. 自动化覆盖（2026-12-23 第 60 轮）
+
+以下项目已由无头测试与静态断言覆盖（A 证据）；真机 NVDA/IME 仍待人工执行：
+
+| 项 | 覆盖方式 | 测试 |
+| --- | --- | --- |
+| 7 档主题 + 4 强调色 WCAG 对比度（正文 ≥7 / 次文本 ≥4.5 / 主按钮 ≥4.5 / 状态色 ≥3 / 焦点环 ≥3） | `theme::tests::all_palettes_meet_wcag_contrast_and_focus_ring_thresholds` | `cargo test --locked theme::tests` |
+| 主题预设按钮键盘路径（Enter/Space 激活、方向键/Tab 切换、焦点环 2px 主题色） | `ui::shell::tests::theme_preset_buttons_are_keyboard_operable` | 同上全量 |
+| Office Word 版式页 `role=document`、标题 `role=heading` | `ui::shell::tests::office_word_layout_renders_headings_tables_and_images` | 同上全量 |
+| 编辑器状态栏诊断徽标 `role=alert` + aria_label | `ui::shell::tests::editor_language_service_goto_definition_and_diagnostics` | 同上全量 |
+| Markdown 任务框按钮 `role=button` + aria_label + 键盘/鼠标切换 | `ui::shell::tests::markdown_front_matter_alerts_and_task_toggle` | 同上全量 |
+| 设置主题预设 `accessibility_id` / `aria-selected` | `settings_overlay_switches_palette` | 同上全量 |
+
+> 结论：自动断言通过 ≠ NVDA/IME 真机通过；A1–A6、I1–I5 仍按第 4 节待外部环境执行。

@@ -440,3 +440,20 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 
 - 落盘：`dist/rune-r59/rune-perf-r59.json`、`dist/rune-r59/rune-perf-r59-retry.json`。
 - 结论：包体显著下探（P4 4.5→7.0），代价是首帧从约 30ms 升至约 110ms（仍满足 180ms/550ms 门槛）；若后续要求恢复 30ms 档首帧，可回退 `opt-level = 3` 并接受 zip 回到约 30.28MiB。本轮按 N6「包体下探」目标保留 `opt-level = "s"` 并如实记录权衡。
+
+## GPUI 第 60 轮 release 性能与基准复测（2026-12-23）
+
+> 构建：`cd apps/desktop-gpui && cargo build --release --locked`（18m09s 首次 + 12m04s 终版，`opt-level = "s"` + fat LTO + strip）；打包 `node scripts/package-gpui-portable.mjs`；
+> 真窗：`gpui-perf.ps1 -Exe dist/gpui-portable-v0.3.8/qraft-gpui.exe -Rounds 3 -IdleSeconds 10`（临时 prefs 隔离，采样系统负载 9%→8%）；预算 ≤550ms / ≤100MB / ≤1%。
+
+| 轮次 | externalMs | firstFrameMs | RSS MB | 空闲 CPU % |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 807 | 504 | 81.1 | 0 |
+| 2 | 470 | 508 | 79.3 | 0 |
+| 3 | 456 | 491 | 79.3 | 0.31 |
+| 中位 | **470** | **504** | **79.3** | **0** |
+
+- 产物：exe **71,003,136 B（67.71MiB，sha256 5c7c7020…f16509）**；便携 zip **25,245,577 B（25.25MB / 24.08MiB，sha256 a4f95d66…af425）**；`check-gpui-budgets --strict` 通过（exe 71.00≤90MB / zip 25.25≤32MB）。Setup 18,031,313 B 仍为 2026-12-16 档包未重打。
+- 对比第 56 轮（external 528ms / firstFrame 466ms / RSS 69.1MB / CPU 0.31%）：external 中位 −58ms（470ms），firstFrame +38ms（504ms，仍 ≤550ms 门禁）、RSS +10.2MB（79.3MB，仍 ≤100MB）、空闲 CPU 中位 0%（3 轮 0/0/0.31%）。
+- `cargo bench -p qraft-core --bench tool_execute -- --quick`（直连 executor、无 IPC）：`gpui_execute_small` **26.5μs**（26.351–27.216μs，≤0.2ms）、1MB **36.7ms**（36.642–36.976ms）、10MB **368.4ms**（368.38–368.70ms，≤500ms 预算）。
+- 落盘：`dist/perf-2026-12-23-gpui.json`；新增编辑器诊断缓存（内容/语言变化才重算）避免状态栏渲染全量扫描。

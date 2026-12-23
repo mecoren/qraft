@@ -121,6 +121,16 @@ pub(super) fn render(
             },
         ))
         .on_action(cx.listener(
+            |this: &mut ToolView,
+             _: &crate::state::actions::EditorGotoDefinition,
+             _window,
+             cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.goto_definition(cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
             |this: &mut ToolView, _: &crate::state::actions::EditorNextTab, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.cycle_tab(true, window, cx);
@@ -1637,6 +1647,18 @@ fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
     let eol = model::Eol::of(&content);
     let indent = tab.indent_override.unwrap_or(view.global_indent);
     let size = content.len();
+    let diagnostics = tab.editor.as_ref().map_or_else(Vec::new, |editor| {
+        tab.cached_diagnostics(editor, cx)
+    });
+    let diagnostics_label = diagnostics.first().map_or_else(String::new, |first| {
+        format!(
+            "{} diagnostics · line {}:{} {}",
+            diagnostics.len(),
+            first.line,
+            first.column,
+            first.message
+        )
+    });
 
     let item =
         |id: &'static str,
@@ -1672,6 +1694,22 @@ fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
         .text_size(px(12.))
         .text_color(theme.muted_foreground)
         .child(div().flex_1())
+        .when(!diagnostics.is_empty(), |this| {
+            this.child(
+                div()
+                    .id("editor-diagnostics-badge")
+                    .test_support()
+                    .role(gpui::Role::Alert)
+                    .aria_label(diagnostics_label)
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .rounded(px(6.))
+                    .px(px(4.))
+                    .py(px(1.))
+                    .text_color(theme.danger)
+                    .child(format!("⚠ {}", diagnostics.len())),
+            )
+        })
         .child(i18n::t_with(
             lang,
             "chrome.code_editor.char_count",

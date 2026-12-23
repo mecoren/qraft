@@ -114,6 +114,15 @@ check('能力台账', () => {
   return `台账 ${coverage[1]}，ID 唯一`;
 });
 
+check('双语缺失扫描', () => {
+  const output = runNode('check-gpui-i18n.mjs');
+  const summary = output.split(/\r?\n/)[0] ?? output;
+  if (!summary.includes('通过')) throw new Error(`双语扫描失败：${output}`);
+  return summary;
+});
+
+check('能力级台账', () => runNode('check-gpui-capability-ledger.mjs'));
+
 check('CI 三平台 GPUI', () => {
   const workflow = read('.github/workflows/ci.yml');
   for (const job of ['gpui-windows:', 'gpui-linux:', 'gpui-macos:']) {

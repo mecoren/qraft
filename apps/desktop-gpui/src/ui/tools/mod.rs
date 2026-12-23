@@ -637,6 +637,22 @@ impl ToolView {
         }
     }
 
+    /// 无头测试：触发 F12 转到定义。
+    pub fn editor_test_goto_definition(&mut self, cx: &mut Context<Self>) -> bool {
+        match self {
+            Self::TextEditor(view) => view.test_goto_definition(cx),
+            _ => false,
+        }
+    }
+
+    /// 无头测试：活动 Tab 的诊断数量。
+    pub fn editor_test_diagnostics(&self, cx: &gpui::App) -> usize {
+        match self {
+            Self::TextEditor(view) => view.test_diagnostics(cx),
+            _ => 0,
+        }
+    }
+
     /// 无头测试：写入文本比较两侧内容并立即比较。
     pub fn compare_test_set_documents(
         &mut self,
