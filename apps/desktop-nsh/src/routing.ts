@@ -2,7 +2,7 @@
 
 import * as api from "./api";
 import { find } from "./catalog";
-import { t } from "./i18n";
+import { pick, t } from "./i18n";
 import {
   checkUpdate,
   closeOverlay,
@@ -14,9 +14,19 @@ import {
   showExtensions,
   showHistory,
   showWelcome,
+  toast,
   toastError,
 } from "./state";
-import { clearInput, copyOutput, fillSample, loadInputFile, runTool, saveOutput, toolSpec } from "./tool-session";
+import {
+  clearInput,
+  copyOutput,
+  fillSample,
+  loadInputFile,
+  localShortcutActions,
+  runTool,
+  saveOutput,
+  toolSpec,
+} from "./tool-session";
 import { openEditorDialog, openEditorPath, saveEditorActive } from "./workspaces/editor";
 import { openMarkdownDialog, openMarkdownPath, saveMarkdownActive } from "./workspaces/markdown";
 import { openOfficeDialog, openOfficePath, saveOfficeActive } from "./workspaces/office";
@@ -184,17 +194,62 @@ export function shortcutOpenFile(): void {
   }
 }
 
+const LOCAL_ACTION_TOOLS = new Set([
+  "json_formatter",
+  "text_compare",
+  "regex_tester",
+  "json_minifier",
+]);
+
+/**
+ * 分派工具快捷键动作：本地状态视图走注册表；未注册 / 工作区给出“不支持”回声。
+ * 返回 true 表示已处理（含提示），false 表示按通用会话动作继续。
+ */
+function dispatchLocalAction(action: "execute" | "clearInput" | "copyOutput"): boolean {
+  const state = shell();
+  if (state.view !== "tool" || !state.currentTool) return true;
+  const toolId = state.currentTool;
+  const handlers = localShortcutActions(toolId);
+  if (handlers) {
+    const handler = handlers[action];
+    if (handler) {
+      handler();
+      return true;
+    }
+    toast("info", unsupportedActionLabel(action));
+    return true;
+  }
+  if (!LOCAL_ACTION_TOOLS.has(toolId) && !toolSpec(toolId)?.workspaceKind) return false;
+  toast("info", unsupportedActionLabel(action));
+  return true;
+}
+
+function unsupportedActionLabel(action: "execute" | "clearInput" | "copyOutput"): string {
+  const names = {
+    execute: pick("执行", "run"),
+    clearInput: pick("清空输入", "clear input"),
+    copyOutput: pick("复制输出", "copy output"),
+  };
+  return pick(
+    `当前工具不支持快捷${names[action]}`,
+    `This tool does not support the ${names[action]} shortcut`,
+  );
+}
+
 export function shortcutClearInput(): void {
+  if (dispatchLocalAction("clearInput")) return;
   const state = shell();
   if (state.view === "tool" && state.currentTool) clearInput(state.currentTool);
 }
 
 export function shortcutExecute(): void {
+  if (dispatchLocalAction("execute")) return;
   const state = shell();
   if (state.view === "tool" && state.currentTool) void runTool(state.currentTool);
 }
 
 export function shortcutCopyOutput(): void {
+  if (dispatchLocalAction("copyOutput")) return;
   const state = shell();
   if (state.view === "tool" && state.currentTool) void copyOutput(state.currentTool);
 }
@@ -202,6 +257,13 @@ export function shortcutCopyOutput(): void {
 export function shortcutEscape(): void {
   const state = shell();
   if (state.overlay !== null) {
+    if (
+      state.overlay === "update" &&
+      state.updateStatus.status === "available" &&
+      state.updateStatus.installing
+    ) {
+      return;
+    }
     closeOverlay();
   } else if (state.view === "history" || state.view === "extensions") {
     leaveAuxiliaryView();

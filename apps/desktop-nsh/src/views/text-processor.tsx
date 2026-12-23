@@ -6,7 +6,7 @@ import { Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import * as api from "../api";
 import { consumeHandoff, handoff } from "../handoff";
 import { pick, t } from "../i18n";
-import { copyText } from "../tool-session";
+import { copyText, registerToolActions } from "../tool-session";
 import { Btn, Icon, SmallField } from "../ui";
 import { ToolHeader } from "../workspace-chrome";
 import { utf8Bytes } from "./shared";
@@ -105,6 +105,20 @@ function statsOf(text: string): TextStats {
 }
 
 export function TextProcessorView(props: { entry: api.CatalogEntry }) {
+  effect(() =>
+    registerToolActions("json_minifier", {
+      clearInput: () => {
+        inputSig.set("");
+        outputSig.set("");
+        errorSig.set(null);
+        statsSig.set(statsOf(""));
+      },
+      copyOutput: () => {
+        const value = outputSig();
+        if (value) void copyText(value);
+      },
+    }),
+  );
   effect(() => {
     const pending = handoff();
     if (!pending || pending.toolId !== "json_minifier") return;

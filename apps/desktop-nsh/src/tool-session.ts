@@ -18,6 +18,27 @@ export interface ToolSession {
   alerts: string[];
 }
 
+/** 保留本地状态的专用视图注册给全局快捷键的动作（执行 / 清空输入 / 复制输出）。 */
+export interface ToolShortcutActions {
+  execute?: () => void;
+  clearInput?: () => void;
+  copyOutput?: () => void;
+}
+
+const shortcutActions = new Map<string, ToolShortcutActions>();
+
+/** 注册工具视图快捷键动作；返回注销函数（组件卸载清理）。 */
+export function registerToolActions(toolId: string, actions: ToolShortcutActions): () => void {
+  shortcutActions.set(toolId, actions);
+  return () => {
+    if (shortcutActions.get(toolId) === actions) shortcutActions.delete(toolId);
+  };
+}
+
+export function localShortcutActions(toolId: string): ToolShortcutActions | undefined {
+  return shortcutActions.get(toolId);
+}
+
 const sessions = signal<Record<string, ToolSession>>({});
 
 /** 每个工具的运行序号：仅最新一次运行的响应落地（防抖/并发竞态守卫）。 */

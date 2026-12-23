@@ -362,14 +362,16 @@ function ToolRow(props: {
           {displayName(entry)}
         </Text>
       </View>
-      <Btn
-        variant="icon"
-        onPress={() => toggleFavorite(entry.id)}
-        accessibilityLabel={t("收藏 / 取消收藏")}
-        class="size-[22px] h-[22px] w-[22px] shrink-0"
-      >
-        <Icon name="star" size={14} color={favorite() ? "primary" : "muted-foreground"} />
-      </Btn>
+      <If when={entry.id !== defaultToolId()}>
+        <Btn
+          variant="icon"
+          onPress={() => toggleFavorite(entry.id)}
+          accessibilityLabel={t("收藏 / 取消收藏")}
+          class="size-[22px] h-[22px] w-[22px] shrink-0"
+        >
+          <Icon name="star" size={14} color={favorite() ? "primary" : "muted-foreground"} />
+        </Btn>
+      </If>
     </View>
   );
   return (
@@ -388,15 +390,17 @@ function ToolRow(props: {
           </Text>
         </MenuItem>
         <MenuSeparator class="my-1 h-px w-full bg-border" />
-        <MenuItem
-          onSelect={() => toggleFavorite(entry.id)}
-          class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent"
-          testID={`sidebar-ctx-favorite-${entry.id}`}
-        >
-          <Text class="text-[12px] text-popover-foreground">
-            {favorite() ? pick("取消收藏", "Remove from favorites") : pick("收藏", "Add to favorites")}
-          </Text>
-        </MenuItem>
+        <If when={entry.id !== defaultToolId()}>
+          <MenuItem
+            onSelect={() => toggleFavorite(entry.id)}
+            class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent"
+            testID={`sidebar-ctx-favorite-${entry.id}`}
+          >
+            <Text class="text-[12px] text-popover-foreground">
+              {favorite() ? pick("取消收藏", "Remove from favorites") : pick("收藏", "Add to favorites")}
+            </Text>
+          </MenuItem>
+        </If>
         <If when={favorite()}>
           <MenuItem
             disabled={favoriteIndex() <= 0}

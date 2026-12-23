@@ -5,7 +5,7 @@ import { Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 
 import * as api from "../api";
 import { pick, t } from "../i18n";
-import { copyText } from "../tool-session";
+import { copyText, registerToolActions } from "../tool-session";
 import { Btn, Icon, SmallField } from "../ui";
 import { ToolHeader } from "../workspace-chrome";
 import { QUICK_TEMPLATE_IDS, REGEX_TEMPLATES, type RegexTemplate } from "./regex-templates";
@@ -252,6 +252,23 @@ function applyTemplate(id: string): void {
 }
 
 export function RegexLabView(props: { entry: api.CatalogEntry }) {
+  effect(() =>
+    registerToolActions("regex_tester", {
+      execute: () => void runLive(),
+      clearInput: () => {
+        testTextSig.set("");
+        liveOutSig.set(null);
+        liveErrorSig.set(null);
+      },
+      copyOutput: () => {
+        const out = liveOutSig();
+        if (out) {
+          const text = out.matches.map((item) => item.text).join("\n");
+          if (text) void copyText(text);
+        }
+      },
+    }),
+  );
   effect(() => {
     patternSig();
     flagsSig();

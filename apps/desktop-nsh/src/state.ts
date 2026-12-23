@@ -13,6 +13,7 @@ import * as api from "./api";
 import {
   categoryById,
   categoryLabel,
+  defaultToolId,
   displayDescription,
   displayName,
   find,
@@ -101,6 +102,8 @@ export interface PaletteItem {
   description?: string;
   badge?: string;
   group?: string;
+  /** 跨语言 / 关键词匹配域（避免中文界面搜英文动作名无结果）。 */
+  match?: string;
   run: () => void;
 }
 
@@ -117,11 +120,22 @@ export const popoutRequest = signal<string | null>(null);
 /** 标题栏菜单（File / View）当前打开项：菜单触发器与 Alt+F / Alt+V 共用。 */
 export const titlebarMenu = signal<"file" | "view" | null>(null);
 
+/** 旧 toolId / 旧默认快捷键一次性迁移，并剔除不可收藏的固定编辑器。 */
+function migrateToolIdList(list: string[]): string[] {
+  const migrated = list.map((id) => (id === "markdown_preview" ? "markdown_editor" : id));
+  return [...new Set(migrated)].filter((id) => id !== defaultToolId());
+}
+
+function migrateShortcuts(raw?: Record<string, string>): Record<string, string> {
+  const merged = { ...SHORTCUT_DEFAULTS, ...(raw ?? {}) };
+  if (merged.cycle_naming_case === "Shift+Alt+C") {
+    merged.cycle_naming_case = "Ctrl+Shift+U";
+  }
+  return merged;
+}
+
 /** 快捷键表独立信号：仅快捷键变更时触发重新绑定（不随其它壳层状态高频重跑）。 */
-export const shortcutsSignal = signal<Record<string, string>>({
-  ...SHORTCUT_DEFAULTS,
-  ...(PREFS.shortcuts ?? {}),
-});
+export const shortcutsSignal = signal<Record<string, string>>(migrateShortcuts(PREFS.shortcuts));
 
 /** 全局搜索跳转高亮锚点：命中设置字段 / 工具区块后滚动到位并短暂高亮。 */
 export const searchAnchor = signal<string | null>(null);
@@ -160,8 +174,10 @@ export const shell = signal<ShellState>({
   language: initialLang,
   palette: PREFS.palette || "daylight",
   themeMode: PREFS.themeMode || "system",
-  favorites: PREFS.favorites ?? [],
-  recents: PREFS.recents ?? [],
+  favorites: migrateToolIdList(PREFS.favorites ?? []).filter(
+    (id) => find(id)?.special === undefined,
+  ),
+  recents: migrateToolIdList(PREFS.recents ?? []).filter((id) => find(id)?.special === undefined),
   expandedCategories: PREFS.expandedCategories ?? [],
   fontUi: PREFS.fontUi ?? "",
   fontMono: PREFS.fontMono ?? "",
@@ -192,7 +208,7 @@ export const shell = signal<ShellState>({
     useTabs: PREFS.jsonIndent?.useTabs ?? false,
     size: PREFS.jsonIndent?.size ?? 2,
   },
-  shortcuts: { ...SHORTCUT_DEFAULTS, ...(PREFS.shortcuts ?? {}) },
+  shortcuts: migrateShortcuts(PREFS.shortcuts),
   updateStatus: { status: "idle" },  toasts: [],
   historyTick: 0,
   fileAssocRegistered: BOOT.fileAssocRegistered,
@@ -634,6 +650,7 @@ export function isFavorite(toolId: string): boolean {
 }
 
 export function toggleFavorite(toolId: string): void {
+  if (toolId === defaultToolId()) return;
   const current = shell().favorites;
   const next = current.includes(toolId)
     ? current.filter((id) => id !== toolId)
@@ -668,7 +685,10 @@ export async function refreshClipboardDetection(): Promise<void> {
       }
       return;
     }
-    if (text === shell().detectedText && shell().detectedTools.length > 0) return;
+    if (text === shell().detectedText && shell().detectedTools.length > 0) {
+      if (shell().detectDismissed) update({ detectDismissed: false });
+      return;
+    }
     const results = detectClipboardTools(text);
     update({ detectedTools: results, detectedText: text, detectDismissed: false });
   } catch {
@@ -698,22 +718,24 @@ export function paletteActions(): PaletteItem[] {
       icon: "external-link",
       label: pick("在新窗口打开当前工具", "Open current tool in new window"),
       group: "action",
+      match: "popout new window 新窗口 弹出",
       run: () => requestPopout(currentTool),
     });
   }
   actions.push(
-    { key: "home", icon: "house", label: t("首页"), group: "action", run: showWelcome },
-    { key: "settings", icon: "settings", label: t("设置"), group: "action", run: () => openOverlay("settings") },
-    { key: "history", icon: "history", label: t("历史"), group: "action", run: showHistory },
+    { key: "home", icon: "house", label: t("首页"), group: "action", match: "首页 home welcome", run: showWelcome },
+    { key: "settings", icon: "settings", label: t("设置"), group: "action", match: "设置 settings preferences", run: () => openOverlay("settings") },
+    { key: "history", icon: "history", label: t("历史"), group: "action", match: "历史 history", run: showHistory },
     {
       key: "clear-history",
       icon: "trash",
       label: pick("清空历史", "Clear history"),
       group: "action",
+      match: "清空历史 clear history",
       run: () => void clearHistory(),
     },
-    { key: "extensions", icon: "puzzle", label: t("扩展"), group: "action", run: showExtensions },
-    { key: "about", icon: "info", label: t("关于"), group: "action", run: () => openOverlay("about") },
+    { key: "extensions", icon: "puzzle", label: t("扩展"), group: "action", match: "扩展 extensions plugins", run: showExtensions },
+    { key: "about", icon: "info", label: t("关于"), group: "action", match: "关于 about version", run: () => openOverlay("about") },
   );
   return actions;
 }
@@ -743,7 +765,10 @@ export function paletteItems(): PaletteItem[] {
           })
       : [];
   const actions = paletteActions().filter(
-    (action) => !query || action.label.toLowerCase().includes(query),
+    (action) =>
+      !query ||
+      action.label.toLowerCase().includes(query) ||
+      (action.match ?? "").toLowerCase().includes(query),
   );
   const tools = catalogSearch(state.paletteQuery).map<PaletteItem>((entry) => {
     const category = categoryById(entry.category);
@@ -814,7 +839,10 @@ export function submitPaletteCursor(): void {
   const items = paletteItems();
   if (items.length === 0) return;
   const index = Math.min(shell().paletteCursor, items.length - 1);
-  items[index]?.run();
+  const item = items[index];
+  if (!item) return;
+  closeOverlay();
+  item.run();
 }
 
 export function submitSearchCursor(): void {

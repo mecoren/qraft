@@ -19,8 +19,11 @@ function looksLikeJwt(text: string): boolean {
 function looksLikeBase64(text: string): boolean {
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return false;
   if (text.length < 20 || text.length % 4 !== 0) return false;
-  if (!/[A-Z]/.test(text) && !/[0-9+/]/.test(text)) return false;
-  return true;
+  try {
+    return atob(text).length >= 8;
+  } catch {
+    return false;
+  }
 }
 
 function looksLikeUrlEncoded(text: string): boolean {

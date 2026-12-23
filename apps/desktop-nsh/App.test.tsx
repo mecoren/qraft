@@ -1594,3 +1594,38 @@ test("office sheet grid windows large workbooks", () => {
   expect(far.cells.some((cell) => cell.col === 99)).toBe(true);
   expect(far.cells.some((cell) => cell.row === 0)).toBe(false);
 });
+
+test("clipboard detection re-shows after dismiss and palette actions close overlay", async () => {
+  const jwt =
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IlFyYWZ0IiwiZXhwIjoyMDAwMDAwMDAwfQ.c2lnbmF0dXJl";
+  const app = await open("./App.tsx", { ...DESKTOP, clipboard: jwt });
+  await app.keyboard.press("ctrl+,");
+  await app.waitFor("id:settings-nav-general");
+  await app.press("id:settings-nav-general");
+  await app.waitFor("id:smart-detect-toggle");
+  if (app.accessibility("id:smart-detect-toggle")?.checked !== "true") {
+    await app.press("id:smart-detect-toggle");
+  }
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:overlay-scrim"));
+  await app.waitFor("id:clipboard-detect-bar");
+  await app.press("id:detect-bar-close");
+  await app.waitUntil(() => !app.shows("id:clipboard-detect-bar"));
+
+  await app.keyboard.press("ctrl+k");
+  await app.waitFor("id:palette-input");
+  await app.type("id:palette-input", "home");
+  await app.waitFor("id:palette-item-home");
+  await app.press("id:palette-item-home");
+  await app.waitUntil(() => !app.shows("id:overlay-scrim"));
+  await app.waitFor("id:clipboard-detect-bar");
+});
+
+test("default editor excludes favorite actions", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.rightClick("id:sidebar-tool-text_editor");
+  await app.waitUntil(() => app.texts().includes("在新窗口打开"));
+  expect(app.shows("id:sidebar-ctx-favorite-text_editor")).toBe(false);
+  await app.keyboard.press("ctrl+k");
+  await app.waitFor("id:palette-input");
+});

@@ -249,7 +249,7 @@ export function registerShortcuts(): void {
 
 function openPopoutWindow(toolId: string): void {
   const entry = find(toolId);
-  if (!entry) return;
+  if (!entry || entry.special) return;
   const [width, height] = popoutSize(entry);
   try {
     const win = Window.open(() => <PopoutRoot toolId={toolId} />, {

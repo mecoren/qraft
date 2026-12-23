@@ -162,7 +162,10 @@ function PaletteModal() {
                         cursor() === rowIndex ? "bg-accent" : ""
                       }`}
                       style={{ minHeight: current.description ? 48 : 36 }}
-                      onPress={() => current.run()}
+                      onPress={() => {
+                        closeOverlay();
+                        current.run();
+                      }}
                       accessibilityLabel={current.label}
                       testID={`palette-item-${current.key}`}
                     >
@@ -638,11 +641,18 @@ function SearchModal() {
 
 function UpdateModal() {
   const status = () => shell().updateStatus;
+  const installing = () =>
+    status().status === "available" && (status() as UpdateAvailableState).installing;
   return (
     <DialogFrame width={UPDATE_WIDTH} label={t("检查更新")}>
       <View class="h-12 shrink-0 w-full flex-row items-center gap-2 px-4 border-b border-border">
         <Text class="flex-1 text-[15px] font-semibold text-foreground">{t("检查更新")}</Text>
-        <Btn variant="icon" onPress={closeOverlay} accessibilityLabel={t("关闭")}>
+        <Btn
+          variant="icon"
+          onPress={closeOverlay}
+          disabled={installing()}
+          accessibilityLabel={t("关闭")}
+        >
           <Icon name="x" size={16} />
         </Btn>
       </View>
@@ -685,7 +695,7 @@ function UpdateModal() {
           <Btn variant="primary" onPress={() => void checkUpdate()}>
             <Text class="text-[12px] text-primary-foreground">{t("重新检查")}</Text>
           </Btn>
-          <Btn onPress={closeOverlay}>
+          <Btn onPress={closeOverlay} disabled={installing()}>
             <Text class="text-[12px] text-secondary-foreground">{t("关闭")}</Text>
           </Btn>
           <View class="flex-1" />
