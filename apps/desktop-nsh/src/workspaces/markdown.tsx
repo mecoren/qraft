@@ -609,6 +609,26 @@ export function newMarkdownTab(): void {
 function selectMarkdownTab(id: number): void {
   if (markdownState().docs.some((doc) => doc.id === id)) {
     patch({ active: id, closeConfirm: null, rename: null, conflict: null });
+    void checkMarkdownExternalChange();
+  }
+}
+
+/** 激活 / 轮询时检测活动标签是否被外部修改（与编辑器同口径）。 */
+export async function checkMarkdownExternalChange(): Promise<void> {
+  const state = markdownState();
+  if (state.conflict) return;
+  const doc = state.docs.find((item) => item.id === state.active);
+  if (!doc?.path || doc.mtimeMs === null) return;
+  try {
+    const stat = await api.request<{ exists: boolean; mtimeMs: number }>("files.stat", {
+      path: doc.path,
+    });
+    if (!stat.exists) return;
+    if (stat.mtimeMs !== doc.mtimeMs) {
+      patch({ conflict: { id: doc.id, path: doc.path } });
+    }
+  } catch {
+    /* 外部变更检查失败不阻塞编辑 */
   }
 }
 
@@ -1099,6 +1119,10 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
   effect(() => {
     void ensureHydrated();
   });
+  effect(() => {
+    const timer = setInterval(() => void checkMarkdownExternalChange(), 4000);
+    return () => clearInterval(timer);
+  });
   let editorRef!: EditorRef;
   markdownEditorGetter = () => editorRef;
   const state = () => markdownState();
@@ -1556,8 +1580,18 @@ function RenameBar() {
   );
 }
 
+function activeOutlineLine(items: OutlineItem[], cursorLine: number): number {
+  let active = -1;
+  for (const item of items) {
+    if (item.line <= cursorLine) active = item.line;
+    else break;
+  }
+  return active;
+}
+
 function OutlinePanel(props: { doc: () => MdDoc }) {
   const items = () => outlineItems(props.doc().content);
+  const activeLine = () => activeOutlineLine(items(), markdownState().cursorLine);
   return (
     <View class="w-full h-full min-h-0 flex-col border-r border-border bg-card" testID="markdown-outline">
       <PanelHeader title={t("大纲")}>
@@ -1572,8 +1606,9 @@ function OutlinePanel(props: { doc: () => MdDoc }) {
             {(item) => (
               <View
                 classList={{
-                  "text-foreground": item().level <= 1,
-                  "text-muted-foreground": item().level > 1,
+                  "bg-sidebar-accent": activeLine() === item().line,
+                  "text-foreground": item().level <= 1 || activeLine() === item().line,
+                  "text-muted-foreground": item().level > 1 && activeLine() !== item().line,
                 }}
                 class="w-full h-[26px] flex-row items-center rounded-[6px] hover:bg-accent"
                 style={{
@@ -1600,9 +1635,13 @@ function OutlinePanel(props: { doc: () => MdDoc }) {
                   markdownEditor()?.goToLine(item().line);
                 }}
                 accessibilityLabel={item().text}
+                accessibilityState={{ selected: activeLine() === item().line }}
+                testID={`md-outline-item-${item().line}`}
               >
                 <Text
-                  classList={{ "font-medium": item().level <= 1 }}
+                  classList={{
+                    "font-medium": item().level <= 1 || activeLine() === item().line,
+                  }}
                   class="text-[12px] truncate"
                 >
                   {item().text}

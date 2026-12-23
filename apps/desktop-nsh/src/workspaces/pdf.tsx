@@ -350,6 +350,13 @@ function removeOverlay(overlayId: string): void {
   }));
 }
 
+function updateOverlayText(tabId: number, overlayId: string, text: string): void {
+  patchTab(tabId, (tab) => ({
+    overlays: tab.overlays.map((item) => (item.id === overlayId ? { ...item, text } : item)),
+    modified: true,
+  }));
+}
+
 /** 在页面点击位置（归一化坐标 0..1）放置当前标注并关闭落点模式。 */
 function placeOverlayAt(tabId: number, pageIndex: number, nx: number, ny: number): void {
   const state = pdfState();
@@ -512,11 +519,9 @@ async function mergePdfFiles(): Promise<void> {
 }
 
 async function mergeOpenPdfTabs(): Promise<void> {
-  const paths = pdfState()
-    .tabs.map((tab) => tab.path)
-    .filter((path): path is string => path !== null && path !== "");
-  if (paths.length < 2) {
-    toast("info", pick("至少需要两个已保存的 PDF 标签", "Need at least two saved PDF tabs"));
+  const ids = pdfState().tabs.map((tab) => tab.id);
+  if (ids.length < 2) {
+    toast("info", pick("至少需要两个已打开的 PDF 标签", "Need at least two open PDF tabs"));
     return;
   }
   try {
@@ -527,40 +532,84 @@ async function mergeOpenPdfTabs(): Promise<void> {
       extensions: ["pdf"],
     });
     if (!picked) return;
-    await api.request("pdf.merge", { paths, path: ensurePdfExtension(picked) });
+    await api.request("pdf.merge_tabs", { tabIds: ids, path: ensurePdfExtension(picked) });
     toast("success", t("已保存"));
   } catch (error) {
     toastError(error);
   }
 }
 
+/** 解析页面范围（如 `1-3,5`），忽略非法片段并夹取到文档页数内。 */
+export function parsePdfRange(range: string, maxPage: number): number[] {
+  const pages: number[] = [];
+  for (const part of range.split(",")) {
+    const match = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(part.trim());
+    if (!match) continue;
+    const start = Math.max(1, Number(match[1]));
+    const end = Math.min(maxPage, Number(match[2] ?? match[1]));
+    for (let page = start; page <= end; page += 1) {
+      if (!pages.includes(page)) pages.push(page);
+    }
+  }
+  return pages;
+}
+
+const pdfImageScale = signal<1 | 2 | 3>(1);
+const overlayEditing = signal<string | null>(null);
+
 async function exportPageImage(id: number, format: "png" | "jpeg" = "png"): Promise<void> {
   const tab = pdfState().tabs.find((item) => item.id === id);
   if (!tab) return;
-  const page = tab.currentPage + 1;
   const ext = format === "jpeg" ? "jpg" : "png";
+  const rangePages = parsePdfRange(pdfState().extractRange, tab.pageCount);
+  const pages = rangePages.length > 0 ? rangePages : [tab.currentPage + 1];
+  const scale = pdfImageScale();
+  const zoom = Math.min(300, Math.round(tab.zoom * scale));
+  const stem = tab.title.replace(/\.pdf$/i, "");
   try {
-    const picked = await api.request<string | null>("files.pick_save", {
-      title: t("另存为"),
-      defaultName: `${tab.title.replace(/\.pdf$/i, "")}-p${page}.${ext}`,
-      filterName: format === "jpeg" ? "JPEG" : "PNG",
-      extensions: format === "jpeg" ? ["jpg", "jpeg"] : ["png"],
-    });
-    if (!picked) return;
-    let path = api.extensionOf(picked) === "" ? `${picked}.${ext}` : picked;
-    const actualFormat =
-      format === "jpeg" || ["jpg", "jpeg"].includes(api.extensionOf(path)) ? "jpeg" : "png";
-    if (api.extensionOf(path) === "" || !["png", "jpg", "jpeg"].includes(api.extensionOf(path))) {
-      path = format === "jpeg" ? `${path}.jpg` : `${path}.png`;
+    if (pages.length === 1) {
+      const page = pages[0];
+      const picked = await api.request<string | null>("files.pick_save", {
+        title: t("另存为"),
+        defaultName: `${stem}-p${page}.${ext}`,
+        filterName: format === "jpeg" ? "JPEG" : "PNG",
+        extensions: format === "jpeg" ? ["jpg", "jpeg"] : ["png"],
+      });
+      if (!picked) return;
+      let path = api.extensionOf(picked) === "" ? `${picked}.${ext}` : picked;
+      const actualFormat =
+        format === "jpeg" || ["jpg", "jpeg"].includes(api.extensionOf(path)) ? "jpeg" : "png";
+      if (api.extensionOf(path) === "" || !["png", "jpg", "jpeg"].includes(api.extensionOf(path))) {
+        path = format === "jpeg" ? `${path}.jpg` : `${path}.png`;
+      }
+      await api.request("pdf.export_png", {
+        tabId: id,
+        page,
+        zoom,
+        format: actualFormat,
+        path,
+      });
+      toast("success", t("已保存"));
+      return;
     }
-    await api.request("pdf.export_png", {
-      tabId: id,
-      page,
-      zoom: tab.zoom,
-      format: actualFormat,
-      path,
+    const folder = await api.request<string | null>("files.pick_folder", {
+      title: pick("选择导出目录", "Choose export folder"),
     });
-    toast("success", t("已保存"));
+    if (!folder) return;
+    const base = folder.replace(/[\\/]+$/, "");
+    for (const page of pages) {
+      await api.request("pdf.export_png", {
+        tabId: id,
+        page,
+        zoom,
+        format,
+        path: `${base}/${stem}-p${page}.${ext}`,
+      });
+    }
+    toast(
+      "success",
+      pick(`已导出 ${pages.length} 页`, `Exported ${pages.length} pages`),
+    );
   } catch (error) {
     toastError(error);
   }
@@ -1080,6 +1129,26 @@ function PdfSidePanel(props: { tabId: number }) {
             onPress={() => void extractPagesRange(props.tabId)}
           />
         </View>
+        <View class="flex-row items-center flex-wrap gap-1.5">
+          <Text class="text-[12px] text-muted-foreground">{pick("图片倍率", "Image scale")}</Text>
+          <Each of={[1, 2, 3] as const} key={(value) => String(value)}>
+            {(value) => (
+              <Btn
+                onPress={() => pdfImageScale.set(value())}
+                testID={`pdf-image-scale-${value()}`}
+                classList={{
+                  "border-primary bg-sidebar-accent": pdfImageScale() === value(),
+                }}
+                class="h-6 px-2 rounded-[6px] border border-border"
+              >
+                <Text class="text-[11px] text-foreground">{`${value()}×`}</Text>
+              </Btn>
+            )}
+          </Each>
+          <Text class="text-[11px] text-muted-foreground">
+            {pick("范围留空导出当前页", "Empty range exports current page")}
+          </Text>
+        </View>
         <View class="flex-row flex-wrap items-center gap-1.5">
           <ActionButton label={t("合并 PDF")} onPress={() => void mergePdfFiles()} />
           <ActionButton
@@ -1088,12 +1157,12 @@ function PdfSidePanel(props: { tabId: number }) {
             testID="pdf-side-merge-open"
           />
           <ActionButton
-            label={t("导出当前页 PNG")}
+            label={pick("导出 PNG", "Export PNG")}
             onPress={() => void exportPageImage(props.tabId, "png")}
             testID="pdf-export-png"
           />
           <ActionButton
-            label={pick("导出当前页 JPEG", "Export page JPEG")}
+            label={pick("导出 JPEG", "Export JPEG")}
             onPress={() => void exportPageImage(props.tabId, "jpeg")}
             testID="pdf-export-jpeg"
           />
@@ -1196,15 +1265,47 @@ function PdfSidePanel(props: { tabId: number }) {
           />
         </View>
         <Each of={tab()?.overlays ?? []} key={(item) => item.id}>
-          {(item) => (
-            <View class="flex-row items-center gap-1.5">
-              <Text class="flex-1 min-w-0 text-[12px] text-foreground truncate">
-                {`p${item().page} · ${kindLabel(item().kind)} · ${item().text}`}
-              </Text>
-              <ActionButton
-                label={t("删除")}
-                onPress={() => removeOverlay(item().id)}
-              />
+          {(item, index) => (
+            <View class="w-full flex-col gap-1">
+              <View class="flex-row items-center gap-1.5">
+                <View
+                  class={`size-2 shrink-0 rounded-full ${
+                    item().kind === "note"
+                      ? "bg-warning"
+                      : item().kind === "highlight"
+                        ? "bg-success"
+                        : item().kind === "strike"
+                          ? "bg-destructive"
+                          : "bg-primary"
+                  }`}
+                />
+                <Text
+                  class="flex-1 min-w-0 text-[12px] text-foreground truncate"
+                  testID={`pdf-overlay-row-${index()}`}
+                >
+                  {`p${item().page} · ${kindLabel(item().kind)} · ${item().text}`}
+                </Text>
+                <ActionButton
+                  label={pick("编辑", "Edit")}
+                  onPress={() =>
+                    overlayEditing.set(overlayEditing() === item().id ? null : item().id)
+                  }
+                  testID={`pdf-overlay-edit-${index()}`}
+                />
+                <ActionButton
+                  label={t("删除")}
+                  onPress={() => removeOverlay(item().id)}
+                />
+              </View>
+              <If when={overlayEditing() === item().id}>
+                <SmallField
+                  value={item().text}
+                  onChange={(value) => updateOverlayText(props.tabId, item().id, value)}
+                  placeholder={t("标注文本")}
+                  class="w-full"
+                  testID={`pdf-overlay-edit-field-${index()}`}
+                />
+              </If>
             </View>
           )}
         </Each>
