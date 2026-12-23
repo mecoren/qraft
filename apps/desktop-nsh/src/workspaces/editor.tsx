@@ -13,7 +13,9 @@ import {
   type DiffViewRef,
   type EditorCompletionItem,
   type EditorCompletionRequest,
+  type EditorDefinitionRequest,
   type EditorEdit,
+  type EditorHoverEvent,
   type EditorPosition,
   type EditorRef,
   type EditorSearchResult,
@@ -24,6 +26,19 @@ import type { CatalogEntry } from "../api";
 import { pick, t, tFmt } from "../i18n";
 import { shell, toast, toastError } from "../state";
 import { FolderTreeSection } from "./editor-folder";
+import {
+  cachedBracketDecorations,
+  cachedLanguageAnalysis,
+  cachedMinimapRows,
+  definitionSelection,
+  editorDiagnostics,
+  languageCompletionItems,
+  languageDefinition,
+  languageHover,
+  mergeEditorCompletions,
+  stickyScopeAt,
+  type LanguageHoverDto,
+} from "./editor-language";
 import { LargeFileView } from "./editor-large";
 import {
   DEFAULT_NAMING_ENABLED,
@@ -198,6 +213,8 @@ export const editorState = signal<EditorState>({
 const binaryPrompt = signal<string | null>(null);
 /** 编辑器内 Markdown 分栏预览开关（仅 Markdown 文档显示）。 */
 const mdPreview = signal(false);
+/** 当前 hover 的语言服务信息（符号种类 / 声明位置 / 引用计数）。 */
+const editorHover = signal<LanguageHoverDto | null>(null);
 
 /** 状态栏元数据指纹（内容/光标变化不触发 4 个 Select 重算，仅语言/编码等变化时更新）。 */
 const activeMetaKey = computed(() => {
@@ -874,6 +891,7 @@ export function setEditorContent(text: string): void {
   const state = editorState();
   const doc = state.docs.find((item) => item.id === state.active);
   if (!doc || doc.content === text) return;
+  editorHover.set(null);
   updateActiveDoc(() => ({ content: text }));
   schedulePersist();
 }
@@ -1901,6 +1919,19 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
     return current.docs.find((doc) => doc.id === current.active) ?? untitledDoc(current.active);
   };
   const isMarkdownDoc = () => activeDoc().language === "markdown" && !activeDoc().largeFile;
+  const languageSymbols = () => {
+    const doc = activeDoc();
+    return doc.largeFile ? [] : cachedLanguageAnalysis(doc.content, doc.language).symbols;
+  };
+  const stickyScope = () => {
+    const doc = activeDoc();
+    if (doc.largeFile || !shell().editorDisplay.stickyScroll) return null;
+    return stickyScopeAt(languageSymbols(), doc.cursorLine);
+  };
+  const jumpToEditorLine = (line: number) => {
+    editorApi()?.goToLine(Math.max(0, line));
+    editorApi()?.focus();
+  };
   const tabs = () =>
     state().docs.map((doc) => ({
       id: doc.id,
@@ -1951,6 +1982,12 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
           icon="sparkles"
           onPress={() => editorApi()?.showCompletions()}
           testID="editor-complete"
+        />
+        <ActionButton
+          label={pick("转到定义", "Go to Definition")}
+          icon="arrow-up-from-line"
+          onPress={() => editorApi()?.run("goToDefinition")}
+          testID="editor-goto-definition"
         />
         <ActionButton label={t("自动换行")} onPress={toggleWrap} />
         <If when={isMarkdownDoc()}>
@@ -2114,64 +2151,178 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
             </If>
             <If when={historyCompare() === null && tabCompare() === null}>
               <View class="flex-1 min-h-0 min-w-0 w-full flex-row">
-                <View class="flex-1 min-h-0 min-w-0" testID="editor-workspace">
-                  <If
-                    when={activeDoc().largeFile}
-                    else={
-                      <Editor
-                        ref={editorRef}
-                        language={activeDoc().language}
-                        value={activeDoc().content}
-                        onChange={({ value }) => setEditorContent(value)}
-                        onSelectionChange={({ selections }) => {
-                          const primary = selections[selections.length - 1];
-                          if (!primary) return;
-                          const chars = selections.reduce((sum, selection) => {
-                            if (selection.anchor.line === selection.head.line) {
-                              return sum + Math.abs(selection.head.column - selection.anchor.column);
+                <View class="flex-1 min-h-0 min-w-0 flex-col relative" testID="editor-workspace">
+                  <If when={stickyScope() !== null}>
+                    {() => {
+                      const scope = stickyScope();
+                      return (
+                        <View
+                          class="h-6 shrink-0 w-full flex-row items-center gap-1.5 px-2 border-b border-border bg-secondary"
+                          testID="editor-sticky-scope"
+                          accessibilityLabel={`${scope?.kind ?? ""} ${scope?.name ?? ""}`}
+                          onPress={() => jumpToEditorLine((scope?.line ?? 1) - 1)}
+                        >
+                          <Text class="text-[11px] font-mono text-accent-ink">{scope?.kind ?? ""}</Text>
+                          <Text class="flex-1 min-w-0 text-[11px] font-mono text-foreground truncate">
+                            {scope?.name ?? ""}
+                          </Text>
+                          <Text class="text-[11px] font-mono text-ink-3">{`L${scope?.line ?? 0}`}</Text>
+                        </View>
+                      );
+                    }}
+                  </If>
+                  <View class="flex-1 min-h-0 min-w-0 w-full flex-row">
+                    <View class="flex-1 min-h-0 min-w-0">
+                      <If
+                        when={activeDoc().largeFile}
+                        else={
+                          <Editor
+                            ref={editorRef}
+                            language={activeDoc().language}
+                            value={activeDoc().content}
+                            onChange={({ value }) => setEditorContent(value)}
+                            diagnostics={
+                              activeDoc().largeFile
+                                ? undefined
+                                : editorDiagnostics(activeDoc().content, activeDoc().language)
                             }
-                            return sum;
-                          }, 0);
-                          setEditorCursor(primary.head.line, primary.head.column, chars);
-                        }}
-                        fontSize={state().fontSize}
-                        lineHeight={Math.max(18, state().fontSize + 7)}
-                        softWrap={state().wrap}
-                        readOnly={false}
-                        tabSize={activeDoc().indent === "tab" ? 4 : Number(activeDoc().indent)}
-                        hardTabs={activeDoc().indent === "tab"}
-                        completion
-                        onCompletionRequest={(event: EditorCompletionRequest) => {
-                          const doc = activeDoc();
-                          const window = completionScanWindow(doc.content, event.offset);
-                          const items = editorWordCompletions(window, event.query);
-                          // 工具栏触发时编辑器获取焦点在下一拍生效，延后一拍呈现候选。
-                          setTimeout(() => editorApi()?.presentCompletions(event.id, items), 0);
-                        }}
-                        search={
-                          state().findOpen && state().findQuery.trim() !== ""
-                            ? { query: state().findQuery }
-                            : undefined
-                        }
-                        onSearchChange={(event: { result: EditorSearchResult }) => {
-                          const count = event.result.count;
-                          if (editorState().matchCount !== count) patch({ matchCount: count });
-                        }}
-                        class="flex-1 w-full h-full"
-                      />
-                    }
-                  >
-                    <Each of={[`${activeDoc().id}:${activeDoc().path ?? ""}`]} key={(key) => key}>
-                      {(key) => {
-                        const current = activeDoc();
-                        return (
-                          <LargeFileView
-                            path={current.path ?? ""}
+                            decorations={cachedBracketDecorations(activeDoc().content)}
+                            indentGuides={shell().editorDisplay.indentationGuides}
+                            onHover={(event: EditorHoverEvent) => {
+                              const doc = activeDoc();
+                              if (doc.largeFile) return;
+                              editorHover.set(languageHover(doc.content, doc.language, event.offset));
+                            }}
+                            onHoverEnd={() => editorHover.set(null)}
+                            onDefinitionRequest={(event: EditorDefinitionRequest) => {
+                              const doc = activeDoc();
+                              if (doc.largeFile) return;
+                              const def = languageDefinition(doc.content, doc.language, event.offset);
+                              if (!def) {
+                                editorApi()?.hideDefinitionLink();
+                                toast("info", pick("未找到定义", "No definition found"));
+                                return;
+                              }
+                              if (event.trigger === "hover") {
+                                editorApi()?.presentDefinitionLink(event.id, event.range);
+                                return;
+                              }
+                              const range = definitionSelection(doc.content, def);
+                              editorApi()?.goToLine(range.start.line);
+                              editorApi()?.setSelections([
+                                { anchor: range.start, head: range.end },
+                              ]);
+                              editorApi()?.focus();
+                              toast(
+                                "info",
+                                `${def.kind} ${def.name} · L${def.line}:${def.column}`,
+                              );
+                            }}
+                            onSelectionChange={({ selections }) => {
+                              const primary = selections[selections.length - 1];
+                              if (!primary) return;
+                              const chars = selections.reduce((sum, selection) => {
+                                if (selection.anchor.line === selection.head.line) {
+                                  return sum + Math.abs(selection.head.column - selection.anchor.column);
+                                }
+                                return sum;
+                              }, 0);
+                              setEditorCursor(primary.head.line, primary.head.column, chars);
+                            }}
                             fontSize={state().fontSize}
+                            lineHeight={Math.max(18, state().fontSize + 7)}
+                            softWrap={state().wrap}
+                            readOnly={false}
+                            tabSize={activeDoc().indent === "tab" ? 4 : Number(activeDoc().indent)}
+                            hardTabs={activeDoc().indent === "tab"}
+                            completion
+                            onCompletionRequest={(event: EditorCompletionRequest) => {
+                              const doc = activeDoc();
+                              const window = completionScanWindow(doc.content, event.offset);
+                              const words = editorWordCompletions(window, event.query);
+                              const semantic = languageCompletionItems(
+                                doc.content,
+                                doc.language,
+                                event.offset,
+                                50,
+                              );
+                              const items = mergeEditorCompletions(semantic, words, event.query);
+                              // 工具栏触发时编辑器获取焦点在下一拍生效，延后一拍呈现候选。
+                              setTimeout(() => editorApi()?.presentCompletions(event.id, items), 0);
+                            }}
+                            search={
+                              state().findOpen && state().findQuery.trim() !== ""
+                                ? { query: state().findQuery }
+                                : undefined
+                            }
+                            onSearchChange={(event: { result: EditorSearchResult }) => {
+                              const count = event.result.count;
+                              if (editorState().matchCount !== count) patch({ matchCount: count });
+                            }}
+                            class="flex-1 w-full h-full"
                           />
-                        );
-                      }}
-                    </Each>
+                        }
+                      >
+                        <Each of={[`${activeDoc().id}:${activeDoc().path ?? ""}`]} key={(key) => key}>
+                          {(key) => {
+                            const current = activeDoc();
+                            return (
+                              <LargeFileView
+                                path={current.path ?? ""}
+                                fontSize={state().fontSize}
+                              />
+                            );
+                          }}
+                        </Each>
+                      </If>
+                    </View>
+                    <If when={!activeDoc().largeFile && shell().editorDisplay.minimap}>
+                      <View
+                        class="w-[16px] shrink-0 min-h-0 flex-col gap-[1px] px-[2px] py-1 border-l border-border bg-sidebar overflow-hidden"
+                        testID="editor-minimap"
+                        accessibilityLabel={pick("文档缩略图", "Document minimap")}
+                      >
+                        <Each
+                          of={cachedMinimapRows(activeDoc().content, 64)}
+                          key={(row) => String(row.line)}
+                        >
+                          {(row) => (
+                            <View
+                              class="h-[2px] shrink-0 rounded-[1px] bg-ink-3 hover:bg-accent-ink"
+                              style={{
+                                width: `${Math.max(14, Math.round(row().density * 100))}%`,
+                                marginLeft: `${row().indent * 3}%`,
+                              }}
+                              onPress={() => jumpToEditorLine(row().line - 1)}
+                            />
+                          )}
+                        </Each>
+                      </View>
+                    </If>
+                  </View>
+                  <If when={editorHover() !== null}>
+                    {() => {
+                      const info = editorHover();
+                      return (
+                        <View
+                          class="absolute bottom-2 right-5 px-2.5 py-1.5 rounded-[8px] border border-border bg-popover shadow-md flex-col gap-0.5"
+                          testID="editor-hover-card"
+                          role="status"
+                          accessibilityLabel={`${info?.kind ?? ""} ${info?.name ?? ""}`}
+                        >
+                          <View class="flex-row items-center gap-1.5">
+                            <Text class="text-[11px] font-mono text-accent-ink">{info?.kind ?? ""}</Text>
+                            <Text class="text-[12px] font-medium text-foreground">{info?.name ?? ""}</Text>
+                            <Text class="text-[11px] font-mono text-muted-foreground">
+                              {`L${info?.line ?? 0}:${info?.column ?? 0}`}
+                            </Text>
+                          </View>
+                          <Text class="text-[11px] text-muted-foreground">
+                            {`${info?.references ?? 0} ${pick("处引用", "references")}`}
+                          </Text>
+                        </View>
+                      );
+                    }}
                   </If>
                 </View>
                 <If when={isMarkdownDoc() && mdPreview()}>
@@ -2609,6 +2760,11 @@ function EditorStatusBar(props: { doc: () => EditorDoc }) {
         ? t("已保存")
         : t("就绪");
   };
+  const diagnosticsCount = () => {
+    const current = props.doc();
+    if (current.largeFile) return 0;
+    return cachedLanguageAnalysis(current.content, current.language).diagnostics.length;
+  };
   const itemsForLanguage = () => {
     const list: Array<{ value: string; title: string }> = [];
     if (hasPath()) list.push({ value: "auto", title: pick("自动", "Auto") });
@@ -2725,6 +2881,23 @@ function EditorStatusBar(props: { doc: () => EditorDoc }) {
             </View>
           </View>
         </Popover>
+        <View
+          class="h-[20px] px-1.5 flex-row items-center gap-1 rounded-[4px]"
+          testID="editor-diagnostics-badge"
+          role="status"
+          accessibilityLabel={`${diagnosticsCount()} ${pick("诊断", "diagnostics")}`}
+        >
+          <Icon
+            name={diagnosticsCount() > 0 ? "alert" : "check"}
+            size={10}
+            color={diagnosticsCount() > 0 ? "warning" : "muted-foreground"}
+          />
+          <Text
+            class={`text-[11px] font-mono ${diagnosticsCount() > 0 ? "text-warning" : "text-muted-foreground"}`}
+          >
+            {`${diagnosticsCount()} ${pick("诊断", "diagnostics")}`}
+          </Text>
+        </View>
         <Text class="text-[11px] font-mono text-muted-foreground" testID="editor-saved-state">
           {`${api.formatBytes(byteLength(props.doc().content))} · ${savedLabel()}`}
         </Text>

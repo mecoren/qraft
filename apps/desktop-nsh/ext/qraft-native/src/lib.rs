@@ -108,6 +108,11 @@ impl Qraft {
         files::format_bytes(bytes)
     }
 
+    /// 编辑器语言服务（同步小请求）：`{"action":"symbols|definition|completions|diagnostics|hover","text":...,"language":...,"offset":...}`。
+    pub fn lang_service(request: String) -> String {
+        bridge::lang_service(&request)
+    }
+
     /// 异步路由：工具执行、文件对话框、工作区持久化、PDF/Office 会话等。
     ///
     /// # Errors

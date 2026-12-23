@@ -1,13 +1,15 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-  生成/对比 GPUI 与 Rune 的固定视觉矩阵（3 页面 × 2 宽度）。
+  生成/对比 GPUI / Rune / NSH 的固定视觉矩阵（welcome / editor / pdf 等 × 2 宽度）。
 
 .DESCRIPTION
-  页面：welcome / editor / pdf；宽度：100%（1200×800）与 80%（960×640）。
+  页面：welcome / editor / pdf（NSH 追加 markdown / office / settings / palette / about）；
+  宽度：100%（1200×800）与 80%（960×640）。
   - Rune 走 headless `--snap`（debug 构建带 tooling；可执行文件缺失时先构建）。
   - GPUI 走 release 窗口 + `gpui-capture.ps1`（PrintWindow 客户区）并隔离 prefs。
-  - 传入 -Baseline 时调用 `check-visual-rmse.ps1` 做非文本区域 RMSE 对比。
+  - NSH 走 release 窗口 + `QRAFT_NSH_ROUTE` / `QRAFT_NSH_WINDOW_SIZE` + 隔离 prefs/config/workspace。
+  - 传入 -Baseline 时调用 `check-visual-rmse.ps1` 做非文本区域 RMSE 对比（-IgnoreRect 文本密度掩码）。
   - -PromoteBaseline 把本次矩阵复制为基线（截图不入库，仅本地/固定 runner 证据）。
 
 .EXAMPLE
@@ -15,7 +17,7 @@
   powershell -NoProfile -File scripts/run-visual-matrix.ps1 -Shell all -Baseline dist/visual/baseline
 #>
 param(
-  [ValidateSet('gpui', 'rune', 'all')]
+  [ValidateSet('gpui', 'rune', 'nsh', 'all')]
   [string]$Shell = 'all',
   [string]$OutDir = 'dist/visual/current',
   [string]$Baseline = '',
@@ -23,7 +25,8 @@ param(
   [double]$MaxRmsePct = 2.5,
   [string[]]$IgnoreRect = @('0,0,2000,120'),
   [string]$GpuiExe = 'apps/desktop-gpui/target/release/qraft-gpui.exe',
-  [string]$RuneExe = 'apps/desktop-rune/target/debug/qraft-rune.exe'
+  [string]$RuneExe = 'apps/desktop-rune/target/debug/qraft-rune.exe',
+  [string]$NshExe = 'dist/nsh/Qraft/Qraft.exe'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -66,10 +69,25 @@ function New-VisualPdf([string]$Path) {
 }
 New-VisualPdf $pdfFixture
 
+$txtFixture = Join-Path $fixtureDir 'visual-sample.txt'
+[System.IO.File]::WriteAllText($txtFixture, "fn main() {`n    let total = (1 + 2) * 3;`n    println!(`"total = {total}`");`n}`n", [System.Text.Encoding]::UTF8)
+$mdFixture = Join-Path $fixtureDir 'visual-sample.md'
+[System.IO.File]::WriteAllText($mdFixture, "# Qraft Visual Sample`n`n- **Markdown** preview`n- Mermaid / KaTeX ready`n`n``````rust`nfn main() {}`n```````n", [System.Text.Encoding]::UTF8)
+
 $scenes = @(
   @{ name = 'welcome'; gpuiTool = $null; gpuiPdf = $false; runeScene = 'welcome' },
   @{ name = 'editor'; gpuiTool = 'text_editor'; gpuiPdf = $false; runeScene = 'editor' },
   @{ name = 'pdf'; gpuiTool = 'pdf_editor'; gpuiPdf = $true; runeScene = 'pdf' }
+)
+$nshScenes = @(
+  @{ name = 'welcome'; route = 'welcome'; fixture = $null },
+  @{ name = 'editor'; route = 'text_editor'; fixture = 'editor' },
+  @{ name = 'markdown'; route = 'markdown_editor'; fixture = 'markdown' },
+  @{ name = 'pdf'; route = 'pdf_editor'; fixture = 'pdf' },
+  @{ name = 'office'; route = 'office_editor'; fixture = 'office' },
+  @{ name = 'settings'; route = 'settings'; fixture = $null },
+  @{ name = 'palette'; route = 'palette'; fixture = $null },
+  @{ name = 'about'; route = 'about'; fixture = $null }
 )
 $widths = @(
   @{ label = '100'; width = 1200; height = 800 },
@@ -166,8 +184,81 @@ public static class QraftVisualWin32 {
   }
 }
 
+function Invoke-NshMatrix {
+  $exe = Resolve-RepoPath $NshExe
+  if (-not (Test-Path -LiteralPath $exe)) {
+    throw "NSH release exe missing: $exe (run nsh package + package-windows.mjs first)"
+  }
+  $processName = [System.IO.Path]::GetFileNameWithoutExtension($exe)
+  $captureScript = Join-Path $PSScriptRoot 'gpui-capture.ps1'
+  $fixtures = @{
+    editor = $txtFixture
+    markdown = $mdFixture
+    pdf = $pdfFixture
+    office = (Join-Path $root 'apps/desktop-nsh/assets/fixtures/sample.docx')
+  }
+  # 视觉矩阵专用隔离数据目录（显式测试目录，逐轮清空避免共享快照/最近使用漂移）。
+  $visualDataDir = Join-Path $env:APPDATA 'cn.wait.qraft.visual'
+  if ($visualDataDir -notlike '*\cn.wait.qraft.visual') { throw "unexpected visual data dir: $visualDataDir" }
+  if (Test-Path -LiteralPath $visualDataDir) { Remove-Item -LiteralPath $visualDataDir -Recurse -Force }
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  foreach ($scene in $nshScenes) {
+    foreach ($size in $widths) {
+      $out = Join-Path $outRoot ("nsh-{0}-{1}.png" -f $scene.name, $size.label)
+      $prefs = Join-Path $fixtureDir ("nsh-prefs-{0}-{1}.json" -f $scene.name, $size.label)
+      $config = Join-Path $fixtureDir ("nsh-config-{0}-{1}.json" -f $scene.name, $size.label)
+      $workspace = Join-Path $fixtureDir ("nsh-workspace-{0}-{1}.json" -f $scene.name, $size.label)
+      $prefsJson = '{"version":1,"language":"zh-CN","palette":"daylight","themeMode":"light","sidebarCollapsed":false,"favorites":[],"recents":[],"expandedCategories":[],"smartDetection":false,"updatedAt":4102444800000,"source":"visual"}'
+      [System.IO.File]::WriteAllText($prefs, $prefsJson, $utf8NoBom)
+      [System.IO.File]::WriteAllText($config, '{}', $utf8NoBom)
+      [System.IO.File]::WriteAllText($workspace, '{}', $utf8NoBom)
+      Get-Process -Name $processName -ErrorAction SilentlyContinue | Stop-Process -Force
+      Start-Sleep -Milliseconds 250
+      $env:QRAFT_APP_IDENTIFIER = 'cn.wait.qraft.visual'
+      $env:QRAFT_NSH_PREFS = $prefs
+      $env:QRAFT_NSH_CONFIG = $config
+      $env:QRAFT_NSH_WORKSPACE = $workspace
+      $env:QRAFT_NSH_ROUTE = $scene.route
+      $env:QRAFT_NSH_WINDOW_SIZE = "{0}x{1}" -f $size.width, $size.height
+      Remove-Item Env:QRAFT_NSH_SAMPLE -ErrorAction SilentlyContinue
+      $argList = @()
+      if ($scene.fixture) { $argList += @('--open', $fixtures[$scene.fixture]) }
+      if ($argList.Count -gt 0) {
+        $process = Start-Process -FilePath $exe -ArgumentList $argList -PassThru
+      } else {
+        $process = Start-Process -FilePath $exe -PassThru
+      }
+      try {
+        $deadline = (Get-Date).AddSeconds(30)
+        while ((Get-Date) -lt $deadline) {
+          Start-Sleep -Milliseconds 100
+          $process.Refresh()
+          if ($process.HasExited) { throw "NSH exited early ($($process.ExitCode))" }
+          if ($process.MainWindowHandle -ne 0) { break }
+        }
+        if ($process.MainWindowHandle -eq 0) { throw "NSH no main window ($($scene.name)/$($size.label))" }
+        Start-Sleep -Milliseconds 1400
+        & $captureScript -Out $out -ProcessName $processName | Out-Null
+      }
+      finally {
+        if (-not $process.HasExited) {
+          try { $process.CloseMainWindow() | Out-Null } catch { }
+          if (-not $process.WaitForExit(3000)) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+        }
+        Get-Process -Name $processName -ErrorAction SilentlyContinue | Stop-Process -Force
+        Start-Sleep -Milliseconds 250
+        Remove-Item Env:QRAFT_APP_IDENTIFIER, Env:QRAFT_NSH_PREFS, Env:QRAFT_NSH_CONFIG, Env:QRAFT_NSH_WORKSPACE, Env:QRAFT_NSH_ROUTE, Env:QRAFT_NSH_WINDOW_SIZE -ErrorAction SilentlyContinue
+      }
+      if (-not (Test-Path -LiteralPath $out)) { throw "Missing capture: $out" }
+      if ((Get-Item -LiteralPath $out).Length -lt 4096) { throw "Empty capture: $out" }
+      Write-Host ("captured {0} ({1} bytes)" -f $out, (Get-Item -LiteralPath $out).Length)
+    }
+  }
+}
+
 if ($Shell -eq 'all' -or $Shell -eq 'rune') { Invoke-RuneMatrix }
 if ($Shell -eq 'all' -or $Shell -eq 'gpui') { Invoke-GpuiMatrix }
+if ($Shell -eq 'all' -or $Shell -eq 'nsh') { Invoke-NshMatrix }
 
 if ($PromoteBaseline) {
   if ([string]::IsNullOrWhiteSpace($Baseline)) { $Baseline = 'dist/visual/baseline' }
@@ -181,8 +272,12 @@ if ($PromoteBaseline) {
 if (-not [string]::IsNullOrWhiteSpace($Baseline)) {
   $baselineRoot = Resolve-RepoPath $Baseline
   $rmseJson = Join-Path $outRoot 'rmse.json'
-  & (Join-Path $PSScriptRoot 'check-visual-rmse.ps1') `
-    -Baseline $baselineRoot -Current $outRoot -MaxRmsePct $MaxRmsePct `
-    -IgnoreRect $IgnoreRect -JsonOut $rmseJson
+  $rmseArgs = @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+    (Join-Path $PSScriptRoot 'check-visual-rmse.ps1'),
+    '-Baseline', $baselineRoot, '-Current', $outRoot, '-MaxRmsePct', $MaxRmsePct,
+    '-IgnoreRect', ($IgnoreRect -join ','), '-JsonOut', $rmseJson
+  )
+  & powershell @rmseArgs
   if ($LASTEXITCODE -ne 0) { throw 'visual RMSE gate failed' }
 }

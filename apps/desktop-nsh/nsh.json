@@ -33,6 +33,7 @@
     "math"
   ],
   "updater": {
-    "github": "mecoren/qraft"
+    "github": "mecoren/qraft",
+    "publicKey": "a/dP/9cSGIPNbq2mEXORP4z3pvNB88XkkFWddDAKmfs="
   }
 }

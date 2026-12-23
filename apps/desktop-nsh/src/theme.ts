@@ -17,7 +17,7 @@ export interface Rgba {
   a: number;
 }
 
-/** 解析 `#rrggbb` / `#rgb`。 */
+/** 解析 `#rrggbb` / `#rgb` / `#rrggbbaa`。 */
 export function parseHex(value: string): Rgba | null {
   const hex = value.trim().replace(/^#/, "");
   const expand = (part: string) => parseInt(part.length === 1 ? part + part : part, 16);
@@ -30,6 +30,14 @@ export function parseHex(value: string): Rgba | null {
       g: expand(hex.slice(2, 4)),
       b: expand(hex.slice(4, 6)),
       a: 1,
+    };
+  }
+  if (hex.length === 8) {
+    return {
+      r: expand(hex.slice(0, 2)),
+      g: expand(hex.slice(2, 4)),
+      b: expand(hex.slice(4, 6)),
+      a: expand(hex.slice(6, 8)) / 255,
     };
   }
   return null;
@@ -166,27 +174,76 @@ function luminance(color: Rgba): number {
   return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
 }
 
-/** 用自定义强调色覆盖主题 token（未提供或非法十六进制时保持 Linear 默认）。 */
+/** WCAG 2.x 相对亮度对比度（1–21）。传入十六进制字符串或解析后的颜色。 */
+export function contrastRatio(first: Rgba | string, second: Rgba | string): number {
+  const a = typeof first === "string" ? parseHex(first) : first;
+  const b = typeof second === "string" ? parseHex(second) : second;
+  if (!a || !b) return 1;
+  const l1 = luminance(a);
+  const l2 = luminance(b);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+/** 主按钮前景：在近白 / 近黑中选对比度更高者（WCAG ≥4.5:1）。 */
+export function accessibleForeground(accent: Rgba): Rgba {
+  const light = opaque(0xfafafb);
+  const dark = opaque(0x0e0e10);
+  return contrastRatio(accent, light) >= contrastRatio(accent, dark) ? light : dark;
+}
+
+/** 把强调色混亮 / 混暗到与背景 ≥3:1，作为焦点环（WCAG 2.4.11 非文本对比）。 */
+export function accessibleFocusRing(accent: Rgba, background: Rgba, dark: boolean): Rgba {
+  if (contrastRatio(accent, background) >= 3) return accent;
+  const target = dark ? opaque(0xffffff) : opaque(0x0e0e10);
+  for (let step = 1; step <= 20; step += 1) {
+    const mixed = mix(accent, target, step / 20);
+    if (contrastRatio(mixed, background) >= 3) return mixed;
+  }
+  return target;
+}
+
+function ensureReadable(color: Rgba, background: Rgba, min: number): Rgba {
+  if (contrastRatio(color, background) >= min) return color;
+  const target = luminance(background) > 0.4 ? opaque(0x0e0e10) : opaque(0xffffff);
+  for (let step = 1; step <= 20; step += 1) {
+    const mixed = mix(color, target, step / 20);
+    if (contrastRatio(mixed, background) >= min) return mixed;
+  }
+  return target;
+}
+
+/** 用自定义强调色覆盖主题 token（未提供或非法十六进制时保持基础色板，但仍校核前景与焦点环对比度）。 */
 export function accentTokens(
   base: Record<string, string>,
   dark: boolean,
   customAccent: string,
 ): Record<string, string> {
-  const accent = parseHex(customAccent);
-  if (!accent) return base;
-  const foreground = luminance(accent) > 0.55 ? opaque(0x0e0e10) : opaque(0xfafafb);
+  const custom = parseHex(customAccent);
+  const basePrimary = parseHex(base.primary ?? "") ?? opaque(0x5e6ad2);
+  const accent = custom ?? basePrimary;
+  const background =
+    parseHex(base.background ?? "") ?? (dark ? opaque(0x0e0e10) : opaque(0xf7f8fa));
+  const foreground = accessibleForeground(accent);
+  const ring = accessibleFocusRing(accent, background, dark);
   const ink = dark ? opaque(0xededef) : opaque(0x1c1c1f);
-  return {
+  const accentInk = custom
+    ? ensureReadable(mix(accent, ink, dark ? 0.35 : 0.15), background, 4.5)
+    : ensureReadable(parseHex(base["accent-ink"] ?? "") ?? basePrimary, background, 4.5);
+  const next: Record<string, string> = {
     ...base,
-    primary: toHex(accent),
     "primary-foreground": toHex(foreground),
-    ring: toHex(accent),
-    "sidebar-primary": toHex(accent),
+    ring: toHex(ring),
     "sidebar-primary-foreground": toHex(foreground),
-    "sidebar-ring": toHex(accent),
+    "sidebar-ring": toHex(ring),
+    "accent-ink": toHex(accentInk),
+  };
+  if (!custom) return next;
+  return {
+    ...next,
+    primary: toHex(accent),
+    "sidebar-primary": toHex(accent),
     accent: toHex({ ...accent, a: dark ? 0.16 : 0.12 }),
     "sidebar-accent": toHex({ ...accent, a: dark ? 0.2 : 0.16 }),
-    "accent-ink": toHex(mix(accent, ink, dark ? 0.35 : 0.15)),
     "card-hover-border": toHex(mix(accent, ink, 0.25)),
   };
 }
@@ -198,6 +255,27 @@ export function palettePreset(id: string): PalettePreset | null {
   return PALETTE_PRESETS.find((preset) => preset.id === key) ?? null;
 }
 
+/**
+ * 计算指定色板在亮 / 暗外观下的 token 集合。
+ * - `system`：亮色用 Daylight、暗色用 Obsidian（与 Tauri 系统档同口径）；
+ * - `preset:<id>`：固定预设（亮暗两套都使用该预设 token）；
+ * - `daylight`（Linear 默认）等旧 ID：亮用 Linear 亮色、暗用 Linear 暗色。
+ */
+export function paletteTokens(
+  paletteId: string,
+  dark: boolean,
+  customAccent = "",
+): Record<string, string> {
+  if (paletteId === "system") {
+    const preset = PALETTE_PRESETS.find((item) => item.id === (dark ? "obsidian" : "daylight"));
+    const base = preset ? preset.tokens : dark ? DARK_TOKENS : LIGHT_TOKENS;
+    return accentTokens(base, dark, customAccent);
+  }
+  const preset = palettePreset(paletteId);
+  if (preset) return accentTokens(preset.tokens, preset.mode === "dark", customAccent);
+  return accentTokens(dark ? DARK_TOKENS : LIGHT_TOKENS, dark, customAccent);
+}
+
 /** 把主题与字体族落到 NSH 主题（`setTheme`）；外观切换由 `setColorScheme` 驱动。 */
 export function applyThemeTokens(
   fontUi: string,
@@ -207,13 +285,6 @@ export function applyThemeTokens(
 ): void {
   const sans = fontUi.trim() || FONT_SANS_FAMILY;
   const mono = fontMono.trim() || FONT_MONO_FAMILY;
-  const preset = palettePreset(palette);
-  const light = preset
-    ? accentTokens(preset.tokens, preset.mode === "dark", customAccent)
-    : accentTokens(LIGHT_TOKENS, false, customAccent);
-  const dark = preset
-    ? accentTokens(preset.tokens, preset.mode === "dark", customAccent)
-    : accentTokens(DARK_TOKENS, true, customAccent);
   setTheme({
     cssVars: {
       theme: {
@@ -221,8 +292,8 @@ export function applyThemeTokens(
         "font-sans": sans,
         "font-mono": mono,
       },
-      light,
-      dark,
+      light: paletteTokens(palette, false, customAccent),
+      dark: paletteTokens(palette, true, customAccent),
     },
   });
 }

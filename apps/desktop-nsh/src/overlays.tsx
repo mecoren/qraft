@@ -120,7 +120,7 @@ function PaletteModal() {
         ? pick("操作", "Actions")
         : pick("工具", "Tools");
   return (
-    <DialogFrame width={PALETTE_WIDTH}>
+    <DialogFrame width={PALETTE_WIDTH} label={t("命令面板")}>
       <View class="p-3 shrink-0">
         <SmallField
           value={shell().paletteQuery}
@@ -368,7 +368,7 @@ function SearchModal() {
     );
   };
   return (
-    <DialogFrame width={SEARCH_WIDTH}>
+    <DialogFrame width={SEARCH_WIDTH} label={pick("搜索", "Search")}>
       <View class="p-3 shrink-0 flex-col gap-2">
         <SmallField
           value={shell().globalQuery}
@@ -631,7 +631,7 @@ function SearchModal() {
 function UpdateModal() {
   const status = () => shell().updateStatus;
   return (
-    <DialogFrame width={UPDATE_WIDTH}>
+    <DialogFrame width={UPDATE_WIDTH} label={t("检查更新")}>
       <View class="h-12 shrink-0 w-full flex-row items-center gap-2 px-4 border-b border-border">
         <Text class="flex-1 text-[15px] font-semibold text-foreground">{t("检查更新")}</Text>
         <Btn variant="icon" onPress={closeOverlay} accessibilityLabel={t("关闭")}>

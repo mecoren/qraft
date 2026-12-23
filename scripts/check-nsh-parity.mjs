@@ -521,7 +521,7 @@ check('N10 全量对齐与壳层增强', () => {
   if (!assets.includes('latest.json')) throw new Error('资产校验未覆盖 nsh/updater latest.json');
   const releaseFlow = read('.github/workflows/release-nsh.yml');
   if (!releaseFlow.includes('RELEASE_BASE_URL')) throw new Error('release-nsh.yml 未传 RELEASE_BASE_URL');
-  return '46 工具全专用视图 + RichEditor WYSIWYG/DiffView + 大文件/历史/目录树/拖拽/菜单 + nsh/updater + 虚拟历史/流式分析/批量另存 + 5 色板 + SBOM/latest.json';
+  return '46 工具全专用视图 + RichEditor WYSIWYG/DiffView + 大文件/历史/目录树/拖拽/菜单 + 7 色板+System + 语言服务/Office 版式 + 虚拟历史/流式分析/批量另存 + SBOM/latest.json';
 });
 
 check('N11 基准功能缺口补齐', () => {
@@ -608,20 +608,53 @@ check('发版脚本接线', () => {
     'apps/desktop-nsh/scripts/package-nsh-installer.ps1',
     'apps/desktop-nsh/scripts/nsh-installer.nsi',
     'scripts/nsh-perf.ps1',
+    'scripts/nsh-long-session.ps1',
     'scripts/check-nsh-release-assets.mjs',
     '.github/workflows/ci-nsh.yml',
     '.github/workflows/release-nsh.yml',
+    '.github/workflows/nsh-hosted-compile.yml',
   ]) {
     if (!existsSync(resolve(ROOT, path))) throw new Error(`缺少 ${path}`);
   }
   const pkg = read('apps/desktop-nsh/scripts/package-windows.mjs');
   if (!pkg.includes('nsh package')) throw new Error('package-windows.mjs 未调用 nsh package');
+  if (!pkg.includes('NSH_UPDATER_SECRET_KEY') || !pkg.includes('updater.publicKey')) {
+    throw new Error('package-windows.mjs 未强制 updater.publicKey / NSH_UPDATER_SECRET_KEY 签名校验');
+  }
+  if (!nshJson.updater?.publicKey) throw new Error('nsh.json 未配置 updater.publicKey');
+  const assetsCheck = read('scripts/check-nsh-release-assets.mjs');
+  if (!assetsCheck.includes('latest.json.sig')) {
+    throw new Error('check-nsh-release-assets.mjs 未校验 latest.json.sig');
+  }
+  const hosted = read('.github/workflows/nsh-hosted-compile.yml');
+  for (const marker of ['windows-latest', 'ubuntu-latest', 'macos-latest', 'cargo check --locked --all-targets']) {
+    if (!hosted.includes(marker)) throw new Error(`nsh-hosted-compile.yml 缺少 ${marker}`);
+  }
   const ci = read('.github/workflows/ci-nsh.yml');
-  for (const cmd of ['check-nsh-parity', 'cargo fmt', 'cargo clippy', 'cargo test', 'nsh check', 'nsh test', 'nsh build']) {
+  for (const cmd of [
+    'check-nsh-theme',
+    'check-nsh-ledger',
+    'check-nsh-parity',
+    'cargo fmt',
+    'cargo clippy',
+    'cargo test',
+    'nsh check',
+    'nsh test',
+    'nsh build',
+  ]) {
     if (!ci.includes(cmd)) throw new Error(`ci-nsh.yml 缺少 ${cmd}`);
   }
   const release = read('.github/workflows/release-nsh.yml');
-  for (const cmd of ['verify-release-tag', 'package-windows', 'package-nsh-installer', 'sha256sum -c', 'nsh package']) {
+  for (const cmd of [
+    'verify-release-tag',
+    'check-nsh-theme',
+    'check-nsh-ledger',
+    'package-windows',
+    'package-nsh-installer',
+    'sha256sum -c',
+    'nsh package',
+    'nsh.json 已配置 updater.publicKey',
+  ]) {
     if (!release.includes(cmd)) throw new Error(`release-nsh.yml 缺少 ${cmd}`);
   }
   for (const doc of [
@@ -630,10 +663,56 @@ check('发版脚本接线', () => {
     'prd/nsh-migration/01-release-process.md',
     'prd/nsh-migration/02-alignment-report.md',
     'prd/nsh-migration/03-verification-log.md',
+    'prd/nsh-migration/09-round61-fullscore-plan.md',
+    'prd/nsh-migration/10-capability-ledger.md',
+    'prd/nsh-migration/11-a11y-checklist.md',
+    'prd/nsh-migration/12-round61-verification.md',
   ]) {
     read(doc);
   }
-  return '7 处版本契约 + CI/Release workflow + nsh package/便携/安装器脚本 + 文档';
+  return '7 处版本契约 + CI/Release/hosted compile workflow + 签名清单门禁 + 长会话脚本 + 文档';
+});
+
+check('主题矩阵与 WCAG 对比度', () => {
+  const result = spawnSync(process.execPath, [resolve(ROOT, 'scripts/check-nsh-theme.mjs')], {
+    encoding: 'utf8',
+  });
+  if (result.status !== 0) {
+    throw new Error(result.stderr.trim() || result.stdout.trim() || 'check-nsh-theme 失败');
+  }
+  return result.stdout.trim().replace(/^nsh theme:\s*/, '');
+});
+
+check('能力台账 46/46', () => {
+  const result = spawnSync(process.execPath, [resolve(ROOT, 'scripts/check-nsh-ledger.mjs')], {
+    encoding: 'utf8',
+  });
+  if (result.status !== 0) {
+    throw new Error(result.stderr.trim() || result.stdout.trim() || 'check-nsh-ledger 失败');
+  }
+  return result.stdout.trim().replace(/^nsh ledger:\s*/, '');
+});
+
+check('视觉矩阵与 RMSE 门禁', () => {
+  const matrix = read('scripts/run-visual-matrix.ps1');
+  for (const marker of [
+    'Invoke-NshMatrix',
+    'QRAFT_NSH_ROUTE',
+    'QRAFT_NSH_WINDOW_SIZE',
+    'QRAFT_NSH_PREFS',
+    'gpui-capture.ps1',
+  ]) {
+    if (!matrix.includes(marker)) throw new Error(`run-visual-matrix.ps1 缺少 ${marker}`);
+  }
+  const workflow = read('.github/workflows/visual-regression.yml');
+  for (const marker of ['apps/desktop-nsh', 'Build NSH release package', 'run-visual-matrix.ps1 -Shell all']) {
+    if (!workflow.includes(marker)) throw new Error(`visual-regression.yml 缺少 ${marker}`);
+  }
+  const rmse = read('scripts/check-visual-rmse.ps1');
+  if (!rmse.includes('IgnoreRect') || !rmse.includes('SelfTest')) {
+    throw new Error('check-visual-rmse.ps1 缺少 IgnoreRect / SelfTest');
+  }
+  return 'NSH 8 场景 ×2 宽度 + PrintWindow 捕获 + RMSE（文本密度掩码）+ visual-regression CI';
 });
 
 check('临时/敏感产物不入库', () => {

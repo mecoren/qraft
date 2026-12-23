@@ -1,6 +1,6 @@
 //! 壳层：32 px 标题栏 + 侧栏 + 主区 + 浮层 / Toast + 快捷键 + 窗口与文件事件。
 
-import { Text, View, effect, keymap } from "nsh";
+import { Text, View, effect, keymap, signal } from "nsh";
 import { Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { Application, Window, currentWindow } from "nsh/desktop";
 
@@ -26,9 +26,11 @@ import {
   dismissToast,
   popoutRequest,
   refreshClipboardDetection,
+  setupCrossWindowSync,
   shell,
   shortcutsSignal,
   showHistory,
+  titlebarMenu,
   toastError,
   toggleOverlay,
   toggleSidebar,
@@ -206,6 +208,39 @@ export function registerShortcuts(): void {
         /* 平台保留组合忽略 */
       }
     }
+    // 菜单键盘操作：Alt+F / Alt+V 打开标题栏 File / View 菜单（随后方向键 + Enter 可选）。
+    try {
+      disposers.push(
+        keymap.bind("alt+f", () => {
+          const state = shell();
+          if (
+            state.overlay === null &&
+            state.view === "tool" &&
+            (state.currentTool === "text_editor" || state.currentTool === "markdown_editor")
+          ) {
+            titlebarMenu.set(titlebarMenu() === "file" ? null : "file");
+          }
+        }),
+      );
+    } catch {
+      /* 平台保留组合忽略 */
+    }
+    try {
+      disposers.push(
+        keymap.bind("alt+v", () => {
+          const state = shell();
+          if (
+            state.overlay === null &&
+            state.view === "tool" &&
+            state.currentTool === "text_editor"
+          ) {
+            titlebarMenu.set(titlebarMenu() === "view" ? null : "view");
+          }
+        }),
+      );
+    } catch {
+      /* 平台保留组合忽略 */
+    }
     return () => {
       for (const dispose of disposers) dispose();
     };
@@ -231,6 +266,7 @@ function openPopoutWindow(toolId: string): void {
 
 function PopoutRoot(props: { toolId: string }) {
   registerShortcuts();
+  setupCrossWindowSync();
   return (
     <View
       class="flex-1 w-full h-full flex-col overflow-hidden bg-background text-foreground font-sans"
@@ -244,6 +280,7 @@ function PopoutRoot(props: { toolId: string }) {
 /** 壳层根组件（主窗口内容）。 */
 export function App() {
   registerShortcuts();
+  setupCrossWindowSync();
   setupWindowState();
   setupPopoutHandling();
   setupLaunchHandling();
@@ -347,6 +384,15 @@ function setupWindowState(): void {
     const state = win.state();
     if (!state || restored) return;
     restored = true;
+    const sizeEnv = /^(\d+)x(\d+)$/i.exec(api.env("QRAFT_NSH_WINDOW_SIZE").trim());
+    if (sizeEnv) {
+      // 视觉矩阵 / 截图脚本固定窗口尺寸：跳过持久化窗口态，保证宽窄两档可复现。
+      win.setBounds({
+        size: { width: Number(sizeEnv[1]), height: Number(sizeEnv[2]) },
+        animated: false,
+      });
+      return;
+    }
     const saved = api.boot().windowState;
     if (!saved) return;
     const scale = state.scaleFactor || 1;
@@ -427,11 +473,21 @@ function TitlebarCenter() {
 function TitlebarToolMenus() {
   const tool = () =>
     shell().view === "tool" && shell().overlay === null ? shell().currentTool : null;
-  const trigger = (label: string, testID: string) => (
+  const trigger = (
+    label: string,
+    testID: string,
+    expanded: boolean,
+    onPress: () => void,
+  ) => (
     <View
-      class="h-6 px-2 flex-row items-center rounded-[5px] hover:bg-accent"
+      focusable
+      role="button"
+      class="h-6 px-2 flex-row items-center rounded-[5px] hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
       testID={testID}
       accessibilityLabel={label}
+      accessibilityState={{ expanded }}
+      accessibilityHint={pick("按 Enter 或方向键打开菜单", "Press Enter or arrow keys to open the menu")}
+      onPress={onPress}
     >
       <Text class="text-[12px] text-sidebar-foreground">{label}</Text>
     </View>
@@ -446,10 +502,21 @@ function TitlebarToolMenus() {
     </MenuItem>
   );
   return (
-    <View class="h-full shrink-0 flex-row items-center gap-0.5">
+    <View
+      class="h-full shrink-0 flex-row items-center gap-0.5"
+      role="menubar"
+      accessibilityLabel={pick("应用菜单", "Application menu")}
+    >
       <If when={tool() === "text_editor" || tool() === "markdown_editor"}>
         <Menu
-          trigger={trigger(pick("文件", "File"), "titlebar-menu-file")}
+          open={titlebarMenu() === "file"}
+          onOpenChange={({ open }) => titlebarMenu.set(open ? "file" : null)}
+          trigger={trigger(
+            pick("文件", "File"),
+            "titlebar-menu-file",
+            titlebarMenu() === "file",
+            () => titlebarMenu.set(titlebarMenu() === "file" ? null : "file"),
+          )}
           popupClass="rounded-[10px] border border-border bg-popover p-1 shadow-md min-w-[180px]"
           offset={4}
         >
@@ -490,7 +557,14 @@ function TitlebarToolMenus() {
       </If>
       <If when={tool() === "text_editor"}>
         <Menu
-          trigger={trigger(pick("视图", "View"), "titlebar-menu-view")}
+          open={titlebarMenu() === "view"}
+          onOpenChange={({ open }) => titlebarMenu.set(open ? "view" : null)}
+          trigger={trigger(
+            pick("视图", "View"),
+            "titlebar-menu-view",
+            titlebarMenu() === "view",
+            () => titlebarMenu.set(titlebarMenu() === "view" ? null : "view"),
+          )}
           popupClass="rounded-[10px] border border-border bg-popover p-1 shadow-md min-w-[180px]"
           offset={4}
         >

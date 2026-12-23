@@ -209,7 +209,29 @@ export function shortcutEscape(): void {
 
 /* ------------------------------- 环境变量钩子（验证 / 性能脚本） ------------------------------- */
 
-/** 启动路由钩子：`QRAFT_NSH_ROUTE` / `QRAFT_NSH_SAMPLE` / `QRAFT_NSH_POPOUT`。 */
+let smokeCycleRunning = false;
+
+/**
+ * 长会话冒烟：按目录顺序循环打开全部 46 工具（每次停留 80ms），
+ * 仅由 `QRAFT_NSH_SMOKE_CYCLE=<轮数>` 触发，供 `scripts/nsh-long-session.ps1` 采样 RSS 增长。
+ */
+async function runSmokeCycle(rounds: number): Promise<void> {
+  if (smokeCycleRunning) return;
+  smokeCycleRunning = true;
+  try {
+    const tools = api.boot().catalog.filter((entry) => !entry.special);
+    for (let round = 0; round < rounds; round += 1) {
+      for (const entry of tools) {
+        openTool(entry.id);
+        await new Promise((resolve) => setTimeout(resolve, 80));
+      }
+    }
+  } finally {
+    smokeCycleRunning = false;
+  }
+}
+
+/** 启动路由钩子：`QRAFT_NSH_ROUTE` / `QRAFT_NSH_SAMPLE` / `QRAFT_NSH_POPOUT` / `QRAFT_NSH_SMOKE_CYCLE`。 */
 export async function applyEnvRoute(): Promise<void> {
   const route = api.env("QRAFT_NSH_ROUTE").trim();
   if (route) {
@@ -255,5 +277,9 @@ export async function applyEnvRoute(): Promise<void> {
   if (popout && find(popout)) {
     openTool(popout);
     requestPopout(popout);
+  }
+  const smokeRounds = Number(api.env("QRAFT_NSH_SMOKE_CYCLE").trim());
+  if (Number.isFinite(smokeRounds) && smokeRounds > 0) {
+    void runSmokeCycle(Math.max(1, Math.min(3, Math.floor(smokeRounds))));
   }
 }

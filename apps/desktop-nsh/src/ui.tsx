@@ -63,16 +63,16 @@ export type BtnVariant = "default" | "primary" | "ghost" | "action" | "icon" | "
 
 const BTN_BASE: Record<BtnVariant, string> = {
   default:
-    "h-8 px-3 gap-1.5 rounded-[6px] border border-border bg-secondary text-[12px] font-medium text-secondary-foreground hover:bg-secondary-hover active:bg-border transition-colors",
+    "h-8 px-3 gap-1.5 rounded-[6px] border border-border bg-secondary text-[12px] font-medium text-secondary-foreground hover:bg-secondary-hover active:bg-border transition-colors focus-visible:ring-2 focus-visible:ring-ring",
   primary:
-    "h-8 px-3 gap-1.5 rounded-[6px] border border-primary bg-primary text-[12px] font-medium text-primary-foreground hover:opacity-90 active:opacity-85 transition-opacity",
+    "h-8 px-3 gap-1.5 rounded-[6px] border border-primary bg-primary text-[12px] font-medium text-primary-foreground hover:opacity-90 active:opacity-85 transition-opacity focus-visible:ring-2 focus-visible:ring-ring",
   ghost:
-    "h-8 px-2 gap-1.5 rounded-[6px] text-[12px] text-foreground hover:bg-accent active:bg-secondary transition-colors",
+    "h-8 px-2 gap-1.5 rounded-[6px] text-[12px] text-foreground hover:bg-accent active:bg-secondary transition-colors focus-visible:ring-2 focus-visible:ring-ring",
   action:
-    "h-7 px-2 gap-1 rounded-[6px] text-[12px] text-foreground hover:bg-accent active:bg-secondary transition-colors",
-  icon: "size-7 items-center justify-center rounded-[6px] hover:bg-accent active:bg-secondary transition-colors",
+    "h-7 px-2 gap-1 rounded-[6px] text-[12px] text-foreground hover:bg-accent active:bg-secondary transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+  icon: "size-7 items-center justify-center rounded-[6px] hover:bg-accent active:bg-secondary transition-colors focus-visible:ring-2 focus-visible:ring-ring",
   danger:
-    "h-8 px-3 gap-1.5 rounded-[6px] border border-border bg-secondary text-[12px] font-medium text-destructive hover:bg-destructive/10 active:bg-destructive/15 transition-colors",
+    "h-8 px-3 gap-1.5 rounded-[6px] border border-border bg-secondary text-[12px] font-medium text-destructive hover:bg-destructive/10 active:bg-destructive/15 transition-colors focus-visible:ring-2 focus-visible:ring-ring",
 };
 
 export function Btn(props: {
@@ -252,6 +252,7 @@ export function Card(props: { class?: string; style?: Record<string, unknown>; c
 export function DialogFrame(props: {
   width: number;
   height?: number;
+  label?: string;
   children?: JSX.Element | JSX.Element[];
 }) {
   return (
@@ -263,6 +264,8 @@ export function DialogFrame(props: {
         maxHeight: "88%",
         ...(props.height ? { height: props.height } : {}),
       }}
+      role="dialog"
+      accessibilityLabel={props.label ?? "Dialog"}
     >
       {props.children}
     </View>

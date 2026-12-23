@@ -932,6 +932,136 @@ fn legacy_hint(extension: &str) -> String {
     )
 }
 
+fn office_layout_json(layout: &crate::logic::office_layout::OfficeLayout) -> Value {
+    use crate::logic::office_layout::{Alignment, LayoutBlock, LayoutParagraph};
+
+    fn paragraph_json(paragraph: &LayoutParagraph) -> Value {
+        let align = match paragraph.align {
+            Alignment::Left => "left",
+            Alignment::Center => "center",
+            Alignment::Right => "right",
+            Alignment::Justify => "justify",
+        };
+        json!({
+            "level": paragraph.level,
+            "align": align,
+            "indentLeftTwips": paragraph.indent_left_twips,
+            "spaceBeforeTwips": paragraph.space_before_twips,
+            "spaceAfterTwips": paragraph.space_after_twips,
+            "list": paragraph.list,
+            "runs": paragraph.runs.iter().map(|run| json!({
+                "text": run.text,
+                "bold": run.style.bold,
+                "italic": run.style.italic,
+                "underline": run.style.underline,
+                "strike": run.style.strike,
+                "sizeHalfPoints": run.style.size_half_points,
+                "color": run.style.color,
+                "highlight": run.style.highlight,
+                "image": run.image,
+                "imageWidthPt": run.image_width_pt,
+                "imageHeightPt": run.image_height_pt,
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    let word = layout.word.as_ref().map(|word| {
+        let blocks: Vec<Value> = word
+            .blocks
+            .iter()
+            .map(|block| match block {
+                LayoutBlock::Paragraph(paragraph) => {
+                    let mut value = paragraph_json(paragraph);
+                    if let Value::Object(map) = &mut value {
+                        map.insert("kind".to_owned(), Value::String("paragraph".to_owned()));
+                    }
+                    value
+                }
+                LayoutBlock::Table { rows } => json!({
+                    "kind": "table",
+                    "rows": rows
+                        .iter()
+                        .map(|row| {
+                            row.iter()
+                                .map(|cell| {
+                                    json!({
+                                        "span": cell.span,
+                                        "shading": cell.shading,
+                                        "paragraphs": cell
+                                            .paragraphs
+                                            .iter()
+                                            .map(paragraph_json)
+                                            .collect::<Vec<_>>(),
+                                    })
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .collect::<Vec<_>>(),
+                }),
+            })
+            .collect();
+        let images: serde_json::Map<String, Value> = word
+            .images
+            .iter()
+            .map(|(key, image)| {
+                let mime = if image.bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+                    "image/png"
+                } else if image.bytes.starts_with(&[0xFF, 0xD8]) {
+                    "image/jpeg"
+                } else if image.bytes.starts_with(b"GIF8") {
+                    "image/gif"
+                } else if image.bytes.len() > 12 && &image.bytes[8..12] == b"WEBP" {
+                    "image/webp"
+                } else if image.bytes.starts_with(b"<svg") || image.bytes.starts_with(b"<?xml") {
+                    "image/svg+xml"
+                } else {
+                    "image/png"
+                };
+                use base64::Engine as _;
+                let data = base64::engine::general_purpose::STANDARD.encode(&image.bytes);
+                (
+                    key.clone(),
+                    json!({
+                        "dataUri": format!("data:{mime};base64,{data}"),
+                        "alt": image.alt,
+                    }),
+                )
+            })
+            .collect();
+        json!({
+            "truncated": word.truncated,
+            "blocks": blocks,
+            "images": images,
+        })
+    });
+    let sheets: Vec<Value> = layout
+        .sheets
+        .iter()
+        .map(|sheet| {
+            json!({
+                "colWidths": sheet.col_widths,
+                "merges": sheet
+                    .merges
+                    .iter()
+                    .map(|merge| json!({
+                        "row": merge.row,
+                        "col": merge.col,
+                        "rowSpan": merge.row_span,
+                        "colSpan": merge.col_span,
+                    }))
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    json!({ "word": word, "sheets": sheets })
+}
+
+fn office_layout_for(bytes: &[u8], extension: &str) -> Value {
+    crate::logic::office_layout::parse_office_layout(bytes, extension)
+        .as_ref()
+        .map_or(Value::Null, office_layout_json)
+}
+
 /// 打开本地 Office 文件，返回标签数据（字节留在 Rust 会话表）。
 ///
 /// # Errors
@@ -977,6 +1107,7 @@ pub fn office_open(path: &Path) -> Result<Value, String> {
     let id = next_id();
     let bytes_len = bytes.len();
     let title = files::file_title(path);
+    let layout = office_layout_for(&bytes, &extension);
     lock(office_store()).insert(
         id,
         OfficeState {
@@ -993,6 +1124,7 @@ pub fn office_open(path: &Path) -> Result<Value, String> {
         "format": format,
         "bytesLen": bytes_len,
         "data": data,
+        "layout": layout,
         "sheetIndex": 0,
         "selectedCell": [0, 0],
         "modified": false,
@@ -1078,6 +1210,7 @@ pub fn office_save(tab_id: u64, out_path: &Path, data: &OfficeDataDto) -> Result
     let bytes_len = bytes.len();
     let title = files::file_title(out_path);
     let extension = files::extension_of(out_path);
+    let layout = office_layout_for(&bytes, &extension);
     {
         let mut store = lock(office_store());
         if let Some(state) = store.get_mut(&tab_id) {
@@ -1091,6 +1224,7 @@ pub fn office_save(tab_id: u64, out_path: &Path, data: &OfficeDataDto) -> Result
         "bytesLen": bytes_len,
         "title": title,
         "extension": extension,
+        "layout": layout,
     }))
 }
 
@@ -1202,6 +1336,80 @@ mod tests {
         let text = office_plain_text(id, &data);
         assert!(!text.trim().is_empty());
         office_close(id);
+    }
+
+    #[test]
+    fn office_layout_exposes_word_styles_tables_images_and_sheet_merges() {
+        use std::io::Write as _;
+
+        fn zip_bytes(files: &[(&str, &[u8])]) -> Vec<u8> {
+            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            let options = zip::write::SimpleFileOptions::default();
+            for (name, content) in files {
+                writer.start_file(*name, options).expect("start zip entry");
+                writer.write_all(content).expect("write zip entry");
+            }
+            writer.finish().expect("finish zip").into_inner()
+        }
+
+        let styles = r#"<?xml version="1.0"?>
+<w:styles xmlns:w="w"><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:rPr><w:b/><w:color w:val="1F4E79"/><w:sz w:val="32"/></w:rPr></w:style></w:styles>"#;
+        let rels = r#"<?xml version="1.0"?>
+<Relationships><Relationship Id="rId5" Type="image" Target="media/pic.png"/></Relationships>"#;
+        let document = r#"<?xml version="1.0"?>
+<w:document xmlns:w="w" xmlns:r="r" xmlns:wp="wp" xmlns:a="a"><w:body>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:jc w:val="center"/></w:pPr><w:r><w:t>标题</w:t></w:r></w:p>
+<w:p><w:pPr><w:ind w:left="360"/><w:spacing w:before="120" w:after="60"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="28"/><w:color w:val="C00000"/></w:rPr><w:t>粗体</w:t></w:r><w:r><w:t xml:space="preserve"> 普通</w:t></w:r></w:p>
+<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:drawing><wp:extent cx="1270000" cy="635000"/><wp:docPr descr="示意图"/><a:blip r:embed="rId5"/></w:drawing></w:r></w:p>
+<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:shd w:fill="DDEBF7"/></w:tcPr><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+</w:body></w:document>"#;
+        let docx = zip_bytes(&[
+            ("word/document.xml", document.as_bytes()),
+            ("word/styles.xml", styles.as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/media/pic.png", b"PNGDATA"),
+        ]);
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("layout.docx");
+        std::fs::write(&path, &docx).expect("write fixture");
+        let payload = office_open(&path).expect("open docx");
+        let word = &payload["layout"]["word"];
+        let blocks = word["blocks"].as_array().expect("blocks");
+        assert_eq!(blocks.len(), 4, "{blocks:?}");
+        assert_eq!(blocks[0]["kind"], "paragraph");
+        assert_eq!(blocks[0]["level"], 1);
+        assert_eq!(blocks[0]["align"], "center");
+        assert_eq!(blocks[0]["runs"][0]["bold"], true);
+        assert_eq!(blocks[0]["runs"][0]["color"], "#1F4E79");
+        assert_eq!(blocks[1]["indentLeftTwips"], 360);
+        assert_eq!(blocks[1]["runs"][0]["sizeHalfPoints"], 28);
+        let image_key = blocks[2]["runs"][0]["image"].as_str().expect("image key");
+        let image_uri = word["images"][image_key]["dataUri"]
+            .as_str()
+            .expect("image uri");
+        assert!(image_uri.starts_with("data:image/png;base64,"));
+        assert_eq!(blocks[3]["kind"], "table");
+        assert_eq!(blocks[3]["rows"][0][0]["span"], 2);
+        assert_eq!(blocks[3]["rows"][0][0]["shading"], "#DDEBF7");
+        let payload_id = payload["id"].as_u64().expect("id");
+        office_close(payload_id);
+
+        let workbook = r#"<?xml version="1.0"?>
+<workbook xmlns="x" xmlns:r="r"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
+        let rels = r#"<?xml version="1.0"?>
+<Relationships><Relationship Id="rId1" Type="ws" Target="worksheets/sheet1.xml"/></Relationships>"#;
+        let sheet = r#"<?xml version="1.0"?>
+<worksheet xmlns="x"><cols><col min="1" max="2" width="18.5"/><col min="3" max="3" width="6"/></cols>
+<mergeCells count="1"><mergeCell ref="A1:C1"/></mergeCells><sheetData/></worksheet>"#;
+        let xlsx = zip_bytes(&[
+            ("xl/workbook.xml", workbook.as_bytes()),
+            ("xl/_rels/workbook.xml.rels", rels.as_bytes()),
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+        ]);
+        let layout = office_layout_for(&xlsx, "xlsx");
+        assert_eq!(layout["sheets"][0]["colWidths"], json!([18.5, 18.5, 6.0]));
+        assert_eq!(layout["sheets"][0]["merges"][0]["row"], 0);
+        assert_eq!(layout["sheets"][0]["merges"][0]["colSpan"], 3);
     }
 
     #[test]

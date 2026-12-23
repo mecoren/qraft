@@ -474,6 +474,136 @@ fn body_u64(body: &Value, key: &str) -> u64 {
     body.get(key).and_then(Value::as_u64).unwrap_or(0)
 }
 
+/* ------------------------------- 编辑器语言服务 ------------------------------- */
+
+fn utf16_to_byte(text: &str, offset: usize) -> usize {
+    let mut units = 0_usize;
+    for (byte, ch) in text.char_indices() {
+        if units >= offset {
+            return byte;
+        }
+        units += ch.len_utf16();
+    }
+    text.len()
+}
+
+fn symbol_json(symbol: &crate::logic::lang_service::DocumentSymbol) -> Value {
+    json!({
+        "name": symbol.name,
+        "kind": symbol.kind.label(),
+        "line": symbol.line,
+        "column": symbol.column,
+    })
+}
+
+/// 编辑器语言服务（同步小请求，不经异步路由线程池）：符号 / 定义 / 语义补全 / 诊断 / hover。
+fn lang_service_value(body: &Value) -> Value {
+    use crate::logic::lang_service::{
+        DiagnosticSeverity, definition_for, diagnostics, document_symbols, identifier_at,
+        semantic_completions,
+    };
+    let action = body_str(body, "action");
+    let text = body_str(body, "text");
+    let language = body.get("language").and_then(Value::as_str);
+    let offset = utf16_to_byte(text, usize::try_from(body_u64(body, "offset")).unwrap_or(0));
+    match action {
+        "analyze" => {
+            let symbols: Vec<Value> = document_symbols(text, language)
+                .iter()
+                .map(symbol_json)
+                .collect();
+            let diagnostics: Vec<Value> = diagnostics(text, language)
+                .into_iter()
+                .map(|diag| {
+                    json!({
+                        "line": diag.line,
+                        "column": diag.column,
+                        "message": diag.message,
+                        "severity": match diag.severity {
+                            DiagnosticSeverity::Error => "error",
+                            DiagnosticSeverity::Warning => "warning",
+                        },
+                    })
+                })
+                .collect();
+            json!({ "symbols": symbols, "diagnostics": diagnostics })
+        }
+        "symbols" => {
+            let symbols: Vec<Value> = document_symbols(text, language)
+                .iter()
+                .map(symbol_json)
+                .collect();
+            json!({ "symbols": symbols })
+        }
+        "diagnostics" => {
+            let items: Vec<Value> = diagnostics(text, language)
+                .into_iter()
+                .map(|diag| {
+                    json!({
+                        "line": diag.line,
+                        "column": diag.column,
+                        "message": diag.message,
+                        "severity": match diag.severity {
+                            DiagnosticSeverity::Error => "error",
+                            DiagnosticSeverity::Warning => "warning",
+                        },
+                    })
+                })
+                .collect();
+            json!({ "diagnostics": items })
+        }
+        "definition" => {
+            let found = definition_for(text, offset, language);
+            json!({ "definition": found.as_ref().map(symbol_json) })
+        }
+        "completions" => {
+            let limit = usize::try_from(body_u64(body, "limit"))
+                .unwrap_or(50)
+                .clamp(1, 200);
+            let symbols = document_symbols(text, language);
+            let items: Vec<Value> = semantic_completions(text, offset, language, limit)
+                .into_iter()
+                .map(|name| {
+                    let kind = symbols
+                        .iter()
+                        .find(|symbol| symbol.name == name)
+                        .map_or("keyword", |symbol| symbol.kind.label());
+                    json!({ "label": name, "kind": kind })
+                })
+                .collect();
+            json!({ "items": items })
+        }
+        "hover" => {
+            let Some((_, _, name)) = identifier_at(text, offset) else {
+                return json!({ "hover": null });
+            };
+            let symbol = document_symbols(text, language)
+                .into_iter()
+                .find(|symbol| symbol.name == name);
+            let def = definition_for(text, offset, language);
+            let info = symbol.as_ref().or(def.as_ref());
+            let references = text.matches(name).count();
+            json!({
+                "hover": {
+                    "name": name,
+                    "kind": info.map_or("text", |item| item.kind.label()),
+                    "line": info.map_or(0, |item| item.line),
+                    "column": info.map_or(0, |item| item.column),
+                    "references": references,
+                }
+            })
+        }
+        _ => json!({ "error": "unknown action" }),
+    }
+}
+
+/// 同步语言服务入口：`request` 为 JSON 字符串，返回 JSON 字符串。
+#[must_use]
+pub fn lang_service(request: &str) -> String {
+    let value: Value = serde_json::from_str(request).unwrap_or_else(|_| json!({}));
+    lang_service_value(&value).to_string()
+}
+
 fn file_mtime_ms(path: &Path) -> u64 {
     std::fs::metadata(path)
         .ok()
@@ -631,6 +761,7 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
         serde_json::from_str(&body).map_err(|error| format!("请求体不是 JSON: {error}"))?
     };
     match route.as_str() {
+        "editor.language" => Ok(lang_service_value(&body_value).to_string()),
         "tools.run" => Ok(run_tool(&body_value).await?.to_string()),
         "tools.smoke" => {
             let value = blocking(smoke_tools)

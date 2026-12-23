@@ -216,6 +216,63 @@ export type OfficeDataDto =
   | { kind: "slides"; truncated: boolean; slides: SlideDto[] }
   | { kind: "text"; text: string };
 
+export interface OfficeRunLayout {
+  text: string;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  sizeHalfPoints: number | null;
+  color: string | null;
+  highlight: string | null;
+  image: string | null;
+  imageWidthPt: number | null;
+  imageHeightPt: number | null;
+}
+
+export interface OfficeParagraphLayout {
+  level: number;
+  align: "left" | "center" | "right" | "justify";
+  indentLeftTwips: number;
+  spaceBeforeTwips: number;
+  spaceAfterTwips: number;
+  list: boolean;
+  runs: OfficeRunLayout[];
+}
+
+export interface OfficeTableCellLayout {
+  span: number;
+  shading: string | null;
+  paragraphs: OfficeParagraphLayout[];
+}
+
+export type OfficeLayoutBlock =
+  | ({ kind: "paragraph" } & OfficeParagraphLayout)
+  | { kind: "table"; rows: OfficeTableCellLayout[][] };
+
+export interface OfficeWordLayout {
+  truncated: boolean;
+  blocks: OfficeLayoutBlock[];
+  images: Record<string, { dataUri: string; alt: string }>;
+}
+
+export interface OfficeMergeLayout {
+  row: number;
+  col: number;
+  rowSpan: number;
+  colSpan: number;
+}
+
+export interface OfficeSheetLayout {
+  colWidths: number[];
+  merges: OfficeMergeLayout[];
+}
+
+export interface OfficeLayoutDto {
+  word: OfficeWordLayout | null;
+  sheets: OfficeSheetLayout[];
+}
+
 export interface OfficeTabPayload {
   id: number;
   path: string | null;
@@ -224,6 +281,7 @@ export interface OfficeTabPayload {
   format: "word" | "sheet" | "slides" | "legacy";
   bytesLen: number;
   data: OfficeDataDto;
+  layout?: OfficeLayoutDto | null;
   sheetIndex: number;
   selectedCell: [number, number];
   modified: boolean;

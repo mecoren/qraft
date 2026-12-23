@@ -13,6 +13,7 @@ on:
     paths:
       - 'apps/desktop-gpui/**'
       - 'apps/desktop-rune/src/**'
+      - 'apps/desktop-nsh/**'
       - 'scripts/run-visual-matrix.ps1'
       - 'scripts/check-visual-rmse.ps1'
       - 'scripts/gpui-capture.ps1'
@@ -27,7 +28,7 @@ concurrency:
 
 jobs:
   visual:
-    name: GPUI/Rune visual matrix
+    name: GPUI/Rune/NSH visual matrix
     runs-on: [self-hosted, rune-dev]
     timeout-minutes: 90
     steps:
@@ -49,7 +50,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: dist/visual/baseline
-          key: qraft-visual-baseline-v1
+          key: qraft-visual-baseline-v2
 
       - name: Build GPUI release
         shell: bash
@@ -60,6 +61,22 @@ jobs:
         shell: bash
         working-directory: apps/desktop-rune
         run: cargo build --bin qraft-rune --locked
+
+      - name: Install nsh 0.10.1
+        shell: bash
+        run: |
+          if ! command -v nsh >/dev/null 2>&1 || ! nsh --version | grep -q '0\.10\.1'; then
+            cargo install nsh-cli --version 0.10.1 --locked --force
+          fi
+          nsh --version
+
+      - name: Build NSH release package
+        shell: bash
+        run: |
+          cd apps/desktop-nsh
+          nsh package --target windows --out .nsh/out
+          cd ../..
+          node apps/desktop-nsh/scripts/package-windows.mjs --skip-build --package-dir apps/desktop-nsh/.nsh/out/Qraft --out-dir dist/nsh
 
       - name: 'Capture matrix (baseline miss: promote + verify)'
         if: steps.baseline.outputs.cache-hit != 'true'
@@ -78,7 +95,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: dist/visual/baseline
-          key: qraft-visual-baseline-v1
+          key: qraft-visual-baseline-v2
 
       - name: Upload RMSE report
         if: always()

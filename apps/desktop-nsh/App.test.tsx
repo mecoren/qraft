@@ -1,6 +1,19 @@
 import { Qraft } from "qraft-native";
 import { expect, open, test } from "nsh/test";
 
+import { PALETTE_PRESETS } from "./src/palettes";
+import { applySyncedPrefs, shell } from "./src/state";
+import { contrastRatio, paletteTokens } from "./src/theme";
+import {
+  bracketMarks,
+  editorDiagnostics,
+  languageCompletionItems,
+  languageDefinition,
+  languageHover,
+  mergeEditorCompletions,
+  minimapRows,
+  stickyScopeAt,
+} from "./src/workspaces/editor-language";
 import { editorWordCompletions } from "./src/workspaces/editor";
 
 const DESKTOP = { width: 1200, height: 800, platform: "windows" as const };
@@ -180,6 +193,10 @@ test("office workspace opens docx via drop and edits a paragraph", async () => {
   await app.dropFiles("id:app-root", [fixtureUrl("sample.docx")]);
   await app.waitFor("id:office-save");
   expect(app.texts()).toContain("sample.docx");
+  await app.waitFor("id:office-word-layout");
+  expect(app.texts()).toContain("Qraft Office sample");
+  await app.press("id:office-view-edit");
+  await app.waitFor("id:office-paragraph-0");
   await app.type("id:office-paragraph-0", " Edited");
   await app.waitUntil(() => app.texts().some((text) => text.includes("未保存")));
 });
@@ -694,6 +711,9 @@ test("office workspace shows details and confirms dirty close", async () => {
   await app.dropFiles("id:app-root", [fixtureUrl("sample.docx")]);
   await app.waitFor("id:office-save");
   await app.waitFor("id:office-detail");
+  await app.waitFor("id:office-word-layout");
+  await app.press("id:office-view-edit");
+  await app.waitFor("id:office-paragraph-0");
   await app.type("id:office-paragraph-0", " Edited");
   await app.waitUntil(() => app.texts().some((text) => text.includes("未保存")));
   await app.press("id:tab-close-0");
@@ -1104,20 +1124,155 @@ test("editor menus, naming case, large file streaming and history compare work",
   await deleteTempFixture(histPath);
 });
 
+test("theme palettes cover seven presets and meet wcag contrast thresholds", async () => {
+  expect(PALETTE_PRESETS.length).toBeGreaterThanOrEqual(7);
+  const ids = PALETTE_PRESETS.map((preset) => preset.id);
+  expect(new Set(ids).size).toBe(ids.length);
+  for (const preset of PALETTE_PRESETS) {
+    const tokens = paletteTokens(`preset:${preset.id}`, preset.mode === "dark");
+    expect(tokens["foreground"]).toBeDefined();
+    expect(contrastRatio(tokens.foreground, tokens.background)).toBeGreaterThanOrEqual(7);
+    expect(contrastRatio(tokens["muted-foreground"], tokens.background)).toBeGreaterThanOrEqual(
+      4.5,
+    );
+    expect(contrastRatio(tokens["primary-foreground"], tokens.primary)).toBeGreaterThanOrEqual(
+      4.5,
+    );
+    for (const key of ["destructive", "warning", "success"]) {
+      expect(contrastRatio(tokens[key], tokens.background)).toBeGreaterThanOrEqual(3);
+    }
+    expect(contrastRatio(tokens.ring, tokens.background)).toBeGreaterThanOrEqual(3);
+  }
+  const systemLight = paletteTokens("system", false);
+  const systemDark = paletteTokens("system", true);
+  expect(systemLight.background.toLowerCase().startsWith("#fafcff")).toBe(true);
+  expect(systemDark.background.toLowerCase().startsWith("#0b0d12")).toBe(true);
+  // 高亮自定义强调色（黄）在亮底上会自动混暗焦点环，主按钮前景按对比度取深墨色。
+  const custom = paletteTokens("daylight", false, "#FFFF00");
+  expect(contrastRatio(custom.ring, custom.background)).toBeGreaterThanOrEqual(3);
+  expect(contrastRatio(custom["primary-foreground"], custom.primary)).toBeGreaterThanOrEqual(4.5);
+});
+
+test("editor language service provides symbols, definition, completions, diagnostics and hover", async () => {
+  const rust = "fn format_json() {}\nfn main() {\n  fo\n  format_json();\n}\n";
+  const completions = languageCompletionItems(rust, "rust", rust.indexOf("fo\n") + 2, 10);
+  expect(completions[0]?.label).toBe("format_json");
+  const hover = languageHover(rust, "rust", rust.indexOf("main") + 1);
+  expect(hover?.name).toBe("main");
+  expect(hover?.kind).toBe("fn");
+  expect(hover?.references ?? 0).toBeGreaterThanOrEqual(1);
+  const definition = languageDefinition(rust, "rust", rust.indexOf("format_json();") + 3);
+  expect(definition?.name).toBe("format_json");
+  expect(definition?.line).toBe(1);
+  const diagnostics = editorDiagnostics("fn main() {\n  let x = (1;\n}\n", "rust");
+  expect(diagnostics.length).toBeGreaterThan(0);
+  expect(diagnostics[0]?.severity).toBe("error");
+  const merged = mergeEditorCompletions(
+    [{ label: "format_json", kind: "fn" }],
+    [{ label: "formatter", kind: "text", insertText: "formatter" }],
+    "fo",
+    10,
+  );
+  expect(merged[0]?.label).toBe("format_json");
+  expect(merged[0]?.kind).toBe("function");
+  expect(bracketMarks("fn main() { (1) }").length).toBeGreaterThanOrEqual(4);
+  expect(minimapRows("line\n".repeat(120), 10).length).toBe(10);
+  const scope = stickyScopeAt([{ name: "main", kind: "fn", line: 1, column: 1 }], 3);
+  expect(scope?.name).toBe("main");
+});
+
+test("cross-window session sync applies remote prefs patch", async () => {
+  applySyncedPrefs({
+    favorites: ["base64_codec"],
+    recents: ["base64_codec"],
+    palette: "preset:nord",
+    themeMode: "dark",
+    language: "en-US",
+    fontScale: "large",
+    shortcuts: { toggle_sidebar: "Ctrl+Shift+B" },
+  });
+  expect(shell().favorites).toEqual(["base64_codec"]);
+  expect(shell().palette).toBe("preset:nord");
+  expect(shell().language).toBe("en-US");
+  expect(shell().shortcuts.toggle_sidebar).toBe("Ctrl+Shift+B");
+  applySyncedPrefs({
+    favorites: [],
+    recents: [],
+    palette: "daylight",
+    themeMode: "light",
+    language: "zh-CN",
+    fontScale: "standard",
+    shortcuts: { toggle_sidebar: "Ctrl+B" },
+  });
+  expect(shell().favorites).toEqual([]);
+  expect(shell().language).toBe("zh-CN");
+});
+
+test("titlebar menus open from keyboard and expose accessible items", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.press("id:sidebar-category-editor");
+  await app.waitFor("id:sidebar-tool-text_editor");
+  await app.press("id:sidebar-tool-text_editor");
+  await app.waitFor("id:editor-workspace");
+  await app.keyboard.press("alt+f");
+  await app.waitFor("id:titlebar-file-new");
+  expect(app.shows("id:titlebar-file-new")).toBe(true);
+  await app.keyboard.press("escape");
+  await app.keyboard.press("alt+v");
+  await app.waitFor("id:titlebar-view-sidebar");
+  await app.press("id:titlebar-view-sidebar");
+  await app.waitFor("id:editor-workspace");
+  await app.press("id:sidebar-category-editor");
+});
+
+test("editor workspace wires diagnostics badge, sticky scope and minimap", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.press("id:sidebar-category-editor");
+  await app.waitFor("id:sidebar-tool-text_editor");
+  await app.press("id:sidebar-tool-text_editor");
+  await app.waitFor("id:editor-workspace");
+  expect(app.shows("id:editor-minimap")).toBe(true);
+  expect(app.shows("id:editor-diagnostics-badge")).toBe(true);
+  await app.clear("id:editor-workspace");
+  await app.type("id:editor-workspace", "fn main() { let x = (1; }");
+  await app.press("id:editor-format-trigger");
+  await app.waitFor("id:editor-format-popover");
+  await app.press("id:editor-language-trigger");
+  await app.wait(120);
+  await app.press("text:Rust");
+  await app.waitUntil(() => {
+    const badge = app.texts().find((text) => text.includes("diagnostics") || text.includes("诊断"));
+    return typeof badge === "string" && /[1-9]/.test(badge);
+  });
+  expect(app.shows("id:editor-sticky-scope")).toBe(true);
+  await app.keyboard.press("escape");
+  await app.press("id:sidebar-category-editor");
+});
+
 test("settings palette presets and virtualized history list work", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await app.keyboard.press("ctrl+,");
   await app.waitFor("id:settings-nav-theme");
   await app.press("id:settings-nav-theme");
+  expect(app.shows("id:palette-system")).toBe(true);
   await app.press("id:palette-obsidian");
   await app.waitUntil(() =>
     (app.viewStyle("id:app-root")?.backgroundColor ?? "").startsWith("#0b0d12"),
+  );
+  await app.press("id:palette-nord");
+  await app.waitUntil(() =>
+    (app.viewStyle("id:app-root")?.backgroundColor ?? "").startsWith("#0f141c"),
+  );
+  await app.press("id:palette-sepia");
+  await app.waitUntil(() =>
+    (app.viewStyle("id:app-root")?.backgroundColor ?? "").startsWith("#f6f1e7"),
   );
   await app.press("id:palette-linear");
   await app.press("id:theme-mode-light");
   await app.waitUntil(() =>
     (app.viewStyle("id:app-root")?.backgroundColor ?? "").startsWith("#f7f8fa"),
   );
+  await app.press("id:palette-system");
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.shows("id:overlay-scrim"));
   await app.keyboard.press("ctrl+h");

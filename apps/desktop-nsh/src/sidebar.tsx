@@ -45,6 +45,8 @@ export function Sidebar() {
         "w-14 items-center": collapsedForWindow(),
         "w-56": !collapsedForWindow(),
       }}
+      role="navigation"
+      accessibilityLabel={pick("主导航", "Main navigation")}
       testID="sidebar"
     >
       <If when={collapsedForWindow()} else={<SidebarExpanded />}>
@@ -269,10 +271,13 @@ function NavRow(props: {
   const colors = rowColors(props.active);
   return (
     <View
-      class={`relative w-full h-8 flex-row items-center gap-2 rounded-[6px] ${colors.bg} hover:bg-accent active:bg-secondary transition-colors`}
+      focusable
+      role="button"
+      class={`relative w-full h-8 flex-row items-center gap-2 rounded-[6px] ${colors.bg} hover:bg-accent active:bg-secondary transition-colors focus-visible:ring-2 focus-visible:ring-ring`}
       style={{ paddingLeft: 8, paddingRight: 8, transitionDuration: motionMs(167) }}
       onPress={props.onPress}
       accessibilityLabel={props.label}
+      accessibilityState={{ selected: props.active }}
       testID={props.testID ?? `sidebar-nav-${props.label}`}
     >
       <Icon name={props.icon} size={16} color={colors.fg} />
@@ -298,10 +303,13 @@ function CategoryRow(props: {
 }) {
   return (
     <View
-      class="relative w-full h-8 flex-row items-center gap-2 rounded-[6px] hover:bg-accent active:bg-secondary transition-colors"
+      focusable
+      role="button"
+      class="relative w-full h-8 flex-row items-center gap-2 rounded-[6px] hover:bg-accent active:bg-secondary transition-colors focus-visible:ring-2 focus-visible:ring-ring"
       style={{ paddingLeft: 8, paddingRight: 8, transitionDuration: motionMs(167) }}
       onPress={props.onPress}
       accessibilityLabel={props.label}
+      accessibilityState={{ expanded: props.expanded }}
       testID={props.testID}
     >
       <Icon name={props.icon} size={16} color="sidebar-foreground" />
@@ -323,7 +331,9 @@ function ToolRow(props: {
   const favoriteIndex = () => shell().favorites.indexOf(entry.id);
   const row = (
     <View
-      class={`relative w-full h-8 flex-row items-center gap-2 rounded-[6px] hover:bg-accent active:bg-secondary transition-colors ${
+      focusable
+      role="button"
+      class={`relative w-full h-8 flex-row items-center gap-2 rounded-[6px] hover:bg-accent active:bg-secondary transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
         props.active() ? "bg-sidebar-accent" : ""
       }`}
       style={{
@@ -333,6 +343,7 @@ function ToolRow(props: {
       }}
       onPress={() => openTool(entry.id)}
       accessibilityLabel={displayName(entry)}
+      accessibilityState={{ selected: props.active() }}
       testID={`sidebar-tool-${entry.id}`}
     >
       <Icon

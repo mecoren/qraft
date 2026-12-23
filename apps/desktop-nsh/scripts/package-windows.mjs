@@ -116,6 +116,14 @@ const updateArchiveOut = join(outDir, updateArchiveName);
 if (resolve(updateSource) !== resolve(updateArchiveOut)) cpSync(updateSource, updateArchiveOut);
 
 const updaterSecretKey = process.env.NSH_UPDATER_SECRET_KEY?.trim();
+const nshConfigForUpdate = JSON.parse(readFileSync(join(appRoot, 'nsh.json'), 'utf8'));
+const hasUpdaterPublicKey = Boolean(nshConfigForUpdate.updater?.publicKey);
+if (hasUpdaterPublicKey && !updaterSecretKey) {
+  console.error(
+    'nsh.json 已配置 updater.publicKey：打包更新清单必须设置 NSH_UPDATER_SECRET_KEY=<secret 文件路径>（CI 用仓库 Secret 注入），拒绝生成 unsigned 清单',
+  );
+  process.exit(1);
+}
 const latestJsonPath = join(outDir, 'latest.json');
 const signaturePath = join(outDir, 'latest.json.sig');
 rmSync(signaturePath, { force: true });
@@ -133,8 +141,8 @@ if (updaterSecretKey) {
 }
 manifestArgs.push(updateArchiveOut);
 execFileSync('nsh', manifestArgs, { cwd: appRoot, stdio: 'inherit' });
-if (updaterSecretKey && !existsSync(signaturePath)) {
-  console.error('已配置 NSH_UPDATER_SECRET_KEY，但 nsh update-manifest 未生成 latest.json.sig');
+if ((updaterSecretKey || hasUpdaterPublicKey) && !existsSync(signaturePath)) {
+  console.error('已配置 NSH_UPDATER_SECRET_KEY / updater.publicKey，但 nsh update-manifest 未生成 latest.json.sig');
   process.exit(1);
 }
 

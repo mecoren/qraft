@@ -153,7 +153,7 @@ const SETTINGS_SECTIONS: Array<[string, string, string]> = [
 
 export function SettingsModal() {
   return (
-    <DialogFrame width={SETTINGS_WIDTH} height={SETTINGS_HEIGHT}>
+    <DialogFrame width={SETTINGS_WIDTH} height={SETTINGS_HEIGHT} label={t("设置")}>
       <View class="h-12 shrink-0 w-full flex-row items-center gap-2 px-4 border-b border-border">
         <Text class="flex-1 text-[15px] font-semibold text-foreground">{t("设置")}</Text>
         <Btn variant="icon" onPress={closeOverlay} accessibilityLabel={t("关闭")}>
@@ -165,12 +165,15 @@ export function SettingsModal() {
           <Each of={SETTINGS_SECTIONS} key={(section) => section[0]}>
             {(section) => (
               <View
+                focusable
+                role="button"
                 classList={{
                   "bg-sidebar-accent": shell().settingsSection === section()[0],
                 }}
-                class="w-full h-[34px] px-2 flex-row items-center gap-2 rounded-[6px] hover:bg-accent"
+                class="w-full h-[34px] px-2 flex-row items-center gap-2 rounded-[6px] hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                 onPress={() => setSettingsSection(section()[0])}
                 accessibilityLabel={t(section()[2])}
+                accessibilityState={{ selected: shell().settingsSection === section()[0] }}
                 testID={`settings-nav-${section()[0]}`}
               >
                 <Icon
@@ -313,11 +316,21 @@ function ThemeSection() {
       <PreferenceRow
         title={pick("预设色板", "Preset palette")}
         summary={pick(
-          "5 套与 Tauri 同源色板（Linear 为当前默认外观）",
-          "Five palettes shared with Tauri (Linear remains the default)",
+          "7 套预设 + 跟随系统 + 自定义强调色（Linear 为当前默认外观）",
+          "Seven presets + Follow system + custom accent (Linear remains the default)",
         )}
       >
         <View class="flex-row items-center flex-wrap gap-1">
+          <Btn
+            onPress={() => setPalettePreset("system")}
+            classList={{
+              "border-primary bg-sidebar-accent": shell().palette === "system",
+            }}
+            class="h-6 px-2 rounded-[6px] border border-border"
+            testID="palette-system"
+          >
+            <Text class="text-[11px] text-foreground">{pick("跟随系统", "System")}</Text>
+          </Btn>
           <Btn
             onPress={() => setPalettePreset("daylight")}
             classList={{
@@ -1071,7 +1084,7 @@ export function AboutModal() {
     return ABOUT_SECTIONS.some(([id]) => id === current) ? current : "info";
   };
   return (
-    <DialogFrame width={ABOUT_WIDTH + 180} height={620}>
+    <DialogFrame width={ABOUT_WIDTH + 180} height={620} label={t("关于")}>
       <View class="h-12 shrink-0 w-full flex-row items-center gap-2 px-4 border-b border-border">
         <Text class="flex-1 text-[15px] font-semibold text-foreground">{t("关于")}</Text>
         <Btn variant="icon" onPress={closeOverlay} accessibilityLabel={t("chrome.about.close_aria")}>
@@ -1083,12 +1096,15 @@ export function AboutModal() {
           <Each of={ABOUT_SECTIONS} key={(item) => item[0]}>
             {(item) => (
               <View
+                focusable
+                role="button"
                 classList={{
                   "bg-sidebar-accent": section() === item()[0],
                 }}
-                class="w-full h-[34px] px-2 flex-row items-center gap-2 rounded-[6px] hover:bg-accent"
+                class="w-full h-[34px] px-2 flex-row items-center gap-2 rounded-[6px] hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                 onPress={() => setAboutSection(item()[0])}
                 accessibilityLabel={t(item()[2])}
+                accessibilityState={{ selected: section() === item()[0] }}
                 testID={`about-nav-${item()[0]}`}
               >
                 <Icon

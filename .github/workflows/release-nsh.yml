@@ -36,7 +36,10 @@ jobs:
         run: node scripts/verify-release-tag.mjs "$GITHUB_REF_NAME"
 
       - name: Static parity gate
-        run: node scripts/check-nsh-parity.mjs
+        run: |
+          node scripts/check-nsh-theme.mjs
+          node scripts/check-nsh-ledger.mjs
+          node scripts/check-nsh-parity.mjs
 
   build-windows:
     name: NSH Windows package
@@ -114,13 +117,13 @@ jobs:
         env:
           NSH_UPDATER_SIGNING_KEY: ${{ secrets.NSH_UPDATER_SECRET_KEY }}
         run: |
-          if [ -n "$NSH_UPDATER_SIGNING_KEY" ]; then
-            printf '%s' "$NSH_UPDATER_SIGNING_KEY" > "$RUNNER_TEMP/nsh-updater.secret"
-            chmod 600 "$RUNNER_TEMP/nsh-updater.secret"
-            echo "NSH_UPDATER_SECRET_KEY=$RUNNER_TEMP/nsh-updater.secret" >> "$GITHUB_ENV"
-          else
-            echo "NSH_UPDATER_SECRET_KEY 未配置：更新清单保持 unsigned" >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$NSH_UPDATER_SIGNING_KEY" ]; then
+            echo "::error::nsh.json 已配置 updater.publicKey；Release 必须配置仓库 Secret NSH_UPDATER_SECRET_KEY"
+            exit 1
           fi
+          printf '%s' "$NSH_UPDATER_SIGNING_KEY" > "$RUNNER_TEMP/nsh-updater.secret"
+          chmod 600 "$RUNNER_TEMP/nsh-updater.secret"
+          echo "NSH_UPDATER_SECRET_KEY=$RUNNER_TEMP/nsh-updater.secret" >> "$GITHUB_ENV"
 
       - name: Package portable
         env:

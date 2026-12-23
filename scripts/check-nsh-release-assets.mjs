@@ -92,6 +92,10 @@ if (existsSync(signaturePath) && !listed.has('latest.json.sig')) {
 if (existsSync(signaturePath) && readFileSync(signaturePath, 'utf8').trim() === '') {
   failures.push('latest.json.sig 为空');
 }
+const nshConfig = JSON.parse(readFileSync(join(root, 'apps/desktop-nsh/nsh.json'), 'utf8'));
+if (nshConfig.updater?.publicKey && !existsSync(signaturePath)) {
+  failures.push('nsh.json 已配置 updater.publicKey 但缺少 latest.json.sig');
+}
 if (existsSync(latestPath)) {
   try {
     const latest = JSON.parse(readFileSync(latestPath, 'utf8'));

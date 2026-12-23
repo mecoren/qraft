@@ -1,0 +1,58 @@
+name: NSH hosted compile
+
+# 跨平台编译诊断矩阵（第 61 轮）：Windows / Ubuntu / macOS runner 对 qraft-native
+# 做 `cargo check --locked --all-targets`，尽早发现跨平台条件编译回归。
+# 正式发布资产仍为 Windows x64：非 Windows 目标只有对应 nsh 后端 runner 验收后才产出，
+# 因此 ubuntu / macos 两行标记 continue-on-error（诊断信号，不阻断主分支）。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/desktop-nsh/ext/**'
+      - 'crates/**'
+      - '.github/workflows/nsh-hosted-compile.yml'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nsh-hosted-compile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    name: NSH ext compile (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            strict: true
+          - os: ubuntu-latest
+            strict: false
+          - os: macos-latest
+            strict: false
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ !matrix.strict }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-nsh/ext/qraft-native -> target
+          key: nsh-hosted-${{ matrix.os }}
+          cache-on-failure: true
+
+      - name: Cargo check (ext, all targets)
+        working-directory: ./apps/desktop-nsh/ext/qraft-native
+        run: cargo check --locked --all-targets

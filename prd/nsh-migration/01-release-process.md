@@ -30,18 +30,20 @@
 nsh --version                         # 期望 nsh 0.10.1
 
 # 1. 静态对齐门禁
+node scripts/check-nsh-theme.mjs
+node scripts/check-nsh-ledger.mjs
 node scripts/check-nsh-parity.mjs
 
 # 2. Rust nshm（ext/qraft-native）
 cd apps/desktop-nsh/ext/qraft-native
 cargo fmt -- --check
 cargo clippy --all-targets -- -D warnings
-cargo test --locked                   # 263 项：含 46 工具样例冒烟、PDF/Office/Markdown、偏好契约与 N10 路由
+cargo test --locked                   # 276 项：含共享 lang_service/office_layout、46 工具样例冒烟、PDF/Office/Markdown、偏好契约与 N10/第 61 轮路由
 
 # 3. TSX 壳
 cd ../..
 nsh check                             # tsc（含 .nsh/types 生成）+ ext cargo check
-nsh test                              # nsh/test + Rust 测试（294 项：Rust 263 + TSX 31）；需隔离数据目录（见下）
+nsh test                              # nsh/test + Rust 测试（319 项：Rust 276 + TSX 43）；需隔离数据目录（见下）
 nsh build --release                   # 打包 TSX bundle 字节码
 ```
 
@@ -75,26 +77,33 @@ nsh test
 | 校验和 | `SHA256SUMS.txt` | 覆盖 `Qraft/Qraft.exe`、`Qraft/nsh/app.json`、便携 zip、更新归档、`latest.json`、`latest-nsh.json`、SBOM / 安装器 |
 
 - 便携 zip 内为应用目录内容（`Qraft.exe` + `nsh/` + `VERSION.txt`），解压即可运行。
-- 更新清单签名：离线执行 `nsh keygen <name>` 生成 `.secret`/`.pub`；仅把 `.pub` 写入 `nsh.json` 的
-  `updater.publicKey`，发布环境通过 `NSH_UPDATER_SECRET_KEY` 指向 `.secret` 文件。打包脚本在配置该
-  环境变量时给 `nsh update-manifest` 传 `--key`，校验 `latest.json.sig` 已生成并纳入 `SHA256SUMS.txt`；
-  未配置时保持 unsigned 清单（与当前发布状态一致），`check-nsh-release-assets` 在签名文件存在时校验其
-  已登记且非空。
+- 更新清单签名：离线执行 `nsh keygen <name>` 生成 `.secret`/`.pub`；仅把 `.pub` 内容写入 `nsh.json` 的
+  `updater.publicKey`（第 61 轮已配置公钥，对应私钥只保存在离线密钥文件并通过 CI 仓库 Secret
+  `NSH_UPDATER_SECRET_KEY` 注入，禁止入库）。打包时配置 `NSH_UPDATER_SECRET_KEY=<secret 路径>` 后
+  `package-windows.mjs` 给 `nsh update-manifest` 传 `--key`，校验 `latest.json.sig` 已生成并纳入
+  `SHA256SUMS.txt`；未配置密钥时 `nsh update-manifest` 会按 `nsh.json` 规则拒绝生成 unsigned 清单。
+  `check-nsh-release-assets` 在签名文件存在时校验其已登记且非空；本地签名/验签链路已用
+  `NSH_UPDATER_SECRET_KEY` 实跑，真实 GitHub Release 下载→验签→安装仍需发布端到端执行（外部 gate）。
 - 安装器未签名，不写 HKLM，不改默认打开方式；只写 HKCU OpenWithProgids
   （ProgID `Qraft.Nsh`，40 扩展名，与 GPUI / Tauri 对齐），卸载时对称移除。
-- 其他平台（Linux/macOS/ARM64）需对应 nsh 后端 runner 验收，当前不产出资产。
+- 平台编译矩阵：`.github/workflows/nsh-hosted-compile.yml` 在 Windows / Ubuntu / macOS runner
+  对 `ext/qraft-native` 做 `cargo check --locked --all-targets`（非 Windows 为诊断性
+  `continue-on-error`，用于尽早发现跨平台编译回归）；正式发布资产当前仍为 Windows x64，
+  Linux/macOS/ARM64 需对应 nsh 后端 runner 验收后产出。
 
 ## 4. 测试验收
 
 发版 job 在构建后强制执行：
 
-1. `cargo test --release --locked`（`ext/qraft-native`：263 单测 + 共享纯逻辑 + 46 工具样例冒烟）
-2. `nsh check` + `nsh test`（TSX 31 用例 + Rust 263 用例 = 294 通过）
-3. `check-nsh-parity` 与 `verify-release-tag` 静态门禁
+1. `cargo test --release --locked`（`ext/qraft-native`：276 单测 + 共享纯逻辑 + 46 工具样例冒烟）
+2. `nsh check` + `nsh test`（TSX 43 用例 + Rust 276 用例 = 319 通过）
+3. `check-nsh-theme` / `check-nsh-ledger` / `check-nsh-parity`（16/16）与 `verify-release-tag` 静态门禁
 4. `nsh package --target windows --out .nsh/out` 生成应用目录与更新归档
-5. 打包后 `sha256sum -c SHA256SUMS.txt` 复算校验和；`check-nsh-release-assets.mjs` 验 manifest/zip/更新归档/SBOM
+5. `NSH_UPDATER_SECRET_KEY` → `nsh update-manifest --key` 生成签名 `latest.json.sig`；打包后
+   `sha256sum -c SHA256SUMS.txt` 复算校验和；`check-nsh-release-assets.mjs` 验 manifest/zip/更新归档/SBOM/签名清单
 6. 发布前人工核对：深色/亮色主题、中/英语言、设置/更新弹窗/工作区/工具执行截图走查；
-   本地性能脚本 `scripts/nsh-perf.ps1` 记录启动 / RSS / 空闲 CPU（指向 `dist/nsh/Qraft/Qraft.exe`）。
+   本地性能脚本 `scripts/nsh-perf.ps1` 记录启动 / RSS / 空闲 CPU（指向 `dist/nsh/Qraft/Qraft.exe`）、
+   `scripts/nsh-long-session.ps1 -Enforce` 记录 46 工具多轮长会话 RSS 稳态增长、`run-visual-matrix.ps1 -Shell nsh` 校验视觉矩阵
 
 ## 5. 灰度发布（rc）
 
@@ -120,8 +129,9 @@ nsh test
 
 - **发布资产缺陷**：删除对应 tag / Release 资产，重打 `v<x.y.z+1>` 或 `-rc.N+1`；不原地覆盖
   已发布 tag。
-- **更新清单错误**：回滚 `latest.json` / `latest-nsh.json` 指向上一版资产；未配置 `updater.publicKey`
-  时 nsh 清单不验签，签名密钥接入后错误清单会导致验签拒绝（应用保持原版本），影响面可控。
+- **更新清单错误**：回滚 `latest.json` / `latest-nsh.json` 指向上一版资产；已配置 `updater.publicKey`
+  时错误/未签名清单会被客户端验签拒绝（应用保持原版本），发布环境缺 `NSH_UPDATER_SECRET_KEY`
+  时打包脚本 fail-fast，不会产出 unsigned 清单。
 - **文件关联问题**：设置 → 常规「撤销文件关联」或卸载器对称删除
   `HKCU\Software\Classes\Qraft.Nsh` 与 40 扩展名 OpenWithProgids。
 - **本地数据兼容**：`config.json` / `history.jsonl` / `prefs.json` / `editor-workspace.json`

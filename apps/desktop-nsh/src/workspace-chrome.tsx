@@ -142,13 +142,14 @@ export function TabStrip(props: {
                 props.active === tab().id
                   ? "border-card-hover-border bg-sidebar-accent text-foreground"
                   : "border-transparent text-muted-foreground"
-              } hover:bg-accent transition-colors`}
+              } hover:bg-accent transition-colors focus-visible:ring-2 focus-visible:ring-ring`}
               style={{ transitionDuration: motionMs(167) }}
               onPress={() => props.onSelect(tab().id)}
               onAuxClick={(event) => {
                 if (event.button === "middle") props.onClose?.(tab().id);
               }}
               role="tab"
+              focusable
               accessibilityState={{ selected: props.active === tab().id }}
               accessibilityLabel={tab().title}
               testID={`tab-item-${index()}`}

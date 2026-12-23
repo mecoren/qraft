@@ -1,6 +1,6 @@
 //! 壳层全局状态：路由、侧栏、收藏 / 最近、浮层、Toast、更新检查与偏好持久化。
 
-import { Clipboard, appInfo, setColorScheme, setFontScale, windowSize } from "nsh";
+import { Clipboard, Storage, appInfo, setColorScheme, setFontScale, windowSize } from "nsh";
 import { signal } from "nsh";
 import {
   checkForUpdate,
@@ -114,6 +114,9 @@ const initialLang = setLang(PREFS.language || "zh-CN");
 /** popout 请求：ToolHeader 只写入 id，由壳层（shell）打开独立窗口渲染工具。 */
 export const popoutRequest = signal<string | null>(null);
 
+/** 标题栏菜单（File / View）当前打开项：菜单触发器与 Alt+F / Alt+V 共用。 */
+export const titlebarMenu = signal<"file" | "view" | null>(null);
+
 /** 快捷键表独立信号：仅快捷键变更时触发重新绑定（不随其它壳层状态高频重跑）。 */
 export const shortcutsSignal = signal<Record<string, string>>({
   ...SHORTCUT_DEFAULTS,
@@ -204,9 +207,138 @@ function update(patch: Partial<ShellState>): void {
 }
 
 function persistPrefs(patch: Record<string, unknown>): void {
+  broadcastSession(patch);
   void api.request("shell.update_prefs", patch).catch(() => {
     /* 偏好落盘失败不阻塞交互，与旧壳一致 */
   });
+}
+
+/* ------------------------------- 跨窗状态同步 ------------------------------- */
+
+const SYNC_KEY = "qraft.session.sync.v1";
+let syncSequence = 0;
+
+function broadcastSession(patch: Record<string, unknown>): void {
+  try {
+    if (typeof Storage === "undefined" || typeof Storage.setItem !== "function") return;
+    syncSequence += 1;
+    const payload = { rev: Date.now() * 1000 + (syncSequence % 1000), patch };
+    void Storage.setItem(SYNC_KEY, JSON.stringify(payload)).catch(() => {
+      /* 存储配额 / 平台拒绝时仅保留本地持久化 */
+    });
+  } catch {
+    /* 跨窗同步不可用时不影响本地操作 */
+  }
+}
+
+function asStringArray(value: unknown): string[] | null {
+  return Array.isArray(value) && value.every((item) => typeof item === "string")
+    ? (value as string[])
+    : null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 合并另一个窗口（popout / 主窗）广播的偏好补丁：更新信号、主题、语言、字体与快捷键。
+ * 不再次落盘或广播，避免双向回声；供 Storage `change` 事件与单测调用。
+ */
+export function applySyncedPrefs(patch: Record<string, unknown>): void {
+  const next: Partial<ShellState> = {};
+  const strings = [
+    "palette",
+    "themeMode",
+    "fontUi",
+    "fontMono",
+    "fontScale",
+    "fontWeight",
+    "customAccent",
+  ] as const;
+  for (const key of strings) {
+    if (typeof patch[key] === "string") next[key] = patch[key] as string;
+  }
+  const booleans = ["sidebarCollapsed", "animations", "smartDetection", "confirmOnClear"] as const;
+  for (const key of booleans) {
+    if (typeof patch[key] === "boolean") next[key] = patch[key] as boolean;
+  }
+  if (typeof patch.maxHistory === "number" && Number.isFinite(patch.maxHistory)) {
+    next.maxHistory = patch.maxHistory;
+  }
+  const arrays: Array<"favorites" | "recents" | "expandedCategories"> = [
+    "favorites",
+    "recents",
+    "expandedCategories",
+  ];
+  for (const key of arrays) {
+    const list = asStringArray(patch[key]);
+    if (list) next[key] = list;
+  }
+  if (isRecord(patch.editorDisplay)) {
+    next.editorDisplay = { ...shell().editorDisplay, ...(patch.editorDisplay as Partial<api.EditorDisplayPrefs>) };
+  }
+  if (isRecord(patch.namingConvention)) {
+    next.namingConvention = {
+      ...shell().namingConvention,
+      ...(patch.namingConvention as Partial<api.NamingConventionPrefs>),
+    };
+  }
+  if (isRecord(patch.jsonIndent)) {
+    next.jsonIndent = { ...shell().jsonIndent, ...(patch.jsonIndent as Partial<api.JsonIndentPrefs>) };
+  }
+  let nextShortcuts: Record<string, string> | null = null;
+  if (isRecord(patch.shortcuts)) {
+    nextShortcuts = { ...shell().shortcuts };
+    for (const [key, value] of Object.entries(patch.shortcuts)) {
+      if (typeof value === "string") nextShortcuts[key] = value;
+    }
+    next.shortcuts = nextShortcuts;
+  }
+  if (typeof patch.language === "string") {
+    next.language = setLang(patch.language);
+  }
+  if (Object.keys(next).length === 0) return;
+  update(next);
+  if (
+    typeof patch.palette === "string" ||
+    typeof patch.themeMode === "string" ||
+    typeof patch.fontUi === "string" ||
+    typeof patch.fontMono === "string" ||
+    typeof patch.customAccent === "string"
+  ) {
+    const state = shell();
+    applyThemeTokens(state.fontUi, state.fontMono, state.customAccent, state.palette);
+    applyColorScheme(state.themeMode);
+  }
+  if (typeof patch.fontScale === "string") {
+    setFontScale(fontSizeScale(patch.fontScale));
+  }
+  if (nextShortcuts) shortcutsSignal.set(nextShortcuts);
+}
+
+let syncSetupDone = false;
+
+/** 监听其它窗口广播的偏好变更（popout 状态回写）；每个窗口注册一次。 */
+export function setupCrossWindowSync(): void {
+  if (syncSetupDone) return;
+  syncSetupDone = true;
+  try {
+    if (typeof Storage === "undefined" || typeof Storage.on !== "function") return;
+    Storage.on("change", (event) => {
+      if (event.key !== SYNC_KEY || !event.value) return;
+      try {
+        const payload = JSON.parse(event.value) as { patch?: unknown };
+        if (isRecord(payload) && isRecord(payload.patch)) {
+          applySyncedPrefs(payload.patch);
+        }
+      } catch {
+        /* 忽略无法解析的广播 */
+      }
+    });
+  } catch {
+    /* 平台不支持 Storage 事件时退回单窗模式 */
+  }
 }
 
 /* ------------------------------- Toast ------------------------------- */
@@ -290,10 +422,11 @@ export function setThemeMode(mode: string): void {
   persistPrefs({ themeMode: mode });
 }
 
-/** 切换预设色板（`preset:<id>`）；`daylight` 等旧 ID 表示 Linear 默认外观。 */
+/** 切换预设色板（`preset:<id>` / `system`）；`daylight` 等旧 ID 表示 Linear 默认外观。 */
 export function setPalettePreset(paletteId: string): void {
   const preset = palettePreset(paletteId);
-  const themeMode = preset ? preset.mode : shell().themeMode;
+  const themeMode =
+    paletteId === "system" ? "system" : preset ? preset.mode : shell().themeMode;
   update({ palette: paletteId, themeMode });
   applyThemeTokens(shell().fontUi, shell().fontMono, shell().customAccent, paletteId);
   applyColorScheme(themeMode);

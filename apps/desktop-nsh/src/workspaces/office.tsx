@@ -1,10 +1,21 @@
-//! Office 工作区：docx / xlsx / pptx 多文档标签、Word 段落编辑与写回、
-//! 工作表单元格编辑与 xlsx 导出、幻灯片大纲、文本 / CSV 导出。
+//! Office 工作区：docx / xlsx / pptx 多文档标签、Word 版式还原（标题/对齐/缩进/间距/
+//! 字符样式/表格跨列底纹/嵌入图片）与段落编辑写回、工作表列宽/合并单元格、幻灯片大纲、
+//! 文本 / CSV 导出。
 
-import { Clipboard, Scroll, Text, View, signal } from "nsh";
+import { Clipboard, Image, Scroll, Text, View, signal } from "nsh";
 
 import * as api from "../api";
-import type { CatalogEntry, OfficeDataDto, OfficeTabPayload } from "../api";
+import type {
+  CatalogEntry,
+  OfficeDataDto,
+  OfficeLayoutDto,
+  OfficeParagraphLayout,
+  OfficeRunLayout,
+  OfficeSheetLayout,
+  OfficeTabPayload,
+  OfficeTableCellLayout,
+  OfficeWordLayout,
+} from "../api";
 import { pick, t } from "../i18n";
 import { toast, toastError } from "../state";
 import { Btn, Icon, SmallField } from "../ui";
@@ -28,6 +39,8 @@ export interface OfficeTab {
   format: OfficeTabPayload["format"];
   bytesLen: number;
   data: OfficeDataDto;
+  layout: OfficeLayoutDto | null;
+  viewMode: "layout" | "edit";
   sheetIndex: number;
   selectedCell: [number, number];
   modified: boolean;
@@ -102,6 +115,8 @@ export async function openOfficePath(path: string): Promise<void> {
       format: payload.format,
       bytesLen: payload.bytesLen,
       data: payload.data,
+      layout: payload.layout ?? null,
+      viewMode: payload.layout?.word ? "layout" : "edit",
       sheetIndex: payload.sheetIndex,
       selectedCell: payload.selectedCell,
       modified: payload.modified,
@@ -184,6 +199,10 @@ function selectSheet(tabId: number, sheetIndex: number): void {
 
 function selectCell(tabId: number, row: number, col: number): void {
   patchTab(tabId, () => ({ selectedCell: [row, col] }));
+}
+
+function setOfficeViewMode(tabId: number, mode: "layout" | "edit"): void {
+  patchTab(tabId, () => ({ viewMode: mode }));
 }
 
 function setWordParagraph(tabId: number, index: number, value: string): void {
@@ -346,7 +365,12 @@ async function writeOfficeTo(tabId: number, path: string, closeAfter = false): P
   const tab = officeState().tabs.find((item) => item.id === tabId);
   if (!tab) return;
   try {
-    const result = await api.request<{ bytesLen: number; title: string; extension: string }>(
+    const result = await api.request<{
+      bytesLen: number;
+      title: string;
+      extension: string;
+      layout?: OfficeLayoutDto | null;
+    }>(
       "office.save",
       { tabId, path, data: tab.data },
     );
@@ -356,6 +380,7 @@ async function writeOfficeTo(tabId: number, path: string, closeAfter = false): P
       bytesLen: result.bytesLen,
       modified: false,
       ...(result.extension ? { extension: result.extension } : {}),
+      ...(result.layout !== undefined ? { layout: result.layout } : {}),
     }));
     toast("success", t("已保存"));
     if (closeAfter) closeOfficeNow(tabId);
@@ -524,6 +549,26 @@ function OfficeToolbar(props: { tab: () => OfficeTab | undefined }) {
           }}
         />
       </If>
+      <If when={props.tab()?.data.kind === "word" && props.tab()?.layout?.word !== null && props.tab()?.layout?.word !== undefined}>
+        <ActionButton
+          label={pick("版式", "Layout")}
+          active={props.tab()?.viewMode === "layout"}
+          onPress={() => {
+            const current = props.tab();
+            if (current) setOfficeViewMode(current.id, "layout");
+          }}
+          testID="office-view-layout"
+        />
+        <ActionButton
+          label={pick("段落", "Paragraphs")}
+          active={props.tab()?.viewMode === "edit"}
+          onPress={() => {
+            const current = props.tab();
+            if (current) setOfficeViewMode(current.id, "edit");
+          }}
+          testID="office-view-edit"
+        />
+      </If>
       <View class="flex-1" />
       <Text class="text-[12px] font-mono text-muted-foreground">
         {`${formatLabel(props.tab()?.format ?? "legacy")} · .${props.tab()?.extension ?? ""}`}
@@ -558,7 +603,202 @@ function OfficeBody(props: { tabId: number }) {
   );
 }
 
+function cssHex(value: string | null | undefined): string | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (trimmed.startsWith("#")) return trimmed;
+  return /^[0-9a-fA-F]{6}$/.test(trimmed) ? `#${trimmed}` : undefined;
+}
+
+function WordRunView(props: {
+  run: OfficeRunLayout;
+  images: OfficeWordLayout["images"];
+  headingSize: number | null;
+}) {
+  const run = props.run;
+  if (run.image) {
+    const image = props.images[run.image];
+    if (image) {
+      const width = Math.max(32, Math.min(480, Math.round((run.imageWidthPt ?? 180) * 1.333)));
+      const ratio =
+        run.imageWidthPt && run.imageHeightPt && run.imageWidthPt > 0
+          ? run.imageHeightPt / run.imageWidthPt
+          : 0.6;
+      const height = Math.max(24, Math.round(width * ratio));
+      return <Image src={image.dataUri} style={{ width, height, marginRight: 4 }} />;
+    }
+    return <Text class="text-[12px] text-muted-foreground">{`[${run.text || "image"}]`}</Text>;
+  }
+  const size = run.sizeHalfPoints
+    ? Math.max(9, Math.min(40, run.sizeHalfPoints / 2))
+    : (props.headingSize ?? 12);
+  const classes = [
+    "text-foreground",
+    run.bold ? "font-semibold" : "",
+    run.italic ? "italic" : "",
+    run.underline ? "underline" : "",
+    run.strike ? "line-through" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <Text
+      class={classes}
+      style={{
+        fontSize: size,
+        lineHeight: size + 6,
+        ...(run.color ? { color: cssHex(run.color) } : {}),
+        ...(run.highlight ? { backgroundColor: cssHex(run.highlight) } : {}),
+      }}
+    >
+      {run.text}
+    </Text>
+  );
+}
+
+function WordParagraphLayoutView(props: {
+  paragraph: OfficeParagraphLayout;
+  images: OfficeWordLayout["images"];
+  testID?: string;
+}) {
+  const paragraph = props.paragraph;
+  const headingSize = paragraph.level > 0 ? Math.max(14, 26 - (paragraph.level - 1) * 2) : null;
+  const alignClass =
+    paragraph.align === "center"
+      ? "justify-center text-center"
+      : paragraph.align === "right"
+        ? "justify-end text-right"
+        : paragraph.align === "justify"
+          ? "text-justify"
+          : "";
+  const marginTop = Math.min(36, paragraph.spaceBeforeTwips / 15);
+  const marginBottom = Math.min(36, paragraph.spaceAfterTwips / 15);
+  const paddingLeft = Math.min(96, paragraph.indentLeftTwips / 15) + (paragraph.list ? 14 : 0);
+  return (
+    <View
+      class={`w-full flex-row flex-wrap items-center gap-x-[2px] ${alignClass}`}
+      style={{ marginTop, marginBottom, paddingLeft }}
+      role={paragraph.level > 0 ? "header" : undefined}
+      accessibilityLabel={paragraph.runs.map((run) => run.text).join("").slice(0, 120)}
+      testID={props.testID}
+    >
+      <If when={paragraph.list}>
+        <Text class="text-[12px] text-muted-foreground mr-1">•</Text>
+      </If>
+      <Each
+        of={paragraph.runs.map((run, index) => ({ key: `${index}`, run }))}
+        key={(item) => item.key}
+      >
+        {(item) => (
+          <WordRunView run={item().run} images={props.images} headingSize={headingSize} />
+        )}
+      </Each>
+    </View>
+  );
+}
+
+function WordTableLayoutView(props: {
+  rows: OfficeTableCellLayout[][];
+  images: OfficeWordLayout["images"];
+}) {
+  return (
+    <View class="w-full flex-col border-l border-t border-border" testID="office-layout-table">
+      <Each
+        of={props.rows.map((row, index) => ({ key: String(index), row }))}
+        key={(item) => item.key}
+      >
+        {(rowItem) => (
+          <View class="w-full flex-row">
+            <Each
+              of={rowItem().row.map((cell, index) => ({ key: String(index), cell }))}
+              key={(item) => item.key}
+            >
+              {(cellItem) => (
+                <View
+                  class="min-w-0 border-r border-b border-border p-1.5 flex-col gap-1"
+                  style={{
+                    flexGrow: Math.max(1, cellItem().cell.span),
+                    flexBasis: 0,
+                    backgroundColor: cssHex(cellItem().cell.shading),
+                  }}
+                >
+                  <Each
+                    of={cellItem().cell.paragraphs.map((paragraph, index) => ({
+                      key: String(index),
+                      paragraph,
+                    }))}
+                    key={(item) => item.key}
+                  >
+                    {(paragraphItem) => (
+                      <WordParagraphLayoutView
+                        paragraph={paragraphItem().paragraph}
+                        images={props.images}
+                      />
+                    )}
+                  </Each>
+                </View>
+              )}
+            </Each>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+}
+
+function WordLayoutView(props: { tabId: number }) {
+  const tab = () => officeState().tabs.find((item) => item.id === props.tabId);
+  const wordLayout = () => tab()?.layout?.word ?? null;
+  const blocks = () => wordLayout()?.blocks ?? [];
+  return (
+    <Scroll class="flex-1 min-h-0">
+      <View
+        class="w-full flex-col gap-1 p-5"
+        role="region"
+        accessibilityLabel={pick("Word 文档版式", "Word document layout")}
+        testID="office-word-layout"
+      >
+        <If when={wordLayout()?.truncated}>
+          <Text class="text-[12px] text-muted-foreground">
+            {pick("版式内容超过上限，仅显示前部分。", "Layout truncated.")}
+          </Text>
+        </If>
+        <Each
+          of={blocks().map((block, index) => ({ key: `${index}`, block, index }))}
+          key={(item) => item.key}
+        >
+          {(item) => {
+            const block = item().block;
+            return block.kind === "paragraph" ? (
+              <WordParagraphLayoutView
+                paragraph={block}
+                images={wordLayout()?.images ?? {}}
+                testID={`office-layout-paragraph-${item().index}`}
+              />
+            ) : (
+              <WordTableLayoutView rows={block.rows} images={wordLayout()?.images ?? {}} />
+            );
+          }}
+        </Each>
+      </View>
+    </Scroll>
+  );
+}
+
 function OfficeWordView(props: { tabId: number }) {
+  const tab = () => officeState().tabs.find((item) => item.id === props.tabId);
+  const showLayout = () =>
+    tab()?.viewMode === "layout" &&
+    tab()?.layout?.word !== null &&
+    tab()?.layout?.word !== undefined;
+  return (
+    <If when={showLayout()} else={<EditWordParagraphs tabId={props.tabId} />}>
+      <WordLayoutView tabId={props.tabId} />
+    </If>
+  );
+}
+
+function EditWordParagraphs(props: { tabId: number }) {
   const tab = () => officeState().tabs.find((item) => item.id === props.tabId);
   const paragraphs = () => {
     const data = tab()?.data;
@@ -604,6 +844,82 @@ function OfficeWordView(props: { tabId: number }) {
   );
 }
 
+interface SheetCellEntry {
+  key: string;
+  row: number;
+  col: number;
+  rowSpan: number;
+  colSpan: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  value: string;
+}
+
+/** 工作表版式网格：列宽（字符数 → px）、合并单元格（跨列/跨行占位），未覆盖单元格跳过。 */
+function sheetGridLayout(
+  sheet: { rows: string[][] } | undefined,
+  layout: OfficeSheetLayout | undefined,
+  rows: number,
+  cols: number,
+): { widths: number[]; totalWidth: number; cells: SheetCellEntry[] } {
+  const widths: number[] = [];
+  for (let col = 0; col < cols; col += 1) {
+    const raw = layout?.colWidths?.[col];
+    const chars = raw && raw > 0 ? raw : 8.43;
+    widths.push(Math.max(64, Math.min(320, Math.round(chars * 7 + 16))));
+  }
+  const offsets: number[] = [];
+  let totalWidth = 0;
+  for (const width of widths) {
+    offsets.push(totalWidth);
+    totalWidth += width;
+  }
+  const merges = (layout?.merges ?? [])
+    .filter((merge) => merge.row < rows && merge.col < cols)
+    .map((merge) => ({
+      row: merge.row,
+      col: merge.col,
+      rowSpan: Math.max(1, Math.min(merge.rowSpan, rows - merge.row)),
+      colSpan: Math.max(1, Math.min(merge.colSpan, cols - merge.col)),
+    }))
+    .filter((merge) => merge.rowSpan > 1 || merge.colSpan > 1);
+  const origin = new Map<string, { rowSpan: number; colSpan: number }>();
+  const covered = new Set<string>();
+  for (const merge of merges) {
+    origin.set(`${merge.row}:${merge.col}`, { rowSpan: merge.rowSpan, colSpan: merge.colSpan });
+    for (let row = merge.row; row < merge.row + merge.rowSpan; row += 1) {
+      for (let col = merge.col; col < merge.col + merge.colSpan; col += 1) {
+        if (row !== merge.row || col !== merge.col) covered.add(`${row}:${col}`);
+      }
+    }
+  }
+  const cells: SheetCellEntry[] = [];
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const key = `${row}:${col}`;
+      if (covered.has(key)) continue;
+      const span = origin.get(key) ?? { rowSpan: 1, colSpan: 1 };
+      const left = offsets[col] ?? 0;
+      const right = offsets[col + span.colSpan] ?? totalWidth;
+      cells.push({
+        key,
+        row,
+        col,
+        rowSpan: span.rowSpan,
+        colSpan: span.colSpan,
+        left,
+        top: row * 26,
+        width: right - left,
+        height: span.rowSpan * 26,
+        value: sheet?.rows[row]?.[col] ?? "",
+      });
+    }
+  }
+  return { widths, totalWidth, cells };
+}
+
 function OfficeWorkbookView(props: { tabId: number }) {
   const tab = () => officeState().tabs.find((item) => item.id === props.tabId);
   const workbook = () => {
@@ -612,12 +928,14 @@ function OfficeWorkbookView(props: { tabId: number }) {
   };
   const sheets = () => workbook()?.sheets ?? [];
   const sheet = () => sheets()[tab()?.sheetIndex ?? 0];
+  const sheetLayout = () => tab()?.layout?.sheets?.[tab()?.sheetIndex ?? 0];
   const displayRows = () => Math.min(sheet()?.rows.length ?? 0, DISPLAY_ROWS);
   const displayCols = () => {
     const rows = sheet()?.rows ?? [];
     const maxCols = rows.reduce((max, cells) => Math.max(max, cells.length), 1);
     return Math.min(DISPLAY_COLS, Math.max(1, maxCols));
   };
+  const grid = () => sheetGridLayout(sheet(), sheetLayout(), displayRows(), displayCols());
   const cellValue = (row: number, col: number): string =>
     sheet()?.rows[row]?.[col] ?? "";
   const rowIndices = () => Array.from({ length: displayRows() }, (_, index) => index);
@@ -679,12 +997,15 @@ function OfficeWorkbookView(props: { tabId: number }) {
         />
       </View>
       <Scroll class="flex-1 min-h-0">
-        <View class="w-full flex-col">
+        <View class="flex-col" style={{ width: 44 + grid().totalWidth }}>
           <View class="h-6 flex-row border-b border-border">
             <View class="w-11 h-full shrink-0 bg-muted" />
             <Each of={colIndices()} key={(col) => String(col)}>
               {(col) => (
-                <View class="w-28 h-full shrink-0 items-center justify-center border-r border-border bg-muted">
+                <View
+                  class="h-full shrink-0 items-center justify-center border-r border-border bg-muted"
+                  style={{ width: grid().widths[col()] ?? 112 }}
+                >
                   <Text class="text-[11px] font-mono text-muted-foreground">
                     {cellAddress(0, col()).replace(/\d+$/, "")}
                   </Text>
@@ -692,38 +1013,49 @@ function OfficeWorkbookView(props: { tabId: number }) {
               )}
             </Each>
           </View>
-          <Each of={rowIndices()} key={(row) => String(row)}>
-            {(row) => (
-              <View class="h-[26px] flex-row">
-                <View class="w-11 h-full shrink-0 items-center justify-center border-b border-r border-border bg-muted">
+          <View
+            class="relative"
+            style={{ width: 44 + grid().totalWidth, height: displayRows() * 26 }}
+            testID="office-sheet-layout"
+          >
+            <Each of={rowIndices()} key={(row) => String(row)}>
+              {(row) => (
+                <View
+                  class="absolute w-11 items-center justify-center border-b border-r border-border bg-muted"
+                  style={{ left: 0, top: row() * 26, height: 26 }}
+                >
                   <Text class="text-[11px] font-mono text-muted-foreground">
                     {String(row() + 1)}
                   </Text>
                 </View>
-                <Each of={colIndices()} key={(col) => String(col)}>
-                  {(col) => {
-                    const isSelected = () =>
-                      selected()[0] === row() && selected()[1] === col();
-                    return (
-                      <View
-                        class={`w-28 h-full shrink-0 items-center px-1 border-r border-b ${
-                          isSelected()
-                            ? "border-primary bg-secondary"
-                            : "border-border bg-card"
-                        }`}
-                        onPress={() => selectCell(props.tabId, row(), col())}
-                        accessibilityLabel={`${cellAddress(row(), col())} ${cellValue(row(), col())}`}
-                      >
-                        <Text class="text-[12px] text-foreground truncate">
-                          {cellValue(row(), col())}
-                        </Text>
-                      </View>
-                    );
-                  }}
-                </Each>
-              </View>
-            )}
-          </Each>
+              )}
+            </Each>
+            <Each of={grid().cells} key={(cell) => cell.key}>
+              {(cell) => {
+                const current = cell();
+                const isSelected = () =>
+                  selected()[0] === current.row && selected()[1] === current.col;
+                return (
+                  <View
+                    class={`absolute items-center px-1 border-r border-b ${
+                      isSelected() ? "border-primary bg-secondary" : "border-border bg-card"
+                    }`}
+                    style={{
+                      left: 44 + current.left,
+                      top: current.top,
+                      width: current.width,
+                      height: current.height,
+                    }}
+                    onPress={() => selectCell(props.tabId, current.row, current.col)}
+                    accessibilityLabel={`${cellAddress(current.row, current.col)} ${cellValue(current.row, current.col)}`}
+                    testID={`office-cell-${current.row}-${current.col}`}
+                  >
+                    <Text class="text-[12px] text-foreground truncate">{current.value}</Text>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
         </View>
       </Scroll>
       <If when={truncatedNote() !== ""}>

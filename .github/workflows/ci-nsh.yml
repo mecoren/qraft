@@ -51,7 +51,10 @@ jobs:
           nsh --version
 
       - name: Static parity gate
-        run: node scripts/check-nsh-parity.mjs
+        run: |
+          node scripts/check-nsh-theme.mjs
+          node scripts/check-nsh-ledger.mjs
+          node scripts/check-nsh-parity.mjs
 
       - name: Rust ext format
         working-directory: ./apps/desktop-nsh/ext/qraft-native

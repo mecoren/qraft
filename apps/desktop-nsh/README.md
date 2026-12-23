@@ -36,14 +36,14 @@ Rust nshm 自检：
 cd apps/desktop-nsh/ext/qraft-native
 cargo fmt -- --check
 cargo clippy --all-targets -- -D warnings
-cargo test --locked          # 264 项：纯逻辑 / 46 工具样例冒烟 / PDF·Office·Markdown / 偏好契约
+cargo test --locked          # 276 项：纯逻辑 / 共享 lang_service·office_layout / 46 工具样例冒烟 / PDF·Office·Markdown / 偏好契约
 ```
 
 TSX 无头测试：
 
 ```bash
 cd apps/desktop-nsh
-nsh test                     # 298 项（Rust 264 + TSX 34）：页面 / 工具 / 工作区 / 原生桥接
+nsh test                     # 319 项（Rust 276 + TSX 43）：页面 / 工具 / 工作区 / 语言服务 / 版式 / 主题 / 原生桥接
 ```
 
 ## 功能
@@ -56,8 +56,9 @@ nsh test                     # 298 项（Rust 264 + TSX 34）：页面 / 工具 
   （信息 / 更新日志 / 许可 / 组件）、扩展页、虚拟化历史页（`nsh/base` List）、更新弹窗（`nsh/updater`
   检查 / 下载 / 安装 / 退出安装 + GitHub Releases `latest.json` 回退）、Toast；剪贴板智能检测条、输出区
   Send-to（文本比较区分原始 A / 修改 B 两侧）、侧栏右键（popout/收藏排序）与标签右键（固定/重命名/移动/
-  关闭）、标签拖拽排序（`PanResponder`）、popout 独立窗口（`Window.open`）；覆盖文件 / 编辑器 / 命名风格 /
-  位置历史 / diff 跳转的全量快捷键。
+  关闭）、标签拖拽排序（`PanResponder`）、popout 独立窗口（`Window.open`，偏好经 `Storage` 跨窗广播回写）；
+  标题栏 File / View 菜单支持 `Alt+F` / `Alt+V` 打开与方向键选择；覆盖文件 / 编辑器 / 命名风格 /
+  位置历史 / diff 跳转的全量快捷键 + 焦点环与角色/标签接线（见 `prd/nsh-migration/11-a11y-checklist.md`）。
 - **原生文件交互**：系统打开 / 保存 / 文件夹对话框（`ext/qraft-native` 路由）、窗口文件拖放
   （`onFileDrop` + `file:` URI 解码）、按扩展名路由到默认工具（40 扩展名文件关联，HKCU 可撤销 +
   NSIS 安装器注册）。
@@ -74,7 +75,9 @@ nsh test                     # 298 项（Rust 264 + TSX 34）：页面 / 工具 
   - **文本编辑器**：多标签固定/右键（固定/重命名/左右移/关闭）/中键关闭/重开/拖拽排序、打开编辑器
     侧栏（可拖拽宽度、`editor-workspace.json` 与 GPUI 同格式合并写回、目录树懒加载 + 新建/重命名/
     删除/定位）、编码探测与切换（UTF-8 BOM/GB18030/Big5/Shift-JIS/EUC-KR/Windows-1252/UTF-16 LE·BE）、
-    EOL（LF/CRLF）、缩进（2/4/Tab）、语言选择、>2 MB 大文件流式行窗口只读查看（后台扫描进度/取消、
+    EOL（LF/CRLF）、缩进（2/4/Tab）、语言选择、内建语言服务（符号索引 / F12 转到定义 / hover 卡片 /
+    符号→关键字→内建语义补全合并词级候选 / JSON·括号·Markdown 诊断 + 状态栏诊断徽标，超 1M 字符降级跳过）、
+    粘性作用域条、Minimap 文档缩略图、括号配对四色着色、>2 MB 大文件流式行窗口只读查看（后台扫描进度/取消、
     虚拟行、跳转、全文搜索、复制行）、二进制文件检测与确认条（仍然打开 / 取消）、Markdown 文档分栏预览
     （`TextView`）、本地文件历史快照与 DiffView 对比/恢复、Tab 对比、外部修改检测与保存冲突三选、查找
     替换、命名风格循环/切换、编辑位置前进后退、软换行与字号持久化、行/列/选区状态栏、脏关闭三选、
@@ -90,12 +93,16 @@ nsh test                     # 298 项（Rust 264 + TSX 34）：页面 / 工具 
     滚轮缩放 + 50–300% 缩放/适合宽度/翻页、文本视图、AcroForm 表单读写、文本/便签/高亮/删除线叠加标注
     与点击落点、页码范围提取、多文件合并/合并已开标签、当前页 PNG/JPEG（含缩放）导出、全文复制/导出、
     脏关闭确认。
-  - **Office**：多标签/拖拽排序与类型图标、详情条、docx/docm 段落编辑与写回、xlsx/xlsm/xlsb/ods 工作
+  - **Office**：多标签/拖拽排序与类型图标、详情条；**版式还原**（`office_layout` 共享单源：Word 标题级别 /
+    对齐 / 缩进 / 段间距 / 粗斜下划线删除线 / 字号颜色高亮 / 表格跨列底纹 / 嵌入图片；工作表列宽与跨列·跨行
+    合并单元格绝对网格）；版式 / 段落双视图切换与 docx/docm 段落编辑写回、xlsx/xlsm/xlsb/ods 工作
     表网格与单元格编辑、xlsx 导出、当前表 CSV、pptx 大纲、文本复制/导出、旧格式提示、脏关闭确认。
 - **主题 / 动效**：Linear 亮 / 暗两套设计令牌（暖黑 / 纸白画布、7% 发丝线、indigo `#5E6AD2`）；
-  5 套主题色板预设（obsidian / deep-sea / twilight / emerald-night / daylight，与 Tauri OKLCH 色板同源
-  转 sRGB）+ 自定义 accent；跟随系统 / 亮色 / 暗色；字体族（UI/Mono）与字号缩放落到根令牌；7 套旧色板
-  ID 持久化兼容；减少动效开关联动过渡时长；中英双语（2342 键 + nsh 补充文案）。
+  **7 套主题色板预设**（obsidian / deep-sea / twilight / emerald-night / nord / sepia / daylight）+
+  **跟随系统自动档**（亮 Daylight / 暗 Obsidian）+ 自定义 accent 实时取色；跟随系统 / 亮色 / 暗色；
+  字体族（UI/Mono）与字号缩放落到根令牌；主按钮前景与焦点环按 WCAG 对比度自适应；7 套旧色板
+  ID 持久化兼容；减少动效开关联动过渡时长；中英双语（2342 键 + nsh 补充文案）；`check-nsh-theme.mjs`
+  校验 35 项语义 token 与全部对比度阈值（正文 ≥7 / 次文本 ≥4.5 / 主按钮 ≥4.5 / 状态色 ≥3 / 焦点环 ≥3）。
 - **数据**：复用 `%APPDATA%\cn.wait.qraft` 下 `config.json` / `history.jsonl` / `.window-state.json`；
   偏好复用 GPUI `prefs.json`（与 `config.json.tool_prefs.shell_ui` 双向同步）；nsh 专属偏好落在
   `config.json.tool_prefs.nsh_ui`；编辑器工作区与 GPUI 共用 `data_dir/editor-workspace.json`
@@ -104,31 +111,40 @@ nsh test                     # 298 项（Rust 264 + TSX 34）：页面 / 工具 
 
 ## 验证与发版
 
-- 静态/对齐门禁：`node scripts/check-nsh-parity.mjs`
-- 本地打包：`node apps/desktop-nsh/scripts/package-windows.mjs`（内部调用 `nsh package --target windows`
-  并生成 CycloneDX 1.5 SBOM、`nsh update-manifest` 更新清单）+ `node scripts/check-nsh-release-assets.mjs --dir dist/nsh`
+- 静态/对齐门禁：`node scripts/check-nsh-theme.mjs` + `node scripts/check-nsh-ledger.mjs` + `node scripts/check-nsh-parity.mjs`（第 61 轮 16/16）
+- 能力台账：`prd/nsh-migration/10-capability-ledger.md`（46/46 工具、100 行、降级 8.0% ≤30%）
+- 视觉矩阵：`powershell -File scripts/run-visual-matrix.ps1 -Shell nsh -PromoteBaseline` / `-Shell nsh -Baseline dist/visual/baseline`
+  （8 场景 × 2 宽度 = 16 张非空截图 + RMSE 门禁，CI 见 `.github/workflows/visual-regression.yml`）
+- 长会话：`powershell -File scripts/nsh-long-session.ps1 -Rounds 2 -Enforce`（`QRAFT_NSH_SMOKE_CYCLE` 循环 46 工具采样 RSS）
+- 本地打包：`NSH_UPDATER_SECRET_KEY=<secret 路径> node apps/desktop-nsh/scripts/package-windows.mjs`（内部调用
+  `nsh package --target windows` 并生成 CycloneDX 1.5 SBOM、`nsh update-manifest --key` 签名更新清单）+
+  `node scripts/check-nsh-release-assets.mjs --dir dist/nsh`
   → `dist/nsh/Qraft-NSH-<ver>-Windows-x64.zip` + `Qraft-<ver>-windows-x86_64.zip` + `latest.json` +
-  `latest-nsh.json` + `qraft-nsh-sbom.cdx.json` + `SHA256SUMS.txt`
+  `latest.json.sig` + `latest-nsh.json` + `qraft-nsh-sbom.cdx.json` + `SHA256SUMS.txt`
 - 安装器：`apps/desktop-nsh/scripts/package-nsh-installer.ps1 -PackageDir apps/desktop-nsh/.nsh/out/Qraft`
-- CI：`.github/workflows/ci-nsh.yml`；发布：`.github/workflows/release-nsh.yml`
+- CI：`.github/workflows/ci-nsh.yml`；发布：`.github/workflows/release-nsh.yml`；跨平台编译诊断：
+  `.github/workflows/nsh-hosted-compile.yml`
 - 发布流程：`prd/nsh-migration/01-release-process.md`
-- 对齐与边界：`prd/nsh-migration/02-alignment-report.md`
+- 对齐与边界：`prd/nsh-migration/02-alignment-report.md`、`prd/nsh-migration/09-round61-fullscore-plan.md`、
+  `prd/nsh-migration/11-a11y-checklist.md`、`prd/nsh-migration/12-round61-verification.md`
 
 ## 已登记边界
 
-- 仅 Windows x64（`nsh 0.10.1` 桌面后端）。Linux / macOS 后端需对应平台 runner 验收。
-- 安装器未签名；不消费系统默认打开方式（仅 OpenWith 注册，可撤销）。
-- 编辑器不含 LSP 语义补全 / Monaco / Minimap / 粘性滚动 / 括号对着色；大文件（>2 MB）为只读行窗口
-  流式视图，不含编辑写回。Markdown 所见即所得基于 `nsh/base` RichEditor 而非 TipTap 全扩展集，复杂
-  Markdown（脚注、自定义容器、Mermaid 源码内编辑）走源码/分屏模式。PDF 连续页按可见范围懒渲染、
-  上限 100 MB，表单写回不重建外观流、批注为增量内容流；Office 不还原版式（docx 段落写回、xlsx 单元格
-  编辑导出、pptx 大纲）；视频转 GIF 依赖 Windows Media Foundation。目录树交互未进无头测试，留给真机
-  冒烟验收（底层 `files.*` 路由已由 Rust 测试覆盖）。
+- 仅 Windows x64 发布资产（`nsh 0.10.1` 桌面后端）；`nsh-hosted-compile.yml` 在 Ubuntu / macOS 做
+  `cargo check` 诊断（continue-on-error），Linux / macOS 真正运行与发布需对应 nsh 后端 runner 验收。
+- 安装器未签名；不消费系统默认打开方式（仅 OpenWith 注册，可撤销）；更新清单已配置 `updater.publicKey`
+  并由本地签名链路生成 `latest.json.sig`（真实 GitHub Release 下载→验签→安装仍需发布端到端执行，外部 gate）。
+- 编辑器内建语言服务覆盖 Rust/JS/TS/Python/Go/Java/C/JSON/Markdown，不启动外部 LSP 进程；大文件（>2 MB）
+  为只读行窗口流式视图，不含编辑写回。Markdown 所见即所得基于 `nsh/base` RichEditor 而非 TipTap 全扩展集，
+  复杂 Markdown（脚注、自定义容器、Mermaid 源码内编辑）走源码/分屏模式。PDF 连续页按可见范围懒渲染、
+  上限 100 MB，表单写回不重建外观流、批注为增量内容流；Office 版式还原覆盖 OOXML docx/xlsx（旧格式
+  doc/xls/ppt 仅提示与文本；pptx 保持标题/文本大纲，不解析图片与动画）；视频转 GIF 依赖 Windows Media
+  Foundation。目录树交互未进无头测试，留给真机冒烟验收（底层 `files.*` 路由已由 Rust 测试覆盖）。
 - 在线更新（`nsh/updater` 检查 / 下载 / 安装 / 退出安装）已接入 GitHub Releases 白名单，开发环境按
-  nsh 语义返回无更新；下载安装与验签的端到端链路依赖已发布 release 资产，未在本机实测，界面保留
-  Releases 页回退。
-- N11 剩余边界：全局搜索文本模式为跨全部打开标签的「全部替换」+ 100 条命中上限，不提供逐文件替换/
-  分页加载/行内高亮；JSON 格式化器为单文档 + 历史，不提供多文档标签与大数据精度告警；文本比较为单文档
-  （左右打开文件/导出补丁/折叠未变已支持），不提供多文档标签、同步滚动与块复制；Markdown 不落盘粘贴
-  图片资源、不提供打印导出；图片工具以「粘贴图片」按钮读取剪贴板图片（未注册全局 Ctrl+V 捕获）；颜色
-  取色器使用 `nsh/base` ColorPicker + 预设色块替代原生 `<input type="color">`。
+  nsh 语义返回无更新；真实 Release 下载安装与验签端到端链路未在本机实测，界面保留 Releases 页回退。
+- 剩余边界：Markdown HTML 块富编辑与粘贴图片落盘/打印、PDF 加密读取、Base64 音视频/PDF 内嵌预览、
+  非 Windows 视频转 GIF、旧 Office 二进制格式版式还原见 `prd/nsh-migration/10-capability-ledger.md`；
+  图片工具以「粘贴图片」按钮读取剪贴板图片（未注册全局 Ctrl+V 捕获）；颜色取色器使用 `nsh/base`
+  ColorPicker + 预设色块替代原生 `<input type="color">`。
+- 可访问性：WCAG/焦点环/角色标签自动断言通过；NVDA 屏幕阅读器与中文 IME 真机走查依赖外部运行环境，
+  按 BLOCKED 登记于 `prd/nsh-migration/11-a11y-checklist.md` 与 `docs/three-shell-external-validation.md`。

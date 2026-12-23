@@ -25,6 +25,8 @@ pub mod json_csv;
 pub mod json_entity;
 #[path = "../../../../desktop-gpui/src/logic/json_formats.rs"]
 pub mod json_formats;
+#[path = "../../../../desktop-gpui/src/logic/lang_service.rs"]
+pub mod lang_service;
 #[path = "../../../../desktop-gpui/src/logic/list_compare.rs"]
 pub mod list_compare;
 #[path = "../../../../desktop-gpui/src/logic/lorem.rs"]
@@ -43,6 +45,8 @@ pub mod office;
 pub mod office_edit;
 #[path = "../../../../desktop-gpui/src/logic/office_export.rs"]
 pub mod office_export;
+#[path = "../../../../desktop-gpui/src/logic/office_layout.rs"]
+pub mod office_layout;
 #[path = "../../../../desktop-gpui/src/logic/password.rs"]
 pub mod password;
 #[path = "../../../../desktop-gpui/src/logic/pdf.rs"]
