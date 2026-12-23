@@ -83,7 +83,7 @@
 | release 构建（`cargo build --release --bin qraft-gpui`） | 完成；exe **71,144,960 B（67.85 MiB）** |
 | 打包 / Setup / SBOM / SHA256SUMS | `dist/gpui-r65-release/`：便携 zip **25,295,038 B（24.12 MiB，sha256 3013a152…067165）**；Setup **18,324,003 B（17.48 MiB，sha256 34b96107…d9ea13）**；SBOM **363,957 B / 1052 组件**（sha256 b8aba7ac…352f7）；`check-gpui-release-assets` 3/3 哈希一致；`check-gpui-budgets --strict` 通过（exe 71.14≤90MB / zip 25.30≤32MB） |
 | 冒烟（`gpui-smoke.ps1`，46 工具） | **TOTAL 46 FAIL 0 ×2**（两轮连续通过） |
-| 启动 / RSS / 空闲 CPU（`gpui-perf.ps1 -Rounds 3 -IdleSeconds 10`） | external 410/312/301ms（中位 **312ms**）、firstFrame 342/354/335ms（中位 **342ms**）、RSS **76.5MB**、空闲 CPU 0.31/0/0.62%（中位 **0.31%**）；测量期间存在并行 workspace rustc 构建负载；预算门禁（首帧 550ms / RSS 100MB / CPU 1%）全部通过，RSS/CPU 达到目标（≤80MB / ≤0.5%） |
+| 启动 / RSS / 空闲 CPU（`gpui-perf.ps1 -Rounds 3 -IdleSeconds 10`） | external 410/312/301ms（中位 **312ms**）、firstFrame 342/354/335ms（中位 **342ms**）、RSS **76.5MB**、空闲 CPU 0.31/0/0.62%（中位 **0.31%**）；测量期间存在并行 workspace rustc 构建负载；预算门禁（首帧 550ms / RSS 100MB / CPU 1%）全部通过，RSS/CPU 达到目标（≤80MB / ≤0.5%）；复测（无外部构建负载，`dist/perf-2026-12-24-gpui-r65-quiet.json`）：external 452/250/444ms（中位 444ms）、firstFrame 342/279/554ms（中位 342ms）、RSS 76.6MB、空闲 CPU 0.47%，同样全部通过预算与目标 |
 | 长会话 3 轮（12 工具 × 3） | **36/36** 切换完成；baseline 77.29MB → steady 132.00MB → final 137.08MB / peak 143.11MB，steadyGrowth **3.8%** ≤20% — 通过 |
 | UIA 走查（`gpui-a11y.ps1`） | **nodes=65 / interactive=64 / unnamedInteractive=0 / passed=True**（非 NVDA） |
 | 视觉矩阵（`run-visual-matrix.ps1 -Shell gpui`） | welcome/editor/pdf × 1200×800 + 960×640 共 6 张截图非空（`dist/visual/r65/`） |

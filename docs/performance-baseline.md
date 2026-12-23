@@ -557,7 +557,7 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 ## 第 65 轮（2026-12-24）：GPUI 三阶段交付与 release 重建
 
 - 构建：`cd apps/desktop-gpui && cargo build --release --bin qraft-gpui`；exe **71,144,960 B（67.85MiB）**；便携 zip **25,295,038 B（24.12MiB，sha256 3013a152…067165）**；Setup **18,324,003 B（17.48MiB，sha256 34b96107…d9ea13）**；SBOM 1052 组件（363,957 B）；`check-gpui-budgets --strict`（exe 71.14≤90MB / zip 25.30≤32MB）与 `check-gpui-release-assets` 3/3 通过。
-- 性能：`scripts/gpui-perf.ps1 -Rounds 3 -IdleSeconds 10 -JsonOut dist/perf-2026-12-24-gpui-r65.json`（测量期间同机存在外部 workspace `rustc` 构建负载）：external 410/312/301ms（中位 **312ms**）、firstFrame 342/354/335ms（中位 **342ms**）、RSS 76.5/76.6/76.5MB（中位 **76.5MB**）、空闲 CPU 0.31/0/0.62%（中位 **0.31%**）；预算门禁 550ms/100MB/1% 全通过，RSS/CPU 达目标（≤80MB/≤0.5%）。
+- 性能：`scripts/gpui-perf.ps1 -Rounds 3 -IdleSeconds 10 -JsonOut dist/perf-2026-12-24-gpui-r65.json`（测量期间同机存在外部 workspace `rustc` 构建负载）：external 410/312/301ms（中位 **312ms**）、firstFrame 342/354/335ms（中位 **342ms**）、RSS 76.5/76.6/76.5MB（中位 **76.5MB**）、空闲 CPU 0.31/0/0.62%（中位 **0.31%**）；预算门禁 550ms/100MB/1% 全通过，RSS/CPU 达目标（≤80MB/≤0.5%）。复测（无外部构建负载，`dist/perf-2026-12-24-gpui-r65-quiet.json`）：external 452/250/444ms（中位 **444ms**）、firstFrame 342/279/554ms（中位 **342ms**）、RSS 76.6/76.5/76.8MB（中位 **76.6MB**）、空闲 CPU 0.47/0/0.47%（中位 **0.47%**），仍全部满足预算与 P2/P3 目标。
 - 长会话：`scripts/gpui-long-session.ps1 -Cycles 3` → 36/36 切换，baseline 77.29MB → steady 132.00MB → final 137.08MB / peak 143.11MB，steadyGrowth **3.8%** ≤20% — 通过。
 - 可访问性：`scripts/gpui-a11y.ps1` → nodes=65 / interactive=64 / unnamedInteractive=0 / passed=True（非 NVDA）。
 - 冒烟：`scripts/gpui-smoke.ps1` → **TOTAL 46 FAIL 0**；视觉矩阵 welcome/editor/pdf × 1200×800/960×640 6 张非空。
