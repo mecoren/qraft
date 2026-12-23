@@ -9,8 +9,8 @@ import { categories, displayCategoryLabel, displayDescription, displayName, find
 import type { CatalogEntry } from "./api";
 import { t } from "./i18n";
 import { collapsedForWindow, openTool, shell, version } from "./state";
-import { Btn, Icon } from "./ui";
-import { WELCOME_PADDING_X } from "./tokens";
+import { Btn, Icon, motionMs } from "./ui";
+import { TOOL_CARD_HOVER_MS, WELCOME_PADDING_X } from "./tokens";
 
 const ISSUES_URL = "https://github.com/mecoren/qraft/issues/new";
 
@@ -105,8 +105,13 @@ function ToolRow(props: { entry: CatalogEntry; scope: "recent" | "favorite" | "t
   const entry = props.entry;
   return (
     <View
-      class="h-12 min-w-0 shrink-0 flex-row items-center gap-3 px-1.5 rounded-[7px] hover:bg-accent active:bg-secondary transition-colors"
-      style={{ width: gridRowWidth() }}
+      focusable
+      role="button"
+      class="h-12 min-w-0 shrink-0 flex-row items-center gap-3 px-1.5 rounded-[7px] hover:bg-accent active:bg-secondary transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+      style={{
+        width: gridRowWidth(),
+        transitionDuration: motionMs(TOOL_CARD_HOVER_MS),
+      }}
       onPress={() => openTool(entry.id)}
       accessibilityLabel={displayName(entry)}
       testID={`welcome-${props.scope}-${entry.id}`}

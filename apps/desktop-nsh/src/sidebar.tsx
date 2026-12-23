@@ -33,7 +33,7 @@ import {
   toggleOverlay,
   toggleSidebar,
 } from "./state";
-import { Btn, Field, Icon, motionMs, type TokenColor } from "./ui";
+import { Btn, Field, Icon, Tip, motionMs, type TokenColor } from "./ui";
 import { SIDEBAR_WIDTH } from "./tokens";
 
 export function Sidebar() {
@@ -62,6 +62,7 @@ function ToggleButton(props: { rail: boolean }) {
       variant="icon"
       onPress={toggleSidebar}
       accessibilityLabel={t(props.rail ? "chrome.sidebar.expand" : "chrome.sidebar.collapse")}
+      tooltip={<Tip text={t(props.rail ? "chrome.sidebar.expand" : "chrome.sidebar.collapse")} />}
       class="size-8 h-8 w-8"
       testID="sidebar-toggle"
     >
@@ -283,7 +284,7 @@ function NavRow(props: {
       <Icon name={props.icon} size={16} color={colors.fg} />
       <View class="flex-1 min-w-0">
         <Text
-          class={`text-[15px] whitespace-nowrap ${
+          class={`text-[15px] truncate ${
             props.active ? "font-medium text-sidebar-accent-foreground" : "text-sidebar-foreground"
           }`}
         >
@@ -314,7 +315,7 @@ function CategoryRow(props: {
     >
       <Icon name={props.icon} size={16} color="sidebar-foreground" />
       <View class="flex-1 min-w-0">
-        <Text class="text-[15px] whitespace-nowrap text-sidebar-foreground">{props.label}</Text>
+        <Text class="text-[15px] truncate text-sidebar-foreground">{props.label}</Text>
       </View>
       <Icon name={props.expanded ? "chevron-down" : "chevron-right"} size={14} />
     </View>
@@ -346,14 +347,10 @@ function ToolRow(props: {
       accessibilityState={{ selected: props.active() }}
       testID={`sidebar-tool-${entry.id}`}
     >
-      <Icon
-        name={entry.icon}
-        size={16}
-        color={props.active() ? "sidebar-accent-foreground" : "sidebar-foreground"}
-      />
+      <Icon name={entry.icon} size={16} color={props.active() ? "sidebar-accent-foreground" : "sidebar-foreground"} />
       <View class="flex-1 min-w-0">
         <Text
-          class={`text-[15px] whitespace-nowrap ${
+          class={`text-[15px] truncate ${
             props.active()
               ? "font-medium text-sidebar-accent-foreground"
               : "text-sidebar-foreground"
@@ -508,6 +505,8 @@ function RailButton(props: {
       variant="icon"
       onPress={props.onPress}
       accessibilityLabel={props.label}
+      accessibilityState={{ selected: props.active }}
+      tooltip={<Tip text={props.label} />}
       testID={props.testID}
       class={`size-9 h-9 w-9 rounded-[6px] ${
         props.active ? "bg-sidebar-accent" : ""

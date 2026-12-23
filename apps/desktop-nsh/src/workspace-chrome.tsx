@@ -11,14 +11,14 @@ import {
 import { Button, ContextMenu, MenuItem, MenuSeparator } from "nsh/base";
 
 import type { CatalogEntry } from "./api";
-import { displayDescription, displayName } from "./catalog";
+import { defaultToolId, displayDescription, displayName } from "./catalog";
 import { pick, t, tFmt } from "./i18n";
 import {
   isFavorite,
   requestPopout,
   toggleFavorite,
 } from "./state";
-import { Btn, Icon, motionMs } from "./ui";
+import { Btn, Icon, Tip, motionMs } from "./ui";
 
 /** 工具页头部：图标 + 名称 / 描述 + 收藏 + 弹窗 + 调用方附加动作。 */
 export function ToolHeader(props: { entry: CatalogEntry; extra?: JSX.Element }) {
@@ -33,27 +33,33 @@ export function ToolHeader(props: { entry: CatalogEntry; extra?: JSX.Element }) 
         <Text class="text-[12px] text-muted-foreground truncate">{displayDescription(entry)}</Text>
       </View>
       <View class="flex-row items-center gap-1">
-        <Btn
-          variant="icon"
-          accessibilityLabel={t("收藏 / 取消收藏")}
-          onPress={() => toggleFavorite(entry.id)}
-          class="size-[30px] h-[30px] w-[30px]"
-        >
-          <Icon
-            name="star"
-            size={16}
-            color={isFavorite(entry.id) ? "primary" : "muted-foreground"}
-          />
-        </Btn>
+        <If when={entry.id !== defaultToolId()}>
+          <Btn
+            variant="icon"
+            accessibilityLabel={t("收藏 / 取消收藏")}
+            tooltip={<Tip text={t("收藏 / 取消收藏")} />}
+            onPress={() => toggleFavorite(entry.id)}
+            class="size-[30px] h-[30px] w-[30px]"
+          >
+            <Icon
+              name="star"
+              size={16}
+              color={isFavorite(entry.id) ? "primary" : "muted-foreground"}
+            />
+          </Btn>
+        </If>
         {props.extra}
-        <Btn
-          variant="icon"
-          accessibilityLabel={t("在新窗口打开")}
-          onPress={() => requestPopout(entry.id)}
-          class="size-[30px] h-[30px] w-[30px]"
-        >
-          <Icon name="external-link" size={16} />
-        </Btn>
+        <If when={!entry.special}>
+          <Btn
+            variant="icon"
+            accessibilityLabel={t("在新窗口打开")}
+            tooltip={<Tip text={t("在新窗口打开")} />}
+            onPress={() => requestPopout(entry.id)}
+            class="size-[30px] h-[30px] w-[30px]"
+          >
+            <Icon name="external-link" size={16} />
+          </Btn>
+        </If>
       </View>
     </View>
   );
@@ -314,8 +320,12 @@ export function ActionButton(props: {
 export function StatusBar(props: { left: string; right: string }) {
   return (
     <View class="h-[26px] shrink-0 w-full flex-row items-center justify-between gap-2 px-3 border-t border-border bg-card">
-      <Text class="text-[12px] font-mono text-muted-foreground truncate">{props.left}</Text>
-      <Text class="text-[12px] font-mono text-muted-foreground truncate">{props.right}</Text>
+      <Text class="flex-1 min-w-0 text-[12px] font-mono text-muted-foreground truncate" testID="workspace-status-left">
+        {props.left}
+      </Text>
+      <Text class="shrink-0 max-w-[55%] text-[12px] font-mono text-muted-foreground truncate" testID="workspace-status-right">
+        {props.right}
+      </Text>
     </View>
   );
 }
