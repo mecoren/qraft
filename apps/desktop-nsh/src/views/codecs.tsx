@@ -24,6 +24,7 @@ import {
 } from "../tool-session";
 import { Btn, Icon, SmallField, Toggle } from "../ui";
 import { PanelHeader, ToolHeader } from "../workspace-chrome";
+import { utf8Bytes } from "./shared";
 
 interface Row {
   key?: string;
@@ -172,12 +173,46 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
   const action = () => session().params.action ?? "decode";
   const mode = () => session().params.mode ?? "text";
   const fileish = () => usesFilePathInput(id);
+  let inputNode: { focus(): void; setSelection(start: number, end?: number): void } | undefined;
+  const decodedMime = () => {
+    const output = session().output.trim();
+    const match = /^data:([^;,]+)[;,]/.exec(output);
+    if (match) return match[1];
+    const extra = session().extra as Record<string, unknown> | null;
+    return extra && typeof extra.mime === "string" ? extra.mime : "";
+  };
+  const binaryKind = () => {
+    const mime = decodedMime();
+    if (mime.startsWith("image/")) return "image";
+    if (mime.startsWith("audio/")) return "audio";
+    if (mime.startsWith("video/")) return "video";
+    if (mime === "application/pdf") return "pdf";
+    return "";
+  };
   const dataUri = () => {
     const output = session().output.trim();
-    if (output.startsWith("data:image/")) return output;
     const extra = session().extra as Record<string, unknown> | null;
+    if (binaryKind() === "image" && output.startsWith("data:")) return output;
     if (extra && typeof extra.dataUri === "string") return extra.dataUri;
+    if (output.startsWith("data:image/")) return output;
     return "";
+  };
+  const errorOffset = () => {
+    const match = /\[offset=(\d+)\]/.exec(session().error ?? "");
+    return match ? Number(match[1]) : null;
+  };
+  const errorLineCol = () => {
+    const offset = errorOffset();
+    if (offset === null) return "";
+    const before = session().input.slice(0, offset);
+    const lines = before.split("\n");
+    return `${lines.length}:${Array.from(lines[lines.length - 1] ?? "").length + 1}`;
+  };
+  const focusErrorOffset = () => {
+    const offset = errorOffset();
+    if (offset === null || !inputNode) return;
+    inputNode.focus();
+    inputNode.setSelection(offset, offset + 1);
   };
   const hexCase = () => session().params.hex_case ?? "lower";
   return (
@@ -277,6 +312,9 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
           </PanelHeader>
           <View class="flex-1 min-h-0 w-full p-1.5">
             <Input autoCorrect={false}
+              ref={(node) => {
+                inputNode = node;
+              }}
               multiline
               value={session().input}
               onChange={({ value }) => setInput(id, value)}
@@ -312,12 +350,22 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
             </Btn>
           </PanelHeader>
           <If when={session().error !== null}>
-            <Text
-              class="shrink-0 text-[12px] text-destructive px-3 py-1.5 border-b border-border"
+            <View
+              class="shrink-0 w-full flex-row items-center gap-2 px-3 py-1.5 border-b border-border"
               testID="b64-error"
             >
-              {`${t("错误")}: ${session().error ?? ""}`}
-            </Text>
+              <Text class="flex-1 min-w-0 text-[12px] text-destructive">
+                {`${t("错误")}: ${session().error ?? ""}`}
+              </Text>
+              <If when={errorLineCol() !== ""}>
+                <Text class="text-[11px] font-mono text-muted-foreground" testID="b64-error-location">
+                  {`L${errorLineCol()}`}
+                </Text>
+                <Btn variant="action" onPress={focusErrorOffset} class="h-[22px] px-1.5" testID="b64-error-jump">
+                  <Text class="text-[12px] text-muted-foreground">{pick("定位", "Jump")}</Text>
+                </Btn>
+              </If>
+            </View>
           </If>
           <If when={dataUri() !== ""}>
             <View
@@ -334,19 +382,56 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
               </Text>
             </View>
           </If>
-          <View class="flex-1 min-h-0 w-full p-1.5">
-            <Input autoCorrect={false}
-              multiline
-              readonly
-              value={
-                session().running
-                  ? pick("运行中…", "Running…")
-                  : session().output
-              }
-              placeholder={pick("结果会显示在这里", "Result appears here")}
-              testID="b64-output"
-              class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground"
-            />
+          <If when={binaryKind() !== "" && binaryKind() !== "image"}>
+            <View
+              class="shrink-0 w-full flex-row items-center gap-2 px-3 py-2 border-b border-border bg-muted"
+              testID="b64-binary-card"
+            >
+              <Icon
+                name={binaryKind() === "video" ? "video" : "file-text"}
+                size={16}
+                color="muted-foreground"
+              />
+              <View class="flex-1 min-w-0 flex-col">
+                <Text class="text-[12px] font-medium text-foreground">{decodedMime()}</Text>
+                <Text class="text-[11px] font-mono text-muted-foreground">
+                  {`${api.formatBytes(utf8Bytes(session().output))} · ${pick("点击保存结果另存为文件", "Save the result to a file")}`}
+                </Text>
+              </View>
+              <Btn
+                variant="action"
+                onPress={() => void saveOutput(id)}
+                class="h-[22px] px-1.5"
+                testID="b64-binary-save"
+              >
+                <Icon name="save" size={12} />
+                <Text class="text-[12px] text-muted-foreground">{pick("另存为", "Save as")}</Text>
+              </Btn>
+            </View>
+          </If>
+          <View class="flex-1 min-h-0 w-full flex-col">
+            <If when={session().output !== "" && session().error === null}>
+              <Text
+                class="shrink-0 px-3 pt-1.5 text-[11px] font-mono text-muted-foreground"
+                testID="b64-bytes"
+              >
+                {`${pick("输入", "Input")} ${api.formatBytes(utf8Bytes(session().input))} → ${pick("输出", "Output")} ${api.formatBytes(utf8Bytes(session().output))}`}
+              </Text>
+            </If>
+            <View class="flex-1 min-h-0 w-full p-1.5">
+              <Input autoCorrect={false}
+                multiline
+                readonly
+                value={
+                  session().running
+                    ? pick("运行中…", "Running…")
+                    : session().output
+                }
+                placeholder={pick("结果会显示在这里", "Result appears here")}
+                testID="b64-output"
+                class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground"
+              />
+            </View>
           </View>
         </ResizablePanel>
       </ResizablePanelGroup>

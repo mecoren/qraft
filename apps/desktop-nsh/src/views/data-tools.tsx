@@ -15,7 +15,6 @@ import {
   copyText,
   fillSample,
   runTool,
-  saveOutput,
   sessionOf,
   setInput,
   setParam,
@@ -227,7 +226,13 @@ export function JsonCsvView(props: { entry: api.CatalogEntry }) {
             <SendToMenu id={id} text={() => session().output} />
             <Btn
               variant="action"
-              onPress={() => void saveOutput(id)}
+              onPress={() =>
+                void downloadText(
+                  direction() === "json_to_csv" ? "converted.csv" : "converted.json",
+                  [direction() === "json_to_csv" ? "csv" : "json"],
+                  session().output,
+                )
+              }
               class="h-[22px] px-1.5"
               testID="jcsv-download"
             >
@@ -273,6 +278,7 @@ interface TableExtra {
 }
 
 const tableSort = signal<{ col: number; desc: boolean }>({ col: -1, desc: false });
+const RENDER_LIMIT = 200;
 
 export function JsonTableView(props: { entry: api.CatalogEntry }) {
   const id = "json_array_table";
@@ -304,6 +310,14 @@ export function JsonTableView(props: { entry: api.CatalogEntry }) {
     return data;
   };
   const tsv = () => rows().map((row) => row.join("\t")).join("\n");
+  const csv = () => {
+    const cell = (value: string): string =>
+      /[",\n\r]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+    return rows()
+      .map((row) => row.map(cell).join(","))
+      .join("\n");
+  };
+  const renderRows = () => rows().slice(0, RENDER_LIMIT);
   const markdown = () => {
     const cols = columns();
     if (cols.length === 0) return "";
@@ -386,17 +400,21 @@ export function JsonTableView(props: { entry: api.CatalogEntry }) {
             </Btn>
             <Btn
               variant="action"
-              onPress={() =>
-                void downloadText(
-                  params().delimiter === "tab" ? "table.tsv" : "table.csv",
-                  [params().delimiter === "tab" ? "tsv" : "csv"],
-                  session().output,
-                )
-              }
+              onPress={() => void downloadText("table.csv", ["csv"], csv())}
               class="h-[22px] px-1.5"
               testID="jtable-download"
             >
               <Icon name="save" size={12} />
+              <Text class="text-[12px] text-muted-foreground">CSV</Text>
+            </Btn>
+            <Btn
+              variant="action"
+              onPress={() => void downloadText("table.tsv", ["tsv"], tsv())}
+              class="h-[22px] px-1.5"
+              testID="jtable-download-tsv"
+            >
+              <Icon name="save" size={12} />
+              <Text class="text-[12px] text-muted-foreground">TSV</Text>
             </Btn>
           </PanelHeader>
           <If when={session().error !== null}>
@@ -409,6 +427,14 @@ export function JsonTableView(props: { entry: api.CatalogEntry }) {
           </If>
           <Scroll class="flex-1 min-h-0 w-full">
             <View class="w-full flex-col" testID="jtable-table">
+              <If when={rows().length > RENDER_LIMIT}>
+                <Text
+                  class="px-2 py-1 text-[11px] text-muted-foreground border-b border-border"
+                  testID="jtable-render-note"
+                >
+                  {`${pick("仅渲染前", "Rendering first")} ${RENDER_LIMIT} ${pick("行（共", "rows of")} ${rows().length} ${pick("行），导出包含全部", "rows); exports include all")}`}
+                </Text>
+              </If>
               <If
                 when={columns().length > 0}
                 else={
@@ -442,7 +468,7 @@ export function JsonTableView(props: { entry: api.CatalogEntry }) {
                     )}
                   </Each>
                 </View>
-                <Each of={rows()} key={(row, index) => `${index}-${row.join("\u0001")}`}>
+                <Each of={renderRows()} key={(row, index) => `${index}-${row.join("\u0001")}`}>
                   {(row) => (
                     <View class="w-full flex-row border-b border-border hover:bg-accent">
                       <Each of={row()} key={(cell, index) => `${index}-${cell}`}>

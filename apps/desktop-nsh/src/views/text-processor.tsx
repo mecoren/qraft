@@ -9,6 +9,7 @@ import { pick, t } from "../i18n";
 import { copyText } from "../tool-session";
 import { Btn, Icon, SmallField } from "../ui";
 import { ToolHeader } from "../workspace-chrome";
+import { utf8Bytes } from "./shared";
 
 interface TextStats {
   chars: number;
@@ -97,9 +98,9 @@ function statsOf(text: string): TextStats {
     charsNoSpaces: Array.from(text).filter((ch) => !/\s/.test(ch)).length,
     words: text.trim() === "" ? 0 : text.trim().split(/\s+/).length,
     lines: text === "" ? 0 : text.split("\n").length,
-    bytes: text.length,
-    sentences: 0,
-    paragraphs: 0,
+    bytes: utf8Bytes(text),
+    sentences: (text.match(/[^.!?。！？]+[.!?。！？]+/g) ?? []).length,
+    paragraphs: text.split(/\n{2,}/).filter((part) => part.trim().length > 0).length,
   };
 }
 

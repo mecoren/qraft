@@ -16,7 +16,7 @@ import { consumeHandoff, handoff } from "../handoff";
 import { pick, t } from "../i18n";
 import { SendToMenu } from "../send-to-menu";
 import { shell } from "../state";
-import { copyText, sessionOf, setInput, setParam } from "../tool-session";
+import { copyText, runTool, sessionOf, setInput, setParam } from "../tool-session";
 import { Btn, Icon, SmallField } from "../ui";
 import { ToolHeader } from "../workspace-chrome";
 
@@ -433,7 +433,9 @@ const CRON_PRESETS = [
   { expr: "0 * * * *", label: "0 * * * *" },
   { expr: "0 0 * * *", label: "0 0 * * *" },
   { expr: "0 9 * * 1-5", label: "0 9 * * 1-5" },
+  { expr: "0 0 * * 0", label: "0 0 * * 0" },
   { expr: "0 0 1 * *", label: "0 0 1 * *" },
+  { expr: "0 0 1 1 *", label: "0 0 1 1 *" },
 ];
 
 export function CronView(props: { entry: api.CatalogEntry }) {
@@ -469,6 +471,15 @@ export function CronView(props: { entry: api.CatalogEntry }) {
           >
             <Text class="text-[12px] text-foreground">{t("包含秒（6 段）")}</Text>
           </Btn>
+          <Text class="text-[12px] text-muted-foreground">{t("未来次数")}</Text>
+          <SmallField
+            value={session().params.count ?? "5"}
+            onChange={(value) =>
+              setParam("cron_parser", "count", value.replace(/\D/g, "").slice(0, 3))
+            }
+            class="w-[60px] text-right font-mono"
+            testID="cron-count"
+          />
           <View class="flex-1" />
           <Text class="text-[12px] text-muted-foreground">{t("时区")}</Text>
           <OptionSelect
@@ -563,8 +574,23 @@ export function CronView(props: { entry: api.CatalogEntry }) {
 
 export function OtpView(props: { entry: api.CatalogEntry }) {
   const tick = otpTick;
+  let lastWindow = Math.floor(
+    Date.now() / 1000 / Math.max(1, Number(sessionOf("otp_generator").params.period ?? 30) || 30),
+  );
   effect(() => {
-    const timer = setInterval(() => tick.set(tick() + 1), 1000);
+    const timer = setInterval(() => {
+      tick.set(tick() + 1);
+      const current = sessionOf("otp_generator");
+      const mode = current.params.mode ?? "totp";
+      const period = Math.max(1, Number(current.params.period ?? 30) || 30);
+      const windowIndex = Math.floor(Date.now() / 1000 / period);
+      if (mode !== "hotp" && windowIndex !== lastWindow) {
+        lastWindow = windowIndex;
+        if ((current.params.secret ?? "").trim() !== "") {
+          void runTool("otp_generator", true);
+        }
+      }
+    }, 1000);
     return () => clearInterval(timer);
   });
   const session = () => sessionOf("otp_generator");
@@ -720,6 +746,14 @@ function prettyJson(value: unknown): string {
   return JSON.stringify(value ?? null, null, 2) ?? "";
 }
 
+function formatEpoch(seconds: number): string {
+  const date = new Date(seconds * 1000);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
+    date.getHours(),
+  )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 export function JwtView(props: { entry: api.CatalogEntry }) {
   useHandoffText("jwt_parser");
   const session = () => sessionOf("jwt_parser");
@@ -747,6 +781,21 @@ export function JwtView(props: { entry: api.CatalogEntry }) {
     { key: "payload", title: pick("Payload", "Payload"), value: prettyJson(extra().payload) },
     { key: "signature", title: pick("Signature", "Signature"), value: String(extra().signature ?? "") },
   ];
+  const timeRows = () => {
+    const data = payload() as Record<string, unknown> | null;
+    if (!data) return [];
+    const rows: Array<{ key: string; zh: string; en: string; value: string }> = [];
+    if (typeof data.iat === "number") {
+      rows.push({ key: "iat", zh: "签发时间", en: "Issued at", value: formatEpoch(data.iat) });
+    }
+    if (typeof data.exp === "number") {
+      rows.push({ key: "exp", zh: "过期时间", en: "Expires at", value: formatEpoch(data.exp) });
+    }
+    if (typeof data.nbf === "number") {
+      rows.push({ key: "nbf", zh: "生效时间", en: "Not before", value: formatEpoch(data.nbf) });
+    }
+    return rows;
+  };
   return (
     <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
       <ToolHeader entry={props.entry} />
@@ -787,6 +836,20 @@ export function JwtView(props: { entry: api.CatalogEntry }) {
           </If>
         </View>
       </View>
+      <If when={session().error === null && timeRows().length > 0}>
+        <View
+          class="shrink-0 w-full flex-row flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 border-b border-border"
+          testID="jwt-times"
+        >
+          <Each of={timeRows()} key={(row) => row.key}>
+            {(row) => (
+              <Text class="text-[12px] font-mono text-muted-foreground">
+                {`${pick(row().zh, row().en)}: ${row().value}`}
+              </Text>
+            )}
+          </Each>
+        </View>
+      </If>
       <If when={session().error !== null}>
         <Text class="shrink-0 text-[12px] text-destructive px-3 py-2" testID="jwt-error">
           {session().error ?? ""}
