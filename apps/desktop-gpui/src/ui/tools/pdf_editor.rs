@@ -2327,11 +2327,13 @@ impl PdfEditorView {
             scroll = scroll.child(item);
         }
         let merge_disabled = self.tabs.len() < 2 || self.merge_busy;
+        let labeled = self.tabs.is_empty();
         let merge_button = tab_icon_button(
             "pdf-merge-all",
             "combine",
             i18n::t(lang, "tools.pdf_editor.merge"),
             merge_disabled,
+            labeled,
             cx,
             cx.listener(|this: &mut ToolView, _, window, cx| {
                 if let Some(view) = this.pdf_mut() {
@@ -2344,6 +2346,7 @@ impl PdfEditorView {
             "folder-open",
             i18n::t(lang, "tools.pdf_editor.open"),
             false,
+            labeled,
             cx,
             cx.listener(|this: &mut ToolView, _, window, cx| {
                 if let Some(view) = this.pdf_mut() {
@@ -3575,12 +3578,16 @@ fn zoom_button(
     button.into_any_element()
 }
 
-/// 标签栏右端的 28px 图标按钮（合并全部 / 打开）。
+/// 标签栏右端的 28px 动作按钮（合并全部 / 打开）。
+///
+/// 有文档时保持 Tauri 同款纯图标；空态（无标签）时附带文字标签，
+/// 让无可参照标签页的工具栏按钮保持可读。
 fn tab_icon_button(
     id: &'static str,
     icon: &'static str,
     label: impl Into<gpui::SharedString>,
     disabled: bool,
+    labeled: bool,
     cx: &gpui::App,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
@@ -3588,23 +3595,38 @@ fn tab_icon_button(
     let muted = theme.muted_foreground;
     let hover_bg = theme.accent;
     let label = label.into();
+    let tooltip_label = label.clone();
     let mut button = div()
         .id(id)
         .test_support()
         .role(gpui::Role::Button)
-        .aria_label(label)
+        .aria_label(label.clone())
         .flex()
-        .size(px(28.))
+        .h(px(28.))
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .text_color(muted)
-        .child(
+        .text_color(muted);
+    if labeled {
+        button = button
+            .gap(px(4.))
+            .px(px(8.))
+            .text_size(px(12.))
+            .child(
+                Icon::empty()
+                    .path(crate::ui::icon_path(icon))
+                    .size(px(14.))
+                    .text_color(muted),
+            )
+            .child(label);
+    } else {
+        button = button.size(px(28.)).child(
             Icon::empty()
                 .path(crate::ui::icon_path(icon))
                 .size(px(14.))
                 .text_color(muted),
         );
+    }
     if disabled {
         button = button.opacity(0.5);
     } else {
@@ -3613,7 +3635,9 @@ fn tab_icon_button(
             .hover(move |style| style.bg(hover_bg))
             .on_click(on_click);
     }
-    button.into_any_element()
+    button
+        .tooltip(move |window, cx| crate::ui::tooltip(tooltip_label.clone()).build(window, cx))
+        .into_any_element()
 }
 
 /// 标注颜色 → gpui `Hsla`（缺省按类型默认色）。

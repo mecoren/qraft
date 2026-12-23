@@ -21,7 +21,11 @@
     clippy::too_many_lines
 )]
 
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
+use std::hash::{Hash as _, Hasher as _};
+use std::rc::Rc;
 use std::time::Duration;
 
 /// 前端本地智能解析上限（与 Tauri `FRONTEND_FORMAT_LIMIT` 一致）：2 MiB。
@@ -403,6 +407,8 @@ pub struct JsonFormatterView {
     collapsed: HashSet<String>,
     /// 用户是否手动调整过树的展开状态；false 时按「前两层展开」默认。
     tree_touched: bool,
+    /// 树形视图缓存（输出文本 / 折叠状态变化时失效），避免每帧重解析与重建行。
+    tree_cache: RefCell<Option<Rc<TreeCache>>>,
     show_jsonpath: bool,
     query_engine: QueryEngine,
     jsonpath_input: gpui::Entity<InputState>,
@@ -501,6 +507,7 @@ impl JsonFormatterView {
             tree_mode: std::env::var("QRAFT_GPUI_JSON_TREE").is_ok(),
             collapsed: HashSet::new(),
             tree_touched: false,
+            tree_cache: RefCell::new(None),
             show_jsonpath: std::env::var("QRAFT_GPUI_JSON_PATH").is_ok(),
             query_engine: QueryEngine::JsonPath,
             jsonpath_input,
@@ -3845,6 +3852,43 @@ struct TreeRow {
     hidden: usize,
 }
 
+/// 树形视图缓存键：输出文本与折叠态任一变化都会重建。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TreeCacheKey {
+    output_len: usize,
+    output_hash: u64,
+    tree_touched: bool,
+    collapsed_hash: u64,
+}
+
+struct TreeCache {
+    key: TreeCacheKey,
+    rows: Vec<TreeRow>,
+    all_paths: Vec<String>,
+    primitive: bool,
+}
+
+fn tree_cache_key(
+    output_text: &str,
+    tree_touched: bool,
+    collapsed: &HashSet<String>,
+) -> TreeCacheKey {
+    let mut output_hasher = DefaultHasher::new();
+    output_hasher.write(output_text.as_bytes());
+    let mut collapsed_keys: Vec<&String> = collapsed.iter().collect();
+    collapsed_keys.sort_unstable();
+    let mut collapsed_hasher = DefaultHasher::new();
+    for key in collapsed_keys {
+        key.as_str().hash(&mut collapsed_hasher);
+    }
+    TreeCacheKey {
+        output_len: output_text.len(),
+        output_hash: output_hasher.finish(),
+        tree_touched,
+        collapsed_hash: collapsed_hasher.finish(),
+    }
+}
+
 /// 与 Tauri `JsonTreeView` 一致：每个容器最多渲染 1000 个子节点。
 const MAX_TREE_CHILDREN: usize = 1000;
 
@@ -3965,6 +4009,43 @@ fn collect_container_paths(
     }
 }
 
+/// 取得树形视图缓存；输出文本或折叠态变化时重建（每帧最多解析一次）。
+fn tree_data(view: &JsonFormatterView, output_text: &str) -> Result<Rc<TreeCache>, ()> {
+    let key = tree_cache_key(output_text, view.tree_touched, &view.collapsed);
+    if let Some(cache) = view.tree_cache.borrow().as_ref()
+        && cache.key == key
+    {
+        return Ok(cache.clone());
+    }
+    let value = json_ops::parse_smart(output_text).map_err(|_| ())?;
+    let mut containers = Vec::new();
+    collect_container_paths(&value, "$", 0, &mut containers);
+    let all_paths: Vec<String> = containers.iter().map(|(path, _)| path.clone()).collect();
+    let collapsed: HashSet<String> = if view.tree_touched {
+        view.collapsed.clone()
+    } else {
+        containers
+            .iter()
+            .filter(|(_, depth)| *depth >= 2)
+            .map(|(path, _)| path.clone())
+            .collect()
+    };
+    let mut rows = Vec::new();
+    collect_tree(&value, "$", "$", 0, &collapsed, &mut rows);
+    let primitive = !matches!(
+        value,
+        serde_json::Value::Array(_) | serde_json::Value::Object(_)
+    );
+    let cache = Rc::new(TreeCache {
+        key,
+        rows,
+        all_paths,
+        primitive,
+    });
+    *view.tree_cache.borrow_mut() = Some(cache.clone());
+    Ok(cache)
+}
+
 /// 树形视图：工具栏（展开/收起全部 + 容器计数）+ 可折叠行。
 fn tree_body(
     output_text: &str,
@@ -3973,8 +4054,7 @@ fn tree_body(
     cx: &Context<ToolView>,
 ) -> AnyElement {
     let theme = cx.theme();
-    let parsed = json_ops::parse_smart(output_text);
-    let Ok(value) = parsed else {
+    let Ok(cache) = tree_data(view, output_text) else {
         let key = if output_text.trim().is_empty() {
             "tools.json_formatter.empty_output"
         } else {
@@ -3992,38 +4072,19 @@ fn tree_body(
             .child(i18n::t(lang, key))
             .into_any_element();
     };
-
-    let mut containers = Vec::new();
-    collect_container_paths(&value, "$", 0, &mut containers);
-    let all_paths: Vec<String> = containers.iter().map(|(path, _)| path.clone()).collect();
-    // 用户还没手动操作过时按「前两层展开」：深度 >= 2 的容器收起。
-    let collapsed: HashSet<String> = if view.tree_touched {
-        view.collapsed.clone()
-    } else {
-        containers
-            .iter()
-            .filter(|(_, depth)| *depth >= 2)
-            .map(|(path, _)| path.clone())
-            .collect()
-    };
-    let mut rows = Vec::new();
-    collect_tree(&value, "$", "$", 0, &collapsed, &mut rows);
-
-    let primitive = !matches!(
-        value,
-        serde_json::Value::Array(_) | serde_json::Value::Object(_)
-    );
+    let rows = &cache.rows;
+    let primitive = cache.primitive;
     let count_label = if primitive {
         i18n::t(lang, "chrome.json_tree.primitive").to_string()
     } else {
         i18n::t_with(
             lang,
             "chrome.json_tree.container_nodes",
-            &[("count", &all_paths.len().to_string())],
+            &[("count", &cache.all_paths.len().to_string())],
         )
     };
-    let has_containers = !all_paths.is_empty();
-    let collapse_paths = all_paths;
+    let has_containers = !cache.all_paths.is_empty();
+    let collapse_paths = cache.all_paths.clone();
 
     let mut list = div()
         .id("json-tree")
