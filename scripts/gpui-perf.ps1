@@ -34,6 +34,8 @@ function Get-Median([object[]]$Values) {
   return [math]::Round($sorted[$middle], 2)
 }
 
+$env:QRAFT_APP_IDENTIFIER = "cn.wait.qraft.perf"
+
 for ($round = 1; $round -le $Rounds; $round++) {
   Get-Process -Name $ProcessName -ErrorAction SilentlyContinue | Stop-Process -Force
   # 单实例 mutex 释放有延迟；等上一轮进程完全退出，避免下一轮误判已在运行而立即退出。

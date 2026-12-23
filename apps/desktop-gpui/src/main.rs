@@ -51,22 +51,24 @@ fn main() {
     };
 
     boot::startup::mark("single-instance");
-    gpui::application()
-        .with_assets(assets::QraftAssets)
-        .run(|cx| {
-            gpui::init(cx);
-            ui::root_plugin::install(cx);
-            state::actions::init(cx);
-            // IME 合成期间拦截按键：GPUI 的 action 分发早于元素 key_down，
-            // 拼音字母会误触全局快捷键；上屏后的按键不受影响。
-            let _ime_guard = cx.intercept_keystrokes(|_, window, cx| {
-                if platform::is_ime_composing(window) {
-                    cx.stop_propagation();
-                }
-            });
-            boot::startup::mark("app-init");
-
-            boot::window::open_main_window(cx);
-            boot::startup::mark("window-open");
+    let app = gpui::application().with_assets(assets::QraftAssets);
+    boot::startup::mark("platform-new");
+    app.run(|cx| {
+        boot::startup::mark("run-callback");
+        gpui::init(cx);
+        boot::startup::mark("gpui-init");
+        ui::root_plugin::install(cx);
+        state::actions::init(cx);
+        // IME 合成期间拦截按键：GPUI 的 action 分发早于元素 key_down，
+        // 拼音字母会误触全局快捷键；上屏后的按键不受影响。
+        let _ime_guard = cx.intercept_keystrokes(|_, window, cx| {
+            if platform::is_ime_composing(window) {
+                cx.stop_propagation();
+            }
         });
+        boot::startup::mark("app-init");
+
+        boot::window::open_main_window(cx);
+        boot::startup::mark("window-open");
+    });
 }

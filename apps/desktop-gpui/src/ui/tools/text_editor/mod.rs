@@ -4332,6 +4332,11 @@ fn tree_error_message(error: &str, kind: &str) -> String {
         "ERR_DIR_NOT_EMPTY" => {
             i18n::t(lang, "tools.text_editor.tree_err_dir_not_empty").to_string()
         }
+        "ERR_EMPTY_NAME" => i18n::t(lang, "tools.text_editor.tree_err_empty_name").to_string(),
+        "ERR_OUTSIDE_ROOT" => {
+            i18n::t(lang, "tools.text_editor.tree_err_outside_root").to_string()
+        }
+        "ERR_NO_PARENT" => i18n::t(lang, "tools.text_editor.tree_err_no_parent").to_string(),
         _ => i18n::t_with(
             lang,
             match kind {

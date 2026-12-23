@@ -24,6 +24,10 @@ pub const MAX_SHEET_COLS: usize = 100;
 pub const MAX_SHEETS: usize = 50;
 /// 最多读取的幻灯片数量。
 pub const MAX_SLIDES: usize = 200;
+/// 单张幻灯片最多保留的图片数量。
+pub const MAX_SLIDE_IMAGES: usize = 16;
+/// 单张幻灯片图片字节上限。
+pub const MAX_SLIDE_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 /// docx 最多保留的块数量。
 pub const MAX_WORD_BLOCKS: usize = 5000;
 
@@ -105,6 +109,15 @@ pub struct Workbook {
     pub truncated: bool,
 }
 
+/// 幻灯片嵌入图片。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SlideImage {
+    /// 图片字节。
+    pub bytes: Vec<u8>,
+    /// alt 文本。
+    pub alt: String,
+}
+
 /// 单张幻灯片。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Slide {
@@ -112,6 +125,8 @@ pub struct Slide {
     pub title: String,
     /// 其余文本行。
     pub lines: Vec<String>,
+    /// 嵌入图片（按 `a:blip` 出现顺序）。
+    pub images: Vec<SlideImage>,
 }
 
 /// pptx 幻灯片集合。
@@ -229,9 +244,83 @@ fn load_pptx(bytes: &[u8]) -> Result<SlidesDoc, String> {
     let mut slides = Vec::new();
     for (_, name) in names.into_iter().take(MAX_SLIDES) {
         let xml = read_zip_entry(bytes, &name)?;
-        slides.push(parse_slide(&xml));
+        let (mut slide, image_refs) = parse_slide(&xml);
+        if !image_refs.is_empty() {
+            let rels = read_zip_entry(bytes, &slide_rels_path(&name))
+                .ok()
+                .map(|xml| parse_image_rels(&xml))
+                .unwrap_or_default();
+            for (rid, alt) in image_refs.into_iter().take(MAX_SLIDE_IMAGES) {
+                let Some(target) = rels.get(&rid) else {
+                    continue;
+                };
+                let path = normalize_part_path("ppt/slides", target);
+                let Ok(data) = read_zip_entry(bytes, &path) else {
+                    continue;
+                };
+                if data.len() <= MAX_SLIDE_IMAGE_BYTES {
+                    slide.images.push(SlideImage { bytes: data, alt });
+                }
+            }
+        }
+        slides.push(slide);
     }
     Ok(SlidesDoc { slides, truncated })
+}
+
+/// `ppt/slides/slide1.xml` → `ppt/slides/_rels/slide1.xml.rels`。
+fn slide_rels_path(slide_name: &str) -> String {
+    match slide_name.rsplit_once('/') {
+        Some((dir, file)) => format!("{dir}/_rels/{file}.rels"),
+        None => format!("_rels/{slide_name}.rels"),
+    }
+}
+
+/// 把关系目标相对路径规整为 zip 内绝对路径（`../media/pic.png` → `ppt/media/pic.png`）。
+fn normalize_part_path(base_dir: &str, target: &str) -> String {
+    let target = target.trim();
+    if let Some(stripped) = target.strip_prefix('/') {
+        return stripped.to_string();
+    }
+    let mut parts: Vec<&str> = base_dir
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
+}
+
+/// 幻灯片关系表：只保留图片关系（Id → Target）。
+fn parse_image_rels(xml: &[u8]) -> std::collections::HashMap<String, String> {
+    let mut reader = Reader::from_reader(xml);
+    let mut rels = std::collections::HashMap::new();
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(element) | Event::Empty(element)) => {
+                if element.name().as_ref() == b"Relationship"
+                    && let Some(kind) = attribute(&reader, &element, b"Type")
+                    && kind.to_ascii_lowercase().contains("image")
+                    && let Some(id) = attribute(&reader, &element, b"Id")
+                    && let Some(target) = attribute(&reader, &element, b"Target")
+                {
+                    rels.insert(id, target);
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    rels
 }
 
 fn slide_number(name: &str) -> Option<u32> {
@@ -412,26 +501,61 @@ fn attribute(
     None
 }
 
-fn parse_slide(xml: &[u8]) -> Slide {
+/// 解析单页文本与图片引用（`r:embed` → alt），图片字节由 `load_pptx` 按关系表读取。
+fn parse_slide(xml: &[u8]) -> (Slide, Vec<(String, String)>) {
     let mut reader = Reader::from_reader(xml);
     reader.config_mut().trim_text(true);
     let mut in_text = false;
     let mut current = String::new();
     let mut lines = Vec::new();
+    let mut images = Vec::new();
+    let mut pending_alt: Option<String> = None;
     let mut buf = Vec::new();
+    let record_element = |reader: &Reader<&[u8]>,
+                          element: &quick_xml::events::BytesStart<'_>,
+                          pending_alt: &mut Option<String>,
+                          images: &mut Vec<(String, String)>| {
+        match element.name().as_ref() {
+            b"p:cNvPr" | b"pic:cNvPr" => {
+                if let Some(descr) = attribute(reader, element, b"descr")
+                    && !descr.trim().is_empty()
+                {
+                    *pending_alt = Some(descr);
+                }
+            }
+            b"a:blip" => {
+                if let Some(rid) = attribute_ending(reader, element, b"embed") {
+                    images.push((rid, pending_alt.take().unwrap_or_default()));
+                }
+            }
+            _ => {}
+        }
+    };
     loop {
         let event = reader.read_event_into(&mut buf);
         match event {
-            Ok(Event::Start(element)) => match element.name().as_ref() {
-                b"a:t" => in_text = true,
-                b"a:br" => {
+            Ok(Event::Start(element)) => {
+                record_element(&reader, &element, &mut pending_alt, &mut images);
+                match element.name().as_ref() {
+                    b"a:t" => in_text = true,
+                    b"a:br" => {
+                        if !current.trim().is_empty() {
+                            lines.push(current.trim().to_string());
+                        }
+                        current.clear();
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::Empty(element)) => {
+                record_element(&reader, &element, &mut pending_alt, &mut images);
+                if element.name().as_ref() == b"a:br" {
                     if !current.trim().is_empty() {
                         lines.push(current.trim().to_string());
                     }
                     current.clear();
                 }
-                _ => {}
-            },
+            }
             Ok(Event::End(element)) => {
                 if element.name().as_ref() == b"a:t" {
                     if !current.trim().is_empty() {
@@ -461,7 +585,37 @@ fn parse_slide(xml: &[u8]) -> Slide {
     }
     let title = lines.first().cloned().unwrap_or_default();
     let rest = lines.into_iter().skip(1).collect();
-    Slide { title, lines: rest }
+    (
+        Slide {
+            title,
+            lines: rest,
+            images: Vec::new(),
+        },
+        images,
+    )
+}
+
+/// 按本地属性名取属性（`r:embed` / `embed` 均可命中）。
+fn attribute_ending(
+    reader: &Reader<&[u8]>,
+    element: &quick_xml::events::BytesStart<'_>,
+    local_name: &[u8],
+) -> Option<String> {
+    for attr in element.attributes().flatten() {
+        let key = attr.key.as_ref();
+        let matches = key == local_name
+            || key
+                .iter()
+                .rposition(|byte| *byte == b':')
+                .is_some_and(|index| &key[index + 1..] == local_name);
+        if matches {
+            return attr
+                .decode_and_unescape_value(reader.decoder())
+                .ok()
+                .map(std::borrow::Cow::into_owned);
+        }
+    }
+    None
 }
 
 /// 文档级纯文本（复制/导出使用）。
@@ -590,12 +744,17 @@ mod tests {
         zip_bytes(&[
             (
                 "ppt/slides/slide1.xml",
-                r#"<p:sld xmlns:a="a"><a:t>第一页</a:t><a:t>要点一</a:t></p:sld>"#,
+                r#"<p:sld xmlns:a="a" xmlns:p="p" xmlns:r="r"><a:t>第一页</a:t><a:t>要点一</a:t><p:pic><p:nvPicPr><p:cNvPr descr="示意图"/></p:nvPicPr><a:blip r:embed="rId2"/></p:pic></p:sld>"#,
             ),
             (
                 "ppt/slides/slide2.xml",
                 r#"<p:sld xmlns:a="a"><a:t>第二页</a:t></p:sld>"#,
             ),
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                r#"<Relationships xmlns="r"><Relationship Id="rId2" Type="image" Target="../media/pic.png"/></Relationships>"#,
+            ),
+            ("ppt/media/pic.png", "PNGDATA"),
         ])
     }
 
@@ -669,7 +828,11 @@ mod tests {
         assert_eq!(slides.slides.len(), 2);
         assert_eq!(slides.slides[0].title, "第一页");
         assert_eq!(slides.slides[0].lines, vec!["要点一"]);
+        assert_eq!(slides.slides[0].images.len(), 1);
+        assert_eq!(slides.slides[0].images[0].bytes, b"PNGDATA");
+        assert_eq!(slides.slides[0].images[0].alt, "示意图");
         assert_eq!(slides.slides[1].title, "第二页");
+        assert_eq!(slides.slides[1].images.len(), 0);
     }
 
     #[test]

@@ -1957,7 +1957,7 @@ impl RegexTesterView {
                             .text_size(px(12.))
                             .child(match step.outcome.as_str() {
                                 "match" => format!(
-                                    "@{} match → {} (到 @{})",
+                                    "@{} match → {} (→ @{})",
                                     step.start,
                                     step.matched_text.clone().unwrap_or_default(),
                                     step.end.unwrap_or(0)

@@ -46,6 +46,15 @@ struct LoadedOffice {
     doc: OfficeDoc,
     layout: Option<OfficeLayout>,
     word_images: HashMap<String, Arc<gpui::RenderImage>>,
+    /// 幻灯片图片解码结果（与每页 `Slide.images` 下标对齐，解码失败为 `None`）。
+    slide_images: Vec<Vec<Option<Arc<gpui::RenderImage>>>>,
+}
+
+/// 单张图片字节 → GPUI 纹理。
+fn decode_image(bytes: &[u8]) -> Option<Arc<gpui::RenderImage>> {
+    let decoded = image::load_from_memory(bytes).ok()?;
+    let frame = image::Frame::new(decoded.to_rgba8());
+    Some(Arc::new(gpui::RenderImage::new(vec![frame])))
 }
 
 /// 把版式模型里的嵌入图片解码为 GPUI 纹理（后台线程执行，避免渲染时反复解码）。
@@ -55,16 +64,29 @@ fn decode_word_images(layout: Option<&OfficeLayout>) -> HashMap<String, Arc<gpui
         return images;
     };
     for (key, image) in &word.images {
-        let Ok(decoded) = image::load_from_memory(&image.bytes) else {
-            continue;
-        };
-        let frame = image::Frame::new(decoded.to_rgba8());
-        images.insert(
-            key.clone(),
-            Arc::new(gpui::RenderImage::new(vec![frame])),
-        );
+        if let Some(decoded) = decode_image(&image.bytes) {
+            images.insert(key.clone(), decoded);
+        }
     }
     images
+}
+
+/// 解码各页幻灯片嵌入图片。
+fn decode_slide_images(doc: &OfficeDoc) -> Vec<Vec<Option<Arc<gpui::RenderImage>>>> {
+    let OfficeDoc::Slides(slides) = doc else {
+        return Vec::new();
+    };
+    slides
+        .slides
+        .iter()
+        .map(|slide| {
+            slide
+                .images
+                .iter()
+                .map(|image| decode_image(&image.bytes))
+                .collect()
+        })
+        .collect()
 }
 
 /// 非激活标签的完整工作区快照（文档、编辑矩阵、Word 编辑文本实体）。
@@ -291,6 +313,7 @@ impl OfficeEditorView {
                             .ok()
                             .flatten();
                     let word_images = decode_word_images(layout.as_ref());
+                    let slide_images = decode_slide_images(&doc);
                     Ok::<_, OfficeError>(LoadedOffice {
                         path,
                         extension,
@@ -298,6 +321,7 @@ impl OfficeEditorView {
                         doc,
                         layout,
                         word_images,
+                        slide_images,
                     })
                 })
                 .await;
@@ -1390,6 +1414,10 @@ impl OfficeEditorView {
         }
         let index = self.slide_index.min(slides.slides.len() - 1);
         let slide = &slides.slides[index];
+        let decoded_images = self
+            .doc
+            .as_ref()
+            .and_then(|doc| doc.slide_images.get(index));
         let accent = theme.accent;
         let accent_foreground = theme.accent_foreground;
         let muted = theme.muted_foreground;
@@ -1466,6 +1494,35 @@ impl OfficeEditorView {
                     .child(line.clone()),
             );
         }
+        for (image_index, image) in slide.images.iter().enumerate() {
+            let Some(Some(decoded)) = decoded_images.and_then(|images| images.get(image_index)) else {
+                continue;
+            };
+            let alt = if image.alt.trim().is_empty() {
+                i18n::t(lang, "tools.office_editor.slide_image_alt").to_string()
+            } else {
+                image.alt.clone()
+            };
+            right_body = right_body.child(
+                div()
+                    .id(SharedString::from(format!("office-slide-image-{image_index}")))
+                    .test_support()
+                    .role(gpui::Role::Image)
+                    .aria_label(alt)
+                    .w_full()
+                    .max_w(px(640.))
+                    .h(px(300.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .overflow_hidden()
+                    .child(
+                        img(decoded.clone())
+                            .size_full()
+                            .object_fit(ObjectFit::Contain),
+                    ),
+            );
+        }
         let right = config::text_pane(
             i18n::t_with(
                 lang,
@@ -1522,6 +1579,7 @@ impl OfficeEditorView {
         let doc = office::load_office(&bytes, &extension).expect("parse office sample");
         let layout = office_layout::parse_office_layout(&bytes, &extension);
         let word_images = decode_word_images(layout.as_ref());
+        let slide_images = decode_slide_images(&doc);
         self.open_loaded(
             LoadedOffice {
                 path: path.to_path_buf(),
@@ -1530,6 +1588,7 @@ impl OfficeEditorView {
                 doc,
                 layout,
                 word_images,
+                slide_images,
             },
             cx,
         );
@@ -1691,14 +1750,14 @@ fn sheet_table(
                     .flex()
                     .h(px(24.))
                     .w_full()
-                    .border_b_1()
-                    .border_color(border)
                     .text_size(px(12.))
                     .child(
                         div()
                             .w(px(48.))
                             .flex_shrink_0()
                             .px(px(6.))
+                            .border_b_1()
+                            .border_color(border)
                             .text_color(muted)
                             .child((index + 1).to_string()),
                     );
@@ -1713,6 +1772,10 @@ fn sheet_table(
                     }
                     let span = merge.map_or(1, |range| range.col_span.max(1));
                     let width: f32 = widths[col..(col + span).min(cols)].iter().sum();
+                    // 跨行合并按整块高度绘制，溢出的高度覆盖后续已跳过单元格的行。
+                    let row_span = merge.map_or(1, |range| range.row_span.max(1));
+                    let row_span = row_span.min(row_count - index);
+                    let height = 24.0 * row_span as f32;
                     let value = row.get(col).cloned().unwrap_or_default();
                     if editing_cell == Some((index, col)) {
                         element = element.child(
@@ -1720,11 +1783,13 @@ fn sheet_table(
                                 .id(SharedString::from(format!("office-cell-{index}-{col}")))
                                 .test_support()
                                 .flex()
-                                .h(px(24.))
+                                .h(px(height))
                                 .w(px(width))
                                 .flex_shrink_0()
                                 .items_center()
                                 .px(px(2.))
+                                .border_b_1()
+                                .border_color(border)
                                 .child(
                                     div()
                                         .id("office-cell-editor")
@@ -1735,7 +1800,7 @@ fn sheet_table(
                                                 .small()
                                                 .appearance(false)
                                                 .cleanable(false)
-                                                .h(px(22.)),
+                                                .h(px((height - 2.0).max(22.))),
                                         ),
                                 ),
                         );
@@ -1745,9 +1810,14 @@ fn sheet_table(
                             div()
                                 .id(SharedString::from(format!("office-cell-{index}-{col}")))
                                 .test_support()
+                                .flex()
+                                .h(px(height))
                                 .w(px(width))
                                 .flex_shrink_0()
+                                .items_center()
                                 .px(px(6.))
+                                .border_b_1()
+                                .border_color(border)
                                 .truncate()
                                 .when(editable, |this| {
                                     this.cursor(gpui::CursorStyle::IBeam)

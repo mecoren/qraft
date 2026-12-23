@@ -218,7 +218,9 @@ impl HashCalculatorView {
         }
         let algorithm = self.algorithm(cx);
         let Some(service) = ToolService::global() else {
-            self.error = Some("工具执行服务初始化失败".into());
+            self.error = Some(
+                i18n::t(i18n::current(), "tools.common.service_unavailable").to_string(),
+            );
             cx.notify();
             return;
         };
@@ -277,13 +279,19 @@ impl HashCalculatorView {
             return;
         }
         let Ok(metadata) = std::fs::metadata(&path) else {
-            self.error = Some(format!("读取文件信息失败：{}", path.display()));
+            self.error = Some(i18n::t_with(
+                i18n::current(),
+                "tools.common.read_file_meta_failed",
+                &[("message", &path.display().to_string())],
+            ));
             cx.notify();
             return;
         };
         let algorithm = self.algorithm(cx);
         let Some(service) = ToolService::global() else {
-            self.error = Some("工具执行服务初始化失败".into());
+            self.error = Some(
+                i18n::t(i18n::current(), "tools.common.service_unavailable").to_string(),
+            );
             cx.notify();
             return;
         };
@@ -304,7 +312,9 @@ impl HashCalculatorView {
             }
         };
         let Some(mut events) = session.take_events() else {
-            self.error = Some("流式会话缺少事件通道".into());
+            self.error = Some(
+                i18n::t(i18n::current(), "tools.common.stream_channel_missing").to_string(),
+            );
             cx.notify();
             return;
         };

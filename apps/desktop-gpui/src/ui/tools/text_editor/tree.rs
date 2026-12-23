@@ -206,10 +206,10 @@ pub fn create_entry(
 ) -> Result<PathBuf, String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("名称不能为空".to_string());
+        return Err("ERR_EMPTY_NAME".to_string());
     }
     if !tree.contains(parent) {
-        return Err("目标目录不在已打开的文件夹内".to_string());
+        return Err("ERR_OUTSIDE_ROOT".to_string());
     }
     let target = parent.join(name);
     if target.exists() {
@@ -232,13 +232,13 @@ pub fn create_entry(
 pub fn rename_entry(tree: &FolderTree, old: &Path, name: &str) -> Result<PathBuf, String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("名称不能为空".to_string());
+        return Err("ERR_EMPTY_NAME".to_string());
     }
     let Some(parent) = old.parent() else {
-        return Err("无法定位父目录".to_string());
+        return Err("ERR_NO_PARENT".to_string());
     };
     if !tree.contains(old) {
-        return Err("目标不在已打开的文件夹内".to_string());
+        return Err("ERR_OUTSIDE_ROOT".to_string());
     }
     let target = parent.join(name);
     if target == old {
@@ -254,7 +254,7 @@ pub fn rename_entry(tree: &FolderTree, old: &Path, name: &str) -> Result<PathBuf
 /// 删除文件或空目录；非空目录返回 `ERR_DIR_NOT_EMPTY`。
 pub fn delete_entry(tree: &FolderTree, path: &Path, is_dir: bool) -> Result<(), String> {
     if !tree.contains(path) {
-        return Err("目标不在已打开的文件夹内".to_string());
+        return Err("ERR_OUTSIDE_ROOT".to_string());
     }
     if is_dir {
         std::fs::remove_dir(path).map_err(|error| {

@@ -90,7 +90,7 @@ const ENCODE_MODES: [ModeSpec; 10] = [
     },
     ModeSpec {
         id: "file",
-        label: "文件",
+        label: "File",
         label_key: Some("tools.base64_codec.mode_encode_file_label"),
         hint_key: "tools.base64_codec.mode_encode_file_hint",
         file: true,
@@ -98,7 +98,7 @@ const ENCODE_MODES: [ModeSpec; 10] = [
     },
     ModeSpec {
         id: "image",
-        label: "图片",
+        label: "Image",
         label_key: Some("tools.base64_codec.mode_encode_image_label"),
         hint_key: "tools.base64_codec.mode_encode_image_hint",
         file: true,
@@ -106,7 +106,7 @@ const ENCODE_MODES: [ModeSpec; 10] = [
     },
     ModeSpec {
         id: "audio",
-        label: "音频",
+        label: "Audio",
         label_key: Some("tools.base64_codec.mode_encode_audio_label"),
         hint_key: "tools.base64_codec.mode_encode_audio_hint",
         file: true,
@@ -114,7 +114,7 @@ const ENCODE_MODES: [ModeSpec; 10] = [
     },
     ModeSpec {
         id: "video",
-        label: "视频",
+        label: "Video",
         label_key: Some("tools.base64_codec.mode_encode_video_label"),
         hint_key: "tools.base64_codec.mode_encode_video_hint",
         file: true,
@@ -165,7 +165,7 @@ const DECODE_MODES: [ModeSpec; 9] = [
     },
     ModeSpec {
         id: "file",
-        label: "文件",
+        label: "File",
         label_key: Some("tools.base64_codec.mode_decode_file_label"),
         hint_key: "tools.base64_codec.mode_decode_file_hint",
         file: true,
@@ -173,7 +173,7 @@ const DECODE_MODES: [ModeSpec; 9] = [
     },
     ModeSpec {
         id: "image",
-        label: "图片",
+        label: "Image",
         label_key: Some("tools.base64_codec.mode_decode_image_label"),
         hint_key: "tools.base64_codec.mode_decode_image_hint",
         file: true,
@@ -181,7 +181,7 @@ const DECODE_MODES: [ModeSpec; 9] = [
     },
     ModeSpec {
         id: "audio",
-        label: "音频",
+        label: "Audio",
         label_key: Some("tools.base64_codec.mode_decode_audio_label"),
         hint_key: "tools.base64_codec.mode_decode_audio_hint",
         file: true,
@@ -189,7 +189,7 @@ const DECODE_MODES: [ModeSpec; 9] = [
     },
     ModeSpec {
         id: "video",
-        label: "视频",
+        label: "Video",
         label_key: Some("tools.base64_codec.mode_decode_video_label"),
         hint_key: "tools.base64_codec.mode_decode_video_hint",
         file: true,
@@ -601,7 +601,9 @@ impl Base64View {
             return;
         }
         let Some(service) = ToolService::global() else {
-            self.error = Some("工具执行服务初始化失败".into());
+            self.error = Some(
+                i18n::t(i18n::current(), "tools.common.service_unavailable").to_string(),
+            );
             cx.notify();
             return;
         };
@@ -683,7 +685,9 @@ impl Base64View {
             return;
         }
         let Some(service) = ToolService::global() else {
-            self.error = Some("工具执行服务初始化失败".into());
+            self.error = Some(
+                i18n::t(i18n::current(), "tools.common.service_unavailable").to_string(),
+            );
             cx.notify();
             return;
         };
@@ -777,7 +781,7 @@ impl Base64View {
         let mut dialog = rfd::FileDialog::new();
         let extensions = mode_extensions(mode.id);
         if !extensions.is_empty() {
-            dialog = dialog.add_filter(mode.label, extensions);
+            dialog = dialog.add_filter(mode.display_label(i18n::current()), extensions);
         }
         let Some(path) = dialog.pick_file() else {
             return;

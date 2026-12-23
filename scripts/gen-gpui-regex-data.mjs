@@ -26,8 +26,8 @@ function rustfmt(path) {
   });
 }
 
-const source = readFileSync(join(ROOT, "apps", "desktop", "src", "tools", "regex-lab", "quick-reference.ts"), "utf8");
-const templates = JSON.parse(readFileSync(join(ROOT, "apps", "desktop", "src", "lib", "regex-templates.json"), "utf8"));
+const source = readFileSync(join(ROOT, "apps", "desktop-tauri", "src", "tools", "regex-lab", "quick-reference.ts"), "utf8");
+const templates = JSON.parse(readFileSync(join(ROOT, "apps", "desktop-tauri", "src", "lib", "regex-templates.json"), "utf8"));
 
 /** TypeScript 单引号字符串的常见转义。 */
 function unescapeTs(value) {

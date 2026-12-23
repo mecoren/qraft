@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{EditorState, InputEvent, Textarea, TextareaState};
+use gpui::component::input::{EditorState, Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui::component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui::component::scroll::ScrollableElement as _;
@@ -444,7 +444,11 @@ pub struct MarkdownEditorView {
     math_cache: RefCell<HashMap<MathCacheKey, Option<MathImage>>>,
     /// Mermaid SVG 栅格化缓存。
     mermaid_cache: RefCell<HashMap<MermaidCacheKey, Option<Arc<gpui::RenderImage>>>>,
+    /// 预览表格单元格内联编辑（表序号、行含表头、列）；None 表示未编辑。
+    table_editing: Option<(usize, usize, usize)>,
+    table_input: Entity<InputState>,
     _input_sub: Subscription,
+    _table_sub: Subscription,
 }
 
 #[allow(clippy::needless_pass_by_ref_mut)]
@@ -513,6 +517,18 @@ impl MarkdownEditorView {
                 cx.notify();
             },
         );
+        let table_input = cx.new(|cx| InputState::new(window, cx));
+        let table_sub = cx.subscribe_in(
+            &table_input,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. })
+                    && let Some(view) = this.markdown_mut()
+                {
+                    view.commit_table_edit(window, cx);
+                }
+            },
+        );
         let mut view = Self {
             lang,
             source,
@@ -562,7 +578,10 @@ impl MarkdownEditorView {
             _theme_sub: theme_sub,
             math_cache: RefCell::new(HashMap::new()),
             mermaid_cache: RefCell::new(HashMap::new()),
+            table_editing: None,
+            table_input,
             _input_sub: input_sub,
+            _table_sub: table_sub,
         };
         view.spawn_hydrate(window, cx);
         if let Ok(path) = std::env::var("QRAFT_GPUI_MARKDOWN_SAMPLE") {
@@ -682,6 +701,7 @@ impl MarkdownEditorView {
         self.status = None;
         self.error = None;
         self.active_outline = None;
+        self.table_editing = None;
         self.preview_scroll
             .set_offset(gpui::point(px(0.), px(0.)));
         self.scroll_active_tab_into_view();
@@ -720,6 +740,50 @@ impl MarkdownEditorView {
         self.apply_active_text(next);
         self.touch_docs(cx);
         self.schedule_preview(window, cx);
+        cx.notify();
+    }
+
+    /// 预览表格单元格点击：把复用输入框移入该格并聚焦。
+    fn begin_table_edit(
+        &mut self,
+        table: usize,
+        row: usize,
+        col: usize,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if self.table_editing.is_some() {
+            self.commit_table_edit(window, cx);
+        }
+        let text = self.source.read(cx).value().to_string();
+        let value = markdown_ext::table_cell_text(&text, table, row, col).unwrap_or_default();
+        self.table_editing = Some((table, row, col));
+        self.table_input.update(cx, |state, cx| {
+            state.set_value(value, window, cx);
+            state.select_all(window, cx);
+        });
+        let handle = self.table_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// 提交表格单元格编辑：按表格序号/行列回写 Markdown 源码并刷新预览。
+    fn commit_table_edit(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some((table, row, col)) = self.table_editing.take() else {
+            return;
+        };
+        let value = self.table_input.read(cx).value().to_string();
+        let text = self.source.read(cx).value().to_string();
+        if let Some(next) = markdown_ext::replace_table_cell(&text, table, row, col, &value)
+            && next != text
+        {
+            self.source
+                .update(cx, |state, cx| state.set_value(next.clone(), window, cx));
+            self.set_preview_source(&next);
+            self.apply_active_text(next);
+            self.touch_docs(cx);
+            self.schedule_preview(window, cx);
+        }
         cx.notify();
     }
 
@@ -812,6 +876,7 @@ impl MarkdownEditorView {
         self.status = None;
         self.error = None;
         self.active_outline = None;
+        self.table_editing = None;
         self.preview_scroll
             .set_offset(gpui::point(px(0.), px(0.)));
         self.scroll_active_tab_into_view();
@@ -1743,6 +1808,7 @@ impl MarkdownEditorView {
             // 滚动容器的直接子元素是 front matter 卡片 + 预览块，大纲跳转按块下标
             // 加上 front matter 偏移执行 scroll_to_item。
             let task_counter = Cell::new(0_usize);
+            let table_counter = Cell::new(0_usize);
             let mut body = div()
                 .id("markdown-preview-body")
                 .flex()
@@ -1795,7 +1861,17 @@ impl MarkdownEditorView {
                     .children(
                         self.blocks
                             .iter()
-                            .map(|block| render_block(self, block, dpr, &style, &task_counter, cx)),
+                            .map(|block| {
+                                render_block(
+                                    self,
+                                    block,
+                                    dpr,
+                                    &style,
+                                    &task_counter,
+                                    &table_counter,
+                                    cx,
+                                )
+                            }),
                     ),
             )
             .into_any_element()
@@ -3081,6 +3157,7 @@ fn render_block(
     dpr: f32,
     style: &PreviewStyle,
     tasks: &Cell<usize>,
+    tables: &Cell<usize>,
     cx: &Context<ToolView>,
 ) -> AnyElement {
     let foreground = style.foreground;
@@ -3137,7 +3214,7 @@ fn render_block(
             .children(
                 inner
                     .iter()
-                    .map(|block| render_block(view, block, dpr, style, tasks, cx)),
+                    .map(|block| render_block(view, block, dpr, style, tasks, tables, cx)),
             )
             .into_any_element(),
         Block::List {
@@ -3180,15 +3257,9 @@ fn render_block(
                             .test_support()
                             .role(gpui::Role::Button)
                             .aria_label(if checked {
-                                if matches!(view.lang, Lang::EnUs) {
-                                    "Uncheck task"
-                                } else {
-                                    "取消勾选任务"
-                                }
-                            } else if matches!(view.lang, Lang::EnUs) {
-                                "Check task"
+                                i18n::t(view.lang, "tools.markdown_editor.uncheck_task")
                             } else {
-                                "勾选任务"
+                                i18n::t(view.lang, "tools.markdown_editor.check_task")
                             })
                             .flex_shrink_0()
                             .min_w(px(18.))
@@ -3214,13 +3285,15 @@ fn render_block(
                 row = row.child(div().flex().flex_col().gap(px(4.)).children(
                     item.blocks
                         .iter()
-                        .map(|block| render_block(view, block, dpr, style, tasks, cx)),
+                        .map(|block| render_block(view, block, dpr, style, tasks, tables, cx)),
                 ));
                 list = list.child(row);
             }
             list.into_any_element()
         }
         Block::Table(table) => {
+            let table_index = tables.get();
+            tables.set(table_index + 1);
             let mut body = div()
                 .flex()
                 .flex_col()
@@ -3235,19 +3308,37 @@ fn render_block(
                     .border_b_1()
                     .border_color(style.border)
                     .bg(style.accent);
-                for cell in &table.header[0] {
-                    header = header.child(table_cell(cell, true, style));
+                for (col, cell) in table.header[0].iter().enumerate() {
+                    header = header.child(table_cell(
+                        view,
+                        table_index,
+                        0,
+                        col,
+                        cell,
+                        true,
+                        style,
+                        cx,
+                    ));
                 }
                 body = body.child(header);
             }
-            for row in &table.rows {
+            for (row_index, row) in table.rows.iter().enumerate() {
                 let mut row_el = div()
                     .flex()
                     .w_full()
                     .border_b_1()
                     .border_color(style.border);
-                for cell in row {
-                    row_el = row_el.child(table_cell(cell, false, style));
+                for (col, cell) in row.iter().enumerate() {
+                    row_el = row_el.child(table_cell(
+                        view,
+                        table_index,
+                        row_index + 1,
+                        col,
+                        cell,
+                        false,
+                        style,
+                        cx,
+                    ));
                 }
                 body = body.child(row_el);
             }
@@ -3327,6 +3418,11 @@ fn image_element(
 
 fn image_placeholder(source: &str, alt: &str, size: f32, style: &PreviewStyle) -> AnyElement {
     let label = if alt.is_empty() { source } else { alt };
+    let placeholder = i18n::t_with(
+        i18n::current(),
+        "tools.markdown_editor.image_placeholder",
+        &[("label", label), ("source", source)],
+    );
     div()
         .rounded(px(6.))
         .bg(style.accent)
@@ -3334,7 +3430,7 @@ fn image_placeholder(source: &str, alt: &str, size: f32, style: &PreviewStyle) -
         .py(px(2.))
         .text_size(px(size * 0.85))
         .text_color(style.muted)
-        .child(format!("[图片: {label}] {source}"))
+        .child(placeholder)
         .into_any_element()
 }
 
@@ -3506,8 +3602,22 @@ fn mermaid_image(
         .clone()
 }
 
-fn table_cell(text: &str, header: bool, style: &PreviewStyle) -> AnyElement {
-    div()
+#[allow(clippy::too_many_arguments)]
+fn table_cell(
+    view: &MarkdownEditorView,
+    table: usize,
+    row: usize,
+    col: usize,
+    text: &str,
+    header: bool,
+    style: &PreviewStyle,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let editing = view.table_editing == Some((table, row, col));
+    let accent = style.accent;
+    let cell = div()
+        .id(SharedString::from(format!("md-table-{table}-{row}-{col}")))
+        .test_support()
         .flex_1()
         .min_w(px(72.))
         .px(px(8.))
@@ -3518,7 +3628,32 @@ fn table_cell(text: &str, header: bool, style: &PreviewStyle) -> AnyElement {
         } else {
             FontWeight::NORMAL
         })
-        .text_color(style.foreground)
+        .text_color(style.foreground);
+    if editing {
+        return cell
+            .child(
+                div()
+                    .id("md-table-editor")
+                    .test_support()
+                    .w_full()
+                    .child(
+                        Input::new(&view.table_input)
+                            .small()
+                            .appearance(false)
+                            .cleanable(false),
+                    ),
+            )
+            .into_any_element();
+    }
+    cell.cursor_pointer()
+        .hover(move |this| this.bg(accent))
+        .on_click(cx.listener(
+            move |this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.markdown_mut() {
+                    view.begin_table_edit(table, row, col, window, cx);
+                }
+            },
+        ))
         .child(text.to_string())
         .into_any_element()
 }

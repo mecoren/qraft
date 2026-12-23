@@ -193,6 +193,185 @@ pub fn toggle_task_by_ordinal(source: &str, ordinal: usize, checked: bool) -> Op
     String::from_utf8(bytes).ok()
 }
 
+/// 表格单元格在源码中的字节区间（不含周围空白）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableCellSpan {
+    pub start: usize,
+    pub end: usize,
+}
+
+/// 一张 GFM 表格的源码位置（`rows[0]` 为表头，不含分隔行）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableSpan {
+    pub rows: Vec<Vec<TableCellSpan>>,
+}
+
+/// 切分一行表格单元格，返回每格内容（已去首尾空白）的字节区间。
+fn split_table_cells(line: &str) -> Vec<(usize, usize)> {
+    let bytes = line.as_bytes();
+    let mut pipes = Vec::new();
+    let mut backslashes = 0_usize;
+    for (index, &byte) in bytes.iter().enumerate() {
+        if byte == b'\\' {
+            backslashes += 1;
+            continue;
+        }
+        if byte == b'|' && backslashes.is_multiple_of(2) {
+            pipes.push(index);
+        }
+        backslashes = 0;
+    }
+    if pipes.is_empty() {
+        return Vec::new();
+    }
+    let trimmed_start = line.len() - line.trim_start().len();
+    let trimmed_end = line.trim_end().len();
+    if trimmed_start >= trimmed_end {
+        return Vec::new();
+    }
+    let starts_with_pipe = bytes.get(trimmed_start) == Some(&b'|');
+    let mut raw = Vec::new();
+    let mut start = if starts_with_pipe {
+        trimmed_start + 1
+    } else {
+        trimmed_start
+    };
+    for &pipe in &pipes {
+        if pipe < start {
+            continue;
+        }
+        raw.push((start, pipe));
+        start = pipe + 1;
+    }
+    if start < trimmed_end {
+        raw.push((start, trimmed_end));
+    }
+    raw.into_iter()
+        .map(|(start, end)| {
+            let segment = &line[start..end];
+            let content_start = start + (segment.len() - segment.trim_start().len());
+            let content_end = end - (segment.len() - segment.trim_end().len());
+            (content_start, content_end.max(content_start))
+        })
+        .collect()
+}
+
+fn is_table_delimiter(line: &str) -> bool {
+    let cells = split_table_cells(line);
+    !cells.is_empty()
+        && cells.iter().all(|(start, end)| {
+            let text = line[*start..*end].trim();
+            let text = text.trim_start_matches(':').trim_end_matches(':');
+            !text.is_empty() && text.chars().all(|ch| ch == '-')
+        })
+}
+
+/// 扫描源码中的 GFM 表格（跳过围栏代码），按出现顺序返回表格与单元格区间。
+#[must_use]
+pub fn table_spans(source: &str) -> Vec<TableSpan> {
+    let mut lines: Vec<(usize, &str)> = Vec::new();
+    let mut fence: Option<&'static str> = None;
+    let mut byte = 0_usize;
+    for line in source.split_inclusive('\n') {
+        let logical = line.strip_suffix('\n').unwrap_or(line);
+        let logical = logical.strip_suffix('\r').unwrap_or(logical);
+        let trimmed = logical.trim_start();
+        if let Some(marker) = fence {
+            if trimmed.starts_with(marker) {
+                fence = None;
+            }
+            byte += line.len();
+            continue;
+        }
+        if trimmed.starts_with("```") {
+            fence = Some("```");
+            byte += line.len();
+            continue;
+        }
+        if trimmed.starts_with("~~~") {
+            fence = Some("~~~");
+            byte += line.len();
+            continue;
+        }
+        lines.push((byte, logical));
+        byte += line.len();
+    }
+
+    let mut tables = Vec::new();
+    let mut index = 0_usize;
+    while index + 1 < lines.len() {
+        let (header_offset, header_line) = lines[index];
+        let (_, delimiter_line) = lines[index + 1];
+        if !header_line.contains('|') || !is_table_delimiter(delimiter_line) {
+            index += 1;
+            continue;
+        }
+        let mut rows = Vec::new();
+        let header_cells = split_table_cells(header_line)
+            .into_iter()
+            .map(|(start, end)| TableCellSpan {
+                start: header_offset + start,
+                end: header_offset + end,
+            })
+            .collect::<Vec<_>>();
+        if header_cells.is_empty() {
+            index += 1;
+            continue;
+        }
+        rows.push(header_cells);
+        let mut row_index = index + 2;
+        while row_index < lines.len() {
+            let (offset, line) = lines[row_index];
+            if line.trim().is_empty() || !line.contains('|') {
+                break;
+            }
+            let cells = split_table_cells(line)
+                .into_iter()
+                .map(|(start, end)| TableCellSpan {
+                    start: offset + start,
+                    end: offset + end,
+                })
+                .collect::<Vec<_>>();
+            if cells.is_empty() {
+                break;
+            }
+            rows.push(cells);
+            row_index += 1;
+        }
+        tables.push(TableSpan { rows });
+        index = row_index;
+    }
+    tables
+}
+
+/// 读取第 `table` 张表第 `row` 行（0 为表头）第 `col` 列的源码文本。
+#[must_use]
+pub fn table_cell_text(source: &str, table: usize, row: usize, col: usize) -> Option<String> {
+    let spans = table_spans(source);
+    let cell = spans.get(table)?.rows.get(row)?.get(col)?;
+    source.get(cell.start..cell.end).map(ToString::to_string)
+}
+
+/// 替换第 `table` 张表第 `row` 行第 `col` 列；保留原表格对齐与换行风格。
+#[must_use]
+pub fn replace_table_cell(
+    source: &str,
+    table: usize,
+    row: usize,
+    col: usize,
+    value: &str,
+) -> Option<String> {
+    let spans = table_spans(source);
+    let cell = spans.get(table)?.rows.get(row)?.get(col)?;
+    let mut replacement = value.replace(['\r', '\n'], " ").replace('|', "\\|");
+    replacement = replacement.trim().to_string();
+    let mut out = String::with_capacity(source.len() + replacement.len());
+    out.push_str(&source[..cell.start]);
+    out.push_str(&replacement);
+    out.push_str(&source[cell.end..]);
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,5 +470,26 @@ title: Demo
         assert!(next.contains("- [x] one"));
         let back = toggle_task_by_ordinal(&next, 1, false).expect("untoggle sub");
         assert!(back.contains("- [ ] sub"));
+    }
+
+    #[test]
+    fn table_spans_and_replace_cell_preserve_aliases_and_crlf() {
+        let source = "| A | B |\r\n| :- | -: |\r\n| one | two \\| pipe |\r\n\r\n```
+| X | Y |
+| - | - |
+```\r\n";
+        let spans = table_spans(source);
+        assert_eq!(spans.len(), 1, "fenced table ignored");
+        assert_eq!(spans[0].rows.len(), 2);
+        assert_eq!(table_cell_text(source, 0, 0, 1).as_deref(), Some("B"));
+        assert_eq!(
+            table_cell_text(source, 0, 1, 1).as_deref(),
+            Some("two \\| pipe")
+        );
+        let next = replace_table_cell(source, 0, 1, 0, "x|y\rz").expect("replace");
+        assert!(next.contains("| x\\|y z | two \\| pipe |\r\n"));
+        assert!(next.contains("| :- | -: |\r\n"), "alignment row untouched");
+        assert!(next.contains("| X | Y |"), "fenced table untouched");
+        assert!(replace_table_cell(source, 1, 0, 0, "x").is_none());
     }
 }

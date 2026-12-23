@@ -80,6 +80,8 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
     let column = div()
         .id("qraft-sidebar")
         .test_support()
+        .role(gpui::Role::Navigation)
+        .aria_label(i18n::t(lang, "chrome.sidebar.nav_aria"))
         .w_full()
         .h_full()
         .flex_shrink_0()

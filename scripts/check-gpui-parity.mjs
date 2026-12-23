@@ -92,16 +92,18 @@ check('工具注册表', () => {
   return output;
 });
 
-check('生成物 theme/i18n/catalog/about', () => {
+check('生成物 theme/i18n/catalog/about/search/regex', () => {
   for (const script of [
     'gen-gpui-theme.mjs',
     'gen-gpui-i18n.mjs',
     'gen-gpui-catalog.mjs',
     'gen-gpui-about.mjs',
+    'gen-gpui-search.mjs',
+    'gen-gpui-regex-data.mjs',
   ]) {
     runNode(script, ['--check']);
   }
-  return 'theme / i18n / catalog / about 与源一致';
+  return 'theme / i18n / catalog / about / search / regex 与源一致';
 });
 
 check('能力台账', () => {

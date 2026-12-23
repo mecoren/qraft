@@ -96,7 +96,7 @@ const DATA_FORMATS: [FormatEntry; 7] = [
     (None, "Properties", DataFormat::Properties),
     (
         Some("tools.json_formatter.format_urlparams"),
-        "URL 参数",
+        "URL Params",
         DataFormat::UrlParams,
     ),
     (None, "CSV", DataFormat::Csv),
@@ -243,7 +243,7 @@ enum QueryEngine {
 /// （string / number / bool / null）由本地 `collect_stats` 采集，面板不单独
 /// 展示（i18n 无对应文案），仅供统计用例校验。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[allow(dead_code, reason = "叶子类型细分仅由 collect_stats 与统计用例消费")]
+#[allow(dead_code, reason = "leaf type breakdown is consumed only by collect_stats and tests")]
 struct Stats {
     nodes: usize,
     objects: usize,
@@ -1046,9 +1046,10 @@ impl JsonFormatterView {
 
         let Some(service) = ToolService::global() else {
             let prefix = i18n::t(i18n::current(), "tools.json_formatter.format_failed");
-            let message = format!("{prefix}工具执行服务初始化失败");
+            let reason = i18n::t(i18n::current(), "tools.common.service_unavailable");
+            let message = format!("{prefix}{reason}");
             self.write_output(&message, OutputKind::Plain, window, cx);
-            self.error = Some(String::from("tool service unavailable"));
+            self.error = Some(reason.to_string());
             return;
         };
 

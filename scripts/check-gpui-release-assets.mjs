@@ -78,6 +78,21 @@ for (const name of assets) {
   if (!listed.has(name)) failures.push(`产物未登记到校验和清单：${name}`);
 }
 
+for (const name of listed.keys()) {
+  if (!/^qraft-gpui-sbom-.+\.cdx\.json$/.test(name)) continue;
+  try {
+    const bom = JSON.parse(readFileSync(join(dir, name), 'utf8'));
+    if (bom.bomFormat !== 'CycloneDX' || bom.specVersion !== '1.5') {
+      failures.push(`SBOM 规格异常：${name}（${bom.bomFormat}/${bom.specVersion}）`);
+    }
+    if (!Array.isArray(bom.components) || bom.components.length === 0) {
+      failures.push(`SBOM 组件为空：${name}`);
+    }
+  } catch (error) {
+    failures.push(`SBOM 解析失败：${name}（${error.message}）`);
+  }
+}
+
 console.log(`清单：${manifestName}`);
 console.log(`登记文件：${listed.size}；目录产物：${assets.length}`);
 if (failures.length > 0) {

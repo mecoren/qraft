@@ -276,23 +276,7 @@ impl DirectWriteState {
             Some(font_id)
         };
 
-        let mut font_id = select_font(self, font);
-        if font_id.is_none() {
-            // try updating system fonts and reselect
-            let mut collection = None;
-            let font_collection_updated = unsafe {
-                components
-                    .factory
-                    .GetSystemFontCollection(false, &mut collection, true)
-            }
-            .log_err()
-            .is_some();
-            if font_collection_updated && let Some(collection) = collection {
-                self.system_font_collection = collection;
-            }
-            font_id = select_font(self, font);
-        };
-        let font_id = font_id?;
+        let font_id = select_font(self, font)?;
         self.font_to_font_id.insert(font.clone(), font_id);
         Some(font_id)
     }

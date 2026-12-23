@@ -142,7 +142,9 @@ impl JwtParserView {
             return;
         }
         let Some(service) = crate::service::tools::ToolService::global() else {
-            self.error = Some("工具执行服务初始化失败".into());
+            self.error = Some(
+                i18n::t(i18n::current(), "tools.common.service_unavailable").to_string(),
+            );
             cx.notify();
             return;
         };

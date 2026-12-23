@@ -40,7 +40,8 @@
   `Qraft-GPUI-<ver>-Windows-<Arch>-Setup.exe`，只写 `HKCU`，登记
   `Qraft.Toolbox` ProgID 与 40 个扩展名的 `OpenWithProgids`。
 - 每个平台生成 CycloneDX SBOM：`qraft-gpui-sbom-<platform>-<arch>.cdx.json`，
-  与归档/安装器同批上传。
+  与归档/安装器同批上传；本地验收可用 `node scripts/gpui-sbom.mjs` 从独立 workspace
+  的 `Cargo.lock` 生成同格式清单。
 - 体积与运行时预算由 `scripts/gpui-budgets.json` 约束，超限阻断发布。
 
 ## 4. 测试验收

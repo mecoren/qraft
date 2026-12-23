@@ -1362,7 +1362,7 @@ mod tests {
 <Relationships><Relationship Id="rId1" Type="ws" Target="worksheets/sheet1.xml"/></Relationships>"#;
         let sheet = r#"<?xml version="1.0"?>
 <worksheet xmlns="x"><cols><col min="1" max="2" width="18.5"/><col min="3" max="3" width="6"/></cols>
-<mergeCells count="1"><mergeCell ref="A1:C1"/></mergeCells><sheetData/></worksheet>"#;
+<mergeCells count="2"><mergeCell ref="A1:C1"/><mergeCell ref="B2:B4"/></mergeCells><sheetData/></worksheet>"#;
         let bytes = zip_bytes(&[
             ("xl/workbook.xml", workbook.as_bytes()),
             ("xl/_rels/workbook.xml.rels", rels.as_bytes()),
@@ -1375,14 +1375,23 @@ mod tests {
         assert_eq!(sheet.col_widths, vec![18.5, 18.5, 6.0]);
         assert_eq!(
             sheet.merges,
-            vec![MergeRange {
-                row: 0,
-                col: 0,
-                row_span: 1,
-                col_span: 3,
-            }]
+            vec![
+                MergeRange {
+                    row: 0,
+                    col: 0,
+                    row_span: 1,
+                    col_span: 3,
+                },
+                MergeRange {
+                    row: 1,
+                    col: 1,
+                    row_span: 3,
+                    col_span: 1,
+                },
+            ]
         );
         assert!(sheet.merges.iter().any(|range| range.contains(0, 2)));
+        assert!(sheet.merges.iter().any(|range| range.contains(3, 1)));
         assert!(!sheet.merges.iter().any(|range| range.contains(1, 0)));
     }
 

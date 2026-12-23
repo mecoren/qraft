@@ -548,6 +548,11 @@
       "dropzone_hint": "拖放文件到此处,或点击右上「选择文件」",
       "progress_aria": "哈希计算进度",
       "cancel": "取消"
+    },
+    "common": {
+      "service_unavailable": "工具执行服务初始化失败",
+      "read_file_meta_failed": "读取文件信息失败：{{message}}",
+      "stream_channel_missing": "流式会话缺少事件通道"
     }
   }
 }

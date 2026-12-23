@@ -1287,6 +1287,9 @@ impl QraftShell {
             })
             .detach();
         }
+        if !shell.is_popout() && std::env::var_os("QRAFT_GPUI_CYCLE_TOOLS").is_some() {
+            Self::start_cycle_watch(window, cx);
+        }
 
         if !shell.is_popout() {
             if shell.overlay.is_some() {
@@ -2217,6 +2220,49 @@ impl QraftShell {
             return;
         };
         self.open_tool(entry.id, window, cx);
+    }
+
+    /// 性能证据钩子：`QRAFT_GPUI_CYCLE_TOOLS=id1,id2,...` 时按 900ms 节拍
+    /// 在同一进程内循环打开工具，用于长会话 RSS/缓存上限采样；默认不启用。
+    fn start_cycle_watch(window: &mut Window, cx: &mut Context<Self>) {
+        let list = std::env::var("QRAFT_GPUI_CYCLE_TOOLS").unwrap_or_default();
+        let ids: Vec<&'static str> = list
+            .split(',')
+            .filter_map(|id| catalog::find(id.trim()).map(|entry| entry.id))
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        cx.spawn_in(window, async move |this, async_cx| {
+            let mut step = 0_usize;
+            loop {
+                async_cx
+                    .background_executor()
+                    .timer(std::time::Duration::from_millis(900))
+                    .await;
+                let id = ids[step % ids.len()];
+                let opened = this
+                    .update_in(async_cx, |this, window, cx| {
+                        this.open_tool(id, window, cx);
+                    })
+                    .is_ok();
+                if !opened {
+                    break;
+                }
+                if let Ok(path) = std::env::var("QRAFT_GPUI_SESSION_TRACE_FILE") {
+                    use std::io::Write as _;
+                    if let Ok(mut file) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(path)
+                    {
+                        let _ = writeln!(file, "cycle {} {}", step + 1, id);
+                    }
+                }
+                step += 1;
+            }
+        })
+        .detach();
     }
 
     /// 轮询第二实例转发的文件参数（1s 一次），在文本编辑器中打开。
@@ -6884,6 +6930,71 @@ mod tests {
     }
 
     #[gpui::test]
+    fn markdown_table_cell_grid_edit_writes_source(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+        let source = "| Name | Value |\n| --- | ---: |\n| Alpha | 1 |\n";
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("markdown_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("markdown view").clone();
+            view.update(cx, |this, cx| {
+                this.markdown_mut()
+                    .expect("markdown view")
+                    .test_set_document(source, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("md-table-0-1-0").is_some(),
+                "表格单元可点击"
+            );
+            view
+        });
+
+        let cell = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("md-table-0-1-0")
+                .expect("table cell")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(cell, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("md-table-editor").is_some(),
+                "点击表格单元应出现内联编辑框"
+            );
+        });
+        visual.simulate_keystrokes("ctrl-a");
+        visual.simulate_input("Beta");
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("md-table-editor").is_none(),
+                "回车提交表格编辑"
+            );
+            let text = view.update(cx, |this, cx| {
+                this.markdown_mut()
+                    .expect("markdown view")
+                    .test_document_text(cx)
+            });
+            assert!(
+                text.contains("| Beta | 1 |"),
+                "表格单元编辑应回写 Markdown 源码: {text}"
+            );
+            assert!(text.contains("| --- | ---: |"), "对齐行保持不变");
+        });
+    }
+
+    #[gpui::test]
     #[allow(clippy::too_many_lines)]
     fn markdown_tab_context_menu_rename_and_statusbar(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
@@ -7760,6 +7871,29 @@ mod tests {
                     .read(cx)
                     .row_focus("sidebar-nav-sidebar-all-tools", cx)
             );
+        });
+    }
+
+    #[gpui::test]
+    fn sidebar_and_titlebar_expose_accessible_names(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, _shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let sidebar = window.try_find("qraft-sidebar").expect("sidebar");
+            assert_eq!(sidebar.role(), Some(gpui::Role::Navigation));
+            assert_eq!(sidebar.label(), Some("工具导航"));
+            for id in ["window-minimize", "window-maximize", "window-close"] {
+                let control = window.try_find(id).expect(id);
+                assert_eq!(control.role(), Some(gpui::Role::Button));
+                assert!(
+                    control
+                        .label()
+                        .is_some_and(|label| !label.trim().is_empty()),
+                    "{id} 缺少可访问名称"
+                );
+            }
         });
     }
 
@@ -9852,6 +9986,130 @@ mod tests {
                 spanned.size.width.as_f32() > plain.size.width.as_f32() * 1.4,
                 "gridSpan=2 的单元格应展宽: {spanned:?} vs {plain:?}"
             );
+        });
+    }
+
+    /// 3 行 xlsx 样本：A1:A3 纵向合并，B 列保持独立行。
+    fn office_xlsx_merged_sample_bytes() -> Vec<u8> {
+        use std::io::{Cursor, Write as _};
+        let content_types = r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#;
+        let root_rels = r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
+        let workbook = r#"<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
+        let rels = r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#;
+        let sheet = r#"<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Span</t></is></c><c r="B1"><v>1</v></c></row><row r="2"><c r="B2"><v>2</v></c></row><row r="3"><c r="B3"><v>3</v></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:A3"/></mergeCells></worksheet>"#;
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer
+            .start_file("[Content_Types].xml", options)
+            .expect("start");
+        writer.write_all(content_types.as_bytes()).expect("write");
+        for (name, content) in [
+            ("_rels/.rels", root_rels),
+            ("xl/workbook.xml", workbook),
+            ("xl/_rels/workbook.xml.rels", rels),
+            ("xl/worksheets/sheet1.xml", sheet),
+        ] {
+            writer.start_file(name, options).expect("start zip entry");
+            writer
+                .write_all(content.as_bytes())
+                .expect("write zip entry");
+        }
+        writer.finish().expect("finish zip").into_inner()
+    }
+
+    #[gpui::test]
+    fn office_xlsx_vertical_merge_draws_as_one_tall_cell(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("merged.xlsx");
+        std::fs::write(&path, office_xlsx_merged_sample_bytes()).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("office_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                this.office_mut()
+                    .expect("office view")
+                    .test_load_path(&path, cx);
+            });
+            window.draw(cx).clear(cx);
+            let merged = window
+                .try_find("office-cell-0-0")
+                .expect("merge anchor cell")
+                .bounds();
+            let normal = window
+                .try_find("office-cell-1-1")
+                .expect("regular cell")
+                .bounds();
+            assert!(
+                merged.size.height.as_f32() >= normal.size.height.as_f32() * 2.5,
+                "跨行合并应绘制为整块高度: merged={merged:?} normal={normal:?}"
+            );
+            assert!(
+                window.try_find("office-cell-1-0").is_none(),
+                "被跨行合并覆盖的单元格不应重复绘制"
+            );
+        });
+    }
+
+    /// 单页 pptx 样本：文本 + 一张 4×4 PNG 图片。
+    fn office_pptx_image_sample_bytes() -> Vec<u8> {
+        use std::io::{Cursor, Write as _};
+
+        let mut png = Cursor::new(Vec::new());
+        let image = image::RgbaImage::from_pixel(4, 4, image::Rgba([40, 120, 200, 255]));
+        image::DynamicImage::ImageRgba8(image)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("encode png");
+        let png = png.into_inner();
+        let slide = r#"<?xml version="1.0"?>
+<p:sld xmlns:a="a" xmlns:p="p" xmlns:r="r">
+  <a:t>图片页</a:t><a:t>说明文字</a:t>
+  <p:pic><p:nvPicPr><p:cNvPr descr="示意图"/></p:nvPicPr><a:blip r:embed="rId2"/></p:pic>
+</p:sld>"#;
+        let rels = r#"<?xml version="1.0"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId2" Type="image" Target="../media/pic.png"/>
+</Relationships>"#;
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for (name, content) in [
+            ("ppt/slides/slide1.xml", slide.as_bytes()),
+            ("ppt/slides/_rels/slide1.xml.rels", rels.as_bytes()),
+            ("ppt/media/pic.png", png.as_slice()),
+        ] {
+            writer.start_file(name, options).expect("start zip entry");
+            writer.write_all(content).expect("write zip entry");
+        }
+        writer.finish().expect("finish zip").into_inner()
+    }
+
+    #[gpui::test]
+    fn office_pptx_renders_slide_images(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("slides.pptx");
+        std::fs::write(&path, office_pptx_image_sample_bytes()).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("office_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                this.office_mut()
+                    .expect("office view")
+                    .test_load_path(&path, cx);
+            });
+            window.draw(cx).clear(cx);
+            let image = window
+                .try_find("office-slide-image-0")
+                .expect("幻灯片图片应渲染");
+            assert_eq!(image.role(), Some(gpui::Role::Image));
         });
     }
 

@@ -548,6 +548,11 @@
       "dropzone_hint": "Drop a file here, or click Choose file in the top right",
       "progress_aria": "Hashing progress",
       "cancel": "Cancel"
+    },
+    "common": {
+      "service_unavailable": "Tool execution service failed to initialize",
+      "read_file_meta_failed": "Failed to read file metadata: {{message}}",
+      "stream_channel_missing": "Streaming session is missing its event channel"
     }
   }
 }
