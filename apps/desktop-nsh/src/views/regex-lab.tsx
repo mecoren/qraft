@@ -444,7 +444,7 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
           </View>
           <View class="flex-1 min-h-0 w-full p-2">
             <View class="flex-1 min-h-0 w-full">
-              <Input
+              <Input autoCorrect={false}
                 multiline
                 value={testTextSig()}
                 onChange={({ value }) => testTextSig.set(value)}

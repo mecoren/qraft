@@ -208,7 +208,7 @@ export function JsonCsvView(props: { entry: api.CatalogEntry }) {
             </Text>
           </PanelHeader>
           <View class="flex-1 min-h-0 w-full p-1.5">
-            <Input
+            <Input autoCorrect={false}
               multiline
               value={session().input}
               onChange={({ value }) => setInput(id, value)}
@@ -247,7 +247,7 @@ export function JsonCsvView(props: { entry: api.CatalogEntry }) {
             </Text>
           </If>
           <View class="flex-1 min-h-0 w-full p-1.5">
-            <Input
+            <Input autoCorrect={false}
               multiline
               readonly
               value={session().output}
@@ -352,7 +352,7 @@ export function JsonTableView(props: { entry: api.CatalogEntry }) {
             </Text>
           </PanelHeader>
           <View class="flex-1 min-h-0 w-full p-1.5">
-            <Input
+            <Input autoCorrect={false}
               multiline
               value={session().input}
               onChange={({ value }) => setInput(id, value)}
@@ -758,7 +758,7 @@ export function DuplicateView(props: { entry: api.CatalogEntry }) {
             </Text>
           </PanelHeader>
           <View class="flex-1 min-h-0 w-full p-1.5">
-            <Input
+            <Input autoCorrect={false}
               multiline
               value={session().input}
               onChange={({ value }) => setInput(id, value)}
@@ -897,7 +897,7 @@ export function ListCompareView(props: { entry: api.CatalogEntry }) {
           <View class="flex-1 min-h-0 w-full flex-col">
             <PanelHeader title={pick("列表 A", "List A")} />
             <View class="flex-1 min-h-0 w-full p-1.5">
-              <Input
+              <Input autoCorrect={false}
                 multiline
                 value={splitInput()[0]}
                 onChange={({ value }) => updateSide("left", value)}
@@ -912,7 +912,7 @@ export function ListCompareView(props: { entry: api.CatalogEntry }) {
           <View class="flex-1 min-h-0 w-full flex-col">
             <PanelHeader title={pick("列表 B", "List B")} />
             <View class="flex-1 min-h-0 w-full p-1.5">
-              <Input
+              <Input autoCorrect={false}
                 multiline
                 value={splitInput()[1]}
                 onChange={({ value }) => updateSide("right", value)}
@@ -1599,7 +1599,7 @@ export function FolderAnalyzerView(props: { entry: api.CatalogEntry }) {
       </If>
       <If when={busy() || reportKind() === null || folderViewMode() === "text"}>
         <View class="flex-1 min-h-0 w-full p-1.5">
-          <Input
+          <Input autoCorrect={false}
             multiline
             readonly
             value={busy() ? pick("分析中…", "Analyzing…") : session().output}

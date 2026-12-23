@@ -5,8 +5,8 @@
  * 校验（TSX 混合壳：界面 TSX，原生能力走 nshm `ext/qraft-native`）：
  * - 版本单一来源：package.json 与 7 处版本一致（含 apps/desktop-nsh/nsh.json）
  * - 目录：48 条（46 工具 + 2 特殊页），每个工具在 spec.rs 有规格
- * - 最新 nsh 栈：nsh.json `nsh >=0.10.1` + features editor/highlight/math；
- *   ext Cargo nsh-core 0.10.1；CLI 0.10.1；无其它 UI 框架 / tsx 只依赖 nsh*
+ * - 最新 nsh 栈：nsh.json `nsh >=0.11.0` + features editor/highlight/math；
+ *   ext Cargo nsh-core 0.11.0；CLI 0.11.0；无其它 UI 框架 / tsx 只依赖 nsh*
  * - 双语：zh/en 表键数一致；TSX `t()/tFmt()` 与 Rust `tr()` 及 spec 文案均可命中
  * - 布局/动效常量：窗口/标题栏/侧栏/节拍/Linear 主题 token
  * - 数据契约与无遥测：prefs.json/config.json/history.jsonl/.window-state.json 共享
@@ -148,8 +148,8 @@ check('spec 覆盖全部工具', () => {
   return '46/46';
 });
 
-check('最新 nsh 0.10.1 技术栈与 TSX 混合', () => {
-  if (nshJson.nsh !== '>=0.10.1') throw new Error(`nsh.json nsh 期望 ">=0.10.1"，实际 ${nshJson.nsh}`);
+check('最新 nsh 0.11.0 技术栈与 TSX 混合', () => {
+  if (nshJson.nsh !== '>=0.11.0') throw new Error(`nsh.json nsh 期望 ">=0.11.0"，实际 ${nshJson.nsh}`);
   const features = nshJson.features ?? [];
   for (const feature of ['editor', 'highlight', 'math']) {
     if (!features.includes(feature)) throw new Error(`nsh.json features 缺少 ${feature}`);
@@ -159,7 +159,7 @@ check('最新 nsh 0.10.1 技术栈与 TSX 混合', () => {
     throw new Error('nsh.json 未把 qraft-native 指向 ext/qraft-native');
   }
   const cargo = read('apps/desktop-nsh/ext/qraft-native/Cargo.toml');
-  if (!/^nsh-core\s*=\s*"0\.10\.1"/m.test(cargo)) throw new Error('ext Cargo nsh-core 未锁定 0.10.1');
+  if (!/^nsh-core\s*=\s*"0\.11\.0"/m.test(cargo)) throw new Error('ext Cargo nsh-core 未锁定 0.11.0');
   if (!cargo.includes('qraft-core') || !cargo.includes('qraft-runtime')) {
     throw new Error('ext Cargo 未复用 qraft-core / qraft-runtime');
   }
@@ -184,7 +184,7 @@ check('最新 nsh 0.10.1 技术栈与 TSX 混合', () => {
   if (tsxCounts < 10) throw new Error(`TSX 源文件过少：${tsxCounts}`);
   const cli = spawnSync('nsh', ['--version'], { encoding: 'utf8' });
   if (cli.error || cli.status !== 0) throw new Error('nsh CLI 不可用');
-  if (!cli.stdout.includes('0.10.1')) throw new Error(`nsh CLI 版本非 0.10.1：${cli.stdout.trim()}`);
+  if (!cli.stdout.includes('0.11.0')) throw new Error(`nsh CLI 版本非 0.11.0：${cli.stdout.trim()}`);
   const lock = read('apps/desktop-nsh/nsh.lock');
   if (!lock.includes('qraft-native')) throw new Error('nsh.lock 缺少 qraft-native');
   for (const dep of ['hayro', 'mermaid-svg', 'calamine', 'lopdf']) {

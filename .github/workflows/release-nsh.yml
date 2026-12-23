@@ -71,10 +71,10 @@ jobs:
           key: nsh-release
           cache-on-failure: true
 
-      - name: Install nsh 0.10.1
+      - name: Install nsh 0.11.0
         run: |
-          if ! command -v nsh >/dev/null 2>&1 || ! nsh --version | grep -q '0\.10\.1'; then
-            cargo install nsh-cli --version 0.10.1 --locked --force
+          if ! command -v nsh >/dev/null 2>&1 || ! nsh --version | grep -q '0\.11\.0'; then
+            cargo install nsh-cli --version 0.11.0 --locked --force
           fi
           nsh --version
 
@@ -196,5 +196,5 @@ jobs:
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
             gh release create "$GITHUB_REF_NAME" $prerelease \
               --title "Qraft NSH ${GITHUB_REF_NAME}" \
-              --notes "desktop-nsh (Native Shell 0.10.1, TSX + Rust nshm) release. Portable package + unsigned NSIS installer; see SHA256SUMS.txt."
+              --notes "desktop-nsh (Native Shell 0.11.0, TSX + Rust nshm) release. Portable package + unsigned NSIS installer; see SHA256SUMS.txt."
           gh release upload "$GITHUB_REF_NAME" extras/nsh/* --clobber

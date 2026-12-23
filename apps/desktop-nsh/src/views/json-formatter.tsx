@@ -984,7 +984,7 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
             </Text>
           </View>
           <View class="flex-1 min-h-0 w-full p-1.5">
-            <Input
+            <Input autoCorrect={false}
               multiline
               value={inputSig()}
               onChange={({ value }) => setActiveContent(value)}
@@ -1051,7 +1051,7 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
           </View>
           <If when={viewSig() === "text"}>
             <View class="flex-1 min-h-0 w-full p-1.5">
-              <Input
+              <Input autoCorrect={false}
                 multiline
                 readonly
                 value={output()}
@@ -1099,7 +1099,7 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
                 </Btn>
               </View>
               <View class="flex-1 min-h-0 w-full">
-                <Input
+                <Input autoCorrect={false}
                   multiline
                   readonly
                   value={JSON.stringify(evaluatePath(parsed(), querySig()), null, 2) ?? ""}

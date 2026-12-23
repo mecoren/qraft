@@ -59,7 +59,7 @@ function git(args) {
 
 const commit = git(['rev-parse', 'HEAD']) || 'unknown';
 const dirty = git(['status', '--porcelain']) !== '';
-const nshVersion = String(nshJson.nsh ?? '').replace(/^>=\s*/, '') || '0.10.1';
+const nshVersion = String(nshJson.nsh ?? '').replace(/^>=\s*/, '') || '0.11.0';
 
 const bom = {
   bomFormat: 'CycloneDX',
