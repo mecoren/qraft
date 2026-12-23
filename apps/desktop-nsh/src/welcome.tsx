@@ -3,7 +3,7 @@
 //! Linear 设计语言：工具行是「28pt 图标盒 + 15pt 名称 + 14pt 单行副标题」；
 //! 分组靠 22pt 留白与小号组标题分隔，整屏只保留少量 indigo 主操作。
 
-import { Scroll, Text, View, openUrl, windowSize } from "nsh";
+import { Scroll, Text, View, computed, openUrl, windowSize } from "nsh";
 
 import { categories, displayCategoryLabel, displayDescription, displayName, find, tools, byCategory } from "./catalog";
 import type { CatalogEntry } from "./api";
@@ -21,9 +21,12 @@ function gridRowWidth(): number {
   return Math.max(200, (content - 8 * (columns - 1)) / columns - 2);
 }
 
+/** 行宽随窗口尺寸/侧栏折叠变化，全部工具行共享同一缓存值。 */
+const rowWidthCached = computed(gridRowWidth);
+
 export function WelcomePage() {
   return (
-    <Scroll class="flex-1 min-h-0 w-full">
+    <Scroll class="flex-1 min-h-0 w-full" smoothWheel>
       <View class="w-full flex-col px-5 pt-[22px] pb-4">
         <Hero />
         <RecentSection />
@@ -109,7 +112,7 @@ function ToolRow(props: { entry: CatalogEntry; scope: "recent" | "favorite" | "t
       role="button"
       class="h-12 min-w-0 shrink-0 flex-row items-center gap-3 px-1.5 rounded-[7px] hover:bg-accent active:bg-secondary transition-colors focus-visible:ring-2 focus-visible:ring-ring"
       style={{
-        width: gridRowWidth(),
+        width: rowWidthCached(),
         transitionDuration: motionMs(TOOL_CARD_HOVER_MS),
       }}
       onPress={() => openTool(entry.id)}

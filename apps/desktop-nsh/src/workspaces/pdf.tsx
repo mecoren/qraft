@@ -742,7 +742,7 @@ function PdfEmptyState() {
           </View>
         </View>
       </View>
-      <StatusBar left={t("未打开文档")} right="NSH 0.10 · hayro" />
+      <StatusBar left={t("未打开文档")} right="NSH 0.11 · hayro" />
     </>
   );
 }

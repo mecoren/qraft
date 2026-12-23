@@ -161,8 +161,8 @@ function sampleDoc(id: number): MdDoc {
   const isEn = pick("zh", "en") === "en";
   const title = isEn ? "Welcome.md" : "欢迎.md";
   const content = isEn
-    ? "---\ntitle: Qraft Markdown\nauthor: Qraft\ntags: [markdown, nsh]\n---\n\n# Qraft Markdown\n\nA **local-first** Markdown workspace built on NSH 0.10.\n\n## Features\n\n- Multi-document tabs with outline\n- Source / split / preview modes\n- Five typography themes\n- Native KaTeX math: $E = mc^2$\n\n> Tip: drop a `.md` file anywhere into the window to open it.\n\n```rust\nfn main() {\n    println!(\"Hello, Qraft\");\n}\n```\n\n| Feature | Status |\n| --- | --- |\n| Preview | Ready |\n| Export | HTML / MD |\n"
-    : "---\ntitle: Qraft Markdown\nauthor: Qraft\ntags: [markdown, nsh]\n---\n\n# Qraft Markdown\n\n基于 NSH 0.10 的**本地优先** Markdown 工作区。\n\n## 功能\n\n- 多文档标签与大纲联动\n- 源码 / 分屏 / 预览三种视图\n- 5 套排版主题\n- 原生 KaTeX 公式：$E = mc^2$\n\n> 提示：把 `.md` 文件拖进窗口即可打开。\n\n```rust\nfn main() {\n    println!(\"Hello, Qraft\");\n}\n```\n\n| 功能 | 状态 |\n| --- | --- |\n| 预览 | 就绪 |\n| 导出 | HTML / MD |\n";
+    ? "---\ntitle: Qraft Markdown\nauthor: Qraft\ntags: [markdown, nsh]\n---\n\n# Qraft Markdown\n\nA **local-first** Markdown workspace built on NSH 0.11.\n\n## Features\n\n- Multi-document tabs with outline\n- Source / split / preview modes\n- Five typography themes\n- Native KaTeX math: $E = mc^2$\n\n> Tip: drop a `.md` file anywhere into the window to open it.\n\n```rust\nfn main() {\n    println!(\"Hello, Qraft\");\n}\n```\n\n| Feature | Status |\n| --- | --- |\n| Preview | Ready |\n| Export | HTML / MD |\n"
+    : "---\ntitle: Qraft Markdown\nauthor: Qraft\ntags: [markdown, nsh]\n---\n\n# Qraft Markdown\n\n基于 NSH 0.11 的**本地优先** Markdown 工作区。\n\n## 功能\n\n- 多文档标签与大纲联动\n- 源码 / 分屏 / 预览三种视图\n- 5 套排版主题\n- 原生 KaTeX 公式：$E = mc^2$\n\n> 提示：把 `.md` 文件拖进窗口即可打开。\n\n```rust\nfn main() {\n    println!(\"Hello, Qraft\");\n}\n```\n\n| 功能 | 状态 |\n| --- | --- |\n| 预览 | 就绪 |\n| 导出 | HTML / MD |\n";
   return {
     id,
     title,
@@ -372,6 +372,16 @@ export function outlineItems(source: string): OutlineItem[] {
   return items;
 }
 
+let outlineCache: { source: string; items: OutlineItem[] } | null = null;
+
+/** 单文档大纲缓存：同一源码多次读取（大纲 / 计数 / 状态栏）不重复解析。 */
+export function cachedOutlineItems(source: string): OutlineItem[] {
+  if (outlineCache && outlineCache.source === source) return outlineCache.items;
+  const items = outlineItems(source);
+  outlineCache = { source, items };
+  return items;
+}
+
 /** (字符数, 词数, 行数, 阅读分钟)。 */
 export function documentStats(source: string): [number, number, number, number] {
   const chars = Array.from(source).length;
@@ -400,6 +410,16 @@ export function documentStats(source: string): [number, number, number, number] 
   const total = words + cjk;
   const minutes = Math.max(1, Math.ceil(total / 200));
   return [chars, total, source === "" ? 0 : source.split("\n").length, minutes];
+}
+
+let statsCache: { source: string; value: [number, number, number, number] } | null = null;
+
+/** 文档统计缓存：同源码多次读取（工具栏行数 / 状态栏）不重复扫描全文。 */
+export function cachedDocumentStats(source: string): [number, number, number, number] {
+  if (statsCache && statsCache.source === source) return statsCache.value;
+  const value = documentStats(source);
+  statsCache = { source, value };
+  return value;
 }
 
 /* ------------------------------- Mermaid 预处理 ------------------------------- */
@@ -1336,7 +1356,7 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
               >
                 <PanelHeader title={t("Markdown 源码")}>
                   <Text class="text-[11px] font-mono text-muted-foreground">
-                    {`${documentStats(doc().content)[2]} ${t("行")}`}
+                    {`${cachedDocumentStats(doc().content)[2]} ${t("行")}`}
                   </Text>
                 </PanelHeader>
                 <View class="flex-1 min-h-0 w-full" testID="markdown-source">
@@ -1590,7 +1610,7 @@ function activeOutlineLine(items: OutlineItem[], cursorLine: number): number {
 }
 
 function OutlinePanel(props: { doc: () => MdDoc }) {
-  const items = () => outlineItems(props.doc().content);
+  const items = () => cachedOutlineItems(props.doc().content);
   const activeLine = () => activeOutlineLine(items(), markdownState().cursorLine);
   return (
     <View class="w-full h-full min-h-0 flex-col border-r border-border bg-card" testID="markdown-outline">
@@ -1662,7 +1682,7 @@ function WysiwygPanel(props: { doc: () => MdDoc }) {
     <View class="flex-1 min-h-0 min-w-0 h-full w-full flex-col" testID="markdown-wysiwyg">
       <PanelHeader title={pick("所见即所得", "WYSIWYG")}>
         <Text class="text-[11px] font-mono text-muted-foreground">
-          {`${documentStats(props.doc().content)[2]} ${t("行")}`}
+          {`${cachedDocumentStats(props.doc().content)[2]} ${t("行")}`}
         </Text>
       </PanelHeader>
       <View class="flex-1 min-h-0 w-full">
@@ -1828,7 +1848,7 @@ function MarkdownStatusBar(props: { doc: () => MdDoc; dirty: boolean }) {
   const left = () => {
     const state = markdownState();
     const doc = props.doc();
-    const [chars, words, lines, minutes] = documentStats(doc.content);
+    const [chars, words, lines, minutes] = cachedDocumentStats(doc.content);
     const wordsLabel = pick("词", "words");
     return `Ln ${state.cursorLine + 1}.${state.cursorCol + 1} · ${words} ${wordsLabel} · ${chars} ${t(
       "字符",
@@ -1836,7 +1856,7 @@ function MarkdownStatusBar(props: { doc: () => MdDoc; dirty: boolean }) {
   };
   const right = () => {
     const doc = props.doc();
-    const headings = outlineItems(doc.content).length;
+    const headings = cachedOutlineItems(doc.content).length;
     const saved = props.dirty ? t("未保存") : t("已保存");
     return `${headings} ${t("标题")} · ${api.formatBytes(byteLength(doc.content))} · UTF-8 · ${saved}`;
   };
