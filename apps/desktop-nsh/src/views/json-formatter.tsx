@@ -5,7 +5,7 @@ import { Input, ResizablePanel, ResizablePanelGroup, Select } from "nsh/base";
 
 import * as api from "../api";
 import { consumeHandoff, handoff } from "../handoff";
-import { pick, t } from "../i18n";
+import { pick, t, tFmt } from "../i18n";
 import { copyText, registerToolActions } from "../tool-session";
 import { shell, toast } from "../state";
 import { Btn, Icon, SmallField } from "../ui";
@@ -76,6 +76,9 @@ const sortSig = signal("none");
 const convertSig = signal("");
 const viewSig = signal<"text" | "tree" | "jsonpath">("text");
 const querySig = signal("$.name");
+const queryEngineSig = signal<"jsonpath" | "jmespath">("jsonpath");
+const queryOutSig = signal<JsonQueryOutcome | null>(null);
+const querySeqRef = { value: 0 };
 const historySig = signal<HistoryItem[]>([]);
 const historyOpenSig = signal(false);
 const expandedSig = signal<Record<string, boolean>>({ $: true });
@@ -426,79 +429,54 @@ async function runFormat(): Promise<void> {
   }
 }
 
+let outputParseCache: { source: string; value: unknown } | null = null;
+
+/** 解析格式化输出：按源码缓存，避免树视图与查询视图重复 JSON.parse。 */
 function parseOutput(): unknown {
+  const source = outputSig();
+  if (outputParseCache && outputParseCache.source === source) return outputParseCache.value;
   try {
-    return JSON.parse(outputSig());
+    const value: unknown = JSON.parse(source);
+    outputParseCache = { source, value };
+    return value;
   } catch {
+    outputParseCache = { source, value: null };
     return null;
   }
 }
 
-function evaluatePath(root: unknown, expression: string): unknown {
-  const expr = expression.trim();
-  if (expr === "" || expr === "$") return root;
-  const tokens: Array<{ kind: "key" | "index" | "wildcard" | "descend"; value?: string | number }> = [];
-  let rest = expr.startsWith("$") ? expr.slice(1) : expr;
-  while (rest.length > 0) {
-    if (rest.startsWith("..")) {
-      rest = rest.slice(2);
-      const match = /^[A-Za-z_$][A-Za-z0-9_$]*/.exec(rest);
-      if (!match) break;
-      tokens.push({ kind: "descend", value: match[0] });
-      rest = rest.slice(match[0].length);
-    } else if (rest.startsWith(".")) {
-      rest = rest.slice(1);
-      const match = /^[A-Za-z_$][A-Za-z0-9_$]*/.exec(rest);
-      if (!match) break;
-      tokens.push({ kind: "key", value: match[0] });
-      rest = rest.slice(match[0].length);
-    } else if (rest.startsWith("[")) {
-      const end = rest.indexOf("]");
-      if (end < 0) break;
-      const inner = rest.slice(1, end).trim();
-      rest = rest.slice(end + 1);
-      if (inner === "*") {
-        tokens.push({ kind: "wildcard" });
-      } else if ((inner.startsWith("'") && inner.endsWith("'")) || (inner.startsWith('"') && inner.endsWith('"'))) {
-        tokens.push({ kind: "key", value: inner.slice(1, -1) });
-      } else {
-        const index = Number(inner);
-        if (Number.isInteger(index)) tokens.push({ kind: "index", value: index });
-      }
-    } else {
-      break;
-    }
+let precisionCache: { source: string; issues: ReturnType<typeof findJsonPrecisionIssues> } | null =
+  null;
+
+/** 精度提示扫描：按输入缓存（整段字符扫描不必每次重渲染重跑）。 */
+function precisionIssuesFor(source: string): ReturnType<typeof findJsonPrecisionIssues> {
+  if (precisionCache && precisionCache.source === source) return precisionCache.issues;
+  const issues = findJsonPrecisionIssues(source);
+  precisionCache = { source, issues };
+  return issues;
+}
+
+interface JsonQueryOutcome {
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+}
+
+/** 经 Rust 双引擎执行查询（JSONPath / JMESPath），序号守卫丢弃过期响应。 */
+async function runJsonQuery(
+  doc: string,
+  expression: string,
+  engine: "jsonpath" | "jmespath",
+  seq: number,
+): Promise<void> {
+  try {
+    const out = await api.request<JsonQueryOutcome>("json.query", { doc, expression, engine });
+    if (seq !== querySeqRef.value) return;
+    queryOutSig.set(out);
+  } catch (error) {
+    if (seq !== querySeqRef.value) return;
+    queryOutSig.set({ ok: false, error: error instanceof Error ? error.message : String(error) });
   }
-  const collectDescend = (value: unknown, key: string, out: unknown[]): void => {
-    if (Array.isArray(value)) {
-      for (const item of value) collectDescend(item, key, out);
-    } else if (value && typeof value === "object") {
-      const record = value as Record<string, unknown>;
-      if (key in record) out.push(record[key]);
-      for (const item of Object.values(record)) collectDescend(item, key, out);
-    }
-  };
-  let current: unknown[] = [root];
-  for (const token of tokens) {
-    const next: unknown[] = [];
-    for (const item of current) {
-      if (token.kind === "key") {
-        if (item && typeof item === "object" && !Array.isArray(item)) {
-          const record = item as Record<string, unknown>;
-          if (token.value !== undefined && token.value in record) next.push(record[token.value]);
-        }
-      } else if (token.kind === "index") {
-        if (Array.isArray(item) && typeof token.value === "number") next.push(item[token.value]);
-      } else if (token.kind === "wildcard") {
-        if (Array.isArray(item)) next.push(...item);
-        else if (item && typeof item === "object") next.push(...Object.values(item));
-      } else if (token.kind === "descend" && typeof token.value === "string") {
-        collectDescend(item, token.value, next);
-      }
-    }
-    current = next;
-  }
-  return current.length === 1 ? current[0] : current;
 }
 
 function JsonNode(props: { value: unknown; label?: string; path: string; depth: number }) {
@@ -619,6 +597,20 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
     }, 0);
     return () => clearTimeout(timer);
   });
+  effect(() => {
+    const view = viewSig();
+    const doc = outputSig();
+    const expression = querySig().trim();
+    const engine = queryEngineSig();
+    if (view !== "jsonpath") return;
+    if (!doc.trim() || expression === "") {
+      querySeqRef.value += 1;
+      return;
+    }
+    const seq = ++querySeqRef.value;
+    const timer = setTimeout(() => void runJsonQuery(doc, expression, engine, seq), 160);
+    return () => clearTimeout(timer);
+  });
   const runRepair = () => {
     const raw = inputSig();
     try {
@@ -663,8 +655,23 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
     </View>
   );
   const output = () => outputSig();
-  const precisionIssues = () => findJsonPrecisionIssues(inputSig());
+  const precisionIssues = () => precisionIssuesFor(inputSig());
   const parsed = () => parseOutput();
+  /** 查询视图结果文本：错误按引擎回显为错误文案，成功输出缩进 JSON。 */
+  const queryText = () => {
+    if (querySig().trim() === "") return "";
+    const out = queryOutSig();
+    if (out === null) return "";
+    if (!out.ok) {
+      return tFmt(
+        queryEngineSig() === "jmespath"
+          ? "tools.json_formatter.jmespath_expression_error"
+          : "tools.json_formatter.jsonpath_expression_error",
+        [out.error ?? ""],
+      );
+    }
+    return JSON.stringify(out.result, null, 2) ?? "";
+  };
   const escapeInput = () => {
     const raw = inputSig();
     if (!raw) return;
@@ -1092,22 +1099,62 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
             </Scroll>
           </If>
           <If when={viewSig() === "jsonpath"}>
-            <View class="flex-1 min-h-0 w-full flex-col gap-2 p-2">
-              <View class="w-full flex-row items-center gap-2">
+            <View class="flex-1 min-h-0 w-full flex-col gap-2 p-2" testID="json-query-panel">
+              <View class="w-full flex-row flex-wrap items-center gap-2">
+                <View
+                  class="flex-row items-center gap-1 rounded-[8px] border border-border bg-background p-0.5"
+                  role="tablist"
+                  accessibilityLabel={t("tools.json_formatter.query_engine_aria")}
+                >
+                  <Each of={["jsonpath", "jmespath"] as const} key={(engine) => engine}>
+                    {(engine) => {
+                      const current = engine();
+                      const active = () => queryEngineSig() === current;
+                      const titleKey =
+                        current === "jmespath"
+                          ? "tools.json_formatter.query_engine_jmespath_title"
+                          : "tools.json_formatter.query_engine_jsonpath_title";
+                      return (
+                        <Btn
+                          onPress={() => queryEngineSig.set(current)}
+                          testID={`json-engine-${current}`}
+                          accessibilityLabel={t(titleKey)}
+                          accessibilityState={{ selected: active() }}
+                          classList={{ "bg-sidebar-accent": active() }}
+                          class="h-6 px-2 rounded-[6px]"
+                        >
+                          <Text
+                            class={`text-[12px] ${
+                              active() ? "font-medium text-foreground" : "text-muted-foreground"
+                            }`}
+                          >
+                            {t(
+                              current === "jmespath"
+                                ? "tools.json_formatter.query_engine_jmespath"
+                                : "tools.json_formatter.query_engine_jsonpath",
+                            )}
+                          </Text>
+                        </Btn>
+                      );
+                    }}
+                  </Each>
+                </View>
                 <SmallField
                   value={querySig()}
                   onChange={querySig.set}
-                  placeholder="$.items[0]"
-                  class="flex-1 font-mono"
+                  placeholder={
+                    queryEngineSig() === "jmespath"
+                      ? "store.book[?price > `15`].price"
+                      : "$.store.book[*].price"
+                  }
+                  class="flex-1 min-w-[140px] font-mono"
                   testID="json-query-expr"
                 />
                 <Btn
                   variant="action"
-                  onPress={() => {
-                    const result = evaluatePath(parsed(), querySig());
-                    void copyText(JSON.stringify(result, null, 2) ?? "");
-                  }}
+                  onPress={() => void copyText(queryText())}
                   class="h-[22px] px-1.5"
+                  accessibilityLabel={pick("复制查询结果", "Copy query result")}
                 >
                   <Icon name="copy" size={12} />
                 </Btn>
@@ -1116,9 +1163,10 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
                 <Input autoCorrect={false}
                   multiline
                   readonly
-                  value={JSON.stringify(evaluatePath(parsed(), querySig()), null, 2) ?? ""}
+                  value={queryText()}
+                  placeholder={pick("输入查询表达式后显示结果", "Results appear after entering a query")}
                   testID="json-query-result"
-                  class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground"
+                  class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground"
                 />
               </View>
             </View>

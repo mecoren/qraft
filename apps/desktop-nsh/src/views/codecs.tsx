@@ -8,7 +8,9 @@ import * as api from "../api";
 import { consumeHandoff, handoff } from "../handoff";
 import { pick, t } from "../i18n";
 import { SendToMenu } from "../send-to-menu";
+import { toastError } from "../state";
 import {
+  applySessionResult,
   chooseInputFile,
   clearInput,
   copyOutput,
@@ -19,6 +21,7 @@ import {
   sessionOf,
   setInput,
   setParam,
+  setSessionRunning,
   toolSpec,
   usesFilePathInput,
 } from "../tool-session";
@@ -192,10 +195,26 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
   const dataUri = () => {
     const output = session().output.trim();
     const extra = session().extra as Record<string, unknown> | null;
-    if (binaryKind() === "image" && output.startsWith("data:")) return output;
+    if (binaryKind() === "image") {
+      if (output.startsWith("data:")) return output;
+      // 核心 binary 解码把字节放在 extra.base64（output 为空），由 mime 组装 data URI。
+      if (
+        extra &&
+        typeof extra.base64 === "string" &&
+        typeof extra.mime === "string" &&
+        extra.mime.startsWith("image/")
+      ) {
+        return `data:${extra.mime};base64,${extra.base64}`;
+      }
+    }
     if (extra && typeof extra.dataUri === "string") return extra.dataUri;
     if (output.startsWith("data:image/")) return output;
     return "";
+  };
+  const binaryBytes = () => {
+    const extra = session().extra as Record<string, unknown> | null;
+    if (extra && typeof extra.bytes === "number") return extra.bytes;
+    return utf8Bytes(session().output);
   };
   const errorOffset = () => {
     const match = /\[offset=(\d+)\]/.exec(session().error ?? "");
@@ -378,7 +397,7 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
                 class="rounded-[6px]"
               />
               <Text class="text-[11px] font-mono text-muted-foreground">
-                {`${pick("二进制预览", "Binary preview")} · ${Array.from(session().output).length} ${pick("字符", "chars")}`}
+                {`${pick("二进制预览", "Binary preview")} · ${api.formatBytes(binaryBytes())}`}
               </Text>
             </View>
           </If>
@@ -395,7 +414,7 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
               <View class="flex-1 min-w-0 flex-col">
                 <Text class="text-[12px] font-medium text-foreground">{decodedMime()}</Text>
                 <Text class="text-[11px] font-mono text-muted-foreground">
-                  {`${api.formatBytes(utf8Bytes(session().output))} · ${pick("点击保存结果另存为文件", "Save the result to a file")}`}
+                  {`${api.formatBytes(binaryBytes())} · ${pick("点击保存结果另存为文件", "Save the result to a file")}`}
                 </Text>
               </View>
               <Btn
@@ -441,6 +460,116 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
 
 /* ------------------------------- 哈希 ------------------------------- */
 
+interface HashProgress {
+  percent: number;
+  processed: number;
+  total: number;
+}
+
+interface HashPoll {
+  done: boolean;
+  processed: number;
+  total: number;
+  percent: number;
+  result?: api.ToolRunResult;
+  error?: string;
+}
+
+const hashScanIdSig = signal<string | null>(null);
+const hashProgressSig = signal<HashProgress | null>(null);
+const hashBusySig = signal(false);
+const hashSeq = { value: 0 };
+
+/** 文件哈希流式任务：64KB 分块进度 + 取消，终态与 runTool 同语义落盘。 */
+async function runHashFile(
+  toolId: string,
+  path: string,
+  params: Record<string, string>,
+): Promise<void> {
+  const seq = ++hashSeq.value;
+  hashBusySig.set(true);
+  hashProgressSig.set({ percent: 0, processed: 0, total: 0 });
+  setSessionRunning(toolId, true);
+  try {
+    const started = await api.request<{ scanId: string }>("hash.start", { path, params });
+    hashScanIdSig.set(started.scanId);
+    for (;;) {
+      if (seq !== hashSeq.value) return;
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      if (seq !== hashSeq.value) return;
+      const poll = await api.request<HashPoll | null>("hash.poll", { scanId: started.scanId });
+      if (!poll) break;
+      hashProgressSig.set({ percent: poll.percent, processed: poll.processed, total: poll.total });
+      if (poll.done) {
+        hashScanIdSig.set(null);
+        if (poll.result) {
+          applySessionResult(toolId, poll.result);
+        } else {
+          applySessionResult(toolId, {
+            ok: false,
+            output: "",
+            error: poll.error ?? pick("哈希计算失败", "Hash failed"),
+            elapsedMs: 0,
+            extra: null,
+            alerts: [],
+          });
+        }
+        break;
+      }
+    }
+  } catch (error) {
+    if (seq !== hashSeq.value) return;
+    hashScanIdSig.set(null);
+    applySessionResult(toolId, {
+      ok: false,
+      output: "",
+      error: error instanceof Error ? error.message : String(error),
+      elapsedMs: 0,
+      extra: null,
+      alerts: [],
+    });
+  } finally {
+    if (seq === hashSeq.value) {
+      hashBusySig.set(false);
+      hashProgressSig.set(null);
+      setSessionRunning(toolId, false);
+    }
+  }
+}
+
+async function cancelHashFile(): Promise<void> {
+  hashSeq.value += 1;
+  const scanId = hashScanIdSig();
+  hashScanIdSig.set(null);
+  hashBusySig.set(false);
+  hashProgressSig.set(null);
+  if (scanId) {
+    try {
+      await api.request("hash.cancel", { scanId });
+    } catch {
+      /* 任务可能已结束 */
+    }
+  }
+}
+
+/** 选择文件后直接走流式哈希（大文件恒定内存，带进度/取消）。 */
+async function pickHashFile(toolId: string): Promise<void> {
+  try {
+    const paths = await api.request<string[]>("files.pick", {
+      title: t("打开文件"),
+      filterName: t("文件"),
+      extensions: [],
+      multiple: false,
+    });
+    const path = paths[0];
+    if (!path) return;
+    setInput(toolId, path);
+    await runHashFile(toolId, path, { ...sessionOf(toolId).params });
+  } catch (error) {
+    toastError(error);
+  }
+}
+
 export function HashView(props: { entry: api.CatalogEntry }) {
   const id = "hash_calculator";
   useHandoffTool(id, false);
@@ -449,13 +578,20 @@ export function HashView(props: { entry: api.CatalogEntry }) {
   const algOption = () => spec().options.find((option) => option.key === "algorithm");
   const algorithm = () => session().params.algorithm ?? "sha256";
   const source = () => session().params.source ?? "text";
+  const runHash = () => {
+    if (source() === "file" && session().input.trim() !== "") {
+      if (!hashBusySig()) void runHashFile(id, session().input.trim(), { ...session().params });
+      return;
+    }
+    void runTool(id);
+  };
   const setAlgorithm = (value: string) => {
     setParam(id, "algorithm", value);
-    if (session().input.trim() !== "") void runTool(id);
+    if (session().input.trim() !== "") runHash();
   };
   const setSource = (value: string) => {
     setParam(id, "source", value);
-    if (session().input.trim() !== "") void runTool(id);
+    if (session().input.trim() !== "") runHash();
   };
   return (
     <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
@@ -504,8 +640,8 @@ export function HashView(props: { entry: api.CatalogEntry }) {
         <View class="w-full flex-row items-center gap-2">
           <Btn
             variant="primary"
-            onPress={() => void runTool(id)}
-            disabled={session().running}
+            onPress={runHash}
+            disabled={session().running || hashBusySig()}
             class="h-7 px-3"
             testID="hash-run"
           >
@@ -543,7 +679,7 @@ export function HashView(props: { entry: api.CatalogEntry }) {
             />
             <Btn
               variant="action"
-              onPress={() => void chooseInputFile(id)}
+              onPress={() => void pickHashFile(id)}
               class="h-7 px-2"
               testID="hash-pick"
             >
@@ -552,6 +688,44 @@ export function HashView(props: { entry: api.CatalogEntry }) {
             </Btn>
           </If>
         </View>
+        <If when={source() === "file" && (hashBusySig() || hashProgressSig() !== null)}>
+          <View
+            class="w-full flex-row items-center gap-3 px-2 py-1.5 rounded-[6px] border border-border bg-background"
+            testID="hash-progress-row"
+          >
+            <View
+              class="flex-1 h-[6px] rounded-full bg-secondary overflow-hidden"
+              role="progressbar"
+              accessibilityLabel={t("tools.hash_calculator.progress_aria")}
+            >
+              <View
+                class="h-full rounded-full bg-primary"
+                style={{ width: `${hashProgressSig()?.percent ?? 0}%` }}
+              />
+            </View>
+            <Text
+              class="shrink-0 text-[12px] font-mono tabular-nums text-muted-foreground"
+              testID="hash-progress"
+            >
+              {`${hashProgressSig()?.percent ?? 0}%`}
+            </Text>
+            <Text class="shrink-0 text-[11px] font-mono text-muted-foreground">
+              {`${api.formatBytes(hashProgressSig()?.processed ?? 0)} / ${api.formatBytes(
+                hashProgressSig()?.total ?? 0,
+              )}`}
+            </Text>
+            <Btn
+              variant="danger"
+              onPress={() => void cancelHashFile()}
+              class="h-6 px-2"
+              testID="hash-cancel"
+            >
+              <Text class="text-[11px] text-destructive">
+                {t("tools.hash_calculator.cancel")}
+              </Text>
+            </Btn>
+          </View>
+        </If>
         <If when={source() === "text"}>
           <View class="flex-1 min-h-0 w-full">
             <Input autoCorrect={false}

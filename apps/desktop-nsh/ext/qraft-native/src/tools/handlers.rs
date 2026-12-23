@@ -160,7 +160,8 @@ pub fn extra_for(id: &str, input: &str, params: Params<'_>, output: &str) -> Opt
         }
         "gzip_codec" => Some(gzip_extra(input, params, output)),
         "image_converter" => Some(image_extra(output, params)),
-        "png_compressor" => Some(image_extra(output, params)),
+        "png_compressor" => Some(png_extra(input, output, params)),
+        "color_blindness_simulator" => color_blindness_extra(input, output, params),
         "qrcode_tool" => Some(json!({
             "format": param(params, "format", "svg"),
             "action": param(params, "action", "generate"),
@@ -1899,6 +1900,35 @@ fn image_extra(output: &str, params: Params<'_>) -> Value {
     extra
 }
 
+/// PNG 压缩额外信息：原图 data URI（并排对比用）+ 字节统计。
+fn png_extra(input: &str, output: &str, params: Params<'_>) -> Value {
+    let mut extra = image_extra(output, params);
+    if let Ok(original) = extra::image_data_uri(input) {
+        extra["originalDataUri"] = json!(original);
+    }
+    extra
+}
+
+/// 色盲模拟额外信息：原图 + 三种缺陷变体（复用本次已算出的所选模式，避免重复渲染）。
+fn color_blindness_extra(input: &str, output: &str, params: Params<'_>) -> Option<Value> {
+    let original = extra::image_data_uri(input).ok()?;
+    let selected = param(params, "mode", "deuteranopia");
+    let mut variants = Vec::new();
+    for mode in ["protanopia", "deuteranopia", "tritanopia"] {
+        let uri = if mode == selected {
+            extra::color_blindness_uri(output)
+        } else {
+            extra::simulate_color_blindness(input, mode)
+                .ok()
+                .and_then(|text| extra::color_blindness_uri(&text))
+        };
+        if let Some(uri) = uri {
+            variants.push(json!({ "mode": mode, "dataUri": uri }));
+        }
+    }
+    Some(json!({ "original": original, "variants": variants }))
+}
+
 /* ------------------------------- JSON 扩展操作 ------------------------------- */
 
 /// JSON 格式化器的扩展操作：键排序模式 / 多格式转换 / 实体类生成。
@@ -2271,6 +2301,51 @@ mod tests {
         params.insert("preset".into(), "url".into());
         let value = text_op("see https://qraft.dev now", &params).unwrap();
         assert_eq!(value["output"], "https://qraft.dev");
+    }
+
+    #[test]
+    fn image_extras_expose_original_and_color_blindness_variants() {
+        let mut params = spec::default_params("png_compressor");
+        params.insert("mode".into(), "lossless".into());
+        let out = execute_pure("png_compressor", SAMPLE_PNG_BASE64, &params)
+            .unwrap()
+            .unwrap();
+        let extra = extra_for("png_compressor", SAMPLE_PNG_BASE64, &params, &out).unwrap();
+        assert!(
+            extra["originalDataUri"]
+                .as_str()
+                .is_some_and(|uri| uri.starts_with("data:image/png;base64,"))
+        );
+        assert!(extra["outputBytes"].as_u64().unwrap_or(0) > 0);
+
+        let mut params = spec::default_params("color_blindness_simulator");
+        params.insert("mode".into(), "protanopia".into());
+        let out = execute_pure("color_blindness_simulator", SAMPLE_PNG_BASE64, &params)
+            .unwrap()
+            .unwrap();
+        let extra = extra_for(
+            "color_blindness_simulator",
+            SAMPLE_PNG_BASE64,
+            &params,
+            &out,
+        )
+        .unwrap();
+        assert!(
+            extra["original"]
+                .as_str()
+                .is_some_and(|uri| uri.starts_with("data:image/png;base64,"))
+        );
+        let variants = extra["variants"].as_array().expect("variants");
+        let modes: Vec<&str> = variants
+            .iter()
+            .filter_map(|item| item["mode"].as_str())
+            .collect();
+        assert_eq!(modes, vec!["protanopia", "deuteranopia", "tritanopia"]);
+        assert!(variants.iter().all(|item| {
+            item["dataUri"]
+                .as_str()
+                .is_some_and(|uri| uri.starts_with("data:image/png;base64,"))
+        }));
     }
 
     #[test]

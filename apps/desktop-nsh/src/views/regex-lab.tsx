@@ -8,6 +8,7 @@ import { pick, t } from "../i18n";
 import { copyText, registerToolActions } from "../tool-session";
 import { Btn, Icon, SmallField } from "../ui";
 import { ToolHeader } from "../workspace-chrome";
+import { QUICK_REFERENCE, type QuickRefToken } from "./regex-quick-ref";
 import { QUICK_TEMPLATE_IDS, REGEX_TEMPLATES, type RegexTemplate } from "./regex-templates";
 
 interface Range {
@@ -95,7 +96,9 @@ interface RegexDebugOutput {
 interface TestCase {
   description: string;
   text: string;
-  should_match: boolean;
+  shouldMatch: boolean;
+  expectedMatch?: string | null;
+  expectedGroups?: Array<string | null>;
 }
 
 const FLAGS: Array<{ flag: string; label: string }> = [
@@ -116,6 +119,24 @@ const QUICK_TEMPLATES: RegexTemplate[] = QUICK_TEMPLATE_IDS.map((id) =>
 ).filter((item): item is RegexTemplate => item !== undefined);
 const templateOpenSig = signal(false);
 const templateQuerySig = signal("");
+const quickRefOpenSig = signal(false);
+const quickRefQuerySig = signal("");
+const quickRefCollapsedSig = signal<Record<string, boolean>>({});
+const testsClearConfirmSig = signal(false);
+
+/** 按语法 / 本地化说明过滤快速参考；空查询返回全部分类。 */
+function filteredQuickReference(): Array<{ id: string; tokens: QuickRefToken[] }> {
+  const query = quickRefQuerySig().trim().toLowerCase();
+  if (!query) return QUICK_REFERENCE;
+  return QUICK_REFERENCE.map((category) => ({
+    ...category,
+    tokens: category.tokens.filter(
+      (token) =>
+        token.syntax.toLowerCase().includes(query) ||
+        t(`tools.regex_tester.qr_${token.qrKey}`).toLowerCase().includes(query),
+    ),
+  })).filter((category) => category.tokens.length > 0);
+}
 
 /** 按名称 / 表达式 / 分类过滤模板（「更多模板」面板使用）。 */
 function filteredTemplates(): RegexTemplate[] {
@@ -155,8 +176,8 @@ const liveErrorSig = signal<string | null>(null);
 const codeLangSig = signal("rust");
 const codeOutSig = signal<CodegenOutput | null>(null);
 const testsCasesSig = signal<TestCase[]>([
-  { description: "valid date", text: "2026-12-18", should_match: true },
-  { description: "invalid month", text: "2026-13-40", should_match: false },
+  { description: "valid date", text: "2026-12-18", shouldMatch: true },
+  { description: "invalid month", text: "2026-13-40", shouldMatch: false },
 ]);
 const testsOutSig = signal<RegexTestsOutput | null>(null);
 const debugOutSig = signal<RegexDebugOutput | null>(null);
@@ -251,6 +272,19 @@ function applyTemplate(id: string): void {
   void runLive();
 }
 
+/** 把快速参考 token 追加到表达式末尾并立即重算。 */
+function applyQuickRef(token: QuickRefToken): void {
+  patternSig.set(`${patternSig()}${token.syntax}`);
+  void runLive();
+}
+
+/** 局部更新单个测试用例（描述 / 文本 / 期望匹配）。 */
+function updateTestCase(index: number, patch: Partial<TestCase>): void {
+  testsCasesSig.set(
+    testsCasesSig().map((item, idx) => (idx === index ? { ...item, ...patch } : item)),
+  );
+}
+
 export function RegexLabView(props: { entry: api.CatalogEntry }) {
   effect(() =>
     registerToolActions("regex_tester", {
@@ -317,6 +351,17 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
               : t("就绪")}
         </Text>
         <View class="flex-1" />
+        <Btn
+          onPress={() => quickRefOpenSig.set(!quickRefOpenSig())}
+          classList={{
+            "bg-sidebar-accent border-primary": quickRefOpenSig(),
+            "border-border": !quickRefOpenSig(),
+          }}
+          class="h-6 px-2 rounded-[6px] border hover:bg-accent"
+          testID="regex-quickref-toggle"
+        >
+          <Text class="text-[11px] text-ink-2">{t("tools.regex_tester.quick_reference")}</Text>
+        </Btn>
         <Btn
           onPress={() => templateOpenSig.set(!templateOpenSig())}
           classList={{
@@ -394,6 +439,94 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
                       <Text class="shrink-0 text-[11px] font-mono text-ink-3">{template().flags}</Text>
                     </View>
                   )}
+                </Each>
+              </If>
+            </View>
+          </Scroll>
+        </View>
+      </If>
+      <If when={quickRefOpenSig()}>
+        <View
+          class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border bg-muted"
+          testID="regex-quickref-panel"
+        >
+          <View class="w-full flex-row items-center gap-2">
+            <SmallField
+              value={quickRefQuerySig()}
+              onChange={quickRefQuerySig.set}
+              placeholder={t("tools.regex_tester.quick_reference_search")}
+              class="flex-1"
+              testID="regex-quickref-search"
+            />
+            <Btn
+              variant="action"
+              onPress={() => quickRefOpenSig.set(false)}
+              class="h-[22px] px-1.5"
+              testID="regex-quickref-close"
+            >
+              <Icon name="x" size={11} />
+            </Btn>
+          </View>
+          <Scroll class="max-h-[180px] w-full">
+            <View class="w-full flex-col gap-2">
+              <If
+                when={filteredQuickReference().length > 0}
+                else={
+                  <Text class="text-[12px] text-muted-foreground px-1 py-2">
+                    {t("tools.regex_tester.quick_reference_empty")}
+                  </Text>
+                }
+              >
+                <Each of={filteredQuickReference()} key={(category) => category.id}>
+                  {(category) => {
+                    const current = category();
+                    const collapsed = () =>
+                      quickRefQuerySig().trim() === "" &&
+                      quickRefCollapsedSig()[current.id] === true;
+                    return (
+                      <View class="w-full flex-col gap-1">
+                        <View
+                          class="w-full flex-row items-center gap-1 px-1 py-0.5 rounded-[5px] hover:bg-accent"
+                          onPress={() =>
+                            quickRefCollapsedSig.set({
+                              ...quickRefCollapsedSig(),
+                              [current.id]: !quickRefCollapsedSig()[current.id],
+                            })
+                          }
+                          testID={`regex-quickref-category-${current.id}`}
+                        >
+                          <Icon name={collapsed() ? "chevron-right" : "chevron-down"} size={11} />
+                          <Text class="text-[12px] font-medium text-foreground">
+                            {t(`tools.regex_tester.ref_${current.id}`)}
+                          </Text>
+                        </View>
+                        <If when={!collapsed()}>
+                          <View class="w-full flex-row flex-wrap gap-1">
+                            <Each of={current.tokens} key={(token) => token.qrKey}>
+                              {(token) => {
+                                const item = token();
+                                return (
+                                  <Btn
+                                    onPress={() => applyQuickRef(item)}
+                                    class="h-6 px-1.5 rounded-[6px] border border-border bg-card hover:bg-accent"
+                                    testID={`regex-quickref-token-${current.id}-${item.qrKey}`}
+                                    accessibilityLabel={`${item.syntax} ${t(`tools.regex_tester.qr_${item.qrKey}`)}`}
+                                  >
+                                    <Text class="text-[11px] font-mono text-foreground">
+                                      {item.syntax}
+                                    </Text>
+                                    <Text class="text-[11px] text-muted-foreground max-w-[150px] truncate">
+                                      {t(`tools.regex_tester.qr_${item.qrKey}`)}
+                                    </Text>
+                                  </Btn>
+                                );
+                              }}
+                            </Each>
+                          </View>
+                        </If>
+                      </View>
+                    );
+                  }}
                 </Each>
               </If>
             </View>
@@ -590,7 +723,7 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
               </If>
               <If when={mode() === "tests"}>
                 <View class="w-full flex-col gap-2">
-                  <View class="w-full flex-row items-center gap-2">
+                  <View class="w-full flex-row flex-wrap items-center gap-2">
                     <Btn variant="primary" onPress={() => void runTests()} class="h-7" testID="regex-tests-run">
                       <Text class="text-[12px] text-primary-foreground">
                         {pick("运行测试", "Run tests")}
@@ -603,7 +736,7 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
                           {
                             description: "case",
                             text: testTextSig(),
-                            should_match: (output()?.matchCount ?? 0) > 0,
+                            shouldMatch: (output()?.matchCount ?? 0) > 0,
                           },
                         ];
                         testsCasesSig.set(next);
@@ -616,40 +749,132 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
                         {pick("添加当前用例", "Add current case")}
                       </Text>
                     </Btn>
+                    <If when={testsCasesSig().length > 0}>
+                      <Btn
+                        variant="action"
+                        onPress={() => testsClearConfirmSig.set(true)}
+                        class="h-7"
+                        testID="regex-tests-clear"
+                      >
+                        <Icon name="trash" size={12} />
+                        <Text class="text-[12px] text-destructive">
+                          {pick("清空用例", "Clear cases")}
+                        </Text>
+                      </Btn>
+                    </If>
                     <If when={testsOutSig() !== null}>
-                      <Text class="text-[12px] text-muted-foreground">
+                      <Text class="text-[12px] text-muted-foreground" testID="regex-tests-summary">
                         {`${testsOutSig()?.passed ?? 0} ✓ / ${testsOutSig()?.failed ?? 0} ✗`}
                       </Text>
                     </If>
                   </View>
-                  <Each of={testsCasesSig()} key={(item, index) => `${index}-${item.text}`}>
+                  <If when={testsClearConfirmSig()}>
+                    <View
+                      class="w-full flex-row items-center gap-2 px-2 py-1.5 rounded-[6px] border border-border bg-background"
+                      testID="regex-tests-clear-confirm"
+                    >
+                      <Text class="flex-1 text-[12px] text-foreground">
+                        {pick("确认清空全部测试用例？", "Clear all test cases?")}
+                      </Text>
+                      <Btn
+                        variant="action"
+                        onPress={() => testsClearConfirmSig.set(false)}
+                        class="h-6 px-2"
+                        testID="regex-tests-clear-cancel"
+                      >
+                        <Text class="text-[12px] text-foreground">{pick("取消", "Cancel")}</Text>
+                      </Btn>
+                      <Btn
+                        variant="danger"
+                        onPress={() => {
+                          testsCasesSig.set([]);
+                          testsOutSig.set(null);
+                          testsClearConfirmSig.set(false);
+                        }}
+                        class="h-6 px-2"
+                        testID="regex-tests-clear-ok"
+                      >
+                        <Text class="text-[12px] text-destructive">{pick("清空", "Clear")}</Text>
+                      </Btn>
+                    </View>
+                  </If>
+                  <If when={testsCasesSig().length === 0}>
+                    <Text class="text-[12px] text-muted-foreground px-1 py-2" testID="regex-tests-empty">
+                      {pick(
+                        "还没有测试用例，点击「添加当前用例」开始。",
+                        "No test cases yet. Add the current case to begin.",
+                      )}
+                    </Text>
+                  </If>
+                  <Each of={testsCasesSig()} key={(_, index) => `case-${index}`}>
                     {(item, index) => {
                       const current = item();
                       const result = () => testsOutSig()?.results[index()];
                       return (
-                        <View class="w-full flex-row items-center gap-2 px-2 py-1 rounded-[6px] border border-border">
-                          <Text class="text-[12px] text-foreground flex-1 min-w-0 truncate">
-                            {`${current.description}: ${current.text}`}
-                          </Text>
-                          <Text class="text-[11px] text-muted-foreground">
-                            {current.should_match ? pick("应匹配", "match") : pick("不匹配", "no match")}
-                          </Text>
-                          <If when={result() !== undefined}>
-                            <Text
-                              class={`text-[11px] ${result()?.passed ? "text-success" : "text-destructive"}`}
+                        <View class="w-full flex-col gap-1.5 px-2 py-1.5 rounded-[6px] border border-border">
+                          <View class="w-full flex-row items-center gap-2">
+                            <SmallField
+                              value={current.description}
+                              onChange={(value) => updateTestCase(index(), { description: value })}
+                              placeholder={pick("用例描述", "Case description")}
+                              class="flex-1 min-w-0"
+                              testID={`regex-case-desc-${index()}`}
+                            />
+                            <Btn
+                              variant="action"
+                              onPress={() =>
+                                updateTestCase(index(), { shouldMatch: !current.shouldMatch })
+                              }
+                              accessibilityState={{ selected: current.shouldMatch }}
+                              testID={`regex-case-match-${index()}`}
+                              classList={{
+                                "border-primary bg-sidebar-accent": current.shouldMatch,
+                                "border-border": !current.shouldMatch,
+                              }}
+                              class="h-7 px-2 rounded-[6px] border"
                             >
-                              {result()?.passed ? "✓" : `✗ ${result()?.reason ?? ""}`}
-                            </Text>
-                          </If>
-                          <Btn
-                            variant="action"
-                            onPress={() =>
-                              testsCasesSig.set(testsCasesSig().filter((_, idx) => idx !== index()))
-                            }
-                            class="h-5 px-1"
-                          >
-                            <Icon name="x" size={11} />
-                          </Btn>
+                              <Text
+                                class={`text-[11px] ${
+                                  current.shouldMatch
+                                    ? "font-medium text-foreground"
+                                    : "text-muted-foreground"
+                                }`}
+                              >
+                                {current.shouldMatch
+                                  ? pick("应匹配", "match")
+                                  : pick("不匹配", "no match")}
+                              </Text>
+                            </Btn>
+                            <If when={result() !== undefined}>
+                              <Text
+                                class={`text-[11px] ${
+                                  result()?.passed ? "text-success" : "text-destructive"
+                                }`}
+                                testID={`regex-case-result-${index()}`}
+                              >
+                                {result()?.passed ? "✓" : `✗ ${result()?.reason ?? ""}`}
+                              </Text>
+                            </If>
+                            <Btn
+                              variant="action"
+                              onPress={() =>
+                                testsCasesSig.set(testsCasesSig().filter((_, idx) => idx !== index()))
+                              }
+                              class="h-6 px-1"
+                              accessibilityLabel={pick("删除用例", "Remove case")}
+                              testID={`regex-case-remove-${index()}`}
+                            >
+                              <Icon name="x" size={11} />
+                            </Btn>
+                          </View>
+                          <Input autoCorrect={false}
+                            multiline
+                            value={current.text}
+                            onChange={({ value }) => updateTestCase(index(), { text: value })}
+                            placeholder={pick("测试文本", "Test text")}
+                            testID={`regex-case-text-${index()}`}
+                            class="w-full h-[48px] p-1.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground"
+                          />
                         </View>
                       );
                     }}

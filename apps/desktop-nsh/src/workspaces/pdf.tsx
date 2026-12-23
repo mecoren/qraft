@@ -1000,7 +1000,7 @@ function PdfViewer(props: { tabId: number }) {
                   const entry = () => renderCache()[key];
                   return (
                     <View
-                      class="items-center justify-center bg-card rounded-[2px] shadow-md"
+                      class="relative items-center justify-center bg-card rounded-[2px] shadow-md"
                       style={{ width: layout.width, height: layout.height }}
                       testID={`pdf-page-${index + 1}`}
                       onPress={(event) => {
@@ -1032,6 +1032,53 @@ function PdfViewer(props: { tabId: number }) {
                           class="rounded-[2px]"
                         />
                       </If>
+                      <Each
+                        of={(tab()?.overlays ?? []).filter((item) => item.page === index + 1)}
+                        key={(item) => item.id}
+                      >
+                        {(item, itemIndex) => {
+                          const overlay = item();
+                          const label =
+                            overlay.text ||
+                            (overlay.kind === "note"
+                              ? t("便签")
+                              : overlay.kind === "highlight"
+                                ? t("高亮")
+                                : overlay.kind === "strike"
+                                  ? t("删除线")
+                                  : t("文本"));
+                          const tone =
+                            overlay.kind === "note"
+                              ? "border border-warning bg-card"
+                              : overlay.kind === "highlight"
+                                ? "bg-warning"
+                                : overlay.kind === "strike"
+                                  ? "bg-destructive"
+                                  : "border border-primary bg-primary";
+                          const textTone =
+                            overlay.kind === "highlight"
+                              ? "text-background"
+                              : overlay.kind === "strike"
+                                ? "text-destructive-foreground"
+                                : overlay.kind === "text"
+                                  ? "text-primary-foreground"
+                                  : "text-foreground";
+                          return (
+                            <View
+                              class={`absolute rounded-[3px] items-center px-1 ${tone}`}
+                              style={{
+                                left: layout.width * overlay.x,
+                                top: layout.height * overlay.y,
+                                width: Math.max(28, layout.width * (overlay.width ?? 0.18)),
+                                height: Math.max(16, layout.height * (overlay.height ?? 0.06)),
+                              }}
+                              testID={`pdf-overlay-${index + 1}-${itemIndex()}`}
+                            >
+                              <Text class={`text-[10px] truncate ${textTone}`}>{label}</Text>
+                            </View>
+                          );
+                        }}
+                      </Each>
                     </View>
                   );
                 }}

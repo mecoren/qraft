@@ -6,7 +6,7 @@ import { Input, ResizablePanel, ResizablePanelGroup, Select } from "nsh/base";
 import * as api from "../api";
 import { bytesToBase64, readClipboardImageBytes } from "../clipboard-image";
 import { consumeHandoff, handoff } from "../handoff";
-import { pick, t } from "../i18n";
+import { pick, t, tFmt } from "../i18n";
 import { SendToMenu } from "../send-to-menu";
 import { shell, toast, toastError } from "../state";
 import {
@@ -334,6 +334,36 @@ interface BatchRow {
   output: string;
   error: string;
   elapsedMs: number;
+  saving: number | null;
+}
+
+/** 图片压缩节省百分比（负值表示变大；无字节统计返回 null）。 */
+function imageSaving(extra: Record<string, unknown> | null | undefined): number | null {
+  const input = Number(extra?.inputBytes ?? 0);
+  const output = Number(extra?.outputBytes ?? 0);
+  if (!(input > 0) || !(output > 0)) return null;
+  return Math.round((1 - output / input) * 100);
+}
+
+/** 把图片 data URI 另存为文件（色盲对比各格与 PNG 原图/结果对比使用）。 */
+async function saveImageDataUri(dataUri: string, defaultName: string): Promise<void> {
+  try {
+    const path = await api.request<string | null>("files.pick_save", {
+      title: pick("另存为", "Save as"),
+      defaultName,
+      filterName: "PNG",
+      extensions: ["png"],
+    });
+    if (!path) return;
+    const comma = dataUri.indexOf(",");
+    await api.request("files.save_base64", {
+      path,
+      data: comma >= 0 ? dataUri.slice(comma + 1) : dataUri,
+    });
+    toast("success", t("已保存"));
+  } catch (error) {
+    toastError(error);
+  }
 }
 
 const batchRows = signal<BatchRow[]>([]);
@@ -357,12 +387,14 @@ async function runImageBatch(toolId: string, params: Record<string, string>): Pr
           input: path,
           params,
         });
+        const extraObj = (result.extra ?? null) as Record<string, unknown> | null;
         rows.push({
           path,
           status: result.ok ? "done" : "error",
           output: result.output,
           error: result.error ?? "",
           elapsedMs: result.elapsedMs,
+          saving: imageSaving(extraObj),
         });
       } catch (error) {
         rows.push({
@@ -371,6 +403,7 @@ async function runImageBatch(toolId: string, params: Record<string, string>): Pr
           output: "",
           error: error instanceof Error ? error.message : String(error),
           elapsedMs: 0,
+          saving: null,
         });
       }
       batchRows.set([...rows]);
@@ -385,6 +418,7 @@ async function runImageBatch(toolId: string, params: Record<string, string>): Pr
         output: "",
         error: error instanceof Error ? error.message : String(error),
         elapsedMs: 0,
+        saving: null,
       },
     ]);
   }
@@ -587,6 +621,16 @@ function ImageWorkbench(props: {
       );
     } else if (data.outputBytes) {
       parts.push(api.formatBytes(Number(data.outputBytes)));
+    }
+    if (id === "png_compressor") {
+      const pct = imageSaving(data);
+      if (pct !== null) {
+        parts.push(
+          pct >= 0
+            ? tFmt("tools.png_compressor.saving_percent", [String(pct)])
+            : pick(`增大 ${-pct}%`, `grew ${-pct}%`),
+        );
+      }
     }
     if (session().elapsedMs > 0) parts.push(`${session().elapsedMs.toFixed(2)} ms`);
     return parts.join(" · ") || pick("就绪", "Ready");
@@ -796,7 +840,9 @@ function ImageWorkbench(props: {
                         </Text>
                         <Text class="text-[10px] font-mono text-muted-foreground">
                           {row().status === "done"
-                            ? `${row().elapsedMs.toFixed(0)} ms`
+                            ? `${row().elapsedMs.toFixed(0)} ms${
+                                row().saving !== null ? ` · ${row().saving}%` : ""
+                              }`
                             : pick("失败", "Failed")}
                         </Text>
                         <If when={row().status === "done"}>
@@ -817,7 +863,18 @@ function ImageWorkbench(props: {
           </If>
         </ResizablePanel>
         <ResizablePanel class="min-w-0 min-h-0 flex-col">
-          <If when={id === "image_metadata"} else={<ImageOutput sim={session} entry={props.entry} testID="img-preview" />}>
+          <If when={id === "image_metadata"} else={
+            <If when={id === "color_blindness_simulator"} else={
+              <ImageOutput
+                sim={session}
+                entry={props.entry}
+                testID="img-preview"
+                compare={id === "png_compressor"}
+              />
+            }>
+              <ColorBlindnessOutput sim={session} testID="img-preview" />
+            </If>
+          }>
             <ImageMetaView entry={props.entry} session={session} />
           </If>
           <View class="h-[26px] shrink-0 w-full flex-row items-center gap-2 px-3 border-t border-border">
@@ -851,17 +908,40 @@ function ImageWorkbench(props: {
   );
 }
 
-function ImageOutput(props: { sim: () => ToolSession; entry: api.CatalogEntry; testID: string }) {
+function ImageOutput(props: {
+  sim: () => ToolSession;
+  entry: api.CatalogEntry;
+  testID: string;
+  compare?: boolean;
+}) {
   const preview = () => props.sim().preview;
+  const extra = () => (props.sim().extra as Record<string, unknown> | null) ?? {};
   const src = () => preview()?.dataUri ?? "";
+  const original = () =>
+    typeof extra().originalDataUri === "string" ? (extra().originalDataUri as string) : "";
+  const showCompare = () => Boolean(props.compare) && original() !== "";
+  const savingLabel = () => {
+    if (!props.compare) return "";
+    const pct = imageSaving(extra());
+    if (pct === null) return "";
+    return pct >= 0
+      ? tFmt("tools.png_compressor.saving_percent", [String(pct)])
+      : pick(`增大 ${-pct}%`, `grew ${-pct}%`);
+  };
   return (
     <>
-      <PanelHeader title={pick("输出预览", "Output preview")}>
+      <PanelHeader
+        title={
+          props.compare
+            ? pick("原图 / 压缩结果对比", "Original / compressed compare")
+            : pick("输出预览", "Output preview")
+        }
+      >
         <Text class="text-[11px] font-mono text-muted-foreground">
           {preview()
             ? `${preview()?.width ?? 0}×${preview()?.height ?? 0} · ${api.formatBytes(
                 preview()?.encodedLen ?? 0,
-              )}`
+              )}${savingLabel() ? ` · ${savingLabel()}` : ""}`
             : ""}
         </Text>
       </PanelHeader>
@@ -879,13 +959,159 @@ function ImageOutput(props: { sim: () => ToolSession; entry: api.CatalogEntry; t
             </View>
           }
         >
-          <Image
-            src={src()}
-            style={{ width: 280, height: 200 }}
-            class="rounded-[6px] border border-border"
-          />
+          <If
+            when={showCompare()}
+            else={
+              <Image
+                src={src()}
+                style={{ width: 280, height: 200 }}
+                class="rounded-[6px] border border-border"
+              />
+            }
+          >
+            <View class="w-full flex-row flex-wrap items-start justify-center gap-3">
+              <View
+                class="flex-col items-center gap-1.5 p-2 rounded-[8px] border border-border bg-background"
+                testID="png-original"
+              >
+                <Text class="text-[12px] font-medium text-foreground">
+                  {tFmt("tools.png_compressor.pane_original", [
+                    api.formatBytes(Number(extra().inputBytes ?? 0)),
+                  ])}
+                </Text>
+                <Image
+                  src={original()}
+                  style={{ width: 220, height: 160 }}
+                  class="rounded-[6px] border border-border"
+                />
+                <Btn
+                  variant="action"
+                  onPress={() => void saveImageDataUri(original(), "original.png")}
+                  class="h-[22px] px-1.5"
+                  testID="png-save-original"
+                >
+                  <Icon name="save" size={12} />
+                  <Text class="text-[11px] text-muted-foreground">
+                    {pick("保存原图", "Save original")}
+                  </Text>
+                </Btn>
+              </View>
+              <View
+                class="flex-col items-center gap-1.5 p-2 rounded-[8px] border border-border bg-background"
+                testID="png-result"
+              >
+                <Text class="text-[12px] font-medium text-foreground">
+                  {t("tools.png_compressor.pane_result")}
+                </Text>
+                <Image
+                  src={src()}
+                  style={{ width: 220, height: 160 }}
+                  class="rounded-[6px] border border-border"
+                />
+                <Text class="text-[11px] font-mono text-muted-foreground" testID="png-saving">
+                  {`${api.formatBytes(Number(extra().outputBytes ?? 0))} · ${savingLabel()}`}
+                </Text>
+              </View>
+            </View>
+          </If>
         </If>
       </View>
+    </>
+  );
+}
+
+function ColorBlindnessOutput(props: { sim: () => ToolSession; testID: string }) {
+  const extra = () => (props.sim().extra as Record<string, unknown> | null) ?? {};
+  const tiles = () => {
+    const data = extra();
+    const original = typeof data.original === "string" ? data.original : "";
+    const variants = Array.isArray(data.variants)
+      ? (data.variants as Array<{ mode?: string; dataUri?: string }>)
+      : [];
+    const list: Array<{ mode: string; label: string; src: string }> = [];
+    if (original) {
+      list.push({
+        mode: "original",
+        label: t("tools.color_blindness_simulator.original"),
+        src: original,
+      });
+    }
+    for (const mode of ["protanopia", "deuteranopia", "tritanopia"]) {
+      const hit = variants.find((item) => item.mode === mode);
+      if (hit && typeof hit.dataUri === "string") {
+        list.push({
+          mode,
+          label: t(`tools.color_blindness_simulator.deficiency_${mode}`),
+          src: hit.dataUri,
+        });
+      }
+    }
+    return list;
+  };
+  return (
+    <>
+      <PanelHeader title={pick("原图 + 3 种色盲模拟对比", "Original + 3 color blindness simulations")}>
+        <Text class="text-[11px] font-mono text-muted-foreground" testID="blind-count">
+          {`${tiles().length}`}
+        </Text>
+      </PanelHeader>
+      <Scroll class="flex-1 min-h-0 w-full" testID="blind-grid">
+        <View
+          class={`w-full min-h-full flex-row flex-wrap ${
+            tiles().length > 0 ? "items-start" : "items-center"
+          } justify-center gap-3 p-3`}
+          testID={props.testID}
+        >
+          <If
+            when={tiles().length > 0}
+            else={
+              <View class="flex-col items-center justify-center gap-2 p-6">
+                <Icon name="image" size={30} color="muted-foreground" />
+                <Text class="text-[12px] text-muted-foreground">
+                  {props.sim().running
+                    ? pick("处理中…", "Processing…")
+                    : pick(
+                        "选择图片并执行后显示 2×2 对比",
+                        "Choose an image and run to see the 2×2 comparison",
+                      )}
+                </Text>
+              </View>
+            }
+          >
+            <Each of={tiles()} key={(tile) => tile.mode}>
+              {(tile) => {
+                const item = tile();
+                return (
+                  <View
+                    class="flex-col gap-1.5 p-2 rounded-[8px] border border-border bg-background"
+                    testID={`blind-tile-${item.mode}`}
+                  >
+                    <View class="w-full flex-row items-center gap-2">
+                      <Text class="flex-1 text-[12px] font-medium text-foreground">
+                        {item.label}
+                      </Text>
+                      <Btn
+                        variant="action"
+                        onPress={() => void saveImageDataUri(item.src, `${item.mode}.png`)}
+                        class="h-[22px] px-1.5"
+                        accessibilityLabel={`${pick("保存", "Save")} ${item.label}`}
+                        testID={`blind-save-${item.mode}`}
+                      >
+                        <Icon name="save" size={12} />
+                      </Btn>
+                    </View>
+                    <Image
+                      src={item.src}
+                      style={{ width: 200, height: 150 }}
+                      class="rounded-[6px] border border-border"
+                    />
+                  </View>
+                );
+              }}
+            </Each>
+          </If>
+        </View>
+      </Scroll>
     </>
   );
 }

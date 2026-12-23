@@ -1132,15 +1132,41 @@ export interface EditorSearchOptions {
 export const EDITOR_SEARCH_BATCH = 50;
 const MAX_SEARCH_PREVIEW_CHARS = 300;
 
+let editorSearchMatcherCache: {
+  query: string;
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  regex: boolean;
+  matcher: RegExp | null;
+} | null = null;
+
 function buildEditorSearch(query: string, opts: EditorSearchOptions): RegExp | null {
   if (query === "") return null;
+  if (
+    editorSearchMatcherCache &&
+    editorSearchMatcherCache.query === query &&
+    editorSearchMatcherCache.caseSensitive === opts.caseSensitive &&
+    editorSearchMatcherCache.wholeWord === opts.wholeWord &&
+    editorSearchMatcherCache.regex === opts.regex
+  ) {
+    return editorSearchMatcherCache.matcher;
+  }
   let pattern = opts.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (opts.wholeWord) pattern = `\\b(?:${pattern})\\b`;
+  let matcher: RegExp | null = null;
   try {
-    return new RegExp(pattern, opts.caseSensitive ? "g" : "gi");
+    matcher = new RegExp(pattern, opts.caseSensitive ? "g" : "gi");
   } catch {
-    return null;
+    matcher = null;
   }
+  editorSearchMatcherCache = {
+    query,
+    caseSensitive: opts.caseSensitive,
+    wholeWord: opts.wholeWord,
+    regex: opts.regex,
+    matcher,
+  };
+  return matcher;
 }
 
 function buildEditorSearchMatch(
@@ -1169,53 +1195,110 @@ function buildEditorSearchMatch(
   };
 }
 
+type EditorSearchGroupsResult = {
+  groups: EditorSearchGroup[];
+  total: number;
+  loaded: number;
+  error: boolean;
+};
+
+const editorLinesCache = new WeakMap<object, string[]>();
+
+function editorDocLines(doc: { content: string }): string[] {
+  const cached = editorLinesCache.get(doc);
+  if (cached) return cached;
+  const lines = doc.content.split("\n");
+  editorLinesCache.set(doc, lines);
+  return lines;
+}
+
+let searchGroupsCache: {
+  query: string;
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  regex: boolean;
+  limit: number;
+  docs: ReadonlyArray<{ content: string }>;
+  result: EditorSearchGroupsResult;
+} | null = null;
+
 /**
  * 搜索所有打开标签（按文件分组；每文件最多返回 limit 条命中行）。
  * `count` 为真实命中行数（一行内多处只计 1 行），`truncated` 表示 matches 被批次上限截断。
+ * 结果按（查询、选项、批次上限、文档引用）缓存，避免渲染期多次调用重复全量扫描；
+ * 逐文档按行拆分缓存（文档不可变，WeakMap 随文档回收）。
  */
 export function searchEditorGroups(
   query: string,
   opts: EditorSearchOptions,
   limit = EDITOR_SEARCH_BATCH,
-): { groups: EditorSearchGroup[]; total: number; loaded: number; error: boolean } {
-  const matcher = buildEditorSearch(query, opts);
-  if (!matcher) return { groups: [], total: 0, loaded: 0, error: query !== "" };
-  const groups: EditorSearchGroup[] = [];
-  let total = 0;
-  let loaded = 0;
-  for (const doc of editorState().docs) {
-    const lines = doc.content.split("\n");
-    const matches: EditorSearchMatch[] = [];
-    let count = 0;
-    for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
-      const line = lines[lineIndex] ?? "";
-      matcher.lastIndex = 0;
-      let first: RegExpExecArray | null = null;
-      let match: RegExpExecArray | null;
-      while ((match = matcher.exec(line)) !== null) {
-        if (!first) first = match;
-        if (match[0].length === 0) matcher.lastIndex += 1;
-      }
-      if (!first) continue;
-      count += 1;
-      if (matches.length < limit) {
-        matches.push(buildEditorSearchMatch(doc, line, lineIndex, first.index, first[0].length));
-      }
-    }
-    if (count > 0) {
-      total += count;
-      loaded += matches.length;
-      groups.push({
-        docId: doc.id,
-        title: doc.title,
-        path: doc.path,
-        count,
-        matches,
-        truncated: matches.length < count,
-      });
-    }
+): EditorSearchGroupsResult {
+  const docs = editorState().docs;
+  if (
+    searchGroupsCache &&
+    searchGroupsCache.query === query &&
+    searchGroupsCache.caseSensitive === opts.caseSensitive &&
+    searchGroupsCache.wholeWord === opts.wholeWord &&
+    searchGroupsCache.regex === opts.regex &&
+    searchGroupsCache.limit === limit &&
+    searchGroupsCache.docs.length === docs.length &&
+    searchGroupsCache.docs.every((doc, index) => doc === docs[index])
+  ) {
+    return searchGroupsCache.result;
   }
-  return { groups, total, loaded, error: false };
+  const matcher = buildEditorSearch(query, opts);
+  const result: EditorSearchGroupsResult = !matcher
+    ? { groups: [], total: 0, loaded: 0, error: query !== "" }
+    : (() => {
+        const groups: EditorSearchGroup[] = [];
+        let total = 0;
+        let loaded = 0;
+        for (const doc of docs) {
+          const lines = editorDocLines(doc);
+          const matches: EditorSearchMatch[] = [];
+          let count = 0;
+          for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+            const line = lines[lineIndex] ?? "";
+            matcher.lastIndex = 0;
+            let first: RegExpExecArray | null = null;
+            let match: RegExpExecArray | null;
+            while ((match = matcher.exec(line)) !== null) {
+              if (!first) first = match;
+              if (match[0].length === 0) matcher.lastIndex += 1;
+            }
+            if (!first) continue;
+            count += 1;
+            if (matches.length < limit) {
+              matches.push(
+                buildEditorSearchMatch(doc, line, lineIndex, first.index, first[0].length),
+              );
+            }
+          }
+          if (count > 0) {
+            total += count;
+            loaded += matches.length;
+            groups.push({
+              docId: doc.id,
+              title: doc.title,
+              path: doc.path,
+              count,
+              matches,
+              truncated: matches.length < count,
+            });
+          }
+        }
+        return { groups, total, loaded, error: false };
+      })();
+  searchGroupsCache = {
+    query,
+    caseSensitive: opts.caseSensitive,
+    wholeWord: opts.wholeWord,
+    regex: opts.regex,
+    limit,
+    docs,
+    result,
+  };
+  return result;
 }
 
 /** 行内命中区间（供搜索结果的预览行高亮；与搜索/替换同匹配器）。 */

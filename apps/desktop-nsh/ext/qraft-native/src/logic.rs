@@ -25,6 +25,7 @@ pub mod json_csv;
 pub mod json_entity;
 #[path = "../../../../desktop-gpui/src/logic/json_formats.rs"]
 pub mod json_formats;
+pub mod json_query;
 #[path = "../../../../desktop-gpui/src/logic/lang_service.rs"]
 pub mod lang_service;
 #[path = "../../../../desktop-gpui/src/logic/list_compare.rs"]

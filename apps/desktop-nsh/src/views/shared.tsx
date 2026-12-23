@@ -122,12 +122,17 @@ export function lineCount(text: string): number {
   return text.split("\n").length;
 }
 
+let utf8Cache: { text: string; bytes: number } | null = null;
+
+/** UTF-8 字节长度：按输入缓存（Base64/文本处理的大文本在每次重渲染只算一次）。 */
 export function utf8Bytes(text: string): number {
+  if (utf8Cache && utf8Cache.text === text) return utf8Cache.bytes;
   let bytes = 0;
   for (const ch of text) {
     const code = ch.codePointAt(0) ?? 0;
     bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
   }
+  utf8Cache = { text, bytes };
   return bytes;
 }
 

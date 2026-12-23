@@ -47,8 +47,11 @@
 | --- | --- | --- | --- |
 | JSON 查询双引擎 | `tools/json-query.ts`：`jsonpath-plus` + `jmespath`，查询视图带引擎切换、过滤/函数 | `json-formatter.tsx` `evaluatePath` 仅手写 key/index/wildcard/descend，无过滤/切片/函数/引擎切换 | N1.1 后端 `json.query`（`jsonpath-rust` + `jmespath` crate）+ 引擎分段切换 + 错误展示 |
 | 正则快速参考 + 用例编辑 | `regex-lab/quick-reference`（9 类、可搜索、点击插入）+ 可编辑用例（描述/文本/期望/清空确认） | 有模板库/用例运行，但无用速查；用例行只读（仅增删） | N1.2 移植 `quick-reference.ts` + 搜索面板 + 点击追加；用例可编辑/清空确认 |
-| 媒体对比 | 色盲模拟原图 + 3 缺陷 2×2 网格 + 逐图下载；PNG 压缩原图/结果并排 + 节省 % | 单张结果预览 + 字节统计；无对比网格/节省 % | N1.3 extra 返回 `original`/`variants`；2×2 网格 + 逐图保存；PNG 并排 + 节省 % |
+| 媒体对比 | 色盲模拟原图 + 3 缺陷 2×2 网格 + 逐图下载；PNG 压缩原图/结果并排 + 节省 % | 单张结果预览 + 字节统计；无对比网格/节省 % | N1.3 extra 返回 `original`/`variants`/`originalDataUri`；2×2 网格 + 逐图保存；PNG 并排 + 节省 % + 批量节省 |
 | 哈希文件流式进度/取消 | `tool_execute_stream` 64KB 增量 + `tool_progress` + 取消 | `run_backend` 一次性 `execute`；无进度/取消 | N1.4 `hash.start/poll/cancel`（复用 folder worker 模式）+ 进度条/取消按钮 |
+| Base64 二进制预览 | 按 MIME 渲染 image/audio/video/PDF；binary 解码给 `extra.base64+mime` | `dataUri()` 未从 `extra.base64` 组装，图片预览失效；字节统计按空 output 计 0 | N1.5 由 `extra.base64+mime` 组装 data URI；字节统计取 `extra.bytes` |
+| PDF 标注渲染 | 页内渲染标注 chip（可选/编辑） | `pdf.tsx` 页循环只画 `Image`，标注不可见 | N1.5 页面容器 `relative` + 按归一化坐标绝对定位标注（按类型配色） |
+| Markdown 大纲列表折叠 | `outlineListOpen` 列表折叠切换（Tauri/GPUI 持久化） | 字段已持久化但 UI 未接线 | N1.5 大纲头折叠按钮 + 折叠态提示 |
 | 工作区/壳层其余缺口 | 见 §2.2 | 见 §2.2 | N1.5–N1.6 |
 
 ### 2.2 其余已登记边界（Phase 1 按可行性择优 / 记录边界）
@@ -57,7 +60,7 @@
 - PDF 加密读取、页级缩略图；Base64 音视频/PDF 内嵌播放（NSH 以 MIME 卡片 + 另存）。
 - Office Word 编号类型/超链接/分页/页眉页脚；旧二进制格式版式还原。
 - 编辑器标签对比双向编辑/与磁盘对比/批量关闭；正则速查外的 LSP 外部进程。
-- 媒体原图下载细节、颜色取色器、全局搜索专用视图区块锚点。
+- 媒体原图下载细节、颜色取色器、全局搜索专用视图区块锚点（审计确认 Tauri 147 锚点 / NSH 0 专用视图锚点；机械量大，留作后续轮次）。
 - 外部 gate（NVDA/真机 IME、Authenticode、真实 Release 端到端、非 Windows 资产）维持 BLOCKED。
 
 ## 3. 原子节点与验收
@@ -78,8 +81,10 @@
 | N1.2 正则速查与可编辑用例 | `regex-quick-ref.ts` 数据 + 搜索面板（分类折叠/点击追加/空态）+ 用例编辑（描述/文本/期望 flag/删除/清空确认） | TSX 断言速查搜索/插入、用例编辑后运行通过/失败结果 | 50 min |
 | N1.3 媒体对比 | `logic::extra` 返回值扩展（色盲 original+3 变体；PNG 原始 data URI）；UI 2×2 网格 + 逐图保存 + PNG 并排/节省 % | ext tests 全绿（新增图片 extra 断言）；TSX 断言网格 4 格/保存按钮/节省文案 | 45 min |
 | N1.4 哈希流式进度/取消 | ext `hash.start/poll/cancel`（复用 folder task worker + `execute_stream`）；`HashView` 进度条/百分比/取消按钮 | Rust 单测（分块进度/取消）；TSX 断言进度/取消流程；`nsh check` 0 | 45 min |
-| N1.5 工作区/壳层按审计补齐 | 依据只读审计结果择 feasible 项（Markdown 粘贴图片落盘 / 编辑器对比 / PDF 缩略图 / Base64 预览等） | 每项 Rust 或 TSX 断言 | 60 min |
+| N1.5 修复类/工作区小缺口 | Base64 二进制预览修复（extra.base64+mime / extra.bytes）；PDF 页内标注按归一化坐标渲染；Markdown 大纲列表折叠接线 | 定向 TSX/Rust 断言 + `nsh check` 0 | 30 min |
 | N1.6 阶段收口 | 更新能力台账/README/对齐报告；全量门禁；提交 `feat(nsh): …` → merge main → push | `nsh test` 全绿；parity/theme/ledger 通过；`main == origin/main` | 20 min |
+
+**Phase 1 验收（2026-12-24）**：N1.1–N1.5 全部落地。`nsh check` 0 类型错误；ext `cargo fmt -- --check` / `clippy --all-targets -- -D warnings` / `cargo test --locked` **291 passed**（+8）；隔离 `nsh test` 全量 **352 passed / 0 failed**（Rust 291 + TSX 61）；static 门禁 parity **16/16** + theme + ledger 通过。
 
 ### Phase 2 · UI 优化
 

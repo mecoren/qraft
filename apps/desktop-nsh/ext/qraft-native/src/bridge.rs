@@ -666,6 +666,23 @@ fn folder_tasks() -> &'static Mutex<HashMap<String, Arc<FolderTask>>> {
     TASKS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/* ------------------------------- 文件哈希流式任务 ------------------------------- */
+
+/// 一次文件哈希流式执行任务：取消令牌 + 字节进度 + 终态结果（64KB 分块，恒定内存）。
+struct HashTask {
+    token: CancellationToken,
+    processed: AtomicU64,
+    total: AtomicU64,
+    percent: AtomicU64,
+    result: Mutex<Option<Result<Value, String>>>,
+    done: AtomicBool,
+}
+
+fn hash_tasks() -> &'static Mutex<HashMap<String, Arc<HashTask>>> {
+    static TASKS: OnceLock<Mutex<HashMap<String, Arc<HashTask>>>> = OnceLock::new();
+    TASKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// 本地文件历史存储（与 Tauri/GPUI 共用 app 数据目录下 `file-history/`）。
 fn history_store() -> FileHistoryStore {
     FileHistoryStore::new(qraft_runtime::paths::AppPaths::resolve().file_history_dir())
@@ -1364,6 +1381,25 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
                 .map_err(|error| format!("归属地查询中断: {error}"))??;
             Ok(data.to_string())
         }
+        "json.query" => {
+            let doc = body_str(&body_value, "doc").to_owned();
+            let expression = body_str(&body_value, "expression").to_owned();
+            let engine =
+                crate::logic::json_query::QueryEngine::parse(body_str(&body_value, "engine"));
+            let output = blocking(move || -> Result<String, String> {
+                let parsed: Value = serde_json::from_str(&doc)
+                    .map_err(|error| format!("JSON 解析失败: {error}"))?;
+                let value = match crate::logic::json_query::run_query(&parsed, engine, &expression)
+                {
+                    Ok(result) => json!({ "ok": true, "result": result }),
+                    Err(error) => json!({ "ok": false, "error": error }),
+                };
+                Ok(value.to_string())
+            })
+            .await
+            .map_err(|error| format!("JSON 查询中断: {error}"))??;
+            Ok(output)
+        }
         "regex.live" => {
             let input: regex_lab::RegexLiveInput = serde_json::from_value(body_value)
                 .map_err(|error| format!("正则参数非法: {error}"))?;
@@ -1583,6 +1619,160 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
             });
             Ok(json!({ "cancelled": cancelled }).to_string())
         }
+        "hash.start" => {
+            let path = body_str(&body_value, "path").trim().to_owned();
+            if path.is_empty() {
+                return Err("请填写文件路径".to_owned());
+            }
+            let params = string_map(body_value.get("params"));
+            let requested_id = body_str(&body_value, "scanId").to_owned();
+            let scan_id = if requested_id.is_empty() {
+                let millis = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .map_or(0, |duration| duration.as_millis());
+                format!("hash-{millis}")
+            } else {
+                requested_id
+            };
+            let task = Arc::new(HashTask {
+                token: CancellationToken::new(),
+                processed: AtomicU64::new(0),
+                total: AtomicU64::new(0),
+                percent: AtomicU64::new(0),
+                result: Mutex::new(None),
+                done: AtomicBool::new(false),
+            });
+            if let Ok(mut map) = hash_tasks().lock() {
+                map.insert(scan_id.clone(), task.clone());
+            }
+            let service = ToolService::global().ok_or_else(|| "工具运行时创建失败".to_owned())?;
+            let json_params = spec::build_params("hash_calculator", &params);
+            let map: HashMap<String, Value> = json_params.into_iter().collect();
+            let input = service::input_path(path.clone(), map);
+            let worker = task.clone();
+            let started = Instant::now();
+            let outcome = service.execute_stream(
+                "hash_calculator",
+                input,
+                task.token.clone(),
+                move |event| match event {
+                    Ok(StreamEvent::Progress {
+                        processed,
+                        total,
+                        percent,
+                        ..
+                    }) => {
+                        worker.processed.store(processed, Ordering::Relaxed);
+                        worker.total.store(total, Ordering::Relaxed);
+                        worker.percent.store(u64::from(percent), Ordering::Relaxed);
+                    }
+                    Ok(StreamEvent::Chunk { .. }) => {}
+                    Ok(StreamEvent::Done { output }) => {
+                        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+                        let alerts: Vec<String> =
+                            output.alerts.iter().map(|a| a.message.clone()).collect();
+                        let extra = output.extra.unwrap_or(Value::Null);
+                        let value = json!({
+                            "ok": true,
+                            "output": output.text,
+                            "error": null,
+                            "elapsedMs": elapsed,
+                            "extra": extra,
+                            "alerts": alerts,
+                        });
+                        if let Ok(mut guard) = worker.result.lock() {
+                            *guard = Some(Ok(value));
+                        }
+                        worker.done.store(true, Ordering::Relaxed);
+                        // 单元测试不落历史（避免未设 QRAFT_APP_IDENTIFIER 时写入真实数据目录）。
+                        #[cfg(not(test))]
+                        if let Some(service) = ToolService::global() {
+                            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                            service.record_history(
+                                "hash_calculator",
+                                &path,
+                                &output.text,
+                                elapsed.round() as u64,
+                            );
+                        }
+                    }
+                    Ok(StreamEvent::Error { error }) | Err(error) => {
+                        if let Ok(mut guard) = worker.result.lock() {
+                            *guard = Some(Err(error.to_string()));
+                        }
+                        worker.done.store(true, Ordering::Relaxed);
+                    }
+                },
+            );
+            if let Err(error) = outcome {
+                if let Ok(mut map) = hash_tasks().lock() {
+                    map.remove(&scan_id);
+                }
+                return Err(error.to_string());
+            }
+            Ok(json!({ "scanId": scan_id }).to_string())
+        }
+        "hash.poll" => {
+            let scan_id = body_str(&body_value, "scanId");
+            let task = hash_tasks()
+                .lock()
+                .ok()
+                .and_then(|map| map.get(scan_id).cloned());
+            let Some(task) = task else {
+                return Ok("null".to_owned());
+            };
+            let processed = task.processed.load(Ordering::Relaxed);
+            let total = task.total.load(Ordering::Relaxed);
+            let percent = task.percent.load(Ordering::Relaxed);
+            if task.done.load(Ordering::Relaxed) {
+                let result = task.result.lock().ok().and_then(|mut guard| guard.take());
+                if let Ok(mut map) = hash_tasks().lock() {
+                    map.remove(scan_id);
+                }
+                let value = match result {
+                    Some(Ok(payload)) => json!({
+                        "done": true,
+                        "processed": processed,
+                        "total": total,
+                        "percent": percent,
+                        "result": payload,
+                    }),
+                    Some(Err(error)) => json!({
+                        "done": true,
+                        "processed": processed,
+                        "total": total,
+                        "percent": percent,
+                        "error": error,
+                    }),
+                    None => json!({
+                        "done": true,
+                        "processed": processed,
+                        "total": total,
+                        "percent": percent,
+                        "error": "哈希结果丢失",
+                    }),
+                };
+                return Ok(value.to_string());
+            }
+            Ok(json!({
+                "done": false,
+                "processed": processed,
+                "total": total,
+                "percent": percent,
+            })
+            .to_string())
+        }
+        "hash.cancel" => {
+            let scan_id = body_str(&body_value, "scanId");
+            let cancelled = hash_tasks().lock().ok().is_some_and(|map| {
+                map.get(scan_id).is_some_and(|task| {
+                    task.token.cancel();
+                    true
+                })
+            });
+            Ok(json!({ "cancelled": cancelled }).to_string())
+        }
         "platform.save_window_state" => {
             let snapshot: platform::WindowSnapshot =
                 serde_json::from_value(body_value).map_err(|error| error.to_string())?;
@@ -1646,6 +1836,81 @@ mod tests {
         assert_eq!(report["total"], 46);
         assert_eq!(report["pass"], 46, "failed: {}", report["failed"]);
         assert_eq!(report["fail"], 0);
+    }
+
+    #[test]
+    fn hash_stream_reports_progress_and_cancel() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("payload.bin");
+        std::fs::write(&path, vec![0xab_u8; 256 * 1024]).expect("write payload");
+        let started = futures::executor::block_on(request(
+            "hash.start".to_owned(),
+            json!({
+                "path": path.display().to_string(),
+                "params": { "algorithm": "sha256" }
+            })
+            .to_string(),
+        ))
+        .expect("hash.start");
+        let scan_id = serde_json::from_str::<Value>(&started).expect("json")["scanId"]
+            .as_str()
+            .expect("scanId")
+            .to_owned();
+        let mut finished = None;
+        for _ in 0..600 {
+            let raw = futures::executor::block_on(request(
+                "hash.poll".to_owned(),
+                json!({ "scanId": scan_id }).to_string(),
+            ))
+            .expect("hash.poll");
+            let value: Value = serde_json::from_str(&raw).expect("poll json");
+            if value["done"].as_bool() == Some(true) {
+                finished = Some(value);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let value = finished.expect("hash task should finish");
+        let output = value["result"]["output"].as_str().unwrap_or("");
+        assert_eq!(output.len(), 64, "sha256 hex: {output}");
+        assert_eq!(value["total"].as_u64(), Some(256 * 1024));
+
+        // 立即取消也要能拿到终态（已取消或恰好完成均合法）。
+        let started = futures::executor::block_on(request(
+            "hash.start".to_owned(),
+            json!({
+                "path": path.display().to_string(),
+                "params": { "algorithm": "md5" }
+            })
+            .to_string(),
+        ))
+        .expect("hash.start 2");
+        let scan_id = serde_json::from_str::<Value>(&started).expect("json")["scanId"]
+            .as_str()
+            .expect("scanId")
+            .to_owned();
+        let cancel_raw = futures::executor::block_on(request(
+            "hash.cancel".to_owned(),
+            json!({ "scanId": scan_id }).to_string(),
+        ))
+        .expect("hash.cancel");
+        let cancelled: Value = serde_json::from_str(&cancel_raw).expect("cancel json");
+        assert_eq!(cancelled["cancelled"].as_bool(), Some(true));
+        let mut done = false;
+        for _ in 0..600 {
+            let raw = futures::executor::block_on(request(
+                "hash.poll".to_owned(),
+                json!({ "scanId": scan_id }).to_string(),
+            ))
+            .expect("hash.poll 2");
+            let value: Value = serde_json::from_str(&raw).expect("poll json 2");
+            if value["done"].as_bool() == Some(true) {
+                done = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(done, "cancelled hash task should reach a terminal state");
     }
 
     #[test]

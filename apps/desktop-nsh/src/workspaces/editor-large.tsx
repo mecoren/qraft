@@ -349,8 +349,10 @@ export function LargeFileView(props: { path: string; fontSize: number }) {
   effect(() => {
     const currentPath = path();
     if (!currentPath) return;
-    void scanLargeFile(currentPath);
+    // 延迟到 effect 外执行：scanLargeFile 同步段会重置多个信号，避免在 effect 内写信号。
+    const timer = setTimeout(() => void scanLargeFile(currentPath), 0);
     return () => {
+      clearTimeout(timer);
       clearPoll();
       void cancelIndex();
     };
