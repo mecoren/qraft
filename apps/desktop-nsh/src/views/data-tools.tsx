@@ -8,6 +8,7 @@ import { consumeHandoff, handoff } from "../handoff";
 import { pick, t } from "../i18n";
 import { SendToMenu } from "../send-to-menu";
 import { toast, toastError } from "../state";
+import { charCount } from "./shared";
 import {
   applySessionResult,
   clearInput,
@@ -203,7 +204,7 @@ export function JsonCsvView(props: { entry: api.CatalogEntry }) {
         <ResizablePanel minSize={200} class="min-w-0 min-h-0 flex-col border-r border-border">
           <PanelHeader title={direction() === "json_to_csv" ? "JSON" : "CSV"}>
             <Text class="text-[11px] font-mono text-muted-foreground">
-              {`${Array.from(session().input).length}`}
+              {`${charCount(session().input)}`}
             </Text>
           </PanelHeader>
           <View class="flex-1 min-h-0 w-full p-1.5">
@@ -362,7 +363,7 @@ export function JsonTableView(props: { entry: api.CatalogEntry }) {
         <ResizablePanel minSize={200} class="min-w-0 min-h-0 flex-col border-r border-border">
           <PanelHeader title={pick("JSON 数组", "JSON array")}>
             <Text class="text-[11px] font-mono text-muted-foreground">
-              {`${Array.from(session().input).length}`}
+              {`${charCount(session().input)}`}
             </Text>
           </PanelHeader>
           <View class="flex-1 min-h-0 w-full p-1.5">
@@ -780,7 +781,7 @@ export function DuplicateView(props: { entry: api.CatalogEntry }) {
         <ResizablePanel minSize={200} class="min-w-0 min-h-0 flex-col border-r border-border">
           <PanelHeader title={pick("输入文本", "Input text")}>
             <Text class="text-[11px] font-mono text-muted-foreground">
-              {`${Array.from(session().input).length}`}
+              {`${charCount(session().input)}`}
             </Text>
           </PanelHeader>
           <View class="flex-1 min-h-0 w-full p-1.5">

@@ -136,6 +136,21 @@ export function utf8Bytes(text: string): number {
   return bytes;
 }
 
+let charCountCache: { text: string; chars: number } | null = null;
+
+/** Unicode 码点字符数：按输入缓存，避免渲染期 `Array.from(text)` 分配大数组。 */
+export function charCount(text: string): number {
+  if (charCountCache && charCountCache.text === text) return charCountCache.chars;
+  let chars = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    chars += 1;
+    if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) index += 1;
+  }
+  charCountCache = { text, chars };
+  return chars;
+}
+
 /** 从后端错误消息提取行列定位（`L3:C5` / `line 3 column 5` / `[offset=N]` 无行列返回空串）。 */
 export function errorLocation(message: string | null | undefined): string {
   if (!message) return "";

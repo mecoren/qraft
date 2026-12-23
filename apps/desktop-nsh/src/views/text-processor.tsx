@@ -93,9 +93,15 @@ const prefixSig = signal("");
 const suffixSig = signal("");
 
 function statsOf(text: string): TextStats {
+  let chars = 0;
+  let charsNoSpaces = 0;
+  for (const ch of text) {
+    chars += 1;
+    if (!/\s/.test(ch)) charsNoSpaces += 1;
+  }
   return {
-    chars: Array.from(text).length,
-    charsNoSpaces: Array.from(text).filter((ch) => !/\s/.test(ch)).length,
+    chars,
+    charsNoSpaces,
     words: text.trim() === "" ? 0 : text.trim().split(/\s+/).length,
     lines: text === "" ? 0 : text.split("\n").length,
     bytes: utf8Bytes(text),

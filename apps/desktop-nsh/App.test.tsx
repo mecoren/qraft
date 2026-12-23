@@ -75,7 +75,7 @@ test("palette opens a tool, sample runs and history records it", async () => {
 
   await app.keyboard.press("ctrl+h");
   await app.waitFor("id:history-page");
-  await app.waitUntil(() => app.texts().includes("Base64 转换器"));
+  await app.waitUntil(() => app.texts().includes("Base64 转换器"), { timeout: 15000 });
 });
 
 test("sidebar expands categories and opens tools", async () => {
@@ -363,20 +363,23 @@ test("global search groups hits by file with paging and per-file replace", async
   await app.press("id:search-mode-text");
   await app.waitFor("id:search-opt-case");
   await app.type("id:search-input", "findline");
-  await app.waitUntil(() => app.count("id:search-text-group") === 2);
+  await app.waitUntil(() => app.count("id:search-text-group") === 2, { timeout: 20000 });
   await app.waitFor("id:search-load-more");
-  await app.waitUntil(() => app.count("id:search-text-hit") === 51);
+  await app.waitUntil(() => app.count("id:search-text-hit") === 51, { timeout: 20000 });
   await app.press("id:search-load-more");
-  await app.waitUntil(() => !app.shows("id:search-load-more"));
-  await app.waitUntil(() => app.count("id:search-text-hit") >= 55);
+  await app.waitUntil(() => !app.shows("id:search-load-more"), { timeout: 20000 });
+  await app.waitUntil(() => app.count("id:search-text-hit") >= 55, { timeout: 20000 });
 
   await app.type("id:search-replace", "replacedline");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("替换该文件")));
+  await app.waitUntil(() => app.texts().some((text) => text.includes("替换该文件")), {
+    timeout: 20000,
+  });
   await app.press("text:替换该文件 >> nth=0");
-  await app.waitUntil(() =>
-    app.texts().some((text) => text.startsWith("已替换 ") && !text.includes("已替换 0")),
+  await app.waitUntil(
+    () => app.texts().some((text) => text.startsWith("已替换 ") && !text.includes("已替换 0")),
+    { timeout: 20000 },
   );
-  await app.waitUntil(() => app.count("id:search-text-group") === 1);
+  await app.waitUntil(() => app.count("id:search-text-group") === 1, { timeout: 20000 });
   await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
 });
 

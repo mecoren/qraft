@@ -1868,8 +1868,15 @@ function PreviewPanel(props: { doc: () => MdDoc }) {
   );
 }
 
+let byteEncoder: TextEncoder | null = null;
+let byteLengthCache: { text: string; bytes: number } | null = null;
+
 function byteLength(text: string): number {
-  return new TextEncoder().encode(text).length;
+  if (byteLengthCache && byteLengthCache.text === text) return byteLengthCache.bytes;
+  byteEncoder ??= new TextEncoder();
+  const bytes = byteEncoder.encode(text).length;
+  byteLengthCache = { text, bytes };
+  return bytes;
 }
 
 function MarkdownStatusBar(props: { doc: () => MdDoc; dirty: boolean }) {

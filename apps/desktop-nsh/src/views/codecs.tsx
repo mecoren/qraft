@@ -27,7 +27,7 @@ import {
 } from "../tool-session";
 import { Btn, Icon, SmallField, Toggle } from "../ui";
 import { PanelHeader, ToolHeader } from "../workspace-chrome";
-import { utf8Bytes } from "./shared";
+import { charCount, utf8Bytes } from "./shared";
 
 interface Row {
   key?: string;
@@ -326,7 +326,7 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
               </Btn>
             </If>
             <Text class="text-[11px] font-mono text-muted-foreground">
-              {`${Array.from(session().input).length}`}
+              {`${charCount(session().input)}`}
             </Text>
           </PanelHeader>
           <View class="flex-1 min-h-0 w-full p-1.5">
@@ -543,12 +543,26 @@ async function cancelHashFile(): Promise<void> {
   hashScanIdSig.set(null);
   hashBusySig.set(false);
   hashProgressSig.set(null);
+  // 取消后 in-flight 轮询按序号丢弃 finally，这里显式结束会话运行态（避免运行按钮永久禁用）。
+  setSessionRunning("hash_calculator", false);
   if (scanId) {
     try {
       await api.request("hash.cancel", { scanId });
     } catch {
       /* 任务可能已结束 */
     }
+    // 后台轻量轮询到终态以触发 Rust 侧任务表清理（结果不落入会话）。
+    void (async () => {
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        try {
+          const poll = await api.request<HashPoll | null>("hash.poll", { scanId });
+          if (!poll || poll.done) break;
+        } catch {
+          break;
+        }
+      }
+    })();
   }
 }
 
@@ -878,7 +892,7 @@ function StructuredKeyView(props: {
         <ResizablePanel minSize={200} class="min-w-0 min-h-0 flex-col border-r border-border">
           <PanelHeader title={pick(isCert ? "证书 PEM / DER" : "公钥 / 私钥 PEM", isCert ? "Certificate PEM / DER" : "Public / private key PEM")}>
             <Text class="text-[11px] font-mono text-muted-foreground">
-              {`${Array.from(session().input).length}`}
+              {`${charCount(session().input)}`}
             </Text>
           </PanelHeader>
           <View class="flex-1 min-h-0 w-full p-1.5">

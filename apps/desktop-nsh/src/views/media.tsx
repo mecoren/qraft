@@ -8,6 +8,7 @@ import { bytesToBase64, readClipboardImageBytes } from "../clipboard-image";
 import { consumeHandoff, handoff } from "../handoff";
 import { pick, t, tFmt } from "../i18n";
 import { SendToMenu } from "../send-to-menu";
+import { charCount } from "./shared";
 import { shell, toast, toastError } from "../state";
 import {
   chooseInputFile,
@@ -300,7 +301,7 @@ export function QrCodeView(props: { entry: api.CatalogEntry }) {
                 class="rounded-[6px] border border-border"
               />
               <Text class="text-[11px] font-mono text-muted-foreground">
-                {`${format().toUpperCase()} · ${Array.from(session().output).length} ${pick("字符", "chars")}`}
+                {`${format().toUpperCase()} · ${charCount(session().output)} ${pick("字符", "chars")}`}
               </Text>
             </View>
           </If>

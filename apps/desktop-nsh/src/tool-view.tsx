@@ -31,6 +31,7 @@ import {
   type ToolSession,
 } from "./tool-session";
 import { Btn, Icon, SearchAnchor, SmallField, Toggle } from "./ui";
+import { charCount } from "./views/shared";
 import { Base64View, CertificateView, HashView, PublicKeyView } from "./views/codecs";
 import { ColorView, CronView, IpParserView, JwtView, OtpView, TimestampView } from "./views/converters";
 import {
@@ -487,7 +488,7 @@ function InputPanel(props: {
   const { id, spec } = props;
   const stats = () => {
     const input = props.session().input;
-    return `${Array.from(input).length} ${t("字符")} · ${
+    return `${charCount(input)} ${t("字符")} · ${
       input === "" ? 0 : input.split("\n").length
     } ${t("行")}`;
   };

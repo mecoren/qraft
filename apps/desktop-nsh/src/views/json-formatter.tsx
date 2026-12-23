@@ -19,6 +19,7 @@ import {
   findJsonPrecisionIssues,
   unescapeJsonString,
 } from "./json-tools";
+import { charCount } from "./shared";
 
 const SORT_OPTIONS = [
   { value: "none", title: "—" },
@@ -1001,7 +1002,7 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
           <View class="h-7 shrink-0 w-full flex-row items-center gap-2 px-2 border-b border-input">
             <Text class="flex-1 text-[12px] font-medium text-foreground">{pick("输入", "Input")}</Text>
             <Text class="text-[11px] font-mono text-muted-foreground">
-              {`${Array.from(inputSig()).length} ${t("字符")}`}
+              {`${charCount(inputSig())} ${t("字符")}`}
             </Text>
           </View>
           <View class="flex-1 min-h-0 w-full p-1.5">
