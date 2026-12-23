@@ -529,7 +529,7 @@ function OfficeEmptyState() {
           </Btn>
         </View>
       </View>
-      <StatusBar left={t("未打开文档")} right="NSH 0.10 · calamine / OOXML" />
+      <StatusBar left={t("未打开文档")} right="NSH 0.11 · calamine / OOXML" />
     </>
   );
 }
