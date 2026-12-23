@@ -31,6 +31,12 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Install nsh nightly
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=nightly sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/nsh" --version
+
       - name: Tag contract
         if: startsWith(github.ref, 'refs/tags/v')
         run: node scripts/verify-release-tag.mjs "$GITHUB_REF_NAME"
@@ -71,12 +77,16 @@ jobs:
           key: nsh-release
           cache-on-failure: true
 
-      - name: Install nsh 0.11.0
+      - name: Install nsh nightly
         run: |
-          if ! command -v nsh >/dev/null 2>&1 || ! nsh --version | grep -q '0\.11\.0'; then
-            cargo install nsh-cli --version 0.11.0 --locked --force
-          fi
-          nsh --version
+          work="$RUNNER_TEMP/nsh-nightly"
+          mkdir -p "$work"
+          curl -fsSL https://github.com/longbridge/nsh/releases/download/nightly/nsh-windows-x86_64.zip -o "$work/nsh-windows-x86_64.zip"
+          curl -fsSL https://github.com/longbridge/nsh/releases/download/nightly/nsh-windows-x86_64.zip.sha256 -o "$work/nsh-windows-x86_64.zip.sha256"
+          (cd "$work" && sha256sum -c nsh-windows-x86_64.zip.sha256)
+          unzip -q "$work/nsh-windows-x86_64.zip" -d "$work/dist"
+          echo "$work/dist/nsh/bin" >> "$GITHUB_PATH"
+          "$work/dist/nsh/bin/nsh.exe" --version
 
       - name: Rust ext format / clippy / release tests
         working-directory: ./apps/desktop-nsh/ext/qraft-native
