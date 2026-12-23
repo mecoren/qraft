@@ -123,6 +123,21 @@ export const shortcutsSignal = signal<Record<string, string>>({
   ...(PREFS.shortcuts ?? {}),
 });
 
+/** 全局搜索跳转高亮锚点：命中设置字段 / 工具区块后滚动到位并短暂高亮。 */
+export const searchAnchor = signal<string | null>(null);
+let searchAnchorTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function pulseSearchAnchor(anchor: string | null): void {
+  searchAnchor.set(anchor);
+  if (searchAnchorTimer) clearTimeout(searchAnchorTimer);
+  searchAnchorTimer = anchor
+    ? setTimeout(() => {
+        searchAnchor.set(null);
+        searchAnchorTimer = null;
+      }, 1600)
+    : null;
+}
+
 export function requestPopout(toolId: string): void {
   popoutRequest.set(toolId);
 }
@@ -137,7 +152,7 @@ export const shell = signal<ShellState>({
   paletteCursor: 0,
   globalQuery: "",
   searchCursor: 0,
-  searchMode: "feature",
+  searchMode: "text",
   searchCase: false,
   searchWord: false,
   searchRegex: false,
@@ -391,12 +406,27 @@ export function showHistory(): void {
   update({ view: "history", overlay: null, historyTick: shell().historyTick + 1 });
 }
 
+/** Esc 从历史 / 扩展等辅助页返回当前工具或欢迎页（不触碰输入内容）。 */
+export function leaveAuxiliaryView(): void {
+  const state = shell();
+  update({ view: state.currentTool ? "tool" : "welcome", overlay: null });
+}
+
 export function openOverlay(overlay: Exclude<OverlayName, null>): void {
   if (overlay === "palette") {
     update({ overlay, paletteQuery: "", paletteCursor: 0 });
     void refreshClipboardDetection();
   } else if (overlay === "search") {
-    update({ overlay, globalQuery: "", searchCursor: 0 });
+    update({
+      overlay,
+      globalQuery: "",
+      searchCursor: 0,
+      searchMode: "text",
+      searchCase: false,
+      searchWord: false,
+      searchRegex: false,
+      searchReplace: "",
+    });
   } else {
     update({ overlay });
   }

@@ -1,6 +1,7 @@
-//! 全局搜索「功能模式」索引：工具 / 设置分区与字段 / 页面。
+//! 全局搜索「功能模式」索引：工具 / 工具区块 / 设置分区与字段 / 页面。
 //!
-//! 纯索引，不含状态；结果中的 run 由调用方注入（弹层组件负责关闭浮层并跳转）。
+//! 纯索引，不含状态；结果中的跳转由弹层组件注入（关闭浮层、切页、高亮锚点）。
+//! 条目结构对齐 Tauri `search-index`：tool → tool-section → setting / setting-field → page。
 
 import {
   categoryById,
@@ -9,18 +10,21 @@ import {
   displayName,
   find,
   search as catalogSearch,
+  tools as catalogTools,
 } from "./catalog";
 import { pick, t } from "./i18n";
 
 export interface FeatureHit {
   key: string;
-  kind: "tool" | "setting" | "page";
+  kind: "tool" | "tool-section" | "setting" | "page";
   icon: string;
   label: string;
   description?: string;
   badge?: string;
   toolId?: string;
+  anchor?: string;
   settingsSection?: string;
+  settingsTab?: "editor" | "json_formatter";
   page?: "welcome" | "history" | "extensions" | "about";
 }
 
@@ -28,10 +32,14 @@ interface SettingEntry {
   key: string;
   section: string;
   icon: string;
-  labelKey: string;
+  labelKey?: string;
+  labelZh?: string;
+  labelEn?: string;
   keywords: string;
   descriptionZh?: string;
   descriptionEn?: string;
+  anchor?: string;
+  settingsTab?: "editor" | "json_formatter";
 }
 
 const SETTING_ENTRIES: SettingEntry[] = [
@@ -43,6 +51,38 @@ const SETTING_ENTRIES: SettingEntry[] = [
     keywords: "theme appearance dark light accent color 主题 外观 亮色 暗色 强调色",
     descriptionZh: "外观模式与自定义强调色",
     descriptionEn: "Appearance mode and custom accent color",
+    anchor: "setting-theme-mode",
+  },
+  {
+    key: "setting-theme-mode",
+    section: "theme",
+    icon: "palette",
+    labelKey: "settings.theme_mode",
+    keywords: "theme mode system light dark 外观 模式 跟随系统 亮色 暗色",
+    descriptionZh: "跟随系统 / 亮色 / 暗色外观模式",
+    descriptionEn: "Follow system, light or dark appearance",
+    anchor: "setting-theme-mode",
+  },
+  {
+    key: "setting-palette",
+    section: "theme",
+    icon: "palette",
+    labelZh: "预设色板",
+    labelEn: "Preset palette",
+    keywords: "palette preset linear obsidian daylight 色板 主题预设 配色",
+    descriptionZh: "7 套预设色板与跟随系统",
+    descriptionEn: "Seven preset palettes and follow system",
+    anchor: "setting-palette",
+  },
+  {
+    key: "setting-accent",
+    section: "theme",
+    icon: "palette",
+    labelKey: "settings.accent_label",
+    keywords: "accent color 强调色 主色",
+    descriptionZh: "自定义强调色",
+    descriptionEn: "Custom accent color",
+    anchor: "setting-accent",
   },
   {
     key: "setting-font",
@@ -52,6 +92,58 @@ const SETTING_ENTRIES: SettingEntry[] = [
     keywords: "font family size weight mono 字体 字号 字重",
     descriptionZh: "界面 / 代码字体、字号与字重",
     descriptionEn: "UI and mono fonts, size and weight",
+    anchor: "setting-font-ui",
+  },
+  {
+    key: "setting-font-ui",
+    section: "font",
+    icon: "type",
+    labelKey: "settings.font_ui_label",
+    keywords: "ui font family 界面字体",
+    descriptionZh: "界面字体族",
+    descriptionEn: "UI font family",
+    anchor: "setting-font-ui",
+  },
+  {
+    key: "setting-font-mono",
+    section: "font",
+    icon: "type",
+    labelKey: "settings.font_mono_label",
+    keywords: "mono code font 代码字体 等宽",
+    descriptionZh: "代码 / 等宽字体族",
+    descriptionEn: "Code / monospace font family",
+    anchor: "setting-font-mono",
+  },
+  {
+    key: "setting-font-size",
+    section: "font",
+    icon: "type",
+    labelKey: "settings.font_size_label",
+    keywords: "font size scale 字号 缩放",
+    descriptionZh: "界面字号档位",
+    descriptionEn: "Interface font size level",
+    anchor: "setting-font-size",
+  },
+  {
+    key: "setting-font-weight",
+    section: "font",
+    icon: "type",
+    labelKey: "settings.font_weight_label",
+    keywords: "font weight bold 字重 粗体",
+    descriptionZh: "界面字重档位",
+    descriptionEn: "Interface font weight level",
+    anchor: "setting-font-weight",
+  },
+  {
+    key: "setting-animations",
+    section: "font",
+    icon: "type",
+    labelZh: "减少动效",
+    labelEn: "Reduce motion",
+    keywords: "reduce motion animation 动效 动画 减少动效",
+    descriptionZh: "关闭过渡与动画",
+    descriptionEn: "Turn transitions and animations off",
+    anchor: "setting-animations",
   },
   {
     key: "setting-general",
@@ -61,6 +153,47 @@ const SETTING_ENTRIES: SettingEntry[] = [
     keywords: "general history language smart detect 通用 历史 语言 智能检测",
     descriptionZh: "历史上限、清空确认、语言与剪贴板智能检测",
     descriptionEn: "History limit, clear confirmation, language and clipboard smart detection",
+    anchor: "setting-max-history",
+  },
+  {
+    key: "setting-max-history",
+    section: "general",
+    icon: "history",
+    labelKey: "settings.max_history",
+    keywords: "max history 历史数量 上限",
+    descriptionZh: "历史记录保存条数",
+    descriptionEn: "Maximum history entries",
+    anchor: "setting-max-history",
+  },
+  {
+    key: "setting-confirm-clear",
+    section: "general",
+    icon: "history",
+    labelKey: "settings.confirm_clear",
+    keywords: "confirm clear history 清空 确认",
+    descriptionZh: "清空历史前的二次确认",
+    descriptionEn: "Ask before clearing history",
+    anchor: "setting-confirm-clear",
+  },
+  {
+    key: "setting-smart-detect",
+    section: "general",
+    icon: "sparkles",
+    labelKey: "settings.smart_detect",
+    keywords: "clipboard smart detect 剪贴板 智能检测",
+    descriptionZh: "自动识别剪贴板内容并建议工具",
+    descriptionEn: "Detect clipboard content and suggest tools",
+    anchor: "setting-smart-detect",
+  },
+  {
+    key: "setting-language",
+    section: "general",
+    icon: "languages",
+    labelKey: "settings.language_label",
+    keywords: "language chinese english locale 语言 简体中文 English",
+    descriptionZh: "简体中文 / English",
+    descriptionEn: "Simplified Chinese / English",
+    anchor: "setting-language",
   },
   {
     key: "setting-tools",
@@ -70,6 +203,118 @@ const SETTING_ENTRIES: SettingEntry[] = [
     keywords: "tools editor json formatter indent 工具设置 编辑器 JSON 缩进",
     descriptionZh: "编辑器展示 / 命名风格 / JSON 缩进",
     descriptionEn: "Editor display, naming conventions and JSON indent",
+    anchor: "setting-editor-font-size",
+    settingsTab: "editor",
+  },
+  {
+    key: "setting-editor-font-size",
+    section: "tools",
+    icon: "type",
+    labelKey: "settings.editor_fontSize",
+    keywords: "editor font size 编辑器 字号",
+    descriptionZh: "文本编辑器默认字号",
+    descriptionEn: "Editor default font size",
+    anchor: "setting-editor-font-size",
+    settingsTab: "editor",
+  },
+  {
+    key: "setting-editor-tab-size",
+    section: "tools",
+    icon: "type",
+    labelKey: "settings.editor_tabSize",
+    keywords: "editor tab size indent 编辑器 缩进 制表符",
+    descriptionZh: "编辑器制表符宽度",
+    descriptionEn: "Editor tab width",
+    anchor: "setting-editor-tab-size",
+    settingsTab: "editor",
+  },
+  {
+    key: "setting-editor-word-wrap",
+    section: "tools",
+    icon: "type",
+    labelKey: "settings.editor_wordWrap",
+    keywords: "editor word wrap 自动换行",
+    descriptionZh: "编辑器自动换行",
+    descriptionEn: "Editor word wrap",
+    anchor: "setting-editor-wordWrap",
+    settingsTab: "editor",
+  },
+  {
+    key: "setting-editor-minimap",
+    section: "tools",
+    icon: "type",
+    labelKey: "settings.editor_minimap",
+    keywords: "editor minimap 缩略图",
+    descriptionZh: "编辑器缩略图",
+    descriptionEn: "Editor minimap",
+    anchor: "setting-editor-minimap",
+    settingsTab: "editor",
+  },
+  {
+    key: "setting-editor-sticky-scroll",
+    section: "tools",
+    icon: "type",
+    labelKey: "settings.editor_stickyScroll",
+    keywords: "editor sticky scroll scope 吸顶 作用域",
+    descriptionZh: "编辑器粘性作用域条",
+    descriptionEn: "Editor sticky scope",
+    anchor: "setting-editor-stickyScroll",
+    settingsTab: "editor",
+  },
+  {
+    key: "setting-editor-bracket-pair",
+    section: "tools",
+    icon: "type",
+    labelKey: "settings.editor_bracketPairColorization",
+    keywords: "editor brackets colorization 括号 着色",
+    descriptionZh: "编辑器括号对着色",
+    descriptionEn: "Editor bracket pair colorization",
+    anchor: "setting-editor-bracketPairColorization",
+    settingsTab: "editor",
+  },
+  {
+    key: "setting-editor-indentation-guides",
+    section: "tools",
+    icon: "type",
+    labelKey: "settings.editor_indentationGuides",
+    keywords: "editor indentation guides 缩进参考线",
+    descriptionZh: "编辑器缩进参考线",
+    descriptionEn: "Editor indentation guides",
+    anchor: "setting-editor-indentationGuides",
+    settingsTab: "editor",
+  },
+  {
+    key: "setting-naming-convention",
+    section: "tools",
+    icon: "wand",
+    labelKey: "settings.editor_naming_title",
+    keywords: "naming convention case snake camel 命名 风格 大小写",
+    descriptionZh: "命名风格识别与循环顺序",
+    descriptionEn: "Naming convention detection and cycle order",
+    anchor: "setting-naming-convention",
+    settingsTab: "editor",
+  },
+  {
+    key: "setting-json-indent",
+    section: "tools",
+    icon: "braces",
+    labelKey: "settings.json_indent",
+    keywords: "json indent tabs 缩进",
+    descriptionZh: "JSON 格式化器默认缩进",
+    descriptionEn: "Default JSON formatter indent",
+    anchor: "setting-json-indent",
+    settingsTab: "json_formatter",
+  },
+  {
+    key: "setting-json-use-tabs",
+    section: "tools",
+    icon: "braces",
+    labelKey: "settings.json_use_tabs",
+    keywords: "json tabs indent 制表符 缩进",
+    descriptionZh: "JSON 缩进使用制表符",
+    descriptionEn: "Use tabs for JSON indentation",
+    anchor: "setting-json-use-tabs",
+    settingsTab: "json_formatter",
   },
   {
     key: "setting-shortcuts",
@@ -80,86 +325,41 @@ const SETTING_ENTRIES: SettingEntry[] = [
     descriptionZh: "自定义全局快捷键",
     descriptionEn: "Customize global shortcuts",
   },
+];
+
+interface ToolSectionDef {
+  key: "config" | "input" | "output";
+  zh: string;
+  en: string;
+  zhDesc: string;
+  enDesc: string;
+  keywords: string;
+}
+
+const TOOL_SECTIONS: ToolSectionDef[] = [
   {
-    key: "setting-language",
-    section: "general",
-    icon: "languages",
-    labelKey: "settings.language_label",
-    keywords: "language chinese english locale 语言 简体中文 English",
-    descriptionZh: "简体中文 / English",
-    descriptionEn: "Simplified Chinese / English",
+    key: "config",
+    zh: "配置",
+    en: "Configuration",
+    zhDesc: "方向与模式、算法与参数",
+    enDesc: "Direction, modes, algorithms and parameters",
+    keywords: "config options settings params 配置 选项 参数 设置",
   },
   {
-    key: "setting-font-ui",
-    section: "font",
-    icon: "type",
-    labelKey: "settings.font_ui_label",
-    keywords: "ui font family 界面字体",
-    descriptionZh: "界面字体族",
-    descriptionEn: "UI font family",
+    key: "input",
+    zh: "输入",
+    en: "Input",
+    zhDesc: "文本或文件内容",
+    enDesc: "Text or file content",
+    keywords: "input text file 输入 文本 文件",
   },
   {
-    key: "setting-font-mono",
-    section: "font",
-    icon: "type",
-    labelKey: "settings.font_mono_label",
-    keywords: "mono code font 代码字体 等宽",
-    descriptionZh: "代码 / 等宽字体族",
-    descriptionEn: "Code / monospace font family",
-  },
-  {
-    key: "setting-font-size",
-    section: "font",
-    icon: "type",
-    labelKey: "settings.font_size_label",
-    keywords: "font size scale 字号 缩放",
-    descriptionZh: "界面字号档位",
-    descriptionEn: "Interface font size level",
-  },
-  {
-    key: "setting-font-weight",
-    section: "font",
-    icon: "type",
-    labelKey: "settings.font_weight_label",
-    keywords: "font weight bold 字重 粗体",
-    descriptionZh: "界面字重档位",
-    descriptionEn: "Interface font weight level",
-  },
-  {
-    key: "setting-accent",
-    section: "theme",
-    icon: "palette",
-    labelKey: "settings.accent_label",
-    keywords: "accent color 强调色 主色",
-    descriptionZh: "自定义强调色",
-    descriptionEn: "Custom accent color",
-  },
-  {
-    key: "setting-max-history",
-    section: "general",
-    icon: "history",
-    labelKey: "settings.max_history",
-    keywords: "max history 历史数量 上限",
-    descriptionZh: "历史记录保存条数",
-    descriptionEn: "Maximum history entries",
-  },
-  {
-    key: "setting-smart-detect",
-    section: "general",
-    icon: "sparkles",
-    labelKey: "settings.smart_detect",
-    keywords: "clipboard smart detect 剪贴板 智能检测",
-    descriptionZh: "自动识别剪贴板内容并建议工具",
-    descriptionEn: "Detect clipboard content and suggest tools",
-  },
-  {
-    key: "setting-json-indent",
-    section: "tools",
-    icon: "braces",
-    labelKey: "settings.json_indent",
-    keywords: "json indent tabs 缩进",
-    descriptionZh: "JSON 格式化器默认缩进",
-    descriptionEn: "Default JSON formatter indent",
+    key: "output",
+    zh: "输出",
+    en: "Output",
+    zhDesc: "结果与导出",
+    enDesc: "Result and export",
+    keywords: "output result export 输出 结果 导出",
   },
 ];
 
@@ -173,22 +373,14 @@ function matches(query: string, ...texts: Array<string | undefined>): boolean {
     .every((token) => haystack.includes(token));
 }
 
-/** 功能搜索结果：设置字段 → 工具 → 页面（带查询时按匹配过滤）。 */
+function settingLabel(entry: SettingEntry): string {
+  if (entry.labelKey) return t(entry.labelKey);
+  return pick(entry.labelZh ?? "", entry.labelEn ?? entry.labelZh ?? "");
+}
+
+/** 功能搜索结果：工具 → 工具区块 → 设置字段 → 页面（带查询时按匹配过滤）。 */
 export function featureResults(query: string): FeatureHit[] {
   const trimmed = query.trim();
-  const settings: FeatureHit[] = SETTING_ENTRIES.filter((entry) =>
-    matches(trimmed, t(entry.labelKey), entry.keywords, entry.descriptionZh, entry.descriptionEn),
-  ).map((entry) => ({
-    key: entry.key,
-    kind: "setting" as const,
-    icon: entry.icon,
-    label: t(entry.labelKey),
-    description: entry.descriptionZh
-      ? pick(entry.descriptionZh, entry.descriptionEn ?? entry.descriptionZh)
-      : undefined,
-    badge: pick("设置", "Settings"),
-    settingsSection: entry.section,
-  }));
 
   const tools: FeatureHit[] = catalogSearch(trimmed).map((entry) => {
     const category = categoryById(entry.category);
@@ -202,6 +394,57 @@ export function featureResults(query: string): FeatureHit[] {
       toolId: entry.id,
     };
   });
+
+  const toolSections: FeatureHit[] =
+    trimmed === ""
+      ? []
+      : catalogTools().flatMap((entry) => {
+          const toolName = displayName(entry);
+          const category = categoryById(entry.category);
+          return TOOL_SECTIONS.filter((section) =>
+            matches(
+              trimmed,
+              section.zh,
+              section.en,
+              section.zhDesc,
+              section.enDesc,
+              section.keywords,
+              toolName,
+              displayDescription(entry),
+            ),
+          ).map((section) => ({
+            key: `${entry.id}-${section.key}`,
+            kind: "tool-section" as const,
+            icon: entry.icon,
+            label: `${toolName} · ${pick(section.zh, section.en)}`,
+            description: pick(section.zhDesc, section.enDesc),
+            badge: category ? displayCategoryLabel(category) : entry.category,
+            toolId: entry.id,
+            anchor: `${entry.id}:${section.key}`,
+          }));
+        });
+
+  const settings: FeatureHit[] = SETTING_ENTRIES.filter((entry) =>
+    matches(
+      trimmed,
+      settingLabel(entry),
+      entry.keywords,
+      entry.descriptionZh,
+      entry.descriptionEn,
+    ),
+  ).map((entry) => ({
+    key: entry.key,
+    kind: "setting" as const,
+    icon: entry.icon,
+    label: settingLabel(entry),
+    description: entry.descriptionZh
+      ? pick(entry.descriptionZh, entry.descriptionEn ?? entry.descriptionZh)
+      : undefined,
+    badge: pick("设置", "Settings"),
+    settingsSection: entry.section,
+    settingsTab: entry.settingsTab,
+    anchor: entry.anchor,
+  }));
 
   const pages: Array<{ key: string; icon: string; zh: string; en: string; page: FeatureHit["page"]; keywords: string }> = [
     { key: "page-welcome", icon: "house", zh: "欢迎页", en: "Welcome", page: "welcome", keywords: "home welcome start 首页 欢迎" },
@@ -220,7 +463,8 @@ export function featureResults(query: string): FeatureHit[] {
       page: item.page,
     }));
 
-  return [...settings, ...pageHits, ...tools].slice(0, 24);
+  if (trimmed === "") return [...settings, ...pageHits, ...tools].slice(0, 40);
+  return [...tools, ...toolSections, ...settings, ...pageHits].slice(0, 40);
 }
 
 /** 取某条命中对应的 locale 名称（预留：命令面板若有工具跳转）。 */

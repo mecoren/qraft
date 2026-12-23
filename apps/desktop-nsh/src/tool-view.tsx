@@ -30,7 +30,7 @@ import {
   usesFilePathInput,
   type ToolSession,
 } from "./tool-session";
-import { Btn, Icon, SmallField, Toggle } from "./ui";
+import { Btn, Icon, SearchAnchor, SmallField, Toggle } from "./ui";
 import { Base64View, CertificateView, HashView, PublicKeyView } from "./views/codecs";
 import { ColorView, CronView, IpParserView, JwtView, OtpView, TimestampView } from "./views/converters";
 import {
@@ -301,7 +301,11 @@ function optionVisible(id: string, option: OptionSpec): boolean {
 function ConfigArea(props: { id: string; options: OptionSpec[] }) {
   const visibleOptions = () => props.options.filter((option) => optionVisible(props.id, option));
   return (
-    <View class="shrink-0 w-full max-h-[240px] border-b border-border overflow-hidden">
+    <SearchAnchor
+      anchor={`${props.id}:config`}
+      testID="tool-config"
+      class="shrink-0 w-full max-h-[240px] border-b border-border overflow-hidden"
+    >
       <Scroll class="w-full">
         <View class="w-full flex-col gap-2 px-3 py-2">
           <Each of={visibleOptions()} key={(option) => option.key}>
@@ -311,7 +315,7 @@ function ConfigArea(props: { id: string; options: OptionSpec[] }) {
           </Each>
         </View>
       </Scroll>
-    </View>
+    </SearchAnchor>
   );
 }
 
@@ -511,7 +515,11 @@ function InputPanel(props: {
     );
   }
   return (
-    <View class="w-full h-full min-h-0 min-w-0 flex-col">
+    <SearchAnchor
+      anchor={`${id}:input`}
+      testID="tool-input-panel"
+      class="w-full h-full min-h-0 min-w-0 flex-col"
+    >
       <PanelHeader title={t(spec.inputLabel)}>
         {spec.inputKind === "file" ||
         spec.inputKind === "folder" ||
@@ -542,7 +550,7 @@ function InputPanel(props: {
           class="w-full h-full flex-1 p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary"
         />
       </View>
-    </View>
+    </SearchAnchor>
   );
 }
 
@@ -570,7 +578,11 @@ function OutputPanel(props: {
     return !!value && Array.isArray(value.columns) && Array.isArray(value.rows);
   };
   return (
-    <View class="w-full h-full min-h-0 min-w-0 flex-col">
+    <SearchAnchor
+      anchor={`${id}:output`}
+      testID="tool-output-panel"
+      class="w-full h-full min-h-0 min-w-0 flex-col"
+    >
       <PanelHeader title={t(spec.outputLabel)}>
         <SendToMenu id={id} text={() => props.session().output} />
         <Btn
@@ -629,7 +641,7 @@ function OutputPanel(props: {
           />
         </View>
       </If>
-    </View>
+    </SearchAnchor>
   );
 }
 

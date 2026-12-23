@@ -450,7 +450,11 @@ function SidebarRail() {
                   icon={info.icon}
                   label={displayCategoryLabel(info)}
                   active={shell().expandedCategories.includes(info.id)}
-                  onPress={() => expandCategory(info.id)}
+                  testID={`rail-category-${info.id}`}
+                  onPress={() => {
+                    if (shell().sidebarCollapsed) toggleSidebar();
+                    expandCategory(info.id);
+                  }}
                 />
               );
             }}
@@ -493,12 +497,14 @@ function RailButton(props: {
   label: string;
   active: boolean;
   onPress: () => void;
+  testID?: string;
 }) {
   return (
     <Btn
       variant="icon"
       onPress={props.onPress}
       accessibilityLabel={props.label}
+      testID={props.testID}
       class={`size-9 h-9 w-9 rounded-[6px] ${
         props.active ? "bg-sidebar-accent" : ""
       } hover:bg-accent active:bg-secondary`}
