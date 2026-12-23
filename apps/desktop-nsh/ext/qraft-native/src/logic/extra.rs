@@ -322,7 +322,8 @@ pub fn decode_certificate(raw: &str) -> Result<String, String> {
         }
         c = e;
     }
-    let _ = (tbs_end, tbs_end_candidate, inner, c);
+    let extensions = parse_certificate_extensions(&der, tbs_end, c);
+    let _ = (tbs_end_candidate, inner);
 
     let sha256 = Sha256::digest(&der);
     let sha1 = Sha1::digest(&der);
@@ -339,6 +340,16 @@ pub fn decode_certificate(raw: &str) -> Result<String, String> {
     let _ = writeln!(out, "Self Signed: {}", subject == issuer);
     let _ = writeln!(out, "SHA-1: {}", hex_colon(&sha1));
     let _ = writeln!(out, "SHA-256: {}", hex_colon(&sha256));
+    let _ = writeln!(out, "Extensions: {}", extensions.len());
+    for line in &extensions {
+        let _ = writeln!(out, "Extension: {line}");
+    }
+    let mut asn1 = Vec::new();
+    dump_asn1(&der, 0, der.len(), 0, &mut asn1);
+    let _ = writeln!(out, "ASN.1 Dump:");
+    for line in asn1.iter().take(240) {
+        let _ = writeln!(out, "  {line}");
+    }
     Ok(out)
 }
 
@@ -377,7 +388,586 @@ fn name_from_der(bytes: &[u8]) -> String {
     parts.join(", ")
 }
 
-/// 公钥 / 私钥 PEM 解析：算法 OID、位数 / 长度、SHA-256 指纹。
+/* ------------------------------- 证书扩展 / ASN.1 ------------------------------- */
+
+fn first_tlv(bytes: &[u8]) -> Result<(u8, usize, usize), String> {
+    let mut cursor = 0_usize;
+    tlv(bytes, &mut cursor)
+}
+
+fn parse_certificate_extensions(der: &[u8], tbs_end: usize, mut cursor: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    while cursor < tbs_end {
+        let Ok((tag, s, e)) = tlv(&der[..tbs_end], &mut cursor) else {
+            break;
+        };
+        if tag != 0xa3 {
+            continue;
+        }
+        let mut ec = s;
+        let Ok((0x30, seq_s, seq_e)) = tlv(&der[..e], &mut ec) else {
+            continue;
+        };
+        let mut xc = seq_s;
+        while xc < seq_e {
+            let Ok((0x30, xs, xe)) = tlv(&der[..seq_e], &mut xc) else {
+                break;
+            };
+            let mut ic = xs;
+            let Ok((0x06, os, oe)) = tlv(&der[..xe], &mut ic) else {
+                continue;
+            };
+            let oid = der_oid(&der[os..oe]);
+            let mut critical = false;
+            let mut value: Vec<u8> = Vec::new();
+            while ic < xe {
+                match tlv(&der[..xe], &mut ic) {
+                    Ok((0x01, bs, be)) => {
+                        critical = der[bs..be].first().copied().unwrap_or(0) != 0;
+                    }
+                    Ok((0x04, vs, ve)) => value = der[vs..ve].to_vec(),
+                    _ => {}
+                }
+            }
+            let name = extension_name(&oid);
+            let summary = extension_summary(&oid, &value);
+            let crit = if critical { " critical" } else { "" };
+            if summary.is_empty() {
+                lines.push(format!("{name} ({oid}){crit}"));
+            } else {
+                lines.push(format!("{name} ({oid}){crit} — {summary}"));
+            }
+        }
+    }
+    lines
+}
+
+fn extension_name(oid: &str) -> &'static str {
+    match oid {
+        "2.5.29.14" => "subjectKeyIdentifier",
+        "2.5.29.15" => "keyUsage",
+        "2.5.29.17" => "subjectAltName",
+        "2.5.29.18" => "issuerAltName",
+        "2.5.29.19" => "basicConstraints",
+        "2.5.29.31" => "cRLDistributionPoints",
+        "2.5.29.32" => "certificatePolicies",
+        "2.5.29.35" => "authorityKeyIdentifier",
+        "2.5.29.37" => "extKeyUsage",
+        _ => "extension",
+    }
+}
+
+fn extension_summary(oid: &str, value: &[u8]) -> String {
+    match oid {
+        "2.5.29.19" => basic_constraints_summary(value),
+        "2.5.29.15" => key_usage_summary(value),
+        "2.5.29.37" => ext_key_usage_summary(value),
+        "2.5.29.17" | "2.5.29.18" => general_names_summary(value),
+        "2.5.29.14" => match first_tlv(value) {
+            Ok((0x04, s, e)) => hex_colon(&value[s..e]),
+            _ => String::new(),
+        },
+        "2.5.29.35" => {
+            let Ok((0x30, s, e)) = first_tlv(value) else {
+                return String::new();
+            };
+            let mut c = s;
+            while c < e {
+                match tlv(&value[..e], &mut c) {
+                    Ok((0x80, ks, ke)) => return hex_colon(&value[ks..ke]),
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+            String::new()
+        }
+        "2.5.29.32" => policy_oids_summary(value),
+        "2.5.29.31" => uri_summary(value),
+        _ => String::new(),
+    }
+}
+
+fn basic_constraints_summary(value: &[u8]) -> String {
+    let Ok((0x30, s, e)) = first_tlv(value) else {
+        return String::new();
+    };
+    let mut c = s;
+    let mut ca = false;
+    let mut path_len: Option<u64> = None;
+    while c < e {
+        match tlv(&value[..e], &mut c) {
+            Ok((0x01, bs, be)) => {
+                ca = value[bs..be].first().copied().unwrap_or(0) != 0;
+            }
+            Ok((0x02, is, ie)) => path_len = integer_value(&value[is..ie]),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    let mut out = format!("CA={}", if ca { "TRUE" } else { "FALSE" });
+    if let Some(len) = path_len {
+        let _ = write!(out, ", pathLen={len}");
+    }
+    out
+}
+
+fn key_usage_summary(value: &[u8]) -> String {
+    let Ok((0x03, s, e)) = first_tlv(value) else {
+        return String::new();
+    };
+    let Some(bits) = value[s..e].get(1..) else {
+        return String::new();
+    };
+    const NAMES: [&str; 9] = [
+        "digitalSignature",
+        "nonRepudiation",
+        "keyEncipherment",
+        "dataEncipherment",
+        "keyAgreement",
+        "keyCertSign",
+        "cRLSign",
+        "encipherOnly",
+        "decipherOnly",
+    ];
+    let mut out = Vec::new();
+    for (bit, name) in NAMES.iter().enumerate() {
+        let byte = bits.get(bit / 8).copied().unwrap_or(0);
+        if byte & (0x80 >> (bit % 8)) != 0 {
+            out.push(*name);
+        }
+    }
+    out.join(", ")
+}
+
+fn ext_key_usage_summary(value: &[u8]) -> String {
+    let Ok((0x30, s, e)) = first_tlv(value) else {
+        return String::new();
+    };
+    let mut c = s;
+    let mut parts = Vec::new();
+    while c < e {
+        let Ok((0x06, os, oe)) = tlv(&value[..e], &mut c) else {
+            break;
+        };
+        let oid = der_oid(&value[os..oe]);
+        let name = match oid.as_str() {
+            "1.3.6.1.5.5.7.3.1" => "serverAuth",
+            "1.3.6.1.5.5.7.3.2" => "clientAuth",
+            "1.3.6.1.5.5.7.3.3" => "codeSigning",
+            "1.3.6.1.5.5.7.3.4" => "emailProtection",
+            "1.3.6.1.5.5.7.3.8" => "timeStamping",
+            "1.3.6.1.5.5.7.3.9" => "OCSPSigning",
+            _ => oid.as_str(),
+        };
+        parts.push(format!("{name} ({oid})"));
+    }
+    parts.join(", ")
+}
+
+fn general_names_summary(value: &[u8]) -> String {
+    let Ok((0x30, s, e)) = first_tlv(value) else {
+        return String::new();
+    };
+    let mut c = s;
+    let mut parts = Vec::new();
+    while c < e {
+        match tlv(&value[..e], &mut c) {
+            Ok((tag @ (0x81 | 0x82 | 0x86), gs, ge)) => {
+                let _ = tag;
+                parts.push(String::from_utf8_lossy(&value[gs..ge]).into_owned());
+            }
+            Ok((0x87, gs, ge)) => parts.push(ip_string(&value[gs..ge])),
+            Ok((tag, gs, ge)) => {
+                parts.push(format!(
+                    "[0x{tag:02x}] {}",
+                    truncated_hex(&value[gs..ge], 16)
+                ));
+            }
+            Err(_) => break,
+        }
+    }
+    parts.join(", ")
+}
+
+fn ip_string(bytes: &[u8]) -> String {
+    match bytes.len() {
+        4 => format!("{}.{}.{}.{}", bytes[0], bytes[1], bytes[2], bytes[3]),
+        16 => bytes
+            .chunks(2)
+            .map(|chunk| format!("{:x}{:02x}", chunk[0], chunk[1]))
+            .collect::<Vec<_>>()
+            .join(":"),
+        _ => hex_colon(bytes),
+    }
+}
+
+fn policy_oids_summary(value: &[u8]) -> String {
+    let Ok((0x30, s, e)) = first_tlv(value) else {
+        return String::new();
+    };
+    let mut c = s;
+    let mut parts = Vec::new();
+    while c < e {
+        let Ok((0x30, ps, pe)) = tlv(&value[..e], &mut c) else {
+            break;
+        };
+        if let Ok((0x06, os, oe)) = first_tlv(&value[ps..pe]) {
+            parts.push(der_oid(&value[os..oe]));
+        }
+    }
+    parts.join(", ")
+}
+
+fn collect_uris(bytes: &[u8], out: &mut Vec<String>) {
+    let mut c = 0_usize;
+    while c < bytes.len() {
+        let Ok((tag, s, e)) = tlv(bytes, &mut c) else {
+            break;
+        };
+        if tag == 0x86 {
+            out.push(String::from_utf8_lossy(&bytes[s..e]).into_owned());
+        } else if tag & 0x20 != 0 {
+            collect_uris(&bytes[s..e], out);
+        }
+    }
+}
+
+fn uri_summary(value: &[u8]) -> String {
+    let mut uris = Vec::new();
+    collect_uris(value, &mut uris);
+    uris.join(", ")
+}
+
+fn asn1_tag_name(tag: u8) -> String {
+    match tag {
+        0x30 => "SEQUENCE".into(),
+        0x31 => "SET".into(),
+        0x01 => "BOOLEAN".into(),
+        0x02 => "INTEGER".into(),
+        0x03 => "BIT STRING".into(),
+        0x04 => "OCTET STRING".into(),
+        0x05 => "NULL".into(),
+        0x06 => "OBJECT IDENTIFIER".into(),
+        0x0c => "UTF8String".into(),
+        0x13 => "PrintableString".into(),
+        0x14 => "T61String".into(),
+        0x16 => "IA5String".into(),
+        0x17 => "UTCTime".into(),
+        0x18 => "GeneralizedTime".into(),
+        0x80..=0xbf => format!("[context {}]", tag & 0x1f),
+        _ => format!("tag 0x{tag:02x}"),
+    }
+}
+
+fn dump_asn1(der: &[u8], start: usize, end: usize, depth: usize, out: &mut Vec<String>) {
+    if depth > 10 || out.len() >= 220 {
+        return;
+    }
+    let mut c = start;
+    while c < end && out.len() < 220 {
+        let Ok((tag, s, e)) = tlv(&der[..end], &mut c) else {
+            break;
+        };
+        let indent = "  ".repeat(depth);
+        let constructed = tag & 0x20 != 0;
+        let detail = if constructed {
+            String::new()
+        } else {
+            match tag {
+                0x06 => format!(" {}", der_oid(&der[s..e])),
+                0x03 => format!(" {} bits", der[s..e].get(1..).unwrap_or_default().len() * 8),
+                0x0c | 0x13 | 0x14 | 0x16 | 0x17 | 0x18 => format!(
+                    " {}",
+                    truncated_text(&String::from_utf8_lossy(&der[s..e]), 48)
+                ),
+                0x02 | 0x04 => format!(" {}", truncated_hex(&der[s..e], 16)),
+                _ if der[s..e].is_empty() => String::new(),
+                _ => format!(" {}", truncated_hex(&der[s..e], 12)),
+            }
+        };
+        out.push(format!(
+            "{indent}{} ({} B){detail}",
+            asn1_tag_name(tag),
+            e - s
+        ));
+        if constructed {
+            dump_asn1(der, s, e, depth + 1, out);
+        }
+    }
+}
+
+fn truncated_hex(bytes: &[u8], limit: usize) -> String {
+    if bytes.len() <= limit {
+        hex_plain(bytes)
+    } else {
+        format!("{}…", hex_plain(&bytes[..limit]))
+    }
+}
+
+fn truncated_text(text: &str, limit: usize) -> String {
+    let collected: String = text.chars().take(limit).collect();
+    if text.chars().count() > limit {
+        format!("{collected}…")
+    } else {
+        collected
+    }
+}
+
+fn integer_value(bytes: &[u8]) -> Option<u64> {
+    let mut value: u64 = 0;
+    for &byte in bytes {
+        value = value.checked_mul(256)?.checked_add(u64::from(byte))?;
+    }
+    Some(value)
+}
+
+/* ------------------------------- 公钥 / 私钥参数 ------------------------------- */
+
+#[derive(Default)]
+struct KeyDetails {
+    algorithm: String,
+    curve_oid: String,
+    bit_len: usize,
+    params: Vec<(&'static str, String)>,
+}
+
+fn bit_length_bytes(bytes: &[u8]) -> usize {
+    let Some(start) = bytes.iter().position(|byte| *byte != 0) else {
+        return 0;
+    };
+    (bytes.len() - start - 1) * 8 + (8 - bytes[start].leading_zeros() as usize)
+}
+
+fn curve_name(oid: &str) -> &'static str {
+    match oid {
+        "1.2.840.10045.3.1.7" => "prime256v1 (P-256)",
+        "1.3.132.0.34" => "secp384r1 (P-384)",
+        "1.3.132.0.35" => "secp521r1 (P-521)",
+        "1.3.132.0.10" => "secp256k1",
+        _ => "unknown curve",
+    }
+}
+
+fn parse_rsa_seq(der: &[u8], has_version: bool) -> Option<(Vec<u8>, Vec<u8>)> {
+    let (tag, s, e) = first_tlv(der).ok()?;
+    if tag != 0x30 {
+        return None;
+    }
+    let mut c = s;
+    if has_version {
+        let (vtag, _, _) = tlv(&der[..e], &mut c).ok()?;
+        if vtag != 0x02 {
+            return None;
+        }
+    }
+    let (mtag, ms, me) = tlv(&der[..e], &mut c).ok()?;
+    if mtag != 0x02 {
+        return None;
+    }
+    let (etag, es, ee) = tlv(&der[..e], &mut c).ok()?;
+    if etag != 0x02 {
+        return None;
+    }
+    Some((der[ms..me].to_vec(), der[es..ee].to_vec()))
+}
+
+fn fill_rsa_params(modulus: &[u8], exponent: &[u8], params: &mut Vec<(&'static str, String)>) {
+    params.push((
+        "RSA Key Size",
+        format!("{} bits", bit_length_bytes(modulus)),
+    ));
+    if let Some(exp) = integer_value(exponent) {
+        params.push(("RSA Exponent", exp.to_string()));
+    }
+    params.push(("RSA Modulus", truncated_hex(modulus, 64)));
+}
+
+fn fill_key_params(algorithm: &str, curve_oid: &str, key_bytes: &[u8], details: &mut KeyDetails) {
+    match algorithm {
+        "1.2.840.113549.1.1.1" => {
+            if let Some((modulus, exponent)) = parse_rsa_seq(key_bytes, false) {
+                fill_rsa_params(&modulus, &exponent, &mut details.params);
+            }
+        }
+        "1.2.840.10045.2.1" => {
+            if !curve_oid.is_empty() {
+                details
+                    .params
+                    .push(("Curve", format!("{} ({curve_oid})", curve_name(curve_oid))));
+            }
+            if key_bytes.first() == Some(&0x04) && key_bytes.len() > 1 {
+                let half = (key_bytes.len() - 1) / 2;
+                details
+                    .params
+                    .push(("EC Point Format", "uncompressed (0x04)".into()));
+                details
+                    .params
+                    .push(("EC Public X", truncated_hex(&key_bytes[1..1 + half], 32)));
+                details
+                    .params
+                    .push(("EC Public Y", truncated_hex(&key_bytes[1 + half..], 32)));
+            } else if !key_bytes.is_empty() {
+                details
+                    .params
+                    .push(("EC Public Point", truncated_hex(key_bytes, 32)));
+            }
+        }
+        "1.3.101.112" | "1.3.101.113" => {
+            details
+                .params
+                .push(("Raw Key Bytes", truncated_hex(key_bytes, 64)));
+            details
+                .params
+                .push(("Raw Key Size", format!("{} bits", key_bytes.len() * 8)));
+        }
+        _ => {}
+    }
+}
+
+fn parse_private_key_details(
+    label: &str,
+    der: &[u8],
+    start: usize,
+    end: usize,
+    details: &mut KeyDetails,
+) {
+    if label.contains("ENCRYPTED") {
+        details
+            .params
+            .push(("Info", "encrypted private key (passphrase required)".into()));
+        return;
+    }
+    if label.contains("RSA PRIVATE KEY") {
+        details.algorithm = "1.2.840.113549.1.1.1".to_owned();
+        if let Some((modulus, exponent)) = parse_rsa_seq(&der[start..end], true) {
+            fill_rsa_params(&modulus, &exponent, &mut details.params);
+        }
+        return;
+    }
+    if label.contains("EC PRIVATE KEY") {
+        details.algorithm = "1.2.840.10045.2.1".to_owned();
+        let mut c = start;
+        let _ = tlv(&der[..end], &mut c);
+        if let Ok((0x04, vs, ve)) = tlv(&der[..end], &mut c) {
+            details.bit_len = der[vs..ve].len() * 8;
+            details
+                .params
+                .push(("Private Key", truncated_hex(&der[vs..ve], 48)));
+        }
+        while c < end {
+            match tlv(&der[..end], &mut c) {
+                Ok((0xa0, ps, pe)) => {
+                    if let Ok((0x06, os, oe)) = first_tlv(&der[ps..pe]) {
+                        details.curve_oid = der_oid(&der[os..oe]);
+                    }
+                }
+                Ok((0xa1, ps, pe)) => {
+                    if let Ok((0x03, bs, be)) = first_tlv(&der[ps..pe]) {
+                        let point = der[bs..be].get(1..).unwrap_or_default();
+                        details
+                            .params
+                            .push(("EC Public Point", truncated_hex(point, 48)));
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        if !details.curve_oid.is_empty() {
+            details.params.insert(
+                0,
+                (
+                    "Curve",
+                    format!("{} ({})", curve_name(&details.curve_oid), details.curve_oid),
+                ),
+            );
+        }
+        return;
+    }
+    // PKCS#8 PrivateKeyInfo
+    let mut c = start;
+    let _ = tlv(&der[..end], &mut c);
+    if let Ok((0x30, as_, ae)) = tlv(&der[..end], &mut c) {
+        let mut ac = as_;
+        if let Ok((0x06, os, oe)) = tlv(&der[..ae], &mut ac) {
+            details.algorithm = der_oid(&der[os..oe]);
+        }
+        if let Ok((0x06, os, oe)) = tlv(&der[..ae], &mut ac) {
+            details.curve_oid = der_oid(&der[os..oe]);
+        }
+    }
+    if let Ok((0x04, vs, ve)) = tlv(&der[..end], &mut c) {
+        let inner = &der[vs..ve];
+        details.bit_len = inner.len() * 8;
+        if details.algorithm == "1.2.840.113549.1.1.1" {
+            if let Some((modulus, exponent)) = parse_rsa_seq(inner, true) {
+                fill_rsa_params(&modulus, &exponent, &mut details.params);
+            }
+        } else if details.algorithm == "1.2.840.10045.2.1" {
+            if !details.curve_oid.is_empty() {
+                details.params.push((
+                    "Curve",
+                    format!("{} ({})", curve_name(&details.curve_oid), details.curve_oid),
+                ));
+            }
+            if let Ok((0x30, is, ie)) = first_tlv(inner) {
+                let mut pc = is;
+                let _ = tlv(&inner[..ie], &mut pc);
+                if let Ok((0x04, ps, pe)) = tlv(&inner[..ie], &mut pc) {
+                    details
+                        .params
+                        .push(("Private Key", truncated_hex(&inner[ps..pe], 48)));
+                }
+            }
+        } else if details.algorithm == "1.3.101.112" || details.algorithm == "1.3.101.113" {
+            if let Ok((0x04, ks, ke)) = first_tlv(inner) {
+                details
+                    .params
+                    .push(("Private Key", truncated_hex(&inner[ks..ke], 48)));
+            } else {
+                details
+                    .params
+                    .push(("Private Key", truncated_hex(inner, 48)));
+            }
+        }
+    }
+}
+
+fn parse_key_details(label: &str, der: &[u8], start: usize, end: usize) -> KeyDetails {
+    let mut details = KeyDetails::default();
+    if label.contains("PRIVATE KEY") {
+        parse_private_key_details(label, der, start, end, &mut details);
+        return details;
+    }
+    if label.contains("RSA PUBLIC KEY") {
+        details.algorithm = "1.2.840.113549.1.1.1".to_owned();
+        if let Some((modulus, exponent)) = parse_rsa_seq(&der[start..end], false) {
+            fill_rsa_params(&modulus, &exponent, &mut details.params);
+        }
+        return details;
+    }
+    let mut c = start;
+    if let Ok((0x30, as_, ae)) = tlv(&der[..end], &mut c) {
+        let mut ac = as_;
+        if let Ok((0x06, os, oe)) = tlv(&der[..ae], &mut ac) {
+            details.algorithm = der_oid(&der[os..oe]);
+        }
+        if let Ok((0x06, os, oe)) = tlv(&der[..ae], &mut ac) {
+            details.curve_oid = der_oid(&der[os..oe]);
+        }
+    }
+    if let Ok((0x03, bs, be)) = tlv(&der[..end], &mut c) {
+        let key_bytes = der[bs..be].get(1..).unwrap_or_default();
+        details.bit_len = key_bytes.len() * 8;
+        let algorithm = details.algorithm.clone();
+        let curve_oid = details.curve_oid.clone();
+        fill_key_params(&algorithm, &curve_oid, key_bytes, &mut details);
+    }
+    details
+}
+
+/// 公钥 / 私钥 PEM 解析：算法 OID、参数（RSA 模数/指数、EC 曲线/点、Ed25519 原始字节）、
+/// 位数 / 长度与 SHA-256 指纹。
 pub fn decode_public_key(raw: &str) -> Result<String, String> {
     let (label, der) = decode_pem_or_der(raw)?;
     let derived = if label.contains("PUBLIC KEY") {
@@ -391,23 +981,12 @@ pub fn decode_public_key(raw: &str) -> Result<String, String> {
     };
     let mut cursor = 0_usize;
     let (tag, start, end) = tlv(&der, &mut cursor)?;
-    let mut algorithm = String::new();
-    let mut bit_len = 0_usize;
-    if tag == 0x30 {
-        let mut c = start;
-        if let Ok((0x30, as_, ae)) = tlv(&der[..end], &mut c) {
-            let mut ac = as_;
-            if let Ok((0x06, os, oe)) = tlv(&der[..ae], &mut ac) {
-                algorithm = der_oid(&der[os..oe]);
-            }
-        }
-        if let Ok((0x03, bs, be)) = tlv(&der[..end], &mut c) {
-            // 跳过 unused-bits 首字节
-            let bits = der[bs..be].get(1..).unwrap_or_default();
-            bit_len = bits.len() * 8;
-        }
-    }
-    let alg_name = match algorithm.as_str() {
+    let details = if tag == 0x30 {
+        parse_key_details(&label, &der, start, end)
+    } else {
+        KeyDetails::default()
+    };
+    let alg_name = match details.algorithm.as_str() {
         "1.2.840.113549.1.1.1" => "RSA",
         "1.2.840.10045.2.1" => "EC",
         "1.3.101.112" => "Ed25519",
@@ -418,9 +997,12 @@ pub fn decode_public_key(raw: &str) -> Result<String, String> {
     let mut out = String::new();
     let _ = writeln!(out, "Kind: {derived}");
     let _ = writeln!(out, "PEM Label: {label}");
-    let _ = writeln!(out, "Algorithm: {alg_name} ({algorithm})");
-    if bit_len > 0 {
-        let _ = writeln!(out, "Encoded Key Size: {bit_len} bits");
+    let _ = writeln!(out, "Algorithm: {alg_name} ({})", details.algorithm);
+    if details.bit_len > 0 {
+        let _ = writeln!(out, "Encoded Key Size: {} bits", details.bit_len);
+    }
+    for (name, value) in &details.params {
+        let _ = writeln!(out, "{name}: {value}");
     }
     let _ = writeln!(out, "DER Size: {} bytes", der.len());
     let _ = writeln!(out, "SHA-256 Fingerprint: {}", hex_colon(&sha256));
@@ -1099,12 +1681,14 @@ fn der_spki() -> Vec<u8> {
         encode_oid(&[1, 2, 840, 113549, 1, 1, 1]),
         der_tlv(0x05, &[]),
     ]);
-    let key_bits = [
-        0x00, 0x30, 0x0b, 0x02, 0x01, 0x03, 0x03, 0x08, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06,
-        0x07,
-    ];
-    let bit_string = der_tlv(0x03, &key_bits);
-    der_seq(&[rsa, bit_string])
+    let mut modulus_content = vec![0x00_u8, 0x80_u8];
+    modulus_content.extend((1_u8..32).map(|i| i.wrapping_mul(7)));
+    let modulus = der_tlv(0x02, &modulus_content);
+    let exponent = der_tlv(0x02, &[0x01, 0x00, 0x01]);
+    let public_key = der_seq(&[modulus, exponent]);
+    let mut key_bits = vec![0x00_u8];
+    key_bits.extend_from_slice(&public_key);
+    der_seq(&[rsa, der_tlv(0x03, &key_bits)])
 }
 
 fn pem_wrap(label: &str, der: &[u8]) -> String {
@@ -1130,6 +1714,22 @@ pub fn sample_certificate_pem() -> String {
     ]);
     let subject = der_name();
     let spki = der_spki();
+    let basic_constraints = der_seq(&[
+        encode_oid(&[2, 5, 29, 19]),
+        der_tlv(0x01, &[0xff]),
+        der_tlv(0x04, &der_seq(&[der_tlv(0x01, &[0xff])])),
+    ]);
+    let san = der_seq(&[
+        encode_oid(&[2, 5, 29, 17]),
+        der_tlv(
+            0x04,
+            &der_seq(&[
+                der_tlv(0x82, b"qraft.local"),
+                der_tlv(0x87, &[127, 0, 0, 1]),
+            ]),
+        ),
+    ]);
+    let extensions = der_tlv(0xa3, &der_seq(&[basic_constraints, san]));
     let tbs = der_seq(&[
         version,
         serial,
@@ -1138,6 +1738,7 @@ pub fn sample_certificate_pem() -> String {
         validity,
         subject,
         spki,
+        extensions,
     ]);
     let cert = der_seq(&[tbs, sig_alg, der_tlv(0x03, &[0x00, 0x01, 0x02, 0x03])]);
     pem_wrap("CERTIFICATE", &cert)
@@ -1157,6 +1758,31 @@ mod tests {
     fn totp_matches_rfc6238() {
         let key = base32_decode("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ").unwrap();
         assert_eq!(totp(&key, 59, 30, 8), "94287082");
+    }
+
+    #[test]
+    fn certificate_dump_lists_extensions_and_asn1() {
+        let out = decode_certificate(&sample_certificate_pem()).unwrap();
+        assert!(out.contains("Extensions: 2"), "{out}");
+        assert!(
+            out.contains("basicConstraints (2.5.29.19) critical — CA=TRUE"),
+            "{out}"
+        );
+        assert!(
+            out.contains("subjectAltName (2.5.29.17) — qraft.local, 127.0.0.1"),
+            "{out}"
+        );
+        assert!(out.contains("ASN.1 Dump:"), "{out}");
+        assert!(out.contains("SEQUENCE"), "{out}");
+    }
+
+    #[test]
+    fn public_key_dump_reports_rsa_parameters() {
+        let out = decode_public_key(&sample_public_key_pem()).unwrap();
+        assert!(out.contains("Algorithm: RSA"), "{out}");
+        assert!(out.contains("RSA Exponent: 65537"), "{out}");
+        assert!(out.contains("RSA Key Size: 256 bits"), "{out}");
+        assert!(out.contains("RSA Modulus:"), "{out}");
     }
 
     #[test]

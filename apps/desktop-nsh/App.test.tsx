@@ -592,6 +592,7 @@ test("specialized converter views work", async () => {
 
   await openPaletteTool(app, "Cron", "cron_parser");
   await app.waitFor("id:cron-input");
+  await app.waitFor("id:cron-count");
   await app.press("id:cron-preset-*/5 * * * *");
   await app.waitUntil(() => app.shows("id:cron-description"));
 
@@ -599,6 +600,15 @@ test("specialized converter views work", async () => {
   await app.waitFor("id:otp-secret");
   await app.type("id:otp-secret", "JBSWY3DPEHPK3PXP");
   await app.waitUntil(() => (app.texts().some((text) => /^\d{6}$/.test(text.trim()))));
+  await app.clear("id:otp-period");
+  await app.type("id:otp-period", "1");
+  const readOtp = () => app.texts().find((text) => /^\d{6}$/.test(text.trim())) ?? "";
+  await app.waitUntil(() => readOtp() !== "");
+  const otpBefore = readOtp();
+  await app.waitUntil(() => {
+    const next = readOtp();
+    return next !== "" && next !== otpBefore;
+  }, { timeout: 5000 });
 
   await openPaletteTool(app, "JWT", "jwt_parser");
   await app.waitFor("id:jwt-input");
@@ -607,6 +617,7 @@ test("specialized converter views work", async () => {
     "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IlFyYWZ0IiwiZXhwIjoyMDAwMDAwMDAwfQ.c2lnbmF0dXJl",
   );
   await app.waitFor("id:jwt-status");
+  await app.waitFor("id:jwt-times");
   await app.waitUntil(() => (app.texts().join(" ")).includes("Qraft"));
 });
 
@@ -733,6 +744,14 @@ test("codec views base64, hash, certificate and public key work", async () => {
   await app.type("id:b64-input", "hello");
   await app.press("id:b64-action-encode");
   await app.waitUntil(() => (app.value("id:b64-output") ?? "").includes("aGVsbG8="));
+  await app.waitFor("id:b64-bytes");
+  await app.press("id:b64-action-decode");
+  await app.clear("id:b64-input");
+  await app.type("id:b64-input", "A");
+  await app.press("id:b64-run");
+  await app.waitFor("id:b64-error");
+  await app.waitFor("id:b64-error-location");
+  expect(app.texts()).toContain("L1:1");
 
   await openPaletteTool(app, "哈希", "hash_calculator");
   await app.waitFor("id:hash-input");
@@ -747,12 +766,15 @@ test("codec views base64, hash, certificate and public key work", async () => {
   await app.press("id:cert-sample");
   await app.waitFor("id:cert-status");
   await app.waitFor("id:cert-rows");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("basicConstraints")));
+  expect(app.texts().some((text) => text.includes("subjectAltName"))).toBe(true);
 
   await openPaletteTool(app, "公钥", "public_key_decoder");
   await app.waitFor("id:pubkey-input");
   await app.press("id:pubkey-sample");
   await app.waitFor("id:pubkey-rows");
-  expect(app.texts().some((text) => text.includes("RSA") || text.includes("EC"))).toBe(true);
+  await app.waitUntil(() => app.texts().some((text) => text.includes("RSA Exponent")));
+  expect(app.texts().some((text) => text.includes("RSA"))).toBe(true);
 });
 
 test("data views json csv, table, number base, duplicate, list and folder work", async () => {
@@ -767,6 +789,7 @@ test("data views json csv, table, number base, duplicate, list and folder work",
   await app.waitFor("id:jtable-input");
   await app.press("id:jtable-sample");
   await app.waitFor("id:jtable-table");
+  await app.waitFor("id:jtable-download-tsv");
   await app.waitUntil(() => app.texts().includes("Ada"));
   await app.press("id:jtable-th-0");
 
