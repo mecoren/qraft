@@ -9,7 +9,7 @@ use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::{
     AnyElement, App, Context, Hsla, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, px,
+    StatefulInteractiveElement, Styled, TestSupportExt, div, px,
 };
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -678,6 +678,7 @@ pub fn header_action(
         }))
         .child(label)
         .on_click(on_click)
+        .test_support()
         .into_any_element()
 }
 
@@ -700,6 +701,7 @@ pub fn header_action_disabled(
         .id(id)
         .role(gpui::Role::Button)
         .aria_label(label.clone())
+        .test_support()
         .flex()
         .items_center()
         .gap(px(4.))

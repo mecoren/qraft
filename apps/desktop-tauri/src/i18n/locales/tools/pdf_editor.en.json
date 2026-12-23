@@ -56,7 +56,7 @@
   "tools.pdf_editor.merge_done": "Merged {{count}} document(s) into a new one",
   "tools.pdf_editor.merge_failed": "Merge failed: {{message}}",
   "tools.pdf_editor.merge_title": "merged.pdf",
-  "tools.pdf_editor.readonly_title": "GPUI build: page preview, extract/merge, form filling and annotation save; layout rendering is not supported.",
+  "tools.pdf_editor.readonly_title": "GPUI build: continuous multi-page bitmap preview, extract/merge, form filling, text/note/highlight/strike annotations and page image export; layout is not reflowed and signature fields are read-only.",
   "tools.pdf_editor.copy_page": "Copy page text",
   "tools.pdf_editor.export_text": "Export text",
   "tools.pdf_editor.page_empty": "No extractable text on this page (it may be a scan).",

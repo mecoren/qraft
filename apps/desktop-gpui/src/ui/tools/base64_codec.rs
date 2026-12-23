@@ -1086,7 +1086,7 @@ impl Base64View {
         } else {
             i18n::t(lang, "tools.base64_codec.input_title")
         };
-        let input_text = self.input.read(cx).value().to_string();
+        let input_text = self.input.read(cx).value();
         let input_cursor = self.input.read(cx).cursor_position();
         let input_status = config::editor_status(
             &input_text,
@@ -1172,7 +1172,7 @@ impl Base64View {
             config::editor_pane(input_title.to_string(), vec![run_action], body, input_status, cx)
         };
 
-        let output_text = self.output.read(cx).value().to_string();
+        let output_text = self.output.read(cx).value();
         let output_status = config::editor_status(&output_text, 1, 1, 2, eol_of(&output_text), cx);
         let output_pane = if !self.encode && file_kind {
             let mut preview_actions: Vec<gpui::AnyElement> = Vec::new();

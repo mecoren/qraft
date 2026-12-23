@@ -1141,6 +1141,8 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .child(
                     div()
                         .flex()
+                        .flex_1()
+                        .min_w_0()
                         .flex_col()
                         .gap(px(2.))
                         .child(
@@ -1177,6 +1179,8 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .child(
                     div()
                         .flex()
+                        .flex_1()
+                        .min_w_0()
                         .flex_col()
                         .gap(px(2.))
                         .child(
@@ -1201,12 +1205,14 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         ),
                 )
                 .child(
-                    Button::new("settings-import-rune")
-                        .outline()
-                        .label(if is_en { "Import" } else { "导入" })
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.import_rune_prefs(window, cx);
-                        })),
+                    div().flex_shrink_0().child(
+                        Button::new("settings-import-rune")
+                            .outline()
+                            .label(if is_en { "Import" } else { "导入" })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.import_rune_prefs(window, cx);
+                            })),
+                    ),
                 ),
         )
         .into_any_element();

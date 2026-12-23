@@ -21,7 +21,11 @@
     clippy::too_many_lines
 )]
 
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
+use std::hash::{Hash as _, Hasher as _};
+use std::rc::Rc;
 use std::time::Duration;
 
 /// 前端本地智能解析上限（与 Tauri `FRONTEND_FORMAT_LIMIT` 一致）：2 MiB。
@@ -403,6 +407,8 @@ pub struct JsonFormatterView {
     collapsed: HashSet<String>,
     /// 用户是否手动调整过树的展开状态；false 时按「前两层展开」默认。
     tree_touched: bool,
+    /// 树形视图缓存（输出文本 / 折叠状态变化时失效），避免每帧重解析与重建行。
+    tree_cache: RefCell<Option<Rc<TreeCache>>>,
     show_jsonpath: bool,
     query_engine: QueryEngine,
     jsonpath_input: gpui::Entity<InputState>,
@@ -501,6 +507,7 @@ impl JsonFormatterView {
             tree_mode: std::env::var("QRAFT_GPUI_JSON_TREE").is_ok(),
             collapsed: HashSet::new(),
             tree_touched: false,
+            tree_cache: RefCell::new(None),
             show_jsonpath: std::env::var("QRAFT_GPUI_JSON_PATH").is_ok(),
             query_engine: QueryEngine::JsonPath,
             jsonpath_input,
@@ -1940,21 +1947,122 @@ impl JsonFormatterView {
     // 菜单与状态徽标
     // ============================================================
 
-    /// 转换为：实体类与数据格式下拉菜单。
-    fn convert_menu(lang: Lang, disabled: bool, cx: &Context<ToolView>) -> AnyElement {
-        let theme = cx.theme();
+    /// 「更多」溢出菜单：收纳次要输入动作（转义/展开/排序/转换/时间戳/清空），
+    /// 避免窄宽分栏下工具栏动作被裁切；菜单超高时自动滚动。
+    #[allow(clippy::too_many_lines)]
+    fn more_menu(
+        lang: Lang,
+        disabled: bool,
+        looks_escaped: bool,
+        cx: &Context<ToolView>,
+    ) -> AnyElement {
         let entity = cx.entity();
-        Button::new("json-convert")
+        Button::new("json-more")
             .ghost()
             .compact()
             .h(px(26.))
             .px(px(6.))
             .text_size(px(12.))
             .disabled(disabled)
-            .icon(menu_icon("file-code", theme.muted_foreground))
-            .label(i18n::t(lang, "tools.json_formatter.convert_to"))
+            .label(i18n::t(lang, "tools.json_formatter.more"))
             .dropdown_menu(move |mut menu, _window, _cx| {
-                menu = menu.label(i18n::t(lang, "tools.json_formatter.entity_class"));
+                let repair_entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(i18n::t(lang, "tools.json_formatter.repair")).on_click(
+                        move |_, window: &mut Window, cx: &mut gpui::App| {
+                            repair_entity.update(cx, |this, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.repair(lang, window, cx);
+                                }
+                            });
+                        },
+                    ),
+                );
+                let minify_entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(i18n::t(lang, "tools.json_formatter.minify")).on_click(
+                        move |_, window: &mut Window, cx: &mut gpui::App| {
+                            minify_entity.update(cx, |this, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.format_with(true, false, window, cx);
+                                }
+                            });
+                        },
+                    ),
+                );
+                menu = menu.separator();
+                if looks_escaped {
+                    let entity = entity.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(i18n::t(lang, "tools.json_formatter.unescape"))
+                            .on_click(move |_, window: &mut Window, cx: &mut gpui::App| {
+                                entity.update(cx, |this, cx| {
+                                    if let Some(view) = this.json_formatter_mut() {
+                                        view.unescape(lang, window, cx);
+                                    }
+                                });
+                            }),
+                    );
+                    menu = menu.separator();
+                }
+                let escape_entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(i18n::t(lang, "tools.json_formatter.escape")).on_click(
+                        move |_, window: &mut Window, cx: &mut gpui::App| {
+                            escape_entity.update(cx, |this, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.escape(window, cx);
+                                }
+                            });
+                        },
+                    ),
+                );
+                let unescape_entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(i18n::t(lang, "tools.json_formatter.unescape")).on_click(
+                        move |_, window: &mut Window, cx: &mut gpui::App| {
+                            unescape_entity.update(cx, |this, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.unescape(lang, window, cx);
+                                }
+                            });
+                        },
+                    ),
+                );
+                let expand_entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(i18n::t(lang, "tools.json_formatter.expand_nested"))
+                        .on_click(move |_, window: &mut Window, cx: &mut gpui::App| {
+                            expand_entity.update(cx, |this, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.expand_nested(lang, window, cx);
+                                }
+                            });
+                        }),
+                );
+                menu = menu.separator();
+                menu = menu.label(i18n::t(lang, "tools.json_formatter.sort"));
+                for (group_index, (_, entries)) in SORT_GROUPS.iter().enumerate() {
+                    if group_index > 0 {
+                        menu = menu.separator();
+                    }
+                    for (label_key, mode, descending) in *entries {
+                        let entity = entity.clone();
+                        let label = i18n::t(lang, label_key);
+                        let (mode, descending) = (*mode, *descending);
+                        menu = menu.item(PopupMenuItem::new(label).on_click(
+                            move |_, window: &mut Window, cx: &mut gpui::App| {
+                                entity.update(cx, |this, cx| {
+                                    if let Some(view) = this.json_formatter_mut() {
+                                        view.sort_by_mode(mode, descending, lang, window, cx);
+                                    }
+                                });
+                            },
+                        ));
+                    }
+                }
+                menu = menu.separator();
+                menu = menu.label(i18n::t(lang, "tools.json_formatter.convert_to"));
                 for language in ENTITY_LANGUAGES {
                     let entity = entity.clone();
                     let label = entity_language_label(lang, language);
@@ -1986,65 +2094,8 @@ impl JsonFormatterView {
                         },
                     ));
                 }
-                menu
-            }).on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx))
-            .into_any_element()
-    }
-
-    /// 排序下拉菜单（三组模式，对齐 Tauri `SORT_MENU_GROUPS`）。
-    fn sort_menu(lang: Lang, disabled: bool, cx: &Context<ToolView>) -> AnyElement {
-        let theme = cx.theme();
-        let entity = cx.entity();
-        Button::new("json-sort")
-            .ghost()
-            .compact()
-            .h(px(26.))
-            .px(px(6.))
-            .text_size(px(12.))
-            .disabled(disabled)
-            .icon(menu_icon("arrow-down-a-z", theme.muted_foreground))
-            .label(i18n::t(lang, "tools.json_formatter.sort"))
-            .dropdown_menu(move |mut menu, _window, _cx| {
-                for (group_index, (group_key, entries)) in SORT_GROUPS.iter().enumerate() {
-                    if group_index > 0 {
-                        menu = menu.separator();
-                    }
-                    menu = menu.label(i18n::t(lang, group_key));
-                    for (label_key, mode, descending) in *entries {
-                        let entity = entity.clone();
-                        let label = i18n::t(lang, label_key);
-                        let (mode, descending) = (*mode, *descending);
-                        menu = menu.item(PopupMenuItem::new(label).on_click(
-                            move |_, window: &mut Window, cx: &mut gpui::App| {
-                                entity.update(cx, |this, cx| {
-                                    if let Some(view) = this.json_formatter_mut() {
-                                        view.sort_by_mode(mode, descending, lang, window, cx);
-                                    }
-                                });
-                            },
-                        ));
-                    }
-                }
-                menu
-            }).on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx))
-            .into_any_element()
-    }
-
-    /// 时间戳互转下拉菜单。
-    fn timestamp_menu(lang: Lang, disabled: bool, cx: &Context<ToolView>) -> AnyElement {
-        let theme = cx.theme();
-        let entity = cx.entity();
-        Button::new("json-timestamp")
-            .ghost()
-            .compact()
-            .h(px(26.))
-            .px(px(6.))
-            .text_size(px(12.))
-            .disabled(disabled)
-            .icon(menu_icon("clock", theme.muted_foreground))
-            .label(i18n::t(lang, "tools.json_formatter.timestamp"))
-            .dropdown_menu(move |menu, _window, _cx| {
-                let mut menu = menu;
+                menu = menu.separator();
+                menu = menu.label(i18n::t(lang, "tools.json_formatter.timestamp"));
                 for (label_key, to_date) in [
                     ("tools.json_formatter.timestamp_to_date", true),
                     ("tools.json_formatter.timestamp_to_timestamp", false),
@@ -2061,8 +2112,23 @@ impl JsonFormatterView {
                         },
                     ));
                 }
+                menu = menu.separator();
+                let clear_entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(i18n::t(lang, "tools.json_formatter.clear")).on_click(
+                        move |_, window: &mut Window, cx: &mut gpui::App| {
+                            clear_entity.update(cx, |this, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.clear(window, cx);
+                                }
+                                cx.notify();
+                            });
+                        },
+                    ),
+                );
                 menu
-            }).on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx))
+            })
+            .on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx))
             .into_any_element()
     }
 
@@ -2759,98 +2825,14 @@ impl JsonFormatterView {
                     }
                 }),
             ),
-            config::header_action_disabled(
-                "json-repair",
-                i18n::t(lang, "tools.json_formatter.repair"),
-                Some("wrench"),
-                disabled,
-                cx,
-                cx.listener(move |this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        view.repair(lang, window, cx);
-                    }
-                }),
-            ),
-            config::header_action_disabled(
-                "json-minify",
-                i18n::t(lang, "tools.json_formatter.minify"),
-                Some("minimize-2"),
-                disabled,
-                cx,
-                cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        // 一次性覆盖：不写回 sort_keys / minify 字段（不再粘滞）。
-                        view.format_with(true, false, window, cx);
-                    }
-                }),
-            ),
-            config::header_action_disabled(
-                "json-escape",
-                i18n::t(lang, "tools.json_formatter.escape"),
-                Some("quote"),
-                disabled,
-                cx,
-                cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        view.escape(window, cx);
-                    }
-                }),
-            ),
-            config::header_action_disabled(
-                "json-unescape",
-                i18n::t(lang, "tools.json_formatter.unescape"),
-                Some("remove-formatting"),
-                disabled,
-                cx,
-                cx.listener(move |this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        view.unescape(lang, window, cx);
-                    }
-                }),
-            ),
         ]);
-        if json_ops::looks_like_escaped_json(&input_text) {
-            input_actions.push(config::header_action_disabled(
-                "json-escaped-hint",
-                i18n::t(lang, "tools.json_formatter.escaped_hint"),
-                Some("zap"),
-                disabled,
-                cx,
-                cx.listener(move |this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        view.unescape(lang, window, cx);
-                    }
-                }),
-            ));
-        }
-        input_actions.push(config::header_action_disabled(
-            "json-expand-nested",
-            i18n::t(lang, "tools.json_formatter.expand_nested"),
-            Some("chevrons-up-down"),
+        input_actions.push(Self::more_menu(
+            lang,
             disabled,
+            json_ops::looks_like_escaped_json(&input_text),
             cx,
-            cx.listener(move |this: &mut ToolView, _, window, cx| {
-                if let Some(view) = this.json_formatter_mut() {
-                    view.expand_nested(lang, window, cx);
-                }
-            }),
         ));
-        input_actions.push(Self::sort_menu(lang, disabled, cx));
-        input_actions.push(Self::convert_menu(lang, disabled, cx));
-        input_actions.push(Self::timestamp_menu(lang, disabled, cx));
         input_actions.push(self.history_action(lang, cx));
-        input_actions.push(config::header_action(
-            "json-clear",
-            i18n::t(lang, "tools.json_formatter.clear"),
-            Some("eraser"),
-            cx,
-            cx.listener(|this: &mut ToolView, _, window, cx| {
-                if let Some(view) = this.json_formatter_mut() {
-                    view.clear(window, cx);
-                }
-                cx.notify();
-            }),
-        ));
 
         let input_cursor = self.input().read(cx).cursor_position();
         let input_body = div()
@@ -3870,6 +3852,43 @@ struct TreeRow {
     hidden: usize,
 }
 
+/// 树形视图缓存键：输出文本与折叠态任一变化都会重建。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TreeCacheKey {
+    output_len: usize,
+    output_hash: u64,
+    tree_touched: bool,
+    collapsed_hash: u64,
+}
+
+struct TreeCache {
+    key: TreeCacheKey,
+    rows: Vec<TreeRow>,
+    all_paths: Vec<String>,
+    primitive: bool,
+}
+
+fn tree_cache_key(
+    output_text: &str,
+    tree_touched: bool,
+    collapsed: &HashSet<String>,
+) -> TreeCacheKey {
+    let mut output_hasher = DefaultHasher::new();
+    output_hasher.write(output_text.as_bytes());
+    let mut collapsed_keys: Vec<&String> = collapsed.iter().collect();
+    collapsed_keys.sort_unstable();
+    let mut collapsed_hasher = DefaultHasher::new();
+    for key in collapsed_keys {
+        key.as_str().hash(&mut collapsed_hasher);
+    }
+    TreeCacheKey {
+        output_len: output_text.len(),
+        output_hash: output_hasher.finish(),
+        tree_touched,
+        collapsed_hash: collapsed_hasher.finish(),
+    }
+}
+
 /// 与 Tauri `JsonTreeView` 一致：每个容器最多渲染 1000 个子节点。
 const MAX_TREE_CHILDREN: usize = 1000;
 
@@ -3990,6 +4009,43 @@ fn collect_container_paths(
     }
 }
 
+/// 取得树形视图缓存；输出文本或折叠态变化时重建（每帧最多解析一次）。
+fn tree_data(view: &JsonFormatterView, output_text: &str) -> Result<Rc<TreeCache>, ()> {
+    let key = tree_cache_key(output_text, view.tree_touched, &view.collapsed);
+    if let Some(cache) = view.tree_cache.borrow().as_ref()
+        && cache.key == key
+    {
+        return Ok(cache.clone());
+    }
+    let value = json_ops::parse_smart(output_text).map_err(|_| ())?;
+    let mut containers = Vec::new();
+    collect_container_paths(&value, "$", 0, &mut containers);
+    let all_paths: Vec<String> = containers.iter().map(|(path, _)| path.clone()).collect();
+    let collapsed: HashSet<String> = if view.tree_touched {
+        view.collapsed.clone()
+    } else {
+        containers
+            .iter()
+            .filter(|(_, depth)| *depth >= 2)
+            .map(|(path, _)| path.clone())
+            .collect()
+    };
+    let mut rows = Vec::new();
+    collect_tree(&value, "$", "$", 0, &collapsed, &mut rows);
+    let primitive = !matches!(
+        value,
+        serde_json::Value::Array(_) | serde_json::Value::Object(_)
+    );
+    let cache = Rc::new(TreeCache {
+        key,
+        rows,
+        all_paths,
+        primitive,
+    });
+    *view.tree_cache.borrow_mut() = Some(cache.clone());
+    Ok(cache)
+}
+
 /// 树形视图：工具栏（展开/收起全部 + 容器计数）+ 可折叠行。
 fn tree_body(
     output_text: &str,
@@ -3998,8 +4054,7 @@ fn tree_body(
     cx: &Context<ToolView>,
 ) -> AnyElement {
     let theme = cx.theme();
-    let parsed = json_ops::parse_smart(output_text);
-    let Ok(value) = parsed else {
+    let Ok(cache) = tree_data(view, output_text) else {
         let key = if output_text.trim().is_empty() {
             "tools.json_formatter.empty_output"
         } else {
@@ -4017,38 +4072,19 @@ fn tree_body(
             .child(i18n::t(lang, key))
             .into_any_element();
     };
-
-    let mut containers = Vec::new();
-    collect_container_paths(&value, "$", 0, &mut containers);
-    let all_paths: Vec<String> = containers.iter().map(|(path, _)| path.clone()).collect();
-    // 用户还没手动操作过时按「前两层展开」：深度 >= 2 的容器收起。
-    let collapsed: HashSet<String> = if view.tree_touched {
-        view.collapsed.clone()
-    } else {
-        containers
-            .iter()
-            .filter(|(_, depth)| *depth >= 2)
-            .map(|(path, _)| path.clone())
-            .collect()
-    };
-    let mut rows = Vec::new();
-    collect_tree(&value, "$", "$", 0, &collapsed, &mut rows);
-
-    let primitive = !matches!(
-        value,
-        serde_json::Value::Array(_) | serde_json::Value::Object(_)
-    );
+    let rows = &cache.rows;
+    let primitive = cache.primitive;
     let count_label = if primitive {
         i18n::t(lang, "chrome.json_tree.primitive").to_string()
     } else {
         i18n::t_with(
             lang,
             "chrome.json_tree.container_nodes",
-            &[("count", &all_paths.len().to_string())],
+            &[("count", &cache.all_paths.len().to_string())],
         )
     };
-    let has_containers = !all_paths.is_empty();
-    let collapse_paths = all_paths;
+    let has_containers = !cache.all_paths.is_empty();
+    let collapse_paths = cache.all_paths.clone();
 
     let mut list = div()
         .id("json-tree")
