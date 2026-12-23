@@ -161,7 +161,7 @@ const ITEMS = [
     ],
     scores: [10, 10, 10, 10],
     evidence:
-      '四壳均 46/46 工具注册且目录一致；本轮复跑：`check-gpui-parity --release` 20/20、`check-rune-parity --release` 23/23（tools 46/46、versions 0.3.8、shortcuts 46/46、todo 0）、`check-nsh-parity` 16/16（nsh 0.10.1 (b799cb0) 隔离 PATH 下复跑；含主题 WCAG、能力台账、视觉矩阵/发版签名门禁）；版本号经 `scripts/bump-version.sh` 单一来源同步。',
+      '四壳均 46/46 工具注册且目录一致；本次复跑：`check-gpui-parity --release` 20/20、`check-rune-parity --release` 24/24（tools 46/46、versions 0.3.8、shortcuts 46/46、todo 0）、`check-nsh-parity` 15/16（唯一失败为当前 shell PATH 无 nsh CLI；第 64 轮隔离 nsh 0.10.1 环境记录为 16/16，含主题 WCAG、能力台账、视觉矩阵/发版签名门禁）；版本号经 `scripts/bump-version.sh` 单一来源同步。',
   },
   {
     dim: 'F',
@@ -207,9 +207,9 @@ const ITEMS = [
       '更新器 + 验签 + 关联 + 单实例/窗口态；仅 Windows 单平台或端到端验证未闭环',
       '更新器 + 验签 + 关联 + 单实例/窗口态 + ≥5 平台发布资产；签名/公证作为外部 gate',
     ],
-    scores: [9.5, 9, 8.5, 8.5],
+    scores: [9.5, 8, 8, 8],
     evidence:
-      'Tauri：更新器 + minisign + 40 HKCU 关联 + 单实例 + 窗口态 + 6 平台/架构资产；Windows 签名与 dmg 公证为外部 BLOCKED；9.5 触发：9–10 档功能全满足，但签名/公证为单项外部 gate。GPUI：复用 Tauri latest.json + NSIS 验签、40 关联、单实例、窗口态、release workflow 六平台矩阵；实际只验 Windows，未签名；9 触发：9–10 档功能齐备，但仅 Windows 实测 + 外部 gate/B 证据留 0.5–1 分余量。Rune：下载/验签（同 Tauri 公钥与 semver 比对）/NSIS `/P /UPDATE` 安装、40 关联、单实例参数转发、窗口态、popout 独立窗；仅 Windows x64、未签名；8.5 触发：达成 9–10 档除平台矩阵/签名外的全部子门槛，单平台限制不升 9。NSH：nsh/updater + latest.json/latest-nsh.json + GitHub Releases 回退 + 40 HKCU 关联 + 单实例/窗口态/popout；第 61 轮在 `nsh.json` 配置 `updater.publicKey`，`package-windows.mjs` 强制 `NSH_UPDATER_SECRET_KEY` → `nsh update-manifest --key` 生成 `latest.json.sig` 并纳入 SHA256SUMS，`check-nsh-release-assets.mjs` 强制校验签名清单（本地实跑通过）；新增 `nsh-hosted-compile.yml` Windows/Ubuntu/macOS 编译诊断矩阵；8.5 触发：达成 9–10 档除真实多平台发布资产/签名外的全部子门槛，仅 Windows x64 实测 + 安装器未签名 + 真实 Release 下载→验签→安装端到端外部 BLOCKED，不升 9。',
+      'Tauri：更新器 + minisign + 40 HKCU 关联 + 单实例 + 窗口态 + GitHub Release v0.3.8 实测 15 个资产（Windows/macOS/Linux × x64/arm64）；Windows 签名与 dmg 公证为外部 BLOCKED；9.5 触发：9–10 档功能全满足，但签名/公证为单项外部 gate。GPUI：复用 Tauri latest.json + minisign 验签、40 关联、单实例、窗口态、release workflow 六平台矩阵；但 GitHub Release 尚无 GPUI 多平台发布资产，实际仅 Windows 验证且未签名 → 7–8 档全满足、9–10 档「≥5 平台发布资产」未达，计 8.0。Rune：下载/验签（同 Tauri 公钥与 semver 比对）/NSIS `/P /UPDATE` 安装、40 关联、单实例参数转发、窗口态、popout 独立窗；仅 Windows x64、未签名、无多平台发布资产 → 7–8 档全满足、9–10 档平台资产未达，计 8.0。NSH：nsh/updater + latest.json/latest-nsh.json + GitHub Releases 回退 + 40 HKCU 关联 + 单实例/窗口态/popout；`nsh.json` 配置 `updater.publicKey`，`package-windows.mjs` 强制 `NSH_UPDATER_SECRET_KEY` → `nsh update-manifest --key` 生成 `latest.json.sig` 并纳入 SHA256SUMS，`check-nsh-release-assets.mjs` 强制校验签名清单（本地实跑通过）；`nsh-hosted-compile.yml` 为 Windows/Ubuntu/macOS 编译诊断矩阵（非发布资产）；仅 Windows x64 实测、安装器未签名、真实 Release 下载→验签→安装→重启外部 BLOCKED → 7–8 档全满足、9–10 档「≥5 平台发布资产」未达，计 8.0。',
   },
   {
     dim: 'F',
@@ -223,9 +223,9 @@ const ITEMS = [
       '自有配置 + 一次性导入/兼容，文档化',
       '双向兼容/迁移测试 + 已发布格式不破坏',
     ],
-    scores: [10, 10, 10, 10],
+    scores: [10, 10, 10, 8],
     evidence:
-      'Tauri：config.json + history.jsonl + localStorage 已发布契约与迁移。GPUI：首次从 Tauri localStorage/config 导入，之后 prefs.json，市场矩阵/配置兼容有测试。Rune：独立 `%APPDATA%\\cn.wait.qraft.rune`，支持从 Tauri/GPUI 只读导入（收藏/最近/主题）与 prefs/history 字段兼容，MD/比较/JSON 历史工作区持久化；第 54 轮 N5 偏好导出/导入（`version` 校验、拒绝未来版本、窗口几何保留、即时应用）；第 59 轮 N0+N6：GPUI 新增只读导入 Rune 备份（`parse_rune_backup`/`apply_rune_backup`，字段映射、快捷键转换、未来版本拒绝、测试覆盖），Rune 新增 `export_json_roundtrips_gpui_rune_backup_schema` 断言导出键与 GPUI `RunePrefsFile` 逐项一致并可 `from_export_json` 往返，叠加既有 `import_from_dir_reads_gpui_and_tauri_without_writing_back`，形成 Rune↔GPUI↔Tauri 迁移测试闭环（Tauri 参考壳冻结不写入）；9–10 档「双向兼容/迁移测试 + 已发布格式不破坏」全部满足：Rune 只读导入 Tauri/GPUI、GPUI 只读导入 Rune、Rune 导出 GPUI 备份结构并往返断言（Tauri 参考壳冻结不消费新壳备份、不写回已发布格式），计 10.0。NSH：prefs.json 与 GPUI 同格式合并写回、tool prefs + 工作区持久化，边界文档化。',
+      'Tauri：config.json + history.jsonl + localStorage 已发布契约与迁移。GPUI：首次从 Tauri localStorage/config 导入，之后 prefs.json，市场矩阵/配置兼容有测试。Rune：独立 `%APPDATA%\\cn.wait.qraft.rune`，支持从 Tauri/GPUI 只读导入（收藏/最近/主题）与 prefs/history 字段兼容，MD/比较/JSON 历史工作区持久化；第 54 轮 N5 偏好导出/导入（`version` 校验、拒绝未来版本、窗口几何保留、即时应用）；第 59 轮 N0+N6：GPUI 新增只读导入 Rune 备份（`parse_rune_backup`/`apply_rune_backup`，字段映射、快捷键转换、未来版本拒绝、测试覆盖），Rune 新增 `export_json_roundtrips_gpui_rune_backup_schema` 断言导出键与 GPUI `RunePrefsFile` 逐项一致并可 `from_export_json` 往返，叠加既有 `import_from_dir_reads_gpui_and_tauri_without_writing_back`，形成 Rune↔GPUI↔Tauri 迁移测试闭环（Tauri 参考壳冻结不写入）；9–10 档「双向兼容/迁移测试 + 已发布格式不破坏」全部满足：Rune 只读导入 Tauri/GPUI、GPUI 只读导入 Rune、Rune 导出 GPUI 备份结构并往返断言（Tauri 参考壳冻结不消费新壳备份、不写回已发布格式），计 10.0。NSH：prefs.json 与 GPUI 同格式合并写回、tool prefs + 工作区持久化、跨窗口偏好同步测试通过，合并写入保留其它壳/未知字段；但无用户可见偏好导出/恢复入口，也无版本化迁移或双向往返测试，仅达到 7–8 档「自有配置 + 一次性导入/兼容，文档化」，计 8.0。',
   },
   {
     dim: 'F',
@@ -255,9 +255,9 @@ const ITEMS = [
       '安装器/便携包 + 校验 + SBOM/版本元数据 + CI 发版任务；签名清单/资产校验仍有缺口',
       '完整发行闭环：多平台资产 + 签名清单 + SBOM + 资产校验 + 灰度/回滚文档 + CI 门禁',
     ],
-    scores: [10, 9, 9, 9],
+    scores: [10, 8.5, 8.5, 8.5],
     evidence:
-      'Tauri：GitHub Release 六平台资产 + latest.json + minisign + SBOM/校验 + release workflow + rc/灰度/回滚。GPUI：便携 zip + SBOM（本地 1052 组件；CI cargo-cyclonedx）+ SHA256 校验 + 体积门禁 + 六平台 release workflow；第 61 轮新增 scripts/gpui-sbom.mjs，dist/gpui-r61-release 便携 zip（25,262,097 B / 24.09MiB，sha256 df549a3f…1289ee）+ SBOM + SHA256SUMS 经 check-gpui-release-assets 重算与 SBOM 结构校验通过；Windows 实测，Setup 因本机无 makensis 沿用 2026-12-16 包；9.0 触发：便携/校验/SBOM/体积门禁/六平台 workflow/灰度回滚文档满足，仅 Windows 实测与未签名保留 1 分。Rune：便携 zip/NSIS Setup + SHA256 + SBOM（526 组件）+ VERSIONINFO/git/rune 快照 + `verify-portable --require-clean` 5/5 + release/installer 脚本与 CI 自托管编译/发布 + rc 文档；第 59 轮 N5 新增 `scripts/check-rune-release-assets.mjs`（校验 zip/Setup/SHA256/SBOM/版本/预算 24.54MiB≤31MiB、18.59MiB≤24MB 通过）并扩展 `rune-hosted-compile.yml` 为 Windows/Linux/macOS 三平台含 release 无打包编译矩阵（诊断 continue-on-error，本轮未在外部 runner 实跑），`ci.yml`/`release.yml` 接入 i18n 与能力台账门禁；仅 Windows x64 发布、未签名（Authenticode/公证外部 BLOCKED）；9 分：发行校验与 CI 门禁子门槛满足，单平台与签名缺口保留 1 分。NSH：第 61 轮重建 `dist/nsh`（便携 zip / 更新归档 / Qraft.exe / SBOM 465 组件，`check-nsh-release-assets` PASS 且校验签名清单 `latest.json.sig`）；`nsh.json` 配置 `updater.publicKey` + 本地 `NSH_UPDATER_SECRET_KEY` 实跑签名清单；release workflow 构建 NSIS Setup + SHA256 复算 + 资产校验，新增 `nsh-hosted-compile.yml` 三平台编译诊断矩阵，发版文档含 rc 灰度/回滚预案；9.0 触发：便携/Setup+校验+SBOM+版本元数据+CI 发版+资产校验+签名清单+灰度/回滚满足，仅 Windows x64 发布、安装器未签名与真实 Release 端到端外部 BLOCKED，保留 1 分。',
+      'Tauri：GitHub Release v0.3.8 实测 15 个资产（六平台/架构 + Portable + latest.json）+ minisign + SBOM/校验 + release workflow + rc/灰度/回滚。GPUI：便携 zip（25,263,776 B / 24.09MiB）+ 第 64 轮重打 Setup（18,302,127 B / 17.45MiB）+ SBOM 1052 组件 + SHA256SUMS + 体积门禁 + 六平台 release workflow + 灰度/回滚文档，`check-gpui-release-assets` 与 `check-gpui-budgets --strict` 通过；7–8 档全满足并达成 SBOM、资产校验、CI 门禁等多项 9–10 子门槛；但尚无 GPUI 多平台发布资产、安装器未签名，9–10 档「多平台资产 + 签名清单」未达 → 计 8.5。Rune：便携 zip（25,732,248 B / 24.54MiB）/NSIS Setup（19,496,863 B / 18.59MiB）+ SHA256 + SBOM 526 组件 + VERSIONINFO/git/rune 快照 + `verify-portable --require-clean` 5/5 + release/installer 脚本 + `rune-hosted-compile.yml` 三平台编译诊断 + `check-rune-release-assets` 通过 + CI 发版/rc 文档；7–8 档全满足并达成 SBOM/资产校验/CI 门禁/灰度回滚等多项 9–10 子门槛；但仅 Windows x64 发布、未签名、无多平台发布资产 → 计 8.5。NSH：`dist/nsh` 便携 zip（22,606,757 B / 21.56MiB）/更新归档/Qraft.exe/第 64 轮 Setup（17,199,487 B / 16.40MiB）+ SHA256SUMS + latest.json/latest-nsh.json/latest.json.sig + SBOM 465 组件 + `check-nsh-release-assets` 校验签名清单 + release workflow + `nsh-hosted-compile.yml` 三平台编译诊断 + 发版/rc 回滚文档；7–8 档全满足并达成签名清单、SBOM、资产校验、CI 门禁等多项 9–10 子门槛；但仅 Windows x64 发布、安装器未签名、真实 Release 端到端外部 BLOCKED、缺多平台发布资产 → 计 8.5。',
   },
   {
     dim: 'P',
@@ -318,9 +318,9 @@ const ITEMS = [
       'zip 15–25MB 且 ≥3 平台/架构（含 CI），或 zip 20–25MB 单平台',
       '安装器 ≤15MB（或 zip ≤16MB）+ ≥5 平台/架构 + 更新器',
     ],
-    scores: [10, 8, 7, 8],
+    scores: [10, 8, 8, 8],
     evidence:
-      'Tauri Windows Setup 13.80MB / zip 15.80MB，6 平台/架构资产。GPUI 2026-12-23 第 62 轮重建 release（21m49s）：exe **71,058,432 B（67.77MiB）/ 便携 zip 25,263,776 B（25.26MB / 24.09MiB，sha256 5da08fba…7945e）**，`check-gpui-budgets --strict` 通过（exe 71.06≤90MB / zip 25.26≤32MB）；`dist/gpui-r62-release` 含 SBOM 1052 组件 + SHA256SUMS（check-gpui-release-assets 通过）；Setup 18,031,313 B 仍为 2026-12-16 体积优化档包（本机无 makensis，未重打）；六平台 release workflow，实际只验 Windows；8.0（24.09MiB 单平台 20–25MiB 档，Setup 未重打且无多平台资产不升）。Rune 第 59 轮 N6 以 `opt-level = "s"` + fat LTO 重建 release（构建 33m40s）：exe **64,216,576 B（61.24MiB）**、便携 zip **25,732,248 B（24.54MiB，sha256 695c959a…413cd，较 Round 58 30.28MiB 降 5.74MiB）**、Setup **19,496,863 B（18.59MiB，降 4.03MiB，≤24MB）**，`verify-portable` 5/5、`check-rune-release-assets` 通过（SBOM 526 组件）；仅 Windows x64 发布（`rune-hosted-compile.yml` 已配 Linux/macOS release 编译诊断矩阵，未在外部 runner 实跑/产出资产）。7.0 触发：单平台 zip 落入 20–25MiB 档（≤31MiB 软目标余量 6.1MiB），Setup/SBOM/verify-portable/资产核验完整；无多平台发布资产与签名不升 8+。NSH 2026-12-23 第 62 轮重建包（`apps/desktop-nsh/.cargo/config.toml` 将 nsh `profile.runner` 覆写为 `opt-level = "z"` + 7-Zip Deflate -mx=9）：Qraft.exe **58,064,384 B（55.37MiB）/ 便携 zip 22,606,757 B（21.56MiB，sha256 c1d5a92f…7e5c）/ 更新归档 34,212,695 B**（已按 features 剔除无 shader 视图的 dxcompiler.dll），TSX bundle 679.3 KB js / 766.2 KB bytecode；仅 Windows x64 发布资产（`nsh-hosted-compile.yml` 三平台编译诊断矩阵，非发布资产）；`check-nsh-release-assets --dir dist/nsh` PASS（含签名 `latest.json.sig`）/ SBOM 465；单平台 zip 落入 20–25MiB 档，计 8.0（与 GPUI 同档）。',
+      'Tauri Windows x64 Setup **14,467,497 B（13.80MiB）/ Portable zip 16,567,221 B（15.80MiB）**（GitHub Release v0.3.8 实测 15 资产，六平台/架构），9–10 档满足，计 10.0。GPUI 2026-12-23 第 62 轮重建 release（21m49s）：exe **71,058,432 B（67.77MiB）** / 便携 zip **25,263,776 B（25.26MB / 24.09MiB，sha256 5da08fba…7945e）**，第 64 轮重打 Setup **18,302,127 B（17.45MiB，sha256 42493a91…350dd）**；`check-gpui-budgets --strict` 通过（exe 71.06≤90MB / zip 25.26≤32MB / installer 17.45≤24MB）；`dist/gpui-r62-release` 含 SBOM 1052 组件 + SHA256SUMS（`check-gpui-release-assets` 通过）；六平台 release workflow，实际只验 Windows；8.0（24.09MiB 单平台 20–25MiB 档；Setup>15MiB 且无多平台发布资产不升 9–10）。Rune 第 59 轮 N6 以 `opt-level = "s"` + fat LTO 重建 release（构建 33m40s）：exe **64,216,576 B（61.24MiB）**、便携 zip **25,732,248 B（24.54MiB，sha256 695c959a…413cd）**、Setup **19,496,863 B（18.59MiB，sha256 eb6596e9…af00e）**，`verify-portable` 5/5、`check-rune-release-assets` 通过（SBOM 526 组件）；仅 Windows x64 发布（`rune-hosted-compile.yml` 三平台编译诊断为诊断，未产出资产）。8.0 触发：便携 zip 24.54MiB 与 GPUI/NSH 同属 20–25MiB 单平台档，Setup/SBOM/verify-portable/资产核验完整；9–10 档「安装器 ≤15MiB（或 zip ≤16MiB）+ ≥5 平台/架构」未达。NSH 2026-12-23 第 62 轮重建包（`apps/desktop-nsh/.cargo/config.toml` 将 nsh `profile.runner` 覆写为 `opt-level = "z"` + 7-Zip Deflate -mx=9）：Qraft.exe **58,064,384 B（55.37MiB）/ 便携 zip 22,606,757 B（21.56MiB，sha256 c1d5a92f…7e5c）/ 更新归档 34,212,695 B**，第 64 轮 Setup **17,199,487 B（16.40MiB，sha256 733ed8fa…95994）**，TSX bundle 679.3 KB js / 766.2 KB bytecode；仅 Windows x64 发布资产（`nsh-hosted-compile.yml` 三平台编译诊断矩阵，非发布资产）；`check-nsh-release-assets --dir dist/nsh` PASS（含签名 `latest.json.sig`）/ SBOM 465；单平台 zip 落入 20–25MiB 档，计 8.0（与 GPUI/Rune 同档）。',
   },
   {
     dim: 'P',
@@ -360,45 +360,45 @@ const RELATIVE = {
   UI:
     'GPUI 第 64 轮后 29.20/30：主题/壳层/视觉证据 10，编辑器 10.0，富内容 9.5（第 63 轮 HTML 块内联编辑 + Office 版式/表格网格，仍无 TipTap 级 WYSIWYG），可访问性 8.5（UIA 65 节点/0 未命名 + 第 64 轮 IME 组合提交/系统高对比断言，NVDA/真机 IME 外部 BLOCKED）；Rune 第 64 轮后 29.20/30：主题/壳层/视觉证据 10，编辑器 10.0，富内容 9.5（第 63 轮 HTML 块可编辑，富文本表格网格仍为降级边界），可访问性 8.5（UIA 75 节点/35 交互/0 未命名 + 第 64 轮 IME/强制配色断言）；NSH 第 64 轮后 29.55/30：主题/壳层/视觉证据 10，编辑器 10.0，富内容 10.0（第 63 轮 HTML 块 WYSIWYG 编辑补齐，TipTap 级 RichEditor），可访问性 8.5（UIA 82 节点/52 交互/0 未命名 + 第 64 轮 IME/系统高对比断言）。',
   F:
-    'GPUI 第 63 轮后 39.10/40：能力台账 106 行 = 102/4/0（3.8%），F2 10.0，文档工作流 10.0，i18n 10.0，发行 9.0（仅 Windows/未签名）；Rune 第 63 轮后 38.80/40：能力台账 101 行 = 95/6/0（5.9%），F2/F3/F5/F6 按 rubric 顶档计 10.0（幻灯片图片 + xlsx 行跨补齐），发行 9.0；NSH 第 63 轮后 38.80/40：能力台账 101 行 = 94/7/0（6.9%），F2/F3 计 10.0（HTML 块编辑 + Office 版式 + PDF 全工作流），F4/F7 受多平台与签名外部 gate 限 8.5/9.0。',
+    'Tauri 39.70/40 为参考上限。GPUI 38.35/40：能力台账 106 行 = 102/4/0（3.8%），F2/F3/F5/F6 10.0，F4 8.0（仅 Windows 实测、无 ≥5 平台发布资产）、F7 8.5（缺多平台发布资产/签名）；Rune 38.35/40：台账 101 行 = 95/6/0（5.9%），F2/F3/F5/F6 10.0，F4 8.0（仅 Windows x64、无多平台发布资产）、F7 8.5（仅 Windows x64、未签名）；NSH 37.55/40：台账 101 行 = 94/7/0（6.9%），F2/F3/F6 10.0，F4 8.0（仅 Windows x64、真实 Release 端到端 BLOCKED）、F5 8.0（无用户导出/版本化迁移往返测试）、F7 8.5（仅 Windows x64、安装器未签名、缺多平台发布资产）。',
   P:
-    'GPUI 第 63 轮后 27.60/30：启动 262/272ms（8.0）、内存 76.6MB（10）、空闲 CPU 0%（10）、执行路径 10、长会话 10（3 轮 36 切换稳态 +3.5%）；包体/平台 8.0（zip 24.09MiB 单平台）。Rune 第 63 轮后 28.50/30：安静窗口 external 74ms / firstFrame 33.6ms（10.0）、RSS 68.46MB（10）、空闲 CPU 0%（10）、执行路径 10、长会话 10；包体/平台 7.0（zip 24.54MiB 单平台）。NSH 第 63 轮后 26.20/30：RSS 84.71MB（10）、空闲 CPU 0%（10）、执行路径 10、长会话 10（3 轮×46 工具 138 次打开稳态 +0.15%）、包体 8（zip 21.56MiB 单平台 20–25MiB 档）、启动 410.3ms（300–600ms 档，6.0）。',
+    'GPUI 27.60/30：启动 262/272ms（8.0）、内存 76.6MB（10）、空闲 CPU 0%（10）、执行路径 10、长会话 10（3 轮 36 切换稳态 +3.5%）；包体/平台 8.0（zip 24.09MiB 单平台）。Rune 29.00/30：安静窗口 external 74ms / firstFrame 33.6ms（10.0）、RSS 68.46MB（10）、空闲 CPU 0%（10）、执行路径 10、长会话 10；包体/平台 8.0（zip 24.54MiB 单平台 20–25MiB 档）。NSH 26.20/30：RSS 84.71MB（10）、空闲 CPU 0%（10）、执行路径 10、长会话 10（3 轮×46 工具 138 次打开稳态 +0.15%）、包体 8.0（zip 21.56MiB 单平台 20–25MiB 档）、启动 410.3ms（300–600ms 档，6.0；第 64 轮负载窗口探针中位 472.8ms 同档）。',
 };
 
 const DIMENSION_CONCLUSIONS = {
   UI:
     'Tauri 27.75/30 为参考上限。GPUI 第 64 轮后 29.20/30：主题/壳层/视觉证据 10，编辑器 10.0，富内容 9.5（第 63 轮 HTML 块内联编辑 + Office 版式，无完整 WYSIWYG），可访问性 8.5（UIA 65 节点/0 未命名 + 第 64 轮 IME 组合/系统高对比）；Rune 第 64 轮后 29.20/30：主题/壳层/编辑器/视觉证据 10，富内容 9.5（第 63 轮 HTML 块可编辑，富文本表格网格仍降级），可访问性 8.5（`scripts/rune-a11y.ps1` 75/35/0 + 第 64 轮 IME/强制配色）；NSH 第 64 轮后 29.55/30：主题/壳层/编辑器/视觉证据 10，富内容 10.0（第 63 轮 HTML 块 WYSIWYG 编辑 + Office Word/xlsx/pptx 图片版式），可访问性 8.5（`scripts/nsh-a11y.ps1` 82/52/0 + 第 64 轮 IME/系统高对比）；三壳 NVDA 与真实输入法真机、签名/多平台外部 gate 仍按 BLOCKED 登记。',
   F:
-    'Tauri 39.70/40 为参考上限。GPUI 第 63 轮后 39.10/40：能力台账 106 行 = 102/4/0（3.8%），F2 10.0，F3/F6 10.0，F7 9.0（仅 Windows 实测/未签名）。Rune 第 63 轮后 38.80/40：台账 101 行 = 95/6/0（5.9%），F2/F3/F5/F6 10.0（幻灯片图片 + xlsx 行跨 + 1273 对双语/CI 扫描），F7 9.0。NSH 第 63 轮后 38.80/40：台账 101 行 = 94/7/0（6.9%），F2/F3 10.0（HTML 块编辑 + Office 多标签 + Word/xlsx/pptx 图片版式 + PDF 全工作流），F4 8.5 / F7 9.0（真实多平台发布资产与签名外部 BLOCKED）。',
+    'Tauri 39.70/40 为参考上限。GPUI 38.35/40：能力台账 106 行 = 102/4/0（3.8%），F2/F3/F5/F6 10.0，F4 8.0（仅 Windows、缺 ≥5 平台发布资产）、F7 8.5（缺多平台资产/签名）；Rune 38.35/40：台账 101 行 = 95/6/0（5.9%），F2/F3/F5/F6 10.0，F4 8.0、F7 8.5（仅 Windows x64、未签名、无多平台发布资产）；NSH 37.55/40：台账 101 行 = 94/7/0（6.9%），F2/F3/F6 10.0，F4 8.0、F5 8.0（缺用户导出/版本化迁移往返测试）、F7 8.5（仅 Windows x64、安装器未签名、真实 Release 端到端 BLOCKED）。',
   P:
-    'Tauri 21.55/30。GPUI 第 62 轮后 27.60/30：启动 262/272ms（8.0，平台层 D3D/DComp 建窗主导）、RSS 76.6MB（10）、空闲 CPU 0%（10）、执行路径 10、长会话 10（3 轮稳态 +3.5%）、包体 8.0（zip 24.09MiB 单平台）。Rune 第 62 轮后 28.50/30：安静窗口 external 74ms / firstFrame 33.6ms（10.0）/ RSS 68.46MB / 空闲 CPU 0% / 执行路径 10 / 长会话 10；包体 7.0（zip 24.54MiB 单平台）。NSH 第 62 轮后 26.20/30：RSS 84.71MB（10）、空闲 CPU 0%（10）、执行路径 10、长会话 10（3 轮 138 打开稳态 +0.15%）、包体 8.0（zip 21.56MiB 20–25MiB 单平台档）、启动 410.3ms（300–600ms 档 6.0）；外部签名/多平台资产 BLOCKED。',
+    'Tauri 21.55/30。GPUI 27.60/30：启动 262/272ms（8.0，平台层 D3D/DComp 建窗主导）、RSS 76.6MB（10）、空闲 CPU 0%（10）、执行路径 10、长会话 10（3 轮稳态 +3.5%）、包体 8.0（zip 24.09MiB 单平台）。Rune 29.00/30：安静窗口 external 74ms / firstFrame 33.6ms（10.0）/ RSS 68.46MB / 空闲 CPU 0% / 执行路径 10 / 长会话 10；包体 8.0（zip 24.54MiB 单平台 20–25MiB 档）。NSH 26.20/30：RSS 84.71MB（10）、空闲 CPU 0%（10）、执行路径 10、长会话 10（3 轮 138 打开稳态 +0.15%）、包体 8.0（zip 21.56MiB 20–25MiB 单平台档）、启动 410.3ms（300–600ms 档 6.0；第 64 轮负载窗口探针中位 472.8ms 同档）；外部签名/多平台资产 BLOCKED。',
 };
 
 const SCENARIOS = [
   {
     title: 'Tauri（默认发布壳 / 多平台参考）',
     body:
-      '需要 Windows + macOS + Linux 六平台资产、自动更新验签、40 扩展名关联、完整文档工作流（TipTap WYSIWYG、Office 版式、PDF 表单/标注）与成熟打包链路的用户。接受 WebView2 全进程树约 560–820MB 的内存换取最小安装包（Setup 13.80MB）与 Web 富内容生态。仍是 Qraft 的默认发布壳与参考基线。',
+      '需要 Windows + macOS + Linux 六平台资产、自动更新验签、40 扩展名关联、完整文档工作流（TipTap WYSIWYG、Office 版式、PDF 表单/标注）与成熟打包链路的用户。GitHub Release v0.3.8 实测 15 个资产（Windows x64 Setup 14,467,497 B / 13.80MiB，Portable zip 16,567,221 B / 15.80MiB，Windows/macOS/Linux × x64/arm64）。接受 WebView2 全进程树约 560–820MB 的内存换取最小安装包与 Web 富内容生态；仍是 Qraft 的默认发布壳与参考基线。',
   },
   {
     title: 'GPUI（Windows 优先的原生 GPU 壳）',
     body:
-      'Windows x64 上追求原生 GPU、低内存（77MB 级）、低空闲 CPU、无 WebView 的技术用户；已有 Minimap/吸顶/折叠/多光标/内建语言服务、PDF 连续页虚拟化与多文档、Office Word/xlsx 版式与 PPT 图片、Markdown 表格网格编辑、Base64 图片/PDF 首页预览、7 套主题与 5 档字号/字重；适合大文件编辑与长会话。第 63 轮补齐 Markdown 预览 HTML 块内联编辑（回车回写源码，预览不执行 HTML），第 62 轮 release 启动 external 中位 262ms / firstFrame 272ms（另一轮 250/257ms）、RSS 76.6MB、空闲 CPU 0%、3 轮长会话稳态 +3.5%；边界：Markdown 非完整 WYSIWYG、无外部 LSP、仅 Windows 实测发布。',
+      'Windows x64 上追求原生 GPU、低内存（77MB 级）、低空闲 CPU、无 WebView 的技术用户；已有 Minimap/吸顶/折叠/多光标/内建语言服务、PDF 连续页虚拟化与多文档、Office Word/xlsx 版式与 PPT 图片、Markdown 表格网格编辑、Base64 图片/PDF 首页预览、7 套主题与 5 档字号/字重；第 63 轮补齐 Markdown 预览 HTML 块内联编辑（回车回写源码），第 64 轮补齐系统高对比与 IME 组合/提交自动化验证（690 tests 全绿）；第 62 轮 release 启动 external 中位 262ms / firstFrame 272ms、RSS 76.6MB、空闲 CPU 0%、3 轮长会话稳态 +3.5%；边界：Markdown 非完整 WYSIWYG、无外部 LSP、仅 Windows 实测发布，release exe/zip 沿用第 62 轮产物（尚未含第 63–64 轮源码改动，Setup 已第 64 轮重打）。',
   },
   {
     title: 'Rune（Windows 专用轻量原生壳，主迭代对象）',
     body:
-      'Windows 10/11 x64 上需要原生无 WebView、约 68MB 级 RSS、0% 空闲 CPU、≤550ms 启动预算，并需要 7 档主题、PDF 表单/标注/提取/合并/搜索/缩放、Markdown 多文档与富文本（任务/图片/公式/表格/预览内查找高亮）、Office 多文档/编辑写回/Word 版式与工作表版式、内建语言服务（符号/F12/语义补全/诊断）+Minimap/吸顶/折叠/多光标、正则调试器、比较块复制、偏好 JSON 备份/跨壳导入导出的用户。第 63 轮补齐富文本 HTML 块可编辑写回、Office 幻灯片嵌入图片渲染与工作表行跨合并整块绘制（632 tests 全绿）；UIA 真实树走查 75 节点/35 交互/0 未命名、安静窗口 external 74ms / 首帧 33.6ms / RSS 68.46MB / 空闲 CPU 0%；便携 zip 24.54MiB（仍为第 59 轮 opt-level s 产物，本轮未重建 release）。适合作为 Windows 轻量原生发行候选；不适用：macOS/Linux 发布、PPT 动画版式、完整外部 LSP、NVDA/IME 关键场景与需代码签名的分发。',
+      'Windows 10/11 x64 上需要原生无 WebView、约 68MB 级 RSS、0% 空闲 CPU、≤550ms 启动预算，并需要 7 档主题、PDF 表单/标注/提取/合并/搜索/缩放、Markdown 多文档与富文本（任务/图片/公式/表格/预览内查找高亮）、Office 多文档/编辑写回/Word 版式与工作表版式、内建语言服务（符号/F12/语义补全/诊断）+Minimap/吸顶/折叠/多光标、正则调试器、比较块复制、偏好 JSON 备份/跨壳导入导出的用户。第 63 轮补齐富文本 HTML 块可编辑写回、Office 幻灯片嵌入图片渲染与工作表行跨合并整块绘制，第 64 轮补齐系统高对比/强制配色与 IME 组合提交（635 tests 全绿）；UIA 真实树走查 75 节点/35 交互/0 未命名、安静窗口 external 74ms / 首帧 33.6ms / RSS 68.46MB / 空闲 CPU 0%；便携 zip 24.54MiB（仍为第 59 轮 opt-level s 产物，尚未含第 60–64 轮源码改动）。适合作为 Windows 轻量原生发行候选；不适用：macOS/Linux 发布、PPT 动画版式、完整外部 LSP、NVDA/IME 关键场景与需代码签名的分发。',
   },
   {
     title: 'NSH（0.10 TSX + Rust nshm 混合壳）',
     body:
-      '希望用 TSX 快速迭代 UI、同时把重计算留在 Rust nshm 的团队；内置 TipTap 级 RichEditor、DiffView、列表虚拟化与 nsh/updater，46 工具专用视图齐全；第 63 轮补齐 Markdown WYSIWYG HTML 块编辑（`qraft-html` 可编辑代码块原样回写）、第 62 轮以 profile.runner opt-level=z 重建（exe 58.06MB / zip 21.56MiB / 更新归档 34.21MB，签名清单通过）、Office 幻灯片嵌入图片与 Word/xlsx 版式还原、编辑器内建语言服务 + 粘性作用域/Minimap/括号着色、UIA 真实树 82 节点/52 交互/0 未命名、能力台账 101 行 94/7/0 = 6.9%、3 轮×46 工具 138 次长会话稳态 +0.15%；当前启动约 410ms（300–600ms 档）、RSS 84.71MB、仅 Windows x64 且安装器未签名，真实 Release 更新闭环与 NVDA/IME 真机仍为外部 BLOCKED。',
+      '希望用 TSX 快速迭代 UI、同时把重计算留在 Rust nshm 的团队；内置 TipTap 级 RichEditor、DiffView、列表虚拟化与 nsh/updater，46 工具专用视图齐全；第 63 轮补齐 Markdown WYSIWYG HTML 块编辑（`qraft-html` 可编辑代码块原样回写）、第 64 轮补齐原生系统高对比 token 与 IME 组合/提交（326 tests 全绿）、第 62 轮以 profile.runner opt-level=z 重建（exe 58.06MB / zip 21.56MiB / 更新归档 34.21MB，第 64 轮新增 Setup 17.20MB，签名清单通过）、Office 幻灯片嵌入图片与 Word/xlsx 版式还原、编辑器内建语言服务 + 粘性作用域/Minimap/括号着色、UIA 真实树 82 节点/52 交互/0 未命名、能力台账 101 行 94/7/0 = 6.9%、3 轮×46 工具 138 次长会话稳态 +0.15%；当前启动约 410ms（300–600ms 档；第 64 轮负载窗口探针中位 472.8ms 同档）、RSS 84.71MB、仅 Windows x64 且安装器未签名、release 尚未含第 63–64 轮源码改动，真实 Release 更新闭环与 NVDA/IME 真机仍为外部 BLOCKED。',
   },
   {
     title: '两类技术路线对比（WebView vs 原生）',
     body:
-      'WebView 路线（Tauri）优势是多平台/最小安装包/Web 富内容生态，代价是约 560MB 全进程树内存与 IPC；原生路线（GPUI/Rune/NSH）优势是约 68–84MB 单进程 RSS、0% 空闲 CPU、无 IPC 直连 qraft-core，代价是文档版式/WYSIWYG 生态、跨平台实机与签名/可访问性真机验证成本。日常产品优先级保持 Tauri > GPUI > Rune > NSH；第 64 轮后本次加权得分排序以脚本复算为准（见 4.1 节，GPUI 95.90 / Rune 96.50 / NSH 94.55；Tauri 89.00 为冻结参考）。仍有平台层启动、F7 仅 Windows 实测/未签名与 NVDA/真机 IME 外部 gate 未闭环。',
+      'WebView 路线（Tauri）优势是多平台/最小安装包/Web 富内容生态，代价是约 560MB 全进程树内存与 IPC；原生路线（GPUI/Rune/NSH）优势是约 68–84MB 单进程 RSS、0% 空闲 CPU、无 IPC 直连 qraft-core，代价是文档版式/WYSIWYG 生态、跨平台实机与签名/可访问性真机验证成本。日常产品优先级保持 Tauri > GPUI > Rune > NSH；本次严格复核后加权得分排序以脚本复算为准（见 4.1 节，Rune 96.55 / GPUI 95.15 / NSH 93.30；Tauri 89.00 为冻结参考）。仍有平台层启动、F4/F7 仅 Windows 发布/未签名、release 产物尚未包含第 63–64 轮源码改动与 NVDA/真机 IME 外部 gate 未闭环。',
   },
 ];
 
@@ -413,51 +413,58 @@ const PLAN = [
   {
     stage: 'P0',
     target: '共享',
-    item: '统一性能协议补全：固定版本、隔离数据目录、空载阈值、同脚本同口径 3 轮采样，落盘 `dist/perf-<date>.json` 并记录系统负载；补 Tauri 本地发布包（冻结）与 GPUI 启动 550ms 门禁',
+    item: '统一性能协议与定稿采样：固定 release 版本（含第 63–64 轮源码）、隔离数据目录、空载阈值（CPU ≤25%）、同脚本同口径 3 轮采样，落盘 `dist/perf-<date>.json` 并记录系统负载；NSH 第 64 轮负载窗口探针（中位 472.8ms）待空载复测替换',
     mapping: 'P1 / P2 / P3 / P6',
-    acceptance: '四壳同协议可比表；GPUI 空载 3 轮首帧 ≤550ms 或书面调整门禁；负载超阈值自动标注“不作定稿”',
+    acceptance: '四壳同协议可比表；GPUI 空载 3 轮首帧 ≤550ms（目标 ≤250ms）或书面调整门禁；负载超阈值自动标注“不作定稿”',
+  },
+  {
+    stage: 'P0',
+    target: 'GPUI / Rune / NSH',
+    item: '发行物刷新与多平台发布：用 HEAD（含第 63–64 轮高对比/IME、HTML 块编辑等）重建三壳 release exe/zip/Setup，上传 GitHub Release 并提供多平台资产或书面登记 Windows-only；保持 SBOM/SHA256SUMS/签名清单同源',
+    mapping: 'F4 / F7 / P4',
+    acceptance: '产物 mtime/VERSION 与 HEAD 对应；`check-gpui-release-assets` / `check-rune-release-assets` / `check-nsh-release-assets` 全绿；GitHub Release 实测资产 ≥5 平台或书面非目标；`check-three-shell-external` 逐项更新',
   },
   {
     stage: 'P1',
     target: 'GPUI',
-    item: '启动门禁收口：trace 显示 `app-init` 约 491ms、平台建窗主导；评估 gpui-kit 升级/预热/上游优化并在空载复测，不再回退无收益默认档；Linear 单设计语言与固定类型尺度维持书面非目标',
+    item: '启动门禁收口：平台 D3D/DComp 建窗仍主导（应用壳约 8ms），评估 gpui-kit 预热/上游优化并在空载复测，不再回退无收益默认档；Linear 单设计语言与固定类型尺度维持书面非目标',
     mapping: 'U1 / P1',
-    acceptance: '空载 3 轮首帧 ≤550ms 或书面调整门禁并留 A/B 证据（本轮旧默认档 634ms vs 新包 585–610ms）；budget 门禁通过',
+    acceptance: '空载 3 轮首帧 ≤550ms（当前 272ms）且目标 ≤250ms 有 A/B 证据；`check-gpui-budgets --strict` 通过',
   },
   {
     stage: 'P1',
     target: 'GPUI',
-    item: '富内容与编辑器深水区：Markdown WYSIWYG、Office 版式还原（至少 docx 段落样式/表格）、编辑器语言服务或明确 LSP 非目标；补齐可访问性真机',
+    item: '富内容与编辑器深水区：Markdown 完整 WYSIWYG、外部 LSP 或书面非目标、可访问性真机清单；保持 Office Word/xlsx/PPT 图片与 PDF 全工作流不回归',
     mapping: 'U3 / U4 / F2 / F3 / U5',
-    acceptance: '台账将对应 CAP 行转为已实现或书面非目标；新增场景截图与无头测试；不破坏 46 工具冒烟与 18/18 parity',
+    acceptance: '台账 4 项降级逐项维持或转已实现；新增场景截图与无头测试；不破坏 46 工具冒烟与 parity 20/20',
   },
   {
     stage: 'P1',
     target: 'NSH',
-    item: '发行闭环：配置生产 updater `publicKey` 与 `NSH_UPDATER_SECRET_KEY` 并真实 Release 端到端（下载/验签/安装/重启）；Inno Setup 安装器在 CI 构建/校验；保持打包/校验/签名同源',
-    mapping: 'F4 / F7 / P4',
-    acceptance: '更新验签失败即拒绝；`check-nsh-release-assets` 与 `check-nsh-parity` 全绿；真实 Release 走查记录',
+    item: '发行与数据契约：真实 GitHub Release 下载→验签→安装→重启端到端；Inno/NSIS 安装器在 CI 构建/校验与 Authenticode；补用户可见偏好导出/恢复与版本化迁移往返测试（F5）',
+    mapping: 'F4 / F5 / F7 / P4',
+    acceptance: '更新验签失败即拒绝；`check-nsh-release-assets` 与 `check-nsh-parity` 16/16；导出→导入/跨壳迁移回归通过；真实 Release 走查记录',
   },
   {
     stage: 'P2',
     target: 'NSH',
-    item: '能力长尾：JSON 多文档/固定/重命名；文本比较多文档/同步滚动；全局搜索逐文件替换/分页/行内高亮；编辑器缩略图/吸顶/补全；Markdown 图片粘贴资源/打印',
-    mapping: 'U4 / F2 / F3',
-    acceptance: '逐项 TSX/Rust 测试与 Releases 冒烟；更新 `06-n11-parity-gap-plan.md` 边界；包体不超 40MB',
+    item: '能力长尾：Markdown 图片粘贴落盘/打印、旧二进制 Office 版式（doc/xls/ppt）、幻灯片动画、外部 LSP（或书面非目标）；包体与启动维持 21.56MiB / 410–473ms 档不回归',
+    mapping: 'U3 / U4 / F2 / F3 / P1 / P4',
+    acceptance: '逐项 TSX/Rust 测试与 Releases 冒烟；更新能力台账并保持降级+砍掉 ≤30%；`nsh test` 326 passed 基线不回归',
   },
   {
     stage: 'P2',
     target: 'Rune',
-    item: '第 59 轮 N1–N6 已落地：N2 内建语言服务、N3 Markdown 富文本扩展 + Office Word/工作表版式、N4 焦点环/高对比断言、N5 能力台账/i18n CI/三平台编译矩阵/发版资产核验、N6 opt-level="s" 包体下探（zip 24.54MiB）+ 跨壳迁移往返；剩余外部 gate 为 NVDA/IME 真机、Windows Authenticode、macOS 公证、≥5 平台发布资产与外部 LSP 协议',
-    mapping: 'U3 / U4 / U5 / F2 / F3 / F5 / F6 / F7 / P4 / P5',
-    acceptance: '已达成：`cargo test` 632 passed、parity 24/24、i18n/台账/资产校验通过、142/142 场景非空、release 重建并 `verify-portable` 5/5；外部 gate 按 `check-three-shell-external.mjs` 如实登记 BLOCKED',
+    item: '收口与刷新：用第 63–64 轮源码重建 release（exe/zip/Setup）；剩余边界文档化为外部 LSP、富文本表格网格/吸顶参考线绘制；补齐 Windows Authenticode、多平台发布资产与 NVDA/IME 真机',
+    mapping: 'U3 / U4 / U5 / F2 / F3 / F7 / P4',
+    acceptance: '`cargo test --locked` 635 passed / 2 ignored、parity 24/24、i18n/台账 101 行 5.9%/release-assets 通过、142/142 场景非空、`verify-portable` 5/5；外部 gate 按 `check-three-shell-external.mjs` 如实登记 BLOCKED',
   },
   {
     stage: 'P2',
     target: 'Tauri（冻结）',
     item: '仅维护参考契约与外部 gate（签名/公证/更新真机/NVDA/IME），不新增功能；如未来需要降低 WebView2 全树内存，走独立性能版策略，不改默认壳定位',
     mapping: 'F4 / F7 / U5 / P2',
-    acceptance: '默认壳定位与 6 平台资产不回退；`pnpm test`、根 cargo、薄壳 fmt/clippy/check 保持绿；无未登记的契约漂移',
+    acceptance: '默认壳定位与 6 平台 15 个发布资产不回退；`pnpm test`、根 cargo、薄壳 fmt/clippy/check 保持绿；无未登记的契约漂移',
   },
 ];
 
@@ -472,27 +479,27 @@ const FRAMEWORK_DOCS = [
     shell: 'GPUI',
     stack: 'gpui-kit 1.1.0 + 官方 gpui 0.3.0（`Cargo.lock` 锁定）；本地 `vendor/gpui_platform_windows` 按需帧补丁；Rust edition 2024',
     basis:
-      '官方 crate：<https://crates.io/crates/gpui/0.3.0>、<https://crates.io/crates/gpui-kit/1.1.0>（原生 GPU 绘制、无 WebView）。项目证据：`prd/gpui-migration/74-round61-verification.md`（2026-12-23 第 61 轮：`cargo test --locked` 683 passed ×2、`check-gpui-parity --release` 20/20、i18n 0 违规、能力台账 105 行 4.8%、release exe 71,057,920 B / zip 25,262,097 B / SBOM 1052 组件、`gpui-perf.ps1` 3 轮 external 265ms / firstFrame 271ms / RSS 77.1MB / 空闲 CPU 0%、UIA 65 节点 0 未命名、长会话 36 切换稳态 +3.3%）；本地 `vendor/gpui_platform_windows` 按需帧 + DirectWrite 单次字体集合补丁；7 套预设 + 5 档字号/字重。 第 62 轮见 `prd/gpui-migration/75-round62-verification.md`（684 tests ×2、启动 262ms、UIA 65/64/0、Base64 PDF 预览、长会话 +3.5%）；第 63 轮见 `prd/gpui-migration/76-round63-verification.md`（Markdown 预览 HTML 块内联编辑、686 tests ×2、能力台账 102/4/0 = 3.8%）。',
+      '官方 crate：<https://crates.io/crates/gpui/0.3.0>、<https://crates.io/crates/gpui-kit/1.1.0>（原生 GPU 绘制、无 WebView）。项目证据：`prd/gpui-migration/74-round61-verification.md`（2026-12-23 第 61 轮：`cargo test --locked` 683 passed ×2、`check-gpui-parity --release` 20/20、i18n 0 违规、能力台账 105 行 4.8%、release exe 71,057,920 B / zip 25,262,097 B / SBOM 1052 组件、`gpui-perf.ps1` 3 轮 external 265ms / firstFrame 271ms / RSS 77.1MB / 空闲 CPU 0%、UIA 65 节点 0 未命名、长会话 36 切换稳态 +3.3%）；本地 `vendor/gpui_platform_windows` 按需帧 + DirectWrite 单次字体集合补丁；7 套预设 + 5 档字号/字重。 第 62 轮见 `prd/gpui-migration/75-round62-verification.md`（684 tests ×2、启动 262ms、UIA 65/64/0、Base64 PDF 预览、长会话 +3.5%）；第 63 轮见 `prd/gpui-migration/76-round63-verification.md`（Markdown 预览 HTML 块内联编辑、686 tests ×2、能力台账 102/4/0 = 3.8%）；第 64 轮见 `prd/gpui-migration/77-round64-verification.md`（系统高对比 + IME 组合/提交、690 passed、Setup 18,302,127 B / 17.45MiB）。',
   },
   {
     shell: 'Rune',
     stack: 'Rune upstream dev 快照 `9c801146bf` + rune-kit（`Cargo.toml` path 依赖 `.refs/rune`；预发布框架）',
     basis:
-      '官方仓库：<https://github.com/anomalyco/rune>（原生渲染、retained-paint/partial-damage、virtual-list、accessibility 等特性由 Cargo feature 显式裁剪）。项目证据：`apps/desktop-rune/README.md` 能力清单、`prd/rune-migration/61-round59-verification.md`（2026-12-22 第 59 轮 N1–N6：`cargo test` **632 passed / 0 failed / 2 ignored**、parity 24/24、i18n 1278 对、能力台账 101 行 8.9% 降级、`office_layout`/`markdown_rich`/`lang_service`、71 场景 ×2 尺寸 142/142 非空、release `opt-level = "s"` 构建 33m40s、exe 64,216,576 B / 便携 zip 25,732,248 B / Setup 19,496,863 B、`verify-portable` 5/5、release 资产核验通过、统一协议新包两次采样 firstFrame 110.3–113.5ms / RSS 68.42–69.54MB / idle CPU 0%）、`prd/rune-migration/58-round58-verification.md`（第 58 轮基线）、`prd/rune-migration/53-round55-package-budget.md`（便携 zip 软目标 ≤31MiB，第 59 轮实测 24.54MiB）；本地 `.refs/rune` HEAD 为 `9c801146bf`（Cargo.lock sha256 `b60b184d…`，与发布包 VERSION.txt 一致）。 第 62 轮见 `prd/rune-migration/62-round62-verification.md`（修复共享 Office Slide 编译断点、632 tests、UIA 75/35/0）；第 63 轮见 `prd/rune-migration/63-round63-verification.md`（富文本 HTML 块编辑、幻灯片图片、xlsx 行跨合并、632 tests、能力台账 95/6/0 = 5.9%）。',
+      '官方仓库：<https://github.com/anomalyco/rune>（原生渲染、retained-paint/partial-damage、virtual-list、accessibility 等特性由 Cargo feature 显式裁剪）。项目证据：`apps/desktop-rune/README.md` 能力清单、`prd/rune-migration/61-round59-verification.md`（2026-12-22 第 59 轮 N1–N6：`cargo test` **632 passed / 0 failed / 2 ignored**、parity 24/24、i18n 1278 对、能力台账 101 行 8.9% 降级、`office_layout`/`markdown_rich`/`lang_service`、71 场景 ×2 尺寸 142/142 非空、release `opt-level = "s"` 构建 33m40s、exe 64,216,576 B / 便携 zip 25,732,248 B / Setup 19,496,863 B、`verify-portable` 5/5、release 资产核验通过、统一协议新包两次采样 firstFrame 110.3–113.5ms / RSS 68.42–69.54MB / idle CPU 0%）、`prd/rune-migration/58-round58-verification.md`（第 58 轮基线）、`prd/rune-migration/53-round55-package-budget.md`（便携 zip 软目标 ≤31MiB，第 59 轮实测 24.54MiB）；本地 `.refs/rune` HEAD 为 `9c801146bf`（Cargo.lock sha256 `b60b184d…`，与发布包 VERSION.txt 一致）。 第 62 轮见 `prd/rune-migration/62-round62-verification.md`（修复共享 Office Slide 编译断点、632 tests、UIA 75/35/0）；第 63 轮见 `prd/rune-migration/63-round63-verification.md`（富文本 HTML 块编辑、幻灯片图片、xlsx 行跨合并、632 tests、能力台账 95/6/0 = 5.9%）；第 64 轮见 `prd/rune-migration/64-round64-verification.md`（`apply_system_contrast`/`kit_accessible` + IME 组合提交、635 passed / 2 ignored）。',
   },
   {
     shell: 'NSH',
     stack: 'nsh 0.10.1 CLI + `nsh-core`/`nsh-base`/`nsh-updater` 0.10.1 + `ext/qraft-native` Rust nshm；TSX 界面 + Rust 重计算',
     basis:
-      '官方 crate：<https://crates.io/crates/nsh-core/0.10.1>、<https://crates.io/crates/nsh-base/0.10.1>（TSX + Rust nshm、无 WebView、nsh/updater）。项目证据：`prd/nsh-migration/02-alignment-report.md` §10–11、`prd/nsh-migration/09-round61-fullscore-plan.md`、`prd/nsh-migration/10-capability-ledger.md`、`prd/nsh-migration/11-a11y-checklist.md`、`prd/nsh-migration/12-round61-verification.md`（0.10.1 CLI、隔离 `nsh test` **319 passed / 0 failed**（Rust 276 + TSX 43）、parity **16/16**、主题 WCAG/能力台账 100 行 8.0% 降级、视觉矩阵 16/16 非空 RMSE 0%、长会话 92 次打开稳态增长 −0.03%、qraft-core 直连 36.8μs、Qraft.exe 81,799,680 B / 便携 zip 32,993,594 B / 更新归档 44,208,237 B / SBOM 465、`check-nsh-release-assets` PASS 含 `latest.json.sig`、`nsh-perf` 406ms / 84.79MB / 0%）；`nsh.json` 配置 `updater.publicKey` 并本地实跑签名清单，真实 Release 端到端与 NVDA/IME/多平台发布仍 BLOCKED。 第 62 轮见 `prd/nsh-migration/13-round62-verification.md`（exe 55.37MiB / zip 21.56MiB、隔离 nsh test 320 passed ×2、UIA 82/52/0、长会话 3 轮稳态 +0.15%）；第 63 轮见 `prd/nsh-migration/14-round63-verification.md`（WYSIWYG HTML 块编辑、隔离 nsh test 322 passed ×2、能力台账 94/7/0 = 6.9%）。',
+      '官方 crate：<https://crates.io/crates/nsh-core/0.10.1>、<https://crates.io/crates/nsh-base/0.10.1>（TSX + Rust nshm、无 WebView、nsh/updater）。项目证据：`prd/nsh-migration/02-alignment-report.md` §10–11、`prd/nsh-migration/09-round61-fullscore-plan.md`、`prd/nsh-migration/10-capability-ledger.md`、`prd/nsh-migration/11-a11y-checklist.md`、`prd/nsh-migration/12-round61-verification.md`（0.10.1 CLI、隔离 `nsh test` **319 passed / 0 failed**（Rust 276 + TSX 43）、parity **16/16**、主题 WCAG/能力台账 100 行 8.0% 降级、视觉矩阵 16/16 非空 RMSE 0%、长会话 92 次打开稳态增长 −0.03%、qraft-core 直连 36.8μs、Qraft.exe 81,799,680 B / 便携 zip 32,993,594 B / 更新归档 44,208,237 B / SBOM 465、`check-nsh-release-assets` PASS 含 `latest.json.sig`、`nsh-perf` 406ms / 84.79MB / 0%）；`nsh.json` 配置 `updater.publicKey` 并本地实跑签名清单，真实 Release 端到端与 NVDA/IME/多平台发布仍 BLOCKED。 第 62 轮见 `prd/nsh-migration/13-round62-verification.md`（exe 55.37MiB / zip 21.56MiB、隔离 nsh test 320 passed ×2、UIA 82/52/0、长会话 3 轮稳态 +0.15%）；第 63 轮见 `prd/nsh-migration/14-round63-verification.md`（WYSIWYG HTML 块编辑、隔离 nsh test 322 passed ×2、能力台账 94/7/0 = 6.9%）；第 64 轮见 `prd/nsh-migration/15-round64-verification.md`（原生 `systemContrast()` / 高对比 token + IME 组合提交、隔离 nsh test 326 passed ×2、ext 278 passed、Setup 17,199,487 B / 16.40MiB）。',
   },
 ];
 
 const ARTIFACTS = [
-  ['Tauri 0.3.8', 'GitHub Release 六平台资产（Windows x64/x86_64 Setup 13.80MB / zip 15.80MB）', '参考壳冻结；本地无 target release 产物，按发布资产与历史基线 B 证据'],
-  ['GPUI 0.3.8', '第 62 轮重建（21m49s）：exe **71,058,432 B（67.77MiB）** / 便携 zip **25,263,776 B（25.26MB / 24.09MiB，sha256 5da08fba…7945e）**；第 64 轮重打 Setup **18,302,127 B（17.45MiB，sha256 42493a91…350dd）**；`dist/gpui-r62-release` 含 SBOM 1052 组件 + SHA256SUMS（3 项）', '第 64 轮代码变更 + 第 62 轮 release 产物沿用：`cargo fmt --check` / `clippy --all-targets -- -D warnings` 通过、`cargo test --locked` **690 passed**、`check-gpui-parity --release` 20/20、i18n 0 违规 / 能力台账 106 行 102/4/0 = 3.8%；`gpui-perf.ps1` 3 轮 external 434/262/251ms（中位 262ms）、firstFrame 322/272/265ms（中位 272ms）、RSS 76.6MB、空闲 CPU 0%（`dist/perf-2026-12-23-gpui-r62c.json`；另有 r62 250/257ms、r62b 空闲 0/0/0%）；`check-gpui-budgets --strict` 与 `check-gpui-release-assets` 通过（含重打 Setup）；UIA 65 节点/64 交互/0 未命名（`dist/gpui-a11y-r62.json`）；长会话 3 轮 36 切换稳态 +3.5%（`dist/gpui-long-session-r62.json`）；第 64 轮新增 IME 组合/提交与系统高对比测试'],
-  ['Rune 0.3.8', '第 59 轮产物沿用：exe **64,216,576 B（61.24MiB）** / 便携 zip **25,732,248 B（24.54MiB）** / Setup **19,496,863 B（18.59MiB）**；第 64 轮补齐系统高对比/IME 组合断言（源码），未重建 release', '`fmt --check` + `clippy --all-targets -- -D warnings` + `cargo test --locked` **635 passed / 0 failed / 2 ignored**；`check-rune-parity --release` 24/24、`check-rune-i18n` 1273 对 / 2351 生成键、`check-rune-ledger` 101 行 95/6/0 = 5.9%、`check-rune-release-assets` 通过；`scripts/rune-a11y.ps1` 真实 UIA 树 **75 节点 / 35 交互 / 0 未命名**（`dist/rune-a11y-r62.json`）；`three-shell-perf.ps1 -Shell rune` 3 轮（安静窗口 `dist/perf-2026-12-23-rune-r62b.json`）external 274/74/61ms（中位 74ms）、firstFrame 83.9/31.6/33.6ms（中位 33.6ms）、RSS 68.46MB、空闲 CPU 0%；高负载窗口 r62 另记 external 459/77/471ms；第 64 轮新增 `apply_system_contrast` / `kit_accessible` 与 IME 组合提交测试'],
-  ['NSH 0.3.8', '第 62 轮重建（26m46s，profile.runner opt-level=z + 7-Zip Deflate -mx=9）：Qraft.exe **58,064,384 B（55.37MiB）** / 便携 zip **22,606,757 B（21.56MiB，sha256 c1d5a92f…7e5c）** / 更新归档 **34,212,695 B** / 第 64 轮新增 Setup **17,199,487 B（16.40MiB，sha256 733ed8fa…95994）** / `latest.json.sig` 89 B / SBOM 465 组件（`dist/nsh`）；TSX bundle 679.3 KB js / 766.2 KB bytecode', '第 64 轮代码变更 + 第 62 轮 release 产物沿用：`nsh check` 通过（0 类型错误）；隔离目录 `nsh test` **326 passed / 0 failed**（Rust + TSX）；`ext/qraft-native` fmt/clippy 通过、`cargo test --locked` **278 passed / 0 failed**；parity **16/16**；`check-nsh-theme` / `check-nsh-ledger`（101 行 94/7/0 = 6.9%）通过；视觉矩阵 16/16 非空 RMSE ≤0.86%；长会话 3 轮×46 工具 138 次打开稳态 +0.15%；`check-nsh-release-assets --dir dist/nsh` PASS（含 Setup 与签名清单）；`nsh-perf.ps1` **410.3ms / 84.71MB / 0%**（`dist/perf-2026-12-23-nsh-r62b.json`；高负载窗口 r62 为 532.9ms）；`scripts/nsh-a11y.ps1` UIA 82 节点/52 交互/0 未命名；第 64 轮新增原生 `systemContrast()` / 高对比 token 与 IME 组合提交测试'],
+  ['Tauri 0.3.8', 'GitHub Release v0.3.8 实测 15 个资产（Windows x64 Setup **14,467,497 B / 13.80MiB**、Portable zip **16,567,221 B / 15.80MiB**；Windows/macOS/Linux × x64/arm64 + `latest.json`）', '参考壳冻结；本地无 target release 产物；本次经 GitHub API 核对 15 资产与六平台覆盖；性能/运行沿用 `docs/performance-baseline.md` B 证据（164ms / 563–572MB / 0.47–1.4% / IPC 0.59–0.79ms 与 17.9–28.8ms）'],
+  ['GPUI 0.3.8', '第 62 轮重建（21m49s）：exe **71,058,432 B（67.77MiB）** / 便携 zip **25,263,776 B（25.26MB / 24.09MiB，sha256 5da08fba…7945e）**；第 64 轮重打 Setup **18,302,127 B（17.45MiB，sha256 42493a91…350dd）**；`dist/gpui-r62-release` 含 SBOM 1052 组件 + SHA256SUMS（3 项）；release 尚未含第 63–64 轮源码改动', '本次复跑 `cargo test --locked` **690 passed / 0 failed**；`check-gpui-parity --release` 20/20、i18n 0 违规、能力台账 106 行 102/4/0 = 3.8%、`check-gpui-budgets --strict`（exe 71.06≤90MB / zip 25.26≤32MB / installer 18.30≤24MB）与 `check-gpui-release-assets` 通过；`gpui-perf.ps1` 3 轮 external 434/262/251ms（中位 262ms）、firstFrame 322/272/265ms（中位 272ms）、RSS 76.6MB、空闲 CPU 0%（`dist/perf-2026-12-23-gpui-r62c.json`）；UIA 65 节点/64 交互/0 未命名（`dist/gpui-a11y-r62.json`）；长会话 3 轮 36 切换稳态 +3.5%（`dist/gpui-long-session-r62.json`）；第 64 轮新增 IME 组合/提交与系统高对比测试（源码）'],
+  ['Rune 0.3.8', '第 59 轮产物沿用：exe **64,216,576 B（61.24MiB）** / 便携 zip **25,732,248 B（24.54MiB）** / Setup **19,496,863 B（18.59MiB）**；第 64 轮补齐系统高对比/IME 组合断言（源码），release 尚未含第 60–64 轮源码改动', '本次复跑 `cargo test --locked` **635 passed / 0 failed / 2 ignored**；`check-rune-parity --release` 24/24、`check-rune-i18n` 1273 对 / 2351 生成键、`check-rune-ledger` 101 行 95/6/0 = 5.9%、`check-rune-release-assets` 通过；`scripts/rune-a11y.ps1` 真实 UIA 树 **75 节点 / 35 交互 / 0 未命名**（`dist/rune-a11y-r62.json`）；`three-shell-perf.ps1 -Shell rune` 3 轮（安静窗口 `dist/perf-2026-12-23-rune-r62b.json`）external 274/74/61ms（中位 74ms）、firstFrame 83.9/31.6/33.6ms（中位 33.6ms）、RSS 68.46MB、空闲 CPU 0%；高负载窗口 r62 另记 external 459/77/471ms；第 64 轮新增 `apply_system_contrast` / `kit_accessible` 与 IME 组合提交测试'],
+  ['NSH 0.3.8', '第 62 轮重建（26m46s，profile.runner opt-level=z + 7-Zip Deflate -mx=9）：Qraft.exe **58,064,384 B（55.37MiB）** / 便携 zip **22,606,757 B（21.56MiB，sha256 c1d5a92f…7e5c）** / 更新归档 **34,212,695 B** / 第 64 轮新增 Setup **17,199,487 B（16.40MiB，sha256 733ed8fa…95994）** / `latest.json.sig` 89 B / SBOM 465 组件（`dist/nsh`）；TSX bundle 679.3 KB js / 766.2 KB bytecode；release 尚未含第 63–64 轮源码改动', '本次复跑 `ext/qraft-native` `cargo test --locked` **278 passed / 0 failed**；`nsh check` 0 错误与隔离目录 `nsh test` **326 passed / 0 failed**（第 64 轮记录；本机当前 PATH 无 nsh CLI）；`check-nsh-theme` / `check-nsh-ledger`（101 行 94/7/0 = 6.9%）/ `check-nsh-release-assets --dir dist/nsh` 通过；`check-nsh-parity` 当前环境 **15/16**（唯一失败为 nsh CLI 不可用；第 64 轮隔离环境记录 16/16）；视觉矩阵 16/16 非空 RMSE ≤0.86%；长会话 3 轮×46 工具 138 次打开稳态 +0.15%；`nsh-perf.ps1` **410.3ms / 84.71MB / 0%**（`dist/perf-2026-12-23-nsh-r62b.json`；第 64 轮负载窗口探针中位 472.8ms 同档）；`scripts/nsh-a11y.ps1` UIA 82 节点/52 交互/0 未命名；第 64 轮新增原生 `systemContrast()` / 高对比 token 与 IME 组合提交测试'],
 ];
 
 function round(value) {
@@ -685,7 +692,8 @@ function markdown(data) {
    - NSH 第 64 轮：系统高对比 token（原生 \`systemContrast()\` + \`highContrastTokens\`）与 IME 组合/提交（\`app.compose\` → Enter）回归；隔离 \`nsh test\` **326 passed / 0 failed**、\`nsh check\` 0 错、ext **278 passed**、parity 16/16、ledger 101 行 94/7/0 = 6.9%；release 沿用第 62 轮包（exe 55.37MiB / zip 21.56MiB / SBOM 465 / \`latest.json.sig\`；Setup 第 64 轮新增 17,199,487 B / 16.40MiB；\`nsh-perf\` 410.3ms / 84.71MB / 0%；UIA 82/52/0；长会话 3 轮 +0.15%）；真实 Release 端到端与 NVDA/真机 IME 仍 BLOCKED。
 9. **复算与追溯**：执行 \`node scripts/four-shell-scorecard.mjs\` 可复算全部加权；
    \`--json\` 输出结构化数据；\`--out <path>\` 重新生成本报告。修改分数/权重后校验失败会直接退出非 0。
-
+   **本次独立复核修订（2026-12-23）**：按既定四档规则统一纠正四处取档口径——F4 原生三壳 8.0（缺 ≥5 平台发布资产）、F5 NSH 8.0（缺用户导出/版本化迁移往返测试）、F7 三壳 8.5（缺多平台发布资产/签名）、P4 Rune 7.0→8.0（24.54MiB 单平台与 GPUI/NSH 同档）；修正后 Tauri 89.00 / GPUI 95.15 / Rune 96.55 / NSH 93.30。
+   
 ### 1.1 本轮代码与构建产物快照
 
 | 壳 / 版本 | 最新产物 | 本轮验证说明 |
@@ -694,9 +702,10 @@ ${artifactRows}
 
 ### 1.2 本轮实际复核动作
 
+- 本次独立复核（2026-12-23）：复跑三壳测试 GPUI **690 passed / 0 failed**、Rune **635 passed / 0 failed / 2 ignored**、NSH ext **278 passed / 0 failed**；逐项复跑 GPUI parity 20/20、i18n、能力台账、\`check-gpui-budgets --strict\`（exe/zip/installer）与 release-assets；Rune parity 24/24、i18n、台账、release-assets；NSH theme、台账、release-assets、parity **15/16**（唯一失败为当前 shell PATH 无 nsh 0.10.1 CLI；第 64 轮验收记录在隔离环境为 16/16）；\`check-three-shell-external\` PASS 0 / BLOCKED 13。全部本地 release 资产 SHA-256 重算与清单一致；Tauri v0.3.8 GitHub Release 经 API 实测 15 个六平台资产。
 - 第 63 轮执行（2026-12-23）：GPUI Markdown 预览 HTML 块内联编辑（686 tests ×2、parity 20/20、i18n 0 违规、台账 102/4/0 = 3.8%）；Rune 富文本 HTML 块编辑 + 幻灯片图片 + xlsx 行跨合并（632 tests、parity 24/24、i18n 1273 对、台账 95/6/0 = 5.9%）；NSH 隔离 \`nsh test\` 322 passed ×2、\`nsh check\` 0 错、ext 277 passed、parity 16/16、台账 94/7/0 = 6.9%；本轮未重建三壳 release。
 - 复跑静态 parity：\`check-gpui-parity --release\` 20/20、\`check-rune-parity --release\` 24/24（含发版 24/24）、
-  \`check-nsh-parity\` **16/16**（nsh 0.10.1 (b799cb0) 隔离 PATH 下复跑）；\`check-three-shell-external\` 仍 PASS 0 / BLOCKED 13（状态与声明一致）。
+  \`check-nsh-parity\` **第 64 轮隔离 nsh 0.10.1 PATH 下 16/16**（本次本机 PATH 无 nsh CLI 时 15/16，仅 CLI 版本检查失败）；\`check-three-shell-external\` 仍 PASS 0 / BLOCKED 13（状态与声明一致）。
 - 第 55 轮计划执行（2026-12-21）：NSH 全量 test **300 passed / 0 failed**（隔离目录重置后 38.2s）、\`nsh package\` 34m51s、
   便携 zip 32,868,005 B、资产校验 PASS、\`nsh-perf\` **BUDGET_OK** 389.7ms / 83.86MB / 0%；GPUI 重建 43m33s、
   \`cargo test --locked\` **652 passed**、统一协议 557/585ms / 79.21MB / 0%（A/B 旧默认档 634ms）；Rune 统一协议 77/33.3ms / 72.23MB / 0%
@@ -797,8 +806,7 @@ ${docRows}
 - 本报告评分对象是 **Qraft 当前四壳交付状态**，不是 GPUI / Rune / NSH / Tauri 框架理论上限；
 - 性能数字只用于同口径比较；不同日期/协议/负载的读数已在证据表注明，不能直接相减；
 - 外部签名、公证、macOS/Linux 真机、NVDA/IME 真机仍为 BLOCKED，不因本报告而视为完成；
-- 第 64 轮复核：GPUI 690 tests + IME 组合/提交 + 系统高对比断言 + Setup 重打 17.45MiB（ledger 102/4/0 = 3.8%）；Rune 635 tests + 系统高对比/强制配色 + IME 组合断言（ledger 95/6/0 = 5.9%）；NSH 326 tests + ext 278 + 原生 systemContrast/IME 组合提交 + Setup 16.40MiB（ledger 94/7/0 = 6.9%）；三壳 fmt/clippy/test/parity/i18n/ledger/release-assets 全绿，release exe/便携包沿用既有产物未重建；scorecard 复算 Tauri 89.00 / GPUI 95.90 / Rune 96.50 / NSH 94.55；外部签名/公证、macOS/Linux 真机、NVDA/真机 IME、NSH 真实 Release 端到端仍按 BLOCKED 登记，未写成已交付。
-  外部签名/公证、macOS/Linux 真机、NVDA/IME 真机、NSH 真实 Release 端到端与 NVDA/IME 真机仍按 BLOCKED 登记，未写成已交付。
+- 第 64 轮复核：GPUI 690 tests + IME 组合/提交 + 系统高对比断言 + Setup 重打 17.45MiB（ledger 102/4/0 = 3.8%）；Rune 635 tests + 系统高对比/强制配色 + IME 组合断言（ledger 95/6/0 = 5.9%）；NSH 326 tests + ext 278 + 原生 systemContrast/IME 组合提交 + Setup 16.40MiB（ledger 94/7/0 = 6.9%）；三壳 fmt/clippy/test/parity/i18n/ledger/release-assets 全绿，release exe/便携包沿用既有产物未重建（GPUI 沿用第 62 轮、Rune 第 59 轮、NSH 第 62 轮，尚未含第 63–64 轮源码改动，列入 P0 刷新计划）；本次严格复核后 scorecard 复算 Tauri 89.00 / GPUI 95.15 / Rune 96.55 / NSH 93.30；外部签名/公证、macOS/Linux 真机、NVDA/真机 IME、NSH 真实 Release 端到端仍按 BLOCKED 登记，未写成已交付。
 `;
 }
 
