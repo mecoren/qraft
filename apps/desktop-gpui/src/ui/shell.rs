@@ -8688,6 +8688,50 @@ mod tests {
     }
 
     #[gpui::test]
+    fn json_formatter_overflows_secondary_actions_into_more_menu(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.open_tool("json_formatter", window, cx);
+            });
+            let view = shell.read(cx).tool_view().expect("json view").clone();
+            view.update(cx, |view, cx| {
+                let formatter = view.json_formatter_mut().expect("json formatter");
+                formatter.set_handoff_text("{\"b\":1,\"a\":2}".to_string(), window, cx);
+            });
+            window.draw(cx).clear(cx);
+
+            assert!(
+                window.try_find("json-more").is_some(),
+                "输入标题栏应显示更多菜单入口"
+            );
+            assert!(
+                window.try_find("json-format").is_some(),
+                "主格式化动作必须固定可见"
+            );
+            for removed in [
+                "json-repair",
+                "json-minify",
+                "json-escape",
+                "json-unescape",
+                "json-expand-nested",
+                "json-sort",
+                "json-convert",
+                "json-timestamp",
+                "json-clear",
+            ] {
+                assert!(
+                    window.try_find(removed).is_none(),
+                    "次要动作 {removed} 应收敛进更多菜单，避免窄宽裁切"
+                );
+            }
+        });
+    }
+
+    #[gpui::test]
     fn settings_imports_rune_backup_read_only(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let rune_dir = dir.path().join("rune");

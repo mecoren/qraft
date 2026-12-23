@@ -33,7 +33,7 @@
   "tools.office_editor.legacy_step1": "Open the file in Microsoft Office or WPS",
   "tools.office_editor.legacy_step2": "Save it as the modern equivalent (docx / xlsx / pptx)",
   "tools.office_editor.legacy_step3": "Reopen the converted file in Qraft",
-  "tools.office_editor.readonly_title": "GPUI build: xlsx cell editing and export, docx paragraph text (editable and saveable as DOCX), pptx text outline; layouts are not reproduced.",
+  "tools.office_editor.readonly_title": "GPUI build: Word layout rendering with paragraph editing saved as DOCX (unchanged paragraphs keep original formatting), xlsx cell editing/export with column widths and merged cells, pptx text and embedded images; the original file is never modified.",
   "tools.office_editor.copy_text": "Copy text",
   "tools.office_editor.export_text": "Export text",
   "tools.office_editor.title_word": "Document",
