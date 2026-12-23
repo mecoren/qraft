@@ -1,9 +1,17 @@
 # Qraft · desktop-nsh
 
-Qraft 的第四原生桌面壳：基于 **Native Shell (nsh) 0.11.0** 与 **nsh Kit**（TSX 界面 + `nsh/base` 组件层）
+Qraft 的第四原生桌面壳：基于 **Native Shell (nsh) nightly `a6ab419`**（`nsh 0.11.0 (a6ab419 nightly 2026-12-23)`）
+与 **nsh Kit**（TSX 界面 + `nsh/base` 组件层，`nsh-core` / `nsh-base` / `nsh-testing` / `nsh-updater` 同源 git rev）
 的 Windows 桌面实现，无 WebView；界面与交互全部写在 TSX（`App.tsx` + `src/`），工具引擎、文件、
 文档工作区与平台能力收在应用自带的 Rust nshm `ext/qraft-native`（`nsh-core 0.11.0` + `qraft-core` +
 `qraft-runtime`）。布局对齐 Qraft Tauri / GPUI，组件工艺以现有 Linear 设计语言为准。
+
+## 第 66 轮（nsh nightly a6ab419 · 功能对齐 → UI 优化 → 性能优化）
+
+- **工具链**：从 `v0.11.0`（`02c8f4f`）升级到互联网最新 `nightly` 通道 `a6ab419`（领先 122 提交）；
+  生成 Rust workspace 的 `nsh-core` / `nsh-base` / `nsh-testing` / `nsh-updater` 全部解析到 git rev；
+  CI / Release / 视觉矩阵 workflow 改为下载校验 nightly zip 并写入 `GITHUB_PATH`。
+- 三阶段交付细节与验证读数见本节随阶段更新的记录与 `prd/nsh-migration/19-round66-verification.md`。
 
 ## 构建与运行
 

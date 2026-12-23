@@ -62,13 +62,17 @@ jobs:
         working-directory: apps/desktop-rune
         run: cargo build --bin qraft-rune --locked
 
-      - name: Install nsh 0.11.0
+      - name: Install nsh nightly
         shell: bash
         run: |
-          if ! command -v nsh >/dev/null 2>&1 || ! nsh --version | grep -q '0\.11\.0'; then
-            cargo install nsh-cli --version 0.11.0 --locked --force
-          fi
-          nsh --version
+          work="$RUNNER_TEMP/nsh-nightly"
+          mkdir -p "$work"
+          curl -fsSL https://github.com/longbridge/nsh/releases/download/nightly/nsh-windows-x86_64.zip -o "$work/nsh-windows-x86_64.zip"
+          curl -fsSL https://github.com/longbridge/nsh/releases/download/nightly/nsh-windows-x86_64.zip.sha256 -o "$work/nsh-windows-x86_64.zip.sha256"
+          (cd "$work" && sha256sum -c nsh-windows-x86_64.zip.sha256)
+          unzip -q "$work/nsh-windows-x86_64.zip" -d "$work/dist"
+          echo "$work/dist/nsh/bin" >> "$GITHUB_PATH"
+          "$work/dist/nsh/bin/nsh.exe" --version
 
       - name: Build NSH release package
         shell: bash

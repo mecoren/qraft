@@ -6,7 +6,7 @@
  * - 版本单一来源：package.json 与 7 处版本一致（含 apps/desktop-nsh/nsh.json）
  * - 目录：48 条（46 工具 + 2 特殊页），每个工具在 spec.rs 有规格
  * - 最新 nsh 栈：nsh.json `nsh >=0.11.0` + features editor/highlight/math；
- *   ext Cargo nsh-core 0.11.0；CLI 0.11.0；无其它 UI 框架 / tsx 只依赖 nsh*
+ *   ext Cargo nsh-core 0.11.0；CLI 0.11.0 nightly（nightly 通道 a6ab419）；无其它 UI 框架 / tsx 只依赖 nsh*
  * - 双语：zh/en 表键数一致；TSX `t()/tFmt()` 与 Rust `tr()` 及 spec 文案均可命中
  * - 布局/动效常量：窗口/标题栏/侧栏/节拍/Linear 主题 token
  * - 数据契约与无遥测：prefs.json/config.json/history.jsonl/.window-state.json 共享
@@ -148,7 +148,7 @@ check('spec 覆盖全部工具', () => {
   return '46/46';
 });
 
-check('最新 nsh 0.11.0 技术栈与 TSX 混合', () => {
+check('最新 nsh nightly 技术栈与 TSX 混合', () => {
   if (nshJson.nsh !== '>=0.11.0') throw new Error(`nsh.json nsh 期望 ">=0.11.0"，实际 ${nshJson.nsh}`);
   const features = nshJson.features ?? [];
   for (const feature of ['editor', 'highlight', 'math']) {
@@ -185,6 +185,9 @@ check('最新 nsh 0.11.0 技术栈与 TSX 混合', () => {
   const cli = spawnSync('nsh', ['--version'], { encoding: 'utf8' });
   if (cli.error || cli.status !== 0) throw new Error('nsh CLI 不可用');
   if (!cli.stdout.includes('0.11.0')) throw new Error(`nsh CLI 版本非 0.11.0：${cli.stdout.trim()}`);
+  if (!cli.stdout.includes('nightly')) {
+    throw new Error(`nsh CLI 不是 nightly 通道（须使用最新 nightly，不得用稳定版替代）：${cli.stdout.trim()}`);
+  }
   const lock = read('apps/desktop-nsh/nsh.lock');
   if (!lock.includes('qraft-native')) throw new Error('nsh.lock 缺少 qraft-native');
   for (const dep of ['hayro', 'mermaid-svg', 'calamine', 'lopdf']) {
