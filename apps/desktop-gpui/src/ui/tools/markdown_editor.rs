@@ -447,8 +447,12 @@ pub struct MarkdownEditorView {
     /// 预览表格单元格内联编辑（表序号、行含表头、列）；None 表示未编辑。
     table_editing: Option<(usize, usize, usize)>,
     table_input: Entity<InputState>,
+    /// 预览 HTML 块内联编辑（块序号）；None 表示未编辑。
+    html_editing: Option<usize>,
+    html_input: Entity<InputState>,
     _input_sub: Subscription,
     _table_sub: Subscription,
+    _html_sub: Subscription,
 }
 
 #[allow(clippy::needless_pass_by_ref_mut)]
@@ -529,6 +533,18 @@ impl MarkdownEditorView {
                 }
             },
         );
+        let html_input = cx.new(|cx| InputState::new(window, cx));
+        let html_sub = cx.subscribe_in(
+            &html_input,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. })
+                    && let Some(view) = this.markdown_mut()
+                {
+                    view.commit_html_edit(window, cx);
+                }
+            },
+        );
         let mut view = Self {
             lang,
             source,
@@ -580,8 +596,11 @@ impl MarkdownEditorView {
             mermaid_cache: RefCell::new(HashMap::new()),
             table_editing: None,
             table_input,
+            html_editing: None,
+            html_input,
             _input_sub: input_sub,
             _table_sub: table_sub,
+            _html_sub: html_sub,
         };
         view.spawn_hydrate(window, cx);
         if let Ok(path) = std::env::var("QRAFT_GPUI_MARKDOWN_SAMPLE") {
@@ -702,6 +721,7 @@ impl MarkdownEditorView {
         self.error = None;
         self.active_outline = None;
         self.table_editing = None;
+        self.html_editing = None;
         self.preview_scroll
             .set_offset(gpui::point(px(0.), px(0.)));
         self.scroll_active_tab_into_view();
@@ -775,6 +795,48 @@ impl MarkdownEditorView {
         let value = self.table_input.read(cx).value().to_string();
         let text = self.source.read(cx).value().to_string();
         if let Some(next) = markdown_ext::replace_table_cell(&text, table, row, col, &value)
+            && next != text
+        {
+            self.source
+                .update(cx, |state, cx| state.set_value(next.clone(), window, cx));
+            self.set_preview_source(&next);
+            self.apply_active_text(next);
+            self.touch_docs(cx);
+            self.schedule_preview(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// 预览 HTML 块点击：把复用输入框移入该块并聚焦。
+    fn begin_html_edit(
+        &mut self,
+        ordinal: usize,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if self.html_editing.is_some() {
+            self.commit_html_edit(window, cx);
+        }
+        let text = self.source.read(cx).value().to_string();
+        let value = markdown_ext::html_block_text(&text, ordinal).unwrap_or_default();
+        self.html_editing = Some(ordinal);
+        self.html_input.update(cx, |state, cx| {
+            state.set_value(value, window, cx);
+            state.select_all(window, cx);
+        });
+        let handle = self.html_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// 提交 HTML 块编辑：按块序号回写 Markdown 源码并刷新预览。
+    fn commit_html_edit(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(ordinal) = self.html_editing.take() else {
+            return;
+        };
+        let value = self.html_input.read(cx).value().to_string();
+        let text = self.source.read(cx).value().to_string();
+        if let Some(next) = markdown_ext::replace_html_block(&text, ordinal, &value)
             && next != text
         {
             self.source
@@ -877,6 +939,7 @@ impl MarkdownEditorView {
         self.error = None;
         self.active_outline = None;
         self.table_editing = None;
+        self.html_editing = None;
         self.preview_scroll
             .set_offset(gpui::point(px(0.), px(0.)));
         self.scroll_active_tab_into_view();
@@ -1809,6 +1872,7 @@ impl MarkdownEditorView {
             // 加上 front matter 偏移执行 scroll_to_item。
             let task_counter = Cell::new(0_usize);
             let table_counter = Cell::new(0_usize);
+            let html_counter = Cell::new(0_usize);
             let mut body = div()
                 .id("markdown-preview-body")
                 .flex()
@@ -1869,6 +1933,7 @@ impl MarkdownEditorView {
                                     &style,
                                     &task_counter,
                                     &table_counter,
+                                    &html_counter,
                                     cx,
                                 )
                             }),
@@ -3150,7 +3215,11 @@ fn tab_menu_item(id: &'static str, label: String) -> PopupMenuItem {
 }
 
 /// 渲染单个预览块。
-#[allow(clippy::too_many_lines, clippy::cast_precision_loss)] // 图像像素尺寸 < 2^23
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::cast_precision_loss
+)] // 图像像素尺寸 < 2^23
 fn render_block(
     view: &MarkdownEditorView,
     block: &Block,
@@ -3158,6 +3227,7 @@ fn render_block(
     style: &PreviewStyle,
     tasks: &Cell<usize>,
     tables: &Cell<usize>,
+    htmls: &Cell<usize>,
     cx: &Context<ToolView>,
 ) -> AnyElement {
     let foreground = style.foreground;
@@ -3214,7 +3284,7 @@ fn render_block(
             .children(
                 inner
                     .iter()
-                    .map(|block| render_block(view, block, dpr, style, tasks, tables, cx)),
+                    .map(|block| render_block(view, block, dpr, style, tasks, tables, htmls, cx)),
             )
             .into_any_element(),
         Block::List {
@@ -3285,7 +3355,7 @@ fn render_block(
                 row = row.child(div().flex().flex_col().gap(px(4.)).children(
                     item.blocks
                         .iter()
-                        .map(|block| render_block(view, block, dpr, style, tasks, tables, cx)),
+                        .map(|block| render_block(view, block, dpr, style, tasks, tables, htmls, cx)),
                 ));
                 list = list.child(row);
             }
@@ -3350,15 +3420,51 @@ fn render_block(
             .bg(style.border)
             .into_any_element(),
         Block::Math { latex } => render_math(view, latex, dpr, style, cx),
-        Block::Html(html) => div()
-            .rounded(px(6.))
-            .bg(style.accent)
-            .p(px(8.))
-            .font_family(mono)
-            .text_size(px(12.))
-            .text_color(muted)
-            .child(html.clone())
-            .into_any_element(),
+        Block::Html(html) => {
+            let ordinal = htmls.get();
+            htmls.set(ordinal + 1);
+            let editing = view.html_editing == Some(ordinal);
+            let accent = style.accent;
+            let block_el = div()
+                .id(SharedString::from(format!("md-html-{ordinal}")))
+                .test_support()
+                .w_full()
+                .rounded(px(6.))
+                .bg(style.accent)
+                .p(px(8.))
+                .font_family(mono)
+                .text_size(px(12.))
+                .text_color(muted);
+            if editing {
+                block_el
+                    .child(
+                        div()
+                            .id("md-html-editor")
+                            .test_support()
+                            .w_full()
+                            .child(
+                                Input::new(&view.html_input)
+                                    .small()
+                                    .appearance(false)
+                                    .cleanable(false),
+                            ),
+                    )
+                    .into_any_element()
+            } else {
+                block_el
+                    .cursor_pointer()
+                    .hover(move |this| this.bg(accent))
+                    .on_click(cx.listener(
+                        move |this: &mut ToolView, _, window, cx| {
+                            if let Some(view) = this.markdown_mut() {
+                                view.begin_html_edit(ordinal, window, cx);
+                            }
+                        },
+                    ))
+                    .child(html.clone())
+                    .into_any_element()
+            }
+        }
     }
 }
 

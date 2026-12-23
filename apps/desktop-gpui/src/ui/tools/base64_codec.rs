@@ -321,9 +321,23 @@ fn binary_from_extra(extra: Option<&serde_json::Value>) -> Option<BinaryResult> 
     })
 }
 
-/// 图片预览：GPUI 的 `RenderImage` 采样 BGRA，交换 R/B 后交给渲染器；
-/// 非图片或解码失败时返回 `None`，预览区退化为下载卡片。
+/// 图片 / PDF 预览：GPUI 的 `RenderImage` 采样 BGRA，交换 R/B 后交给渲染器；
+/// PDF 解码结果渲染首页位图（hayro 纯 Rust 栅格化，上限 64MB 输入）；
+/// 非图片/PDF 或解码失败时返回 `None`，预览区退化为下载卡片。
 fn render_preview(mime: &str, data: &[u8]) -> Option<Arc<gpui::RenderImage>> {
+    if mime == "application/pdf" {
+        if data.len() > 64 * 1024 * 1024 {
+            return None;
+        }
+        let png = crate::logic::pdf_render::render_page_png(data, 0, 1.0).ok()?;
+        let mut buffer = image::load_from_memory(&png).ok()?.to_rgba8();
+        for pixel in buffer.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        return Some(Arc::new(gpui::RenderImage::new(vec![
+            image::Frame::new(buffer),
+        ])));
+    }
     if !mime.starts_with("image/") || mime == "image/svg+xml" {
         return None;
     }
@@ -1276,7 +1290,7 @@ impl Base64View {
     }
 }
 
-/// 二进制预览：图片直接渲染，音视频 / PDF / 未知类型显示下载卡片
+/// 二进制预览：图片与 PDF 首页直接渲染，音视频 / 未知类型显示下载卡片
 /// （GPUI 无内嵌媒体播放器，卡片承载 MIME 与体积，另存为仍在标题栏）。
 fn binary_preview(binary: &BinaryResult, cx: &Context<ToolView>) -> gpui::AnyElement {
     let theme = cx.theme();
@@ -1442,7 +1456,7 @@ fn line_col(text: &str, offset: usize) -> (u32, u32) {
 mod tests {
     use super::{
         BASE64_STANDARD, binary_from_extra, line_col, mime_ext, parse_error_offset,
-        strip_error_offset,
+        render_preview, strip_error_offset,
     };
     use base64::Engine as _;
 
@@ -1488,6 +1502,15 @@ mod tests {
         });
         let binary = binary_from_extra(Some(&url_safe)).expect("url-safe extra");
         assert_eq!(binary.data.len(), 3);
+    }
+
+    #[test]
+    fn renders_first_page_preview_for_decoded_pdf() {
+        let bytes = include_bytes!("../../../../desktop-nsh/assets/fixtures/sample.pdf");
+        let preview = render_preview("application/pdf", bytes);
+        assert!(preview.is_some(), "PDF decode should render first page preview");
+        // 损坏或空数据回退下载卡片，不 panic。
+        assert!(render_preview("application/pdf", b"not a pdf").is_none());
     }
 
     #[test]

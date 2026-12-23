@@ -55,20 +55,35 @@ try {
   }
   if ($process.MainWindowHandle -eq 0) { throw "main window not found" }
 
-  $hwnd = [IntPtr]$process.MainWindowHandle
-  $window = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
-  if ($null -eq $window) { throw "UIA FromHandle returned null" }
-
+  $rootElement = [System.Windows.Automation.AutomationElement]::RootElement
+  $condition = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ProcessIdProperty,
+    $process.Id
+  )
+  $window = $null
   $nodes = @()
-  $treeDeadline = (Get-Date).AddSeconds(15)
+  $treeDeadline = (Get-Date).AddSeconds(20)
   while ((Get-Date) -lt $treeDeadline) {
     Start-Sleep -Milliseconds 300
-    $nodes = @($window.FindAll(
-      [System.Windows.Automation.TreeScope]::Descendants,
-      [System.Windows.Automation.Condition]::TrueCondition
+    $candidates = @($rootElement.FindAll(
+      [System.Windows.Automation.TreeScope]::Children,
+      $condition
     ))
+    foreach ($candidate in $candidates) {
+      if ($candidate.Current.ControlType.ProgrammaticName -ne "ControlType.Window") { continue }
+      $found = @($candidate.FindAll(
+        [System.Windows.Automation.TreeScope]::Descendants,
+        [System.Windows.Automation.Condition]::TrueCondition
+      ))
+      if ($found.Count -ge 10) {
+        $window = $candidate
+        $nodes = $found
+        break
+      }
+    }
     if ($nodes.Count -ge 10) { break }
   }
+  if ($null -eq $window) { throw "UIA tree has too few nodes: 0" }
   if ($nodes.Count -lt 10) { throw "UIA tree has too few nodes: $($nodes.Count)" }
 
   $names = @()

@@ -6995,6 +6995,68 @@ mod tests {
     }
 
     #[gpui::test]
+    fn markdown_html_block_inline_edit_writes_source(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+        let source = "<div class=\"box\">raw</div>\n\n# Tail\n";
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("markdown_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("markdown view").clone();
+            view.update(cx, |this, cx| {
+                this.markdown_mut()
+                    .expect("markdown view")
+                    .test_set_document(source, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("md-html-0").is_some(), "HTML 块可点击");
+            view
+        });
+
+        let block = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("md-html-0")
+                .expect("html block")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(block, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("md-html-editor").is_some(),
+                "点击 HTML 块应出现内联编辑框"
+            );
+        });
+        visual.simulate_keystrokes("ctrl-a");
+        visual.simulate_input("<div>edited</div>");
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("md-html-editor").is_none(),
+                "回车提交 HTML 块编辑"
+            );
+            let text = view.update(cx, |this, cx| {
+                this.markdown_mut()
+                    .expect("markdown view")
+                    .test_document_text(cx)
+            });
+            assert!(
+                text.contains("<div>edited</div>"),
+                "HTML 块编辑应回写 Markdown 源码: {text}"
+            );
+            assert!(text.contains("# Tail"), "后续标题保持不变: {text}");
+        });
+    }
+
+    #[gpui::test]
     #[allow(clippy::too_many_lines)]
     fn markdown_tab_context_menu_rename_and_statusbar(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();

@@ -57,7 +57,7 @@
 | Markdown 任务框按钮 `role=button` + aria_label + 键盘/鼠标切换 | `ui::shell::tests::markdown_front_matter_alerts_and_task_toggle` | 同上全量 |
 | 设置主题预设 `accessibility_id` / `aria-selected` | `settings_overlay_switches_palette` | 同上全量 |
 | 侧栏 `role=navigation` + aria_label「工具导航」、标题栏最小化/最大化/关闭可读名称 | `ui::shell::tests::sidebar_and_titlebar_expose_accessible_names` | 同上全量 |
-| Windows 真实 UIA 树自动走查（非 NVDA）：AccessKit → UIAutomationClient，节点/交互可读名称断言 | `scripts/gpui-a11y.ps1`（2026-12-23 release：nodes=65 / interactive=64 / unnamedInteractive=0 / passed=True，`dist/gpui-a11y-r61.json`） | release 执行 |
+| Windows 真实 UIA 树自动走查（非 NVDA）：AccessKit → UIAutomationClient，节点/交互可读名称断言 | `scripts/gpui-a11y.ps1`（2026-12-23 第 62 轮 release 重建后：nodes=65 / interactive=64 / unnamedInteractive=0 / passed=True，`dist/gpui-a11y-r62.json`；脚本改为 RootElement 按 PID 重试，规避启动慢时 FromHandle 早于 AccessKit 树就绪） | release 执行 |
 | IME 合成长度判定纯函数（`GCS_COMPSTR` 字节长度 >0 视为合成中） | `platform::tests::ime_composition_length_maps_to_active`；真实拼音候选窗与 I1–I5 仍待真机执行 | 同上全量 |
 
 > 结论：自动断言通过 ≠ NVDA/IME 真机通过；A1–A6、I1–I5 仍按第 4 节待外部环境执行。

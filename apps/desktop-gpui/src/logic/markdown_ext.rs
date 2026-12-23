@@ -107,11 +107,237 @@ pub fn transform_alerts(source: &str, lang: Lang) -> String {
 }
 
 /// 预览预处理：剥离 front matter → 白名单内联 HTML 转换 → GitHub alert 标签化。
+/// HTML 块保持原样，由预览以可编辑源码块渲染（不执行任何 HTML）。
 #[must_use]
 pub fn preview_markdown(source: &str, lang: Lang) -> (Option<Vec<FrontMatterEntry>>, String) {
     let (front_matter, body) = split_front_matter(source);
-    let converted = crate::logic::html::inline_html_to_markdown(body);
+    let converted = convert_preserving_html_blocks(body);
     (front_matter, transform_alerts(&converted, lang))
+}
+
+/// `CommonMark` 块级 HTML 标签名（type 6）。
+const HTML_BLOCK_TAGS: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "base",
+    "basefont",
+    "blockquote",
+    "body",
+    "caption",
+    "center",
+    "col",
+    "colgroup",
+    "dd",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "frame",
+    "frameset",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hr",
+    "html",
+    "iframe",
+    "legend",
+    "li",
+    "link",
+    "main",
+    "menu",
+    "menuitem",
+    "nav",
+    "noframes",
+    "ol",
+    "optgroup",
+    "option",
+    "p",
+    "param",
+    "pre",
+    "script",
+    "search",
+    "section",
+    "style",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "textarea",
+    "tfoot",
+    "th",
+    "thead",
+    "title",
+    "tr",
+    "track",
+    "ul",
+];
+
+enum HtmlBlockEnd {
+    Blank,
+    Marker(&'static str),
+}
+
+/// 判断一行是否为 HTML 块起始，返回其结束规则。
+fn html_block_end(trimmed: &str) -> Option<HtmlBlockEnd> {
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("<!--") {
+        return Some(HtmlBlockEnd::Marker("-->"));
+    }
+    if lower.starts_with("<![cdata[") {
+        return Some(HtmlBlockEnd::Marker("]]>"));
+    }
+    if lower.starts_with("<?") {
+        return Some(HtmlBlockEnd::Marker("?>"));
+    }
+    if lower.starts_with("<!") {
+        return Some(HtmlBlockEnd::Marker(">"));
+    }
+    let rest = trimmed.strip_prefix('<')?;
+    let name_len = rest
+        .bytes()
+        .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+        .count();
+    if name_len == 0 {
+        return None;
+    }
+    let name = rest[..name_len].to_ascii_lowercase();
+    let after = &rest[name_len..];
+    if !(after.is_empty() || after.starts_with([' ', '\t', '>', '/'])) {
+        return None;
+    }
+    match name.as_str() {
+        "script" => Some(HtmlBlockEnd::Marker("</script>")),
+        "pre" => Some(HtmlBlockEnd::Marker("</pre>")),
+        "style" => Some(HtmlBlockEnd::Marker("</style>")),
+        "textarea" => Some(HtmlBlockEnd::Marker("</textarea>")),
+        other if HTML_BLOCK_TAGS.contains(&other) => Some(HtmlBlockEnd::Blank),
+        _ => None,
+    }
+}
+
+/// 列出源码中顶层 HTML 块的字节范围（跳过围栏代码；不含末尾换行）。
+#[must_use]
+pub fn html_block_spans(source: &str) -> Vec<std::ops::Range<usize>> {
+    let mut lines: Vec<(usize, &str)> = Vec::new();
+    let mut offset = 0_usize;
+    for line in source.split_inclusive('\n') {
+        let logical = line.strip_suffix('\n').unwrap_or(line);
+        let logical = logical.strip_suffix('\r').unwrap_or(logical);
+        lines.push((offset, logical));
+        offset += line.len();
+    }
+    let mut spans = Vec::new();
+    let mut fence: Option<&'static str> = None;
+    let mut index = 0_usize;
+    while index < lines.len() {
+        let (line_offset, line) = lines[index];
+        let trimmed = line.trim_start();
+        if let Some(marker) = fence {
+            if trimmed.starts_with(marker) {
+                fence = None;
+            }
+            index += 1;
+            continue;
+        }
+        if trimmed.starts_with("```") {
+            fence = Some("```");
+            index += 1;
+            continue;
+        }
+        if trimmed.starts_with("~~~") {
+            fence = Some("~~~");
+            index += 1;
+            continue;
+        }
+        let Some(kind) = html_block_end(trimmed) else {
+            index += 1;
+            continue;
+        };
+        let start = line_offset;
+        let mut end = line_offset + line.len();
+        let mut cursor = index;
+        match kind {
+            HtmlBlockEnd::Blank => {
+                cursor = index + 1;
+                while cursor < lines.len() {
+                    let (next_offset, next_line) = lines[cursor];
+                    if next_line.trim().is_empty() {
+                        break;
+                    }
+                    end = next_offset + next_line.len();
+                    cursor += 1;
+                }
+            }
+            HtmlBlockEnd::Marker(marker) => loop {
+                let (current_offset, current_line) = lines[cursor];
+                end = current_offset + current_line.len();
+                if current_line.to_ascii_lowercase().contains(marker) {
+                    cursor += 1;
+                    break;
+                }
+                cursor += 1;
+                if cursor >= lines.len() {
+                    break;
+                }
+            },
+        }
+        spans.push(start..end);
+        index = cursor.max(index + 1);
+    }
+    spans
+}
+
+/// 仅把非 HTML 块区段做内联 HTML 转换，HTML 块原样保留给预览块解析器。
+fn convert_preserving_html_blocks(body: &str) -> String {
+    let spans = html_block_spans(body);
+    if spans.is_empty() {
+        return crate::logic::html::inline_html_to_markdown(body);
+    }
+    let mut out = String::with_capacity(body.len());
+    let mut last = 0_usize;
+    for span in spans {
+        out.push_str(&crate::logic::html::inline_html_to_markdown(
+            &body[last..span.start],
+        ));
+        out.push_str(&body[span.clone()]);
+        last = span.end;
+    }
+    out.push_str(&crate::logic::html::inline_html_to_markdown(&body[last..]));
+    out
+}
+
+/// 第 `ordinal` 个 HTML 块的源码文本。
+#[must_use]
+pub fn html_block_text(source: &str, ordinal: usize) -> Option<String> {
+    let spans = html_block_spans(source);
+    let span = spans.get(ordinal)?;
+    source.get(span.clone()).map(ToString::to_string)
+}
+
+/// 替换第 `ordinal` 个 HTML 块（保留原位置换行）。
+#[must_use]
+pub fn replace_html_block(source: &str, ordinal: usize, value: &str) -> Option<String> {
+    let spans = html_block_spans(source);
+    let span = spans.get(ordinal)?;
+    let replacement = value.trim_end_matches(['\r', '\n']);
+    let mut out = String::with_capacity(source.len() + replacement.len());
+    out.push_str(source.get(..span.start)?);
+    out.push_str(replacement);
+    out.push_str(source.get(span.end..)?);
+    Some(out)
 }
 
 /// 列出源码中 GFM 任务清单 `[` 的字节偏移（跳过围栏代码；支持引用与有序/无序列表）。
@@ -454,6 +680,43 @@ title: Demo
         assert!(preview.contains("**x**"));
         assert!(preview.contains("> **Note**"));
         assert!(!preview.contains("title: Demo"));
+    }
+
+    #[test]
+    fn html_blocks_stay_editable_source_and_roundtrip() {
+        let source = "---
+title: Demo
+---
+<div class=\"box\">
+raw <b>html</b>
+</div>
+
+```html
+<div>fenced</div>
+```
+
+<!-- note -->
+# Tail
+";
+        let spans = html_block_spans(source);
+        assert_eq!(spans.len(), 2, "{spans:?}");
+        assert_eq!(
+            html_block_text(source, 0).as_deref(),
+            Some("<div class=\"box\">\nraw <b>html</b>\n</div>")
+        );
+        assert_eq!(html_block_text(source, 1).as_deref(), Some("<!-- note -->"));
+        let next = replace_html_block(source, 0, "<div>edited</div>").expect("replace html");
+        assert!(next.contains("<div>edited</div>"));
+        assert!(next.contains("```html\n<div>fenced</div>\n```"));
+        assert!(next.contains("# Tail"));
+        assert!(next.contains("title: Demo"));
+        let (_, preview) = preview_markdown(source, Lang::EnUs);
+        assert!(preview.contains("raw <b>html</b>"), "{preview}");
+        assert!(preview.contains("<!-- note -->"), "{preview}");
+        assert!(
+            preview.contains("```html\n<div>fenced</div>\n```"),
+            "{preview}"
+        );
     }
 
     #[test]

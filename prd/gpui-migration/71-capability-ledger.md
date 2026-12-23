@@ -1,4 +1,4 @@
-# GPUI 壳全量能力台账（第 61 轮）
+# GPUI 壳全量能力台账（第 63 轮）
 
 > 用途：以能力级口径独立核验 `desktop-gpui` 相对 Tauri 参考壳的 46 个工具覆盖与降级边界，
 > 由 `scripts/check-gpui-capability-ledger.mjs` 校验 ID 唯一、状态合法、证据 `file:line` 存在且行号落界、
@@ -10,9 +10,10 @@
 ## 汇总
 
 - 工具数：**46/46**
-- 能力行数：**105**（每工具 2 行基础能力 + 4 行深能力 + 8 行跨工具边界 + 表格编辑能力 1 行）
-- 已实现：**100**；降级：**5**；砍掉：**0**
-- 降级+砍掉占比：**4.8%**（≤30% 门槛）
+- 能力行数：**106**（每工具 2 行基础能力 + 4 行深能力 + 8 行跨工具边界 + 表格编辑能力 1 行 + Base64 PDF 预览 1 行）
+- 已实现：**102**；降级：**4**；砍掉：**0**
+- 降级+砍掉占比：**3.8%**（≤30% 门槛）
+- 第 63 轮补齐：Markdown 预览保留 HTML 块为可内联编辑源码卡片（`html_block_spans` / `replace_html_block`，回车回写源码并保留后续块），CAP-01 转已实现。
 
 ## 台账
 
@@ -115,11 +116,12 @@
 | TOOL-markdown_editor-003 | markdown_editor | front matter/白名单内联 HTML/GitHub alerts/任务清单回写 | 已实现 | apps/desktop-gpui/src/logic/markdown_ext.rs:111 | 预览预处理与源码任务框双向同步 |
 | TOOL-office_editor-004 | office_editor | 工作表列宽与跨行/跨列合并单元格 | 已实现 | apps/desktop-gpui/src/ui/tools/office_editor.rs:1683 | sheet_table 按 col_widths 与 mergeCells 整块绘制（含跨行高度） |
 | TOOL-markdown_editor-004 | markdown_editor | 预览表格单元格网格化编辑并回写源码 | 已实现 | apps/desktop-gpui/src/ui/tools/markdown_editor.rs:3606 | 点击预览表格单元进入内联输入，回车回写保留对齐与围栏 |
-| CAP-01 | markdown_editor | HTML 块在所见即所得编辑态内直接编辑 | 降级 | apps/desktop-gpui/src/logic/markdown_ext.rs:11 | 白名单内联 HTML 转 Markdown 预览，HTML 块仍回退源码/分屏 |
+| CAP-01 | markdown_editor | HTML 块在所见即所得编辑态内直接编辑 | 已实现 | apps/desktop-gpui/src/ui/tools/markdown_editor.rs:3423 | 预览保留 HTML 块为可内联编辑源码卡片（`html_block_spans`/`replace_html_block`），回车回写源码并保留围栏与后续块；预览不执行 HTML |
 | CAP-02 | text_editor | 外部 LSP 协议接入 | 降级 | apps/desktop-gpui/src/logic/lang_service.rs:1 | 以内建语言服务替代（符号/F12/语义补全/诊断），不启动外部进程 |
 | CAP-03 | office_editor | 幻灯片文本大纲与嵌入图片（对齐 Tauri 参考壳；不含动画） | 已实现 | apps/desktop-gpui/src/logic/office.rs:232 | 解析 slide rels + ppt/media 并按页渲染图片；动画与绝对定位参考壳亦未实现 |
 | CAP-04 | pdf_editor | 加密 PDF 读取 | 降级 | apps/desktop-gpui/src/logic/pdf.rs:55 | 加密 PDF 返回可读错误，不绕过密码保护 |
-| CAP-05 | base64_codec | 音视频/PDF 解码内嵌预览播放 | 降级 | apps/desktop-gpui/src/ui/tools/base64_codec.rs:1 | 仅提供图片预览与文件信息/另存，不做内嵌媒体播放 |
+| CAP-05 | base64_codec | 图片与 PDF 解码内嵌预览 | 已实现 | apps/desktop-gpui/src/ui/tools/base64_codec.rs:327 | 图片经 `image` 解码、PDF 首页经 hayro 栅格化为 `RenderImage` 预览（≤64MB 输入），失败回退下载卡片 |
+| CAP-09 | base64_codec | 音视频解码内嵌播放 | 降级 | apps/desktop-gpui/src/ui/tools/base64_codec.rs:1295 | 音视频仅显示 MIME/体积卡片与另存，不内嵌媒体播放器 |
 | CAP-06 | video_to_gif | 非 Windows 平台视频转 GIF | 降级 | apps/desktop-gpui/src/ui/tools/video_to_gif.rs:644 | 依赖 Windows Media Foundation，非 Windows 返回明确错误 |
 | CAP-07 | office_editor | 工作表跨行合并单元格整块绘制 | 已实现 | apps/desktop-gpui/src/ui/tools/office_editor.rs:1683 | 跨行合并按 row_span×24 整块绘制并跳过覆盖格；跨列展宽保留 |
 | CAP-08 | markdown_editor | 富文本表格网格化编辑 | 已实现 | apps/desktop-gpui/src/ui/tools/markdown_editor.rs:3606 | 点击预览单元格弹出内联输入，回车经 markdown_ext::replace_table_cell 回写源码 |
