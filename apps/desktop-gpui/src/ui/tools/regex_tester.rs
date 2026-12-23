@@ -1082,7 +1082,7 @@ impl RegexTesterView {
         let split = config::split_three(
             "regex-split",
             crate::ui::tools::config::viewport_size(window).0,
-            [40.0, 36.0, 24.0],
+            [38.0, 32.0, 30.0],
             [left, middle.into_any_element(), explanation],
             cx,
         );
@@ -1191,10 +1191,11 @@ impl RegexTesterView {
                                 .role(gpui::Role::Button)
                                 .aria_label(format!("{syntax} {desc}"))
                                 .flex()
+                                .flex_col()
                                 .items_start()
-                                .gap(px(8.))
+                                .gap(px(1.))
                                 .px(px(6.))
-                                .py(px(2.))
+                                .py(px(3.))
                                 .rounded(px(6.))
                                 .cursor_pointer()
                                 .hover(move |style| style.bg(theme.accent))
@@ -1205,8 +1206,6 @@ impl RegexTesterView {
                                 }))
                                 .child(
                                     div()
-                                        .w(px(84.))
-                                        .flex_shrink_0()
                                         .font_family(theme.mono_font_family.clone())
                                         .text_size(px(12.))
                                         .text_color(theme.primary)
@@ -1214,9 +1213,9 @@ impl RegexTesterView {
                                 )
                                 .child(
                                     div()
-                                        .flex_1()
+                                        .w_full()
                                         .min_w_0()
-                                        .text_size(px(12.))
+                                        .text_size(px(11.))
                                         .text_color(theme.muted_foreground)
                                         .child(desc),
                                 )

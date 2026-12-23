@@ -74,6 +74,7 @@
   "tools.json_formatter.formatting": "Formatting",
   "tools.json_formatter.format": "Format",
   "tools.json_formatter.minify": "Minify",
+  "tools.json_formatter.more": "More",
   "tools.json_formatter.escape": "Escape",
   "tools.json_formatter.unescape": "Unescape",
   "tools.json_formatter.expand_nested": "Expand nested",

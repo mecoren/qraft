@@ -1940,21 +1940,122 @@ impl JsonFormatterView {
     // 菜单与状态徽标
     // ============================================================
 
-    /// 转换为：实体类与数据格式下拉菜单。
-    fn convert_menu(lang: Lang, disabled: bool, cx: &Context<ToolView>) -> AnyElement {
-        let theme = cx.theme();
+    /// 「更多」溢出菜单：收纳次要输入动作（转义/展开/排序/转换/时间戳/清空），
+    /// 避免窄宽分栏下工具栏动作被裁切；菜单超高时自动滚动。
+    #[allow(clippy::too_many_lines)]
+    fn more_menu(
+        lang: Lang,
+        disabled: bool,
+        looks_escaped: bool,
+        cx: &Context<ToolView>,
+    ) -> AnyElement {
         let entity = cx.entity();
-        Button::new("json-convert")
+        Button::new("json-more")
             .ghost()
             .compact()
             .h(px(26.))
             .px(px(6.))
             .text_size(px(12.))
             .disabled(disabled)
-            .icon(menu_icon("file-code", theme.muted_foreground))
-            .label(i18n::t(lang, "tools.json_formatter.convert_to"))
+            .label(i18n::t(lang, "tools.json_formatter.more"))
             .dropdown_menu(move |mut menu, _window, _cx| {
-                menu = menu.label(i18n::t(lang, "tools.json_formatter.entity_class"));
+                let repair_entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(i18n::t(lang, "tools.json_formatter.repair")).on_click(
+                        move |_, window: &mut Window, cx: &mut gpui::App| {
+                            repair_entity.update(cx, |this, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.repair(lang, window, cx);
+                                }
+                            });
+                        },
+                    ),
+                );
+                let minify_entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(i18n::t(lang, "tools.json_formatter.minify")).on_click(
+                        move |_, window: &mut Window, cx: &mut gpui::App| {
+                            minify_entity.update(cx, |this, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.format_with(true, false, window, cx);
+                                }
+                            });
+                        },
+                    ),
+                );
+                menu = menu.separator();
+                if looks_escaped {
+                    let entity = entity.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(i18n::t(lang, "tools.json_formatter.unescape"))
+                            .on_click(move |_, window: &mut Window, cx: &mut gpui::App| {
+                                entity.update(cx, |this, cx| {
+                                    if let Some(view) = this.json_formatter_mut() {
+                                        view.unescape(lang, window, cx);
+                                    }
+                                });
+                            }),
+                    );
+                    menu = menu.separator();
+                }
+                let escape_entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(i18n::t(lang, "tools.json_formatter.escape")).on_click(
+                        move |_, window: &mut Window, cx: &mut gpui::App| {
+                            escape_entity.update(cx, |this, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.escape(window, cx);
+                                }
+                            });
+                        },
+                    ),
+                );
+                let unescape_entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(i18n::t(lang, "tools.json_formatter.unescape")).on_click(
+                        move |_, window: &mut Window, cx: &mut gpui::App| {
+                            unescape_entity.update(cx, |this, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.unescape(lang, window, cx);
+                                }
+                            });
+                        },
+                    ),
+                );
+                let expand_entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(i18n::t(lang, "tools.json_formatter.expand_nested"))
+                        .on_click(move |_, window: &mut Window, cx: &mut gpui::App| {
+                            expand_entity.update(cx, |this, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.expand_nested(lang, window, cx);
+                                }
+                            });
+                        }),
+                );
+                menu = menu.separator();
+                menu = menu.label(i18n::t(lang, "tools.json_formatter.sort"));
+                for (group_index, (_, entries)) in SORT_GROUPS.iter().enumerate() {
+                    if group_index > 0 {
+                        menu = menu.separator();
+                    }
+                    for (label_key, mode, descending) in *entries {
+                        let entity = entity.clone();
+                        let label = i18n::t(lang, label_key);
+                        let (mode, descending) = (*mode, *descending);
+                        menu = menu.item(PopupMenuItem::new(label).on_click(
+                            move |_, window: &mut Window, cx: &mut gpui::App| {
+                                entity.update(cx, |this, cx| {
+                                    if let Some(view) = this.json_formatter_mut() {
+                                        view.sort_by_mode(mode, descending, lang, window, cx);
+                                    }
+                                });
+                            },
+                        ));
+                    }
+                }
+                menu = menu.separator();
+                menu = menu.label(i18n::t(lang, "tools.json_formatter.convert_to"));
                 for language in ENTITY_LANGUAGES {
                     let entity = entity.clone();
                     let label = entity_language_label(lang, language);
@@ -1986,65 +2087,8 @@ impl JsonFormatterView {
                         },
                     ));
                 }
-                menu
-            }).on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx))
-            .into_any_element()
-    }
-
-    /// 排序下拉菜单（三组模式，对齐 Tauri `SORT_MENU_GROUPS`）。
-    fn sort_menu(lang: Lang, disabled: bool, cx: &Context<ToolView>) -> AnyElement {
-        let theme = cx.theme();
-        let entity = cx.entity();
-        Button::new("json-sort")
-            .ghost()
-            .compact()
-            .h(px(26.))
-            .px(px(6.))
-            .text_size(px(12.))
-            .disabled(disabled)
-            .icon(menu_icon("arrow-down-a-z", theme.muted_foreground))
-            .label(i18n::t(lang, "tools.json_formatter.sort"))
-            .dropdown_menu(move |mut menu, _window, _cx| {
-                for (group_index, (group_key, entries)) in SORT_GROUPS.iter().enumerate() {
-                    if group_index > 0 {
-                        menu = menu.separator();
-                    }
-                    menu = menu.label(i18n::t(lang, group_key));
-                    for (label_key, mode, descending) in *entries {
-                        let entity = entity.clone();
-                        let label = i18n::t(lang, label_key);
-                        let (mode, descending) = (*mode, *descending);
-                        menu = menu.item(PopupMenuItem::new(label).on_click(
-                            move |_, window: &mut Window, cx: &mut gpui::App| {
-                                entity.update(cx, |this, cx| {
-                                    if let Some(view) = this.json_formatter_mut() {
-                                        view.sort_by_mode(mode, descending, lang, window, cx);
-                                    }
-                                });
-                            },
-                        ));
-                    }
-                }
-                menu
-            }).on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx))
-            .into_any_element()
-    }
-
-    /// 时间戳互转下拉菜单。
-    fn timestamp_menu(lang: Lang, disabled: bool, cx: &Context<ToolView>) -> AnyElement {
-        let theme = cx.theme();
-        let entity = cx.entity();
-        Button::new("json-timestamp")
-            .ghost()
-            .compact()
-            .h(px(26.))
-            .px(px(6.))
-            .text_size(px(12.))
-            .disabled(disabled)
-            .icon(menu_icon("clock", theme.muted_foreground))
-            .label(i18n::t(lang, "tools.json_formatter.timestamp"))
-            .dropdown_menu(move |menu, _window, _cx| {
-                let mut menu = menu;
+                menu = menu.separator();
+                menu = menu.label(i18n::t(lang, "tools.json_formatter.timestamp"));
                 for (label_key, to_date) in [
                     ("tools.json_formatter.timestamp_to_date", true),
                     ("tools.json_formatter.timestamp_to_timestamp", false),
@@ -2061,8 +2105,23 @@ impl JsonFormatterView {
                         },
                     ));
                 }
+                menu = menu.separator();
+                let clear_entity = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(i18n::t(lang, "tools.json_formatter.clear")).on_click(
+                        move |_, window: &mut Window, cx: &mut gpui::App| {
+                            clear_entity.update(cx, |this, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.clear(window, cx);
+                                }
+                                cx.notify();
+                            });
+                        },
+                    ),
+                );
                 menu
-            }).on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx))
+            })
+            .on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx))
             .into_any_element()
     }
 
@@ -2759,98 +2818,14 @@ impl JsonFormatterView {
                     }
                 }),
             ),
-            config::header_action_disabled(
-                "json-repair",
-                i18n::t(lang, "tools.json_formatter.repair"),
-                Some("wrench"),
-                disabled,
-                cx,
-                cx.listener(move |this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        view.repair(lang, window, cx);
-                    }
-                }),
-            ),
-            config::header_action_disabled(
-                "json-minify",
-                i18n::t(lang, "tools.json_formatter.minify"),
-                Some("minimize-2"),
-                disabled,
-                cx,
-                cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        // 一次性覆盖：不写回 sort_keys / minify 字段（不再粘滞）。
-                        view.format_with(true, false, window, cx);
-                    }
-                }),
-            ),
-            config::header_action_disabled(
-                "json-escape",
-                i18n::t(lang, "tools.json_formatter.escape"),
-                Some("quote"),
-                disabled,
-                cx,
-                cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        view.escape(window, cx);
-                    }
-                }),
-            ),
-            config::header_action_disabled(
-                "json-unescape",
-                i18n::t(lang, "tools.json_formatter.unescape"),
-                Some("remove-formatting"),
-                disabled,
-                cx,
-                cx.listener(move |this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        view.unescape(lang, window, cx);
-                    }
-                }),
-            ),
         ]);
-        if json_ops::looks_like_escaped_json(&input_text) {
-            input_actions.push(config::header_action_disabled(
-                "json-escaped-hint",
-                i18n::t(lang, "tools.json_formatter.escaped_hint"),
-                Some("zap"),
-                disabled,
-                cx,
-                cx.listener(move |this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        view.unescape(lang, window, cx);
-                    }
-                }),
-            ));
-        }
-        input_actions.push(config::header_action_disabled(
-            "json-expand-nested",
-            i18n::t(lang, "tools.json_formatter.expand_nested"),
-            Some("chevrons-up-down"),
+        input_actions.push(Self::more_menu(
+            lang,
             disabled,
+            json_ops::looks_like_escaped_json(&input_text),
             cx,
-            cx.listener(move |this: &mut ToolView, _, window, cx| {
-                if let Some(view) = this.json_formatter_mut() {
-                    view.expand_nested(lang, window, cx);
-                }
-            }),
         ));
-        input_actions.push(Self::sort_menu(lang, disabled, cx));
-        input_actions.push(Self::convert_menu(lang, disabled, cx));
-        input_actions.push(Self::timestamp_menu(lang, disabled, cx));
         input_actions.push(self.history_action(lang, cx));
-        input_actions.push(config::header_action(
-            "json-clear",
-            i18n::t(lang, "tools.json_formatter.clear"),
-            Some("eraser"),
-            cx,
-            cx.listener(|this: &mut ToolView, _, window, cx| {
-                if let Some(view) = this.json_formatter_mut() {
-                    view.clear(window, cx);
-                }
-                cx.notify();
-            }),
-        ));
 
         let input_cursor = self.input().read(cx).cursor_position();
         let input_body = div()

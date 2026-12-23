@@ -56,7 +56,7 @@
   "tools.pdf_editor.merge_done": "已合并 {{count}} 份文档为新文档",
   "tools.pdf_editor.merge_failed": "合并失败:{{message}}",
   "tools.pdf_editor.merge_title": "merged.pdf",
-  "tools.pdf_editor.readonly_title": "GPUI 版：页面预览、提取/合并、表单填写与标注保存；不渲染版式。",
+  "tools.pdf_editor.readonly_title": "GPUI 版：连续多页位图预览、提取/合并、表单填写与文本/便签/高亮/删除线标注保存、页面导出图片；不重排版式，签名域仅只读识别。",
   "tools.pdf_editor.copy_page": "复制本页文本",
   "tools.pdf_editor.export_text": "导出全文",
   "tools.pdf_editor.page_empty": "本页没有可提取文本（可能是扫描件）。",

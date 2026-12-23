@@ -74,6 +74,7 @@
   "tools.json_formatter.formatting": "格式化中",
   "tools.json_formatter.format": "格式化",
   "tools.json_formatter.minify": "压缩",
+  "tools.json_formatter.more": "更多",
   "tools.json_formatter.escape": "转义",
   "tools.json_formatter.unescape": "去除转义",
   "tools.json_formatter.expand_nested": "展开嵌套",
