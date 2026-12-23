@@ -563,3 +563,12 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 - 冒烟：`scripts/gpui-smoke.ps1` → **TOTAL 46 FAIL 0**；视觉矩阵 welcome/editor/pdf × 1200×800/960×640 6 张非空。
 - 性能优化：JSON 树形视图按输出哈希/长度/折叠态缓存解析与行（不再每帧重建）；Base64 渲染期改用 `SharedString` 消除大文本克隆。
 - 测试：GPUI `cargo test --locked` **697 passed / 0 failed ×2**；根 workspace fmt/clippy/test 全绿；parity 20/20、i18n（2354 键）、capability ledger 106 行（102/4/0）。
+
+## 第 66 轮（2026-12-24）：NSH 三阶段交付与 release 重建（nsh nightly a6ab419）
+
+- 构建：`cd apps/desktop-nsh && nsh package --target windows --out .nsh/out`（nightly a6ab419，release runner 首建 16m39s，TSX-only 重打包缓存 4.3s）；`Qraft.exe` **55,800,320 B（53.22MiB）**；便携 zip **21,738,818 B（20.73MiB，sha256 efb21d2e…2aa7）**；更新归档 **23,222,411 B（22.15MiB）**；NSIS Setup **16,513,181 B（15.75MiB，sha256 226b1529…48bdc）**；SBOM 479 组件；`latest.json.sig` 89 B；`check-nsh-release-assets --dir dist/nsh` 9/9 PASS。
+- 性能：`scripts/nsh-perf.ps1 -Rounds 5 -IdleSeconds 3 -Out dist/perf-round66-nsh.json -Enforce`（外部构建负载 33%）→ startup 447.1 / 361.6 / 408.8 / 392.4 / 408.2 ms（中位 **408.2ms**，≤550）、RSS 80.49 / 80.21 / 80.35 / 80.22 / 79.96MB（中位 **80.22MB**，≤100）、空闲 CPU **0%** → **BUDGET_OK**（对比第 65 轮 453.5ms / 79.72MB / 0%；负载 43% 首跑 883.7ms 未达，回落复测通过）。
+- 长会话：`scripts/nsh-long-session.ps1 -Rounds 3 -SampleSeconds 20 -Out dist/nsh-long-session-r66.json -Enforce` → rounds=3 / samples=41，start 48.23MB / peak 80.55MB / steadyStart 80.48MB / end 80.46MB，稳态增长 **-0.02MB（-0.02%）**、尾部极差 0.09MB — PASS。
+- 视觉矩阵：`run-visual-matrix.ps1 -Shell nsh -PromoteBaseline` + `-Baseline dist/visual/baseline` → 8 场景 × 2 宽度 = **16/16 非空**（30,218–72,492 B），RMSE **16/16 PASS（0%）**，基线已提升；UIA `nsh-a11y.ps1` → nodes=81 / interactive=51 / unnamedInteractive=0 / passed=True（非 NVDA）。
+- 测试：`nsh check` 0 错；隔离 `nsh test` **352 passed / 0 failed**（Rust 291 + TSX 61，1m09s）；ext fmt/clippy/`cargo test --locked` **291 passed**；parity 16/16 + theme + ledger 通过；测试期 `warn a signal was written in an effect` 清零。
+- 优化：`editor-large` effect 外延迟（索引/可见窗口拉取）、`charCount`（9 处 `Array.from(text).length` 替换）、`utf8Bytes`/`byteLength` 缓存、JSON 输出解析与精度扫描缓存、编辑器搜索（结果 + 行拆分 WeakMap + matcher）缓存、哈希取消运行态复位与任务表清理。

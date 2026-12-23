@@ -275,14 +275,15 @@ function LargeFileRows(props: {
     }
     return out;
   };
-  // 可见区间不在当前行窗口时按需拉取
+  // 可见区间不在当前行窗口时按需拉取；延迟到 effect 外执行（loadWindow 同步段会写信号）。
   effect(() => {
     const info = props.info();
     if (!info) return;
     const scroll = lfScroll();
     const unit = Math.max(0, Math.floor(scroll.offsetY / props.rowHeight));
     const line = Math.min(info.lineCount, unit * props.rowsPerUnit + 1);
-    props.kickLoad(line);
+    const timer = setTimeout(() => props.kickLoad(line), 0);
+    return () => clearTimeout(timer);
   });
   return (
     <Each of={visibleUnits()} key={(row) => row.unit}>

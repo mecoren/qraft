@@ -5,6 +5,7 @@ import { Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 
 import * as api from "../api";
 import { pick, t } from "../i18n";
+import { toastError } from "../state";
 import { copyText, registerToolActions } from "../tool-session";
 import { Btn, Icon, SmallField } from "../ui";
 import { ToolHeader } from "../workspace-chrome";
@@ -244,8 +245,9 @@ async function runTests(): Promise<void> {
       cases: testsCasesSig(),
     });
     testsOutSig.set(output);
-  } catch {
+  } catch (error) {
     testsOutSig.set(null);
+    toastError(error);
   }
 }
 

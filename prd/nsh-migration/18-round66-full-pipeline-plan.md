@@ -106,6 +106,11 @@
 | N3.3 Release 与门禁 | `nsh package --target windows` 重建 + `package-windows.mjs` 签名/SBOM + `check-nsh-release-assets`；`nsh-perf.ps1 -Rounds 3 -Enforce`、`nsh-long-session.ps1 -Enforce`、视觉矩阵、UIA 走查 | 启动 ≤550ms / RSS ≤100MB / CPU ≤1% `BUDGET_OK`；资产校验 PASS；长会话 PASS；UIA 0 未命名 | 60 min（含 LTO） |
 | N3.4 交付收口 | README/verification 记录/四壳 scorecard 同步；全量门禁复跑；提交 `perf(nsh): …` → merge main → push | `main == origin/main`；Oracle 各项有实际输出证据 | 30 min |
 
+**Phase 3 验收（2026-12-24）**：性能缓存与告警清零落地；release 重建（runner 16m39s）与打包/签名/资产校验 9/9 PASS；
+`nsh-perf` 5 轮启动中位 **408.2ms** / RSS **80.22MB** / 空闲 CPU **0%** `BUDGET_OK`；长会话 3 轮稳态 **-0.02%**；
+视觉矩阵 16/16 非空 + RMSE 0%；UIA 81 节点/51 交互/0 未命名；`nsh check` 0；隔离 `nsh test` **352 passed / 0 failed**；
+`check-three-shell-external` 状态一致（13 BLOCKED）。
+
 ## 4. 执行与提交纪律
 
 - 每个大步骤一个原子提交，Conventional Commits + 中文描述；提交后 `git merge --no-ff` 回 main 并 `git push origin main`。
