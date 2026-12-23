@@ -30,7 +30,7 @@ use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Focusable as _, HighlightStyle,
-    InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
     div, px,
 };
 
@@ -1044,7 +1044,7 @@ impl RegexTesterView {
             cx,
         );
 
-        let mut mode_tabs = div().flex().items_center().gap(px(2.));
+        let mut mode_tabs = div().flex().items_center().gap(px(1.)).min_w_0();
         for mode in [
             RegexMode::Match,
             RegexMode::Replace,
@@ -1059,14 +1059,14 @@ impl RegexTesterView {
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(8.))
+            .gap(px(4.))
             .h(px(26.))
-            .px(px(6.))
+            .px(px(4.))
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.popover)
             .child(mode_tabs)
-            .child(div().flex().items_center().child(copy_action(lang, cx)));
+            .child(div().flex_shrink_0().items_center().child(copy_action(lang, cx)));
 
         let body = self.render_body(lang, cx);
         let middle = div()
@@ -1082,7 +1082,7 @@ impl RegexTesterView {
         let split = config::split_three(
             "regex-split",
             crate::ui::tools::config::viewport_size(window).0,
-            [38.0, 32.0, 30.0],
+            [32.0, 34.0, 34.0],
             [left, middle.into_any_element(), explanation],
             cx,
         );
@@ -1472,6 +1472,7 @@ impl RegexTesterView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
+                .min_w_0()
                 .overflow_y_scroll()
                 .py(px(4.))
                 .children(render_explain_nodes(nodes, 0, cx.theme()))
@@ -2196,14 +2197,27 @@ fn char_to_byte(text: &str, char_index: usize) -> usize {
         .map_or(text.len(), |(byte, _)| byte)
 }
 
-/// 复制结果动作。
+/// 复制结果动作：26px 头部内的紧凑图标按钮（窄宽下不挤出模式页签）。
 fn copy_action(lang: Lang, cx: &Context<ToolView>) -> AnyElement {
-    config::header_action(
-        "regex-copy",
-        i18n::t(lang, "chrome.copy"),
-        Some("copy"),
-        cx,
-        cx.listener(|this: &mut ToolView, _, _, cx| {
+    let theme = cx.theme();
+    let label = i18n::t(lang, "chrome.copy").to_string();
+    let aria_label = label.clone();
+    let tooltip_label = label;
+    div()
+        .id("regex-copy")
+        .test_support()
+        .role(gpui::Role::Button)
+        .aria_label(aria_label)
+        .flex()
+        .size(px(24.))
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .text_color(theme.muted_foreground)
+        .cursor_pointer()
+        .hover(move |style| style.bg(theme.accent))
+        .tooltip(move |window, cx| crate::ui::tooltip(tooltip_label.clone()).build(window, cx))
+        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
             let Some(view) = this.regex_mut() else {
                 return;
             };
@@ -2211,8 +2225,14 @@ fn copy_action(lang: Lang, cx: &Context<ToolView>) -> AnyElement {
             if !text.is_empty() {
                 crate::ui::toast_bus::copy(text, cx);
             }
-        }),
-    )
+        }))
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path("copy"))
+                .size(px(14.))
+                .text_color(theme.muted_foreground),
+        )
+        .into_any_element()
 }
 
 /// 正则编译错误：顶部输入栏下方的内联告警条；带列号时显示 `@N`。
@@ -2433,16 +2453,22 @@ fn render_explain_nodes(
             div()
                 .flex()
                 .flex_col()
+                .w_full()
+                .min_w_0()
                 .gap(px(1.))
                 .pl(px(indent))
                 .py(px(2.))
                 .child(
                     div()
                         .flex()
-                        .items_center()
+                        .flex_wrap()
+                        .items_start()
+                        .w_full()
+                        .min_w_0()
                         .gap(px(6.))
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .font_family(theme.mono_font_family.clone())
                                 .text_size(px(12.))
                                 .text_color(theme.foreground)
@@ -2450,6 +2476,8 @@ fn render_explain_nodes(
                         )
                         .child(
                             div()
+                                .min_w_0()
+                                .whitespace_normal()
                                 .text_size(px(12.))
                                 .text_color(theme.primary)
                                 .child(node.title.clone()),
@@ -2457,6 +2485,9 @@ fn render_explain_nodes(
                 )
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
                         .text_size(px(12.))
                         .text_color(theme.muted_foreground)
                         .child(node.description.clone()),
@@ -2480,7 +2511,7 @@ fn mode_tab(mode: RegexMode, lang: Lang, active: RegexMode, cx: &Context<ToolVie
         .items_center()
         .justify_center()
         .h(px(24.))
-        .px(px(10.))
+        .px(px(6.))
         .rounded(px(6.))
         .cursor_pointer()
         .text_size(px(12.))
