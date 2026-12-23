@@ -495,3 +495,54 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 - 长会话：`gpui-long-session.ps1 -Cycles 3`（同进程 12 工具共 36 次切换）：baseline 77.19MB → 第 1 轮后 steady 132.79MB → final 137.21MB / peak 142.93MB，steadyGrowth **3.3%**（≤20% 门禁通过）；首轮 +55MB 为 Markdown 示例页首次启用 Mermaid SVG 字体库缓存。
 - 可访问性 UIA：`gpui-a11y.ps1` 实读 AccessKit→UIAutomationClient 树 65 节点 / 64 交互 / 0 未命名，passed=True（非 NVDA；NVDA/IME 真机仍 BLOCKED）。
 - 结论：GPUI 总分 90.80→94.55，启动进入 180–300ms 档（P1 6→8），空闲 CPU 0% 三轮（P3 10），长会话/发行/富内容/i18n/可访问性均有 A 证据；剩余外部 gate 与 5 项书面能力降级维持登记。
+
+## NSH 第 62 轮 release 性能/包体/长会话复测（2026-12-23）
+
+> 构建：`cd apps/desktop-nsh && nsh package --target windows --out .nsh/out`（26m46s；`apps/desktop-nsh/.cargo/config.toml` 将 `profile.runner` 覆写为 `opt-level = "z"`，含 nsh 默认 `s` 的 46 个依赖）；签名打包：`NSH_UPDATER_SECRET_KEY=<secret> node apps/desktop-nsh/scripts/package-windows.mjs --skip-build --package-dir apps/desktop-nsh/.nsh/out/Qraft --out-dir dist/nsh`（新增 7-Zip Deflate -mx=9）。
+> 真窗：`scripts/nsh-perf.ps1 -Rounds 3 -IdleSeconds 3 -Out dist/perf-2026-12-23-nsh-r62b.json`（负载 26%→11%；高负载窗口 r62 533ms/84.02MB）；预算 ≤550ms / ≤100MB / ≤1%。
+
+| 轮次 | startupMs | rssMb | idleCpuPct |
+| --- | ---: | ---: | ---: |
+| 1 | 626.4 | 85.62 | 0 |
+| 2 | 410.3 | 84.71 | 0 |
+| 3 | 344.5 | 83.84 | 0 |
+| 中位 | **410.3** | **84.71** | **0** |
+
+- 产物：Qraft.exe **58,064,384 B（55.37MiB）**（原 81,799,680 B）/ 便携 zip **22,606,757 B（21.56MiB，sha256 c1d5a92f…7e5c）**（原 32,993,594 B）/ 更新归档 **34,212,695 B**（原 44,208,237 B）/ bundle 679.3 KB js + 766.2 KB bytecode；`latest.json.sig` / SHA256SUMS / `check-nsh-release-assets` PASS；SBOM 465 组件。
+- 长会话：`nsh-long-session.ps1 -Rounds 3 -SampleSeconds 40 -Out dist/nsh-long-session-2026-12-23-r62.json -Enforce`（3 轮×46 工具 = 138 次打开）：start 47.11MB → peak 78.38MB → steadyStart 78.26MB → end 78.38MB（**+0.15%**）、tailRange 0.01MB — BUDGET_OK。
+- 视觉矩阵：`run-visual-matrix.ps1 -Shell nsh -Baseline dist/visual/baseline`：16/16 PASS，RMSE 0%–0.86% ≤2.5%（`dist/visual/current/rmse.json`）。
+- 可访问性：`scripts/nsh-a11y.ps1 -JsonOut dist/nsh-a11y-r62.json` → nodes=82 / interactive=52 / unnamedInteractive=0 / passed=True（非 NVDA）。
+- 测试：隔离 `nsh test` **320 passed / 0 failed ×2**（52.7s / 45.7s；Rust 277 + TSX 43）；ext `cargo test --locked` **277 passed**；`nsh check` / parity 16/16 通过。
+- 评分：P4 4.0→8.0（zip 21.56MiB 20–25MiB 单平台档）、P2 9.5→10.0（RSS 84.71MB ≤100MB）、P6 9.5→10.0（3 轮 138 打开稳态 +0.15%）、P1 维持 6.0（410.3ms 300–600ms 档）；NSH 总分 90.00→94.05。
+
+## GPUI 第 62 轮 release 性能与基准复测（2026-12-23）
+
+> 构建：`cd apps/desktop-gpui && cargo build --release --locked`（21m49s）；Base64 PDF 首页预览（CAP-05）新增 512B。
+
+| 轮次 | externalMs | firstFrameMs | RSS MB | 空闲 CPU % |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 434 | 322 | 77.8 | 0 |
+| 2 | 262 | 272 | 76.6 | 0 |
+| 3 | 251 | 265 | 76.6 | 0 |
+| 中位 | **262** | **272** | **76.6** | **0** |
+
+- 产物：exe **71,058,432 B（67.77MiB）**；便携 zip **25,263,776 B（24.09MiB，sha256 5da08fba…7945e）**；`dist/gpui-r62-release` 含 SBOM 1052 组件 + SHA256SUMS；`check-gpui-budgets --strict` 与 `check-gpui-release-assets` 通过；Setup 沿用 2026-12-16 包。
+- 可访问性：`gpui-a11y.ps1`（改为 RootElement 按 PID 重试）→ nodes=65 / interactive=64 / unnamedInteractive=0 / passed=True（`dist/gpui-a11y-r62.json`）。
+- 长会话：`gpui-long-session.ps1 -Cycles 3` → 36/36 切换，baseline 78.91MB → steady 132.01MB → final 136.68MB / peak 143.71MB，steadyGrowth **3.5%**（`dist/gpui-long-session-r62.json`）。
+- 测试：`cargo test --locked` **684 passed ×2**（23.19s / 24.05s；首轮负载下 1 例 PDF 时序超时已单测/复跑通过）；fmt/clippy/parity 20/20/i18n/ledger 106 行 4.7% 全绿。
+- 评分：GPUI 94.55→95.40（U4 9.5→10.0、F2 9.5→10.0；P1 维持 8.0：262/272ms 180–300ms 档；P2 10.0 RSS 76.6MB）。
+
+## Rune 第 62 轮复核（2026-12-23）
+
+- 修复共享 `office::Slide.images` 字段导致的编译断点（`app.rs` / `app_tests.rs` 4 处字面量补 `images: Vec::new()`；仅场景/测试夹具，无运行时行为变化；未重建 release，dist 沿用第 59 轮 `opt-level = "s"` 产物）。
+- 门禁：`cargo fmt --check` / `clippy --all-targets -- -D warnings` / `cargo test --locked` **632 passed / 0 failed / 2 ignored**；parity 24/24、i18n 1278 对/2351 键、ledger 101 行 8.9%、release-assets 通过。
+- `scripts/rune-a11y.ps1` 真实 UIA 树：**75 节点 / 35 交互 / 0 未命名 / passed=True**（`dist/rune-a11y-r62.json`，非 NVDA）。
+- `three-shell-perf.ps1 -Shell rune -Rounds 3 -IdleSeconds 10`（`dist/perf-2026-12-23-rune-r62b.json`，负载 26%→11%）：external 274/74/61ms（中位 **74ms**）、firstFrame 83.9/31.6/33.6ms（中位 **33.6ms**）、RSS 68.46MB、空闲 CPU 0%；高负载窗口 r62 另记 external 459/77/471ms。
+- 评分：Rune 93.50→95.55（U4→10.0、U5→8.0、F2→10.0、F5→10.0、F6→10.0、P1→10.0）。
+
+## 第 63 轮（2026-12-23）：三壳编辑器/Office 收口（本轮无 release 重建，性能口径不变）
+
+- 本轮改动集中在编辑器与 Office 能力：GPUI Markdown 预览 HTML 块内联编辑（`cargo test --locked` **686 passed ×2**）；Rune 富文本 HTML 块可编辑写回、幻灯片嵌入图片渲染、工作表行跨合并整块绘制（`cargo test --locked` **632 passed / 0 failed / 2 ignored**、parity 24/24）；NSH Markdown WYSIWYG HTML 块编解码（隔离 `nsh test` **322 passed / 0 failed ×2**、`nsh check` 0 错、ext 277 passed、parity 16/16）。
+- release 产物沿用既往构建：GPUI 第 62 轮（exe 71,058,432 B / zip 25,263,776 B / SBOM 1052 组件），Rune 第 59 轮（exe 64,216,576 B / zip 25,732,248 B / Setup 19,496,863 B），NSH 第 62 轮（exe 58,064,384 B / zip 22,606,757 B / archive 34,212,695 B / SBOM 465 / `latest.json.sig`）。
+- 性能分项维持：GPUI P1 8.0（external 中位 262ms / firstFrame 272ms）、Rune P1 10.0（external 74ms / firstFrame 33.6ms）、NSH P1 6.0（410.3ms，300–600ms 档）；P2 RSS（76.6 / 68.46 / 84.71MB）与 P3 空闲 CPU（均 0%）不变。
+- 评分复算：Tauri 89.00 / GPUI **95.75**（+0.35）/ Rune **96.35**（+0.80）/ NSH **94.40**（+0.35）；外部 NVDA/IME、签名/公证与多平台资产仍为 BLOCKED 13。

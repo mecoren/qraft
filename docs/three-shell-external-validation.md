@@ -48,9 +48,9 @@
 | 壳    | 当前能力                                                       | 外部条件                      | 验收                                                                                      |
 | ----- | -------------------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------- |
 | Tauri | DOM/ARIA；WebView 原生可读                                     | NVDA 2024.4+ / Windows 讲述人 | 侧栏、工具页、设置/关于、命令面板可读；焦点顺序合理                                       |
-| GPUI  | gpui-kit AccessKit；侧栏 aria 与 UIAutomation 全树仍登记为差异 | NVDA + Accessibility Insights | 逐项走查 `prd/gpui-migration/evidence/a11y-ime-checklist.md`；关闭 DIFF-BEH-01/DIFF-11-04 |
-| Rune  | `rune` 默认 accessibility feature；应用 140 处 role/label      | NVDA + Accessibility Insights | 工具栏/侧栏/设置/PDF 工具条可读；角色/名称/状态正确；键盘可达                             |
-| NSH   | 侧栏 navigation / 行 button+selected/expanded、标签 tablist/tab、弹层 dialog、菜单 menubar、Word header、诊断 status、焦点环与 WCAG 对比度自动断言（`prd/nsh-migration/11-a11y-checklist.md`） | NVDA + 讲述人真机             | 侧栏/设置/编辑器/PDF 工具条可读；键盘可达与读序正确                                        |
+| GPUI  | gpui-kit AccessKit；第 62 轮 release 重建后 `scripts/gpui-a11y.ps1` 真实 UIA 树走查 **65 节点 / 64 交互 / 0 未命名**（非 NVDA，`dist/gpui-a11y-r62.json`） | NVDA + Accessibility Insights | 逐项走查 `prd/gpui-migration/evidence/a11y-ime-checklist.md`；关闭 DIFF-BEH-01/DIFF-11-04 |
+| Rune  | `rune` 默认 accessibility feature；应用 140 处 role/label；第 62 轮 `scripts/rune-a11y.ps1` 真实 UIA 树走查 **75 节点 / 35 交互 / 0 未命名**（非 NVDA，`dist/rune-a11y-r62.json`） | NVDA + Accessibility Insights | 工具栏/侧栏/设置/PDF 工具条可读；角色/名称/状态正确；键盘可达                             |
+| NSH   | 侧栏 navigation / 行 button+selected/expanded、标签 tablist/tab、弹层 dialog、菜单 menubar、Word header、诊断 status、焦点环与 WCAG 对比度自动断言；第 62 轮 `scripts/nsh-a11y.ps1` 真实 UIA 树走查 **82 节点 / 52 交互 / 0 未命名**（非 NVDA，`dist/nsh-a11y-r62.json`）（`prd/nsh-migration/11-a11y-checklist.md`） | NVDA + 讲述人真机             | 侧栏/设置/编辑器/PDF 工具条可读；键盘可达与读序正确                                        |
 
 ### NVDA 快速走查脚本（三壳通用）
 
