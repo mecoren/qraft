@@ -780,7 +780,7 @@ function WordLayoutView(props: { tabId: number }) {
   const wordLayout = () => tab()?.layout?.word ?? null;
   const blocks = () => wordLayout()?.blocks ?? [];
   return (
-    <Scroll class="flex-1 min-h-0">
+    <Scroll class="flex-1 min-h-0" smoothWheel>
       <View
         class="w-full flex-col gap-1 p-5"
         role="region"
@@ -836,7 +836,7 @@ function EditWordParagraphs(props: { tabId: number }) {
       : [];
   };
   return (
-    <Scroll class="flex-1 min-h-0">
+    <Scroll class="flex-1 min-h-0" smoothWheel>
       <View class="w-full flex-col gap-1.5 p-3">
         <If when={!tab()?.editable}>
           <Text class="text-[12px] text-muted-foreground">
@@ -1084,6 +1084,7 @@ function OfficeWorkbookView(props: { tabId: number }) {
       </View>
       <Scroll
         class="flex-1 min-h-0"
+        smoothWheel
         onScroll={(event) => {
           const nextY = Math.max(0, event.offset.y);
           const nextX = Math.max(0, event.offset.x);
@@ -1166,7 +1167,7 @@ function OfficeSlidesView(props: { tabId: number }) {
     return data?.kind === "slides" ? data : undefined;
   };
   return (
-    <Scroll class="flex-1 min-h-0">
+    <Scroll class="flex-1 min-h-0" smoothWheel>
       <View class="w-full flex-col gap-3 p-3">
         <If when={slides()?.truncated}>
           <Text class="text-[12px] text-muted-foreground">
@@ -1222,7 +1223,7 @@ function OfficeTextView(props: { tabId: number }) {
     return data?.kind === "text" ? data.text : "";
   };
   return (
-    <Scroll class="flex-1 min-h-0">
+    <Scroll class="flex-1 min-h-0" smoothWheel>
       <View class="w-full p-3">
         <Text class="text-[12px] text-foreground">{text()}</Text>
       </View>

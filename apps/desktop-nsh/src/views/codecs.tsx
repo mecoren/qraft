@@ -637,7 +637,7 @@ export function HashView(props: { entry: api.CatalogEntry }) {
             testIDPrefix="hash-source"
           />
         </View>
-        <View class="w-full flex-row items-center gap-2">
+        <View class="w-full flex-row flex-wrap items-center gap-2">
           <Btn
             variant="primary"
             onPress={runHash}
@@ -655,7 +655,7 @@ export function HashView(props: { entry: api.CatalogEntry }) {
             <Text class="text-[12px] text-foreground">{pick("清空", "Clear")}</Text>
           </Btn>
           <View class="flex-1" />
-          <Text class="text-[12px] font-mono text-muted-foreground">
+          <Text class="max-w-full truncate text-[12px] font-mono text-muted-foreground">
             {session().error
               ? `${t("错误")}: ${session().error}`
               : session().elapsedMs > 0
