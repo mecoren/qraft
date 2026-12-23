@@ -154,3 +154,12 @@ CI/门禁同步：`.github/workflows/ci-nsh.yml`、`release-nsh.yml`、`visual-r
 - 测试/性能数据隔离：`QRAFT_APP_IDENTIFIER=cn.wait.qraft.test` + 临时 `QRAFT_NSH_PREFS/CONFIG/WORKSPACE` 文件；
   清理仅允许删明确的 `cn.wait.qraft.test` 目录（带路径断言）。
 - 每轮验证写入仓库根 `.goal-loop-ledger.md`。
+
+
+## 5. 执行结果（2026-12-24）
+
+- **Phase 0**（`75b26c1c` → merge `a91bf2c5`）：nsh 0.11.0 工具链、`file_dialog()`、`autoCorrect`、CI/parity 同步；`nsh check` 0、ext 278、`nsh test` 326 ×2、parity 16/16。
+- **Phase 1 功能对齐**（N1.1 `0aef97d5` / N1.2 `9f9392c3` / N1.3 `1c13b92e` / N1.4 `c1449247` / N1.5 `90b31655`，各自 merge 推送）：壳层 P1/P2、工作区 P1/P2 与行为缺陷、工具 P1/P2（OTP 自动刷新、证书扩展/ASN.1、公钥参数、Base64 定位/字节/卡片、统计/下载等）；测试从 326 增至 341；ext 从 278 增至 283。
+- **Phase 2 UI 优化**（`4ea7244b` → merge `d6ef70c0`）：Tooltip 气泡、侧栏/欢迎页/工具头/状态栏/Toast/标题栏与配置列 96px 对齐；341 tests 全绿 + 0 tooltip 告警。
+- **Phase 3 性能优化**（`4beb9543` → merge `1c5cb8d9`）：Markdown 大纲/统计缓存、欢迎页行宽 computed + smoothWheel、Office 网格窗口化；release 重建、签名清单、性能/长会话/视觉门禁与最终全量回归见 `17-round65-verification.md`。
+- **偏差与边界**：本地缺失上轮 updater 私钥 → 使用新 `nsh keygen` 密钥对轮换 `updater.publicKey`（新私钥仓库外保存，CI Secret 待同步）；工具/工作区剩余未对齐项已在 `17-round65-verification.md` §4 与 README 如实登记。工具审计的 JSON JMESPath/媒体对比网格/正则速查/哈希流式进度等未在本轮全部落地，作为后续轮次 backlog。

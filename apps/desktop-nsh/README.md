@@ -43,7 +43,7 @@ TSX 无头测试：
 
 ```bash
 cd apps/desktop-nsh
-nsh test                     # 320 项（Rust 277 + TSX 43）：页面 / 工具 / 工作区 / 语言服务 / 版式 / 主题 / 原生桥接
+nsh test                     # 341 项（Rust 283 + TSX 58）：页面 / 工具 / 工作区 / 语言服务 / 版式 / 主题 / 原生桥接
 ```
 
 ## 功能
@@ -109,18 +109,42 @@ nsh test                     # 320 项（Rust 277 + TSX 43）：页面 / 工具 
   （只合并更新本壳字段，保留其它字段）；本地文件历史复用 `file-history/`。
 - **平台**：单实例、窗口尺寸/位置/最大化记忆（共享 `.window-state.json` 格式）、无遥测、本地优先。
 
+## 第 65 轮（nsh 0.11.0 · 功能对齐 → UI 优化 → 性能优化）
+
+- **工具链**：升级互联网最新 `nsh 0.11.0`（CLI `02c8f4f` + `nsh-core`/`nsh-base`/`nsh-updater` 0.11.0）；
+  `nsh.json >=0.11.0`、CI/Release/视觉矩阵 workflow 与 parity 门禁同步；`files.rs` 迁移 `file_dialog()`；
+  全部输入框统一 `autoCorrect={false}`（防 Windows 拼写纠正）。
+- **功能对齐**：壳层折叠 rail 分类展开 + 侧栏保留输入 Esc 语义 + 字重档位落地（根类继承）+
+  全局搜索 27 个设置字段与 46 工具×3 区块索引 + 锚点滚动高亮/工具设置子页签；Office 2000×100 窗口化网格
+  与工作簿另存保护；编辑器 mtime/`languageAuto` 持久化与超长草稿按磁盘重读、Close All 整批关闭、
+  外部修改 Dismiss 去抖、保存并关闭重入干净态、逐标签换行、42 语言表、编码重读、对比导出补丁、
+  固定标签关闭确认、Save All 含未命名标签；Markdown 外部修改轮询/大纲当前标题高亮/标签条清理；
+  PDF 页码范围 + 1×/2×/3× 图片导出、未保存标签合并、标注内联编辑与类型配色；工具 OTP 跨周期自动刷新、
+  证书 X.509 扩展 + ASN.1 dump、公钥 RSA/EC/Ed25519 参数段、Base64 错误行列定位/字节统计/二进制 MIME 卡片、
+  文本处理真实句段统计、Cron count/8 预设、JWT 时间条、JSON↔CSV 与 JSON 表格导出命名/双格式/渲染上限；
+  壳层剪贴板关闭态重置、旧 toolId/快捷键迁移、收藏与 popout 守卫、工具快捷键动作注册（JSON/比较/正则/文本处理）、
+  命令面板双语匹配与动作关闭浮层、更新弹窗安装守卫。
+- **UI 优化**：0.11 `Tooltip` 主题气泡（侧栏折叠/rail 分类/工具头）、侧栏行截断与 rail 选中态、欢迎页
+  键盘焦点与 `TOOL_CARD_HOVER_MS` 悬停节拍、工具头默认编辑器收藏/特殊页 popout 守卫、状态栏防挤压、
+  Toast live region、标题栏标题截断、工具配置 caption 列统一 96px。
+- **性能**：Markdown 大纲/统计按源码缓存、欢迎页行宽 `computed` 缓存与 `smoothWheel` 滚轮、Office 网格
+  按可视窗口生成单元格；叠加 nsh 0.11 引擎绘制/文本/列表优化；release 重建读数见
+  `prd/nsh-migration/17-round65-verification.md`。
+
 ## 验证与发版
 
-- 静态/对齐门禁：`node scripts/check-nsh-theme.mjs` + `node scripts/check-nsh-ledger.mjs` + `node scripts/check-nsh-parity.mjs`（第 62 轮 16/16）
+- 静态/对齐门禁：`node scripts/check-nsh-theme.mjs` + `node scripts/check-nsh-ledger.mjs` + `node scripts/check-nsh-parity.mjs`（第 65 轮 16/16）
 - 能力台账：`prd/nsh-migration/10-capability-ledger.md`（46/46 工具、101 行、已实现 94 / 降级 7 / 砍掉 0 = 6.9% ≤30%）
-- 无头测试（第 62 轮隔离复跑）：`nsh test` **320 passed / 0 failed ×2**（Rust 277 + TSX 43；修复 `store::init_store` 走 `QRAFT_NSH_CONFIG` 隔离）
-- 可访问性 UIA 走查：`powershell -File scripts/nsh-a11y.ps1 -JsonOut dist/nsh-a11y-r62.json`（82 节点 / 52 交互 / 0 未命名；非 NVDA）
+- 无头测试（第 65 轮隔离复跑）：`nsh test` **341 passed / 0 failed ×2**（Rust 283 + TSX 58）
+- 可访问性 UIA 走查：`powershell -File scripts/nsh-a11y.ps1 -JsonOut dist/nsh-a11y-r65.json`（81 节点 / 51 交互 / 0 未命名；非 NVDA）
 - 视觉矩阵：`powershell -File scripts/run-visual-matrix.ps1 -Shell nsh -PromoteBaseline` / `-Shell nsh -Baseline dist/visual/baseline`
   （8 场景 × 2 宽度 = 16 张非空截图 + RMSE 门禁，CI 见 `.github/workflows/visual-regression.yml`）
-- 长会话：`powershell -File scripts/nsh-long-session.ps1 -Rounds 3 -SampleSeconds 40 -Enforce`（`QRAFT_NSH_SMOKE_CYCLE` 3 轮 ×46 工具 = 138 次打开，稳态 +0.15% / 尾部极差 0.01MB）
+- 长会话：`powershell -File scripts/nsh-long-session.ps1 -Rounds 3 -SampleSeconds 20 -Enforce`（`QRAFT_NSH_SMOKE_CYCLE` 3 轮 ×46 工具，RSS 稳态增长 -0.01MB / 尾部极差 0.08MB）
+- 性能（第 65 轮 release 重建，5 轮暖机后）：启动中位 **453.5ms**（≤550）/ RSS 中位 **79.72MB**（≤100）/ 空闲 CPU **0%**（≤1%），`BUDGET_OK`
 - 包体优化：`apps/desktop-nsh/.cargo/config.toml` 将 `nsh package` 的 `profile.runner`（继承 release）覆盖为 `opt-level = "z"`
-  （含 nsh 默认 `s` 的 46 个 UI/字体/图片依赖），第 62 轮重建（26m46s）后 Qraft.exe **58,064,384 B（55.37MiB）**、
-  便携 zip **22,606,757 B（21.56MiB）**、更新归档 **34,212,695 B**；`package-windows.mjs` 优先 7-Zip Deflate -mx=9 压缩。
+  （含 nsh 默认 `s` 的 46 个 UI/字体/图片依赖），第 65 轮重建（13m04s）后 Qraft.exe **55,171,584 B（52.62MiB）**、
+  便携 zip **21,497,923 B（20.50MiB）**、更新归档 **22,965,856 B**、NSIS Setup **16,344,205 B（15.59MiB）**；
+  `package-windows.mjs` 优先 7-Zip Deflate -mx=9 压缩。
 - 本地打包：`NSH_UPDATER_SECRET_KEY=<secret 路径> node apps/desktop-nsh/scripts/package-windows.mjs`（内部调用
   `nsh package --target windows` 并生成 CycloneDX 1.5 SBOM、`nsh update-manifest --key` 签名更新清单）+
   `node scripts/check-nsh-release-assets.mjs --dir dist/nsh`
@@ -139,6 +163,8 @@ nsh test                     # 320 项（Rust 277 + TSX 43）：页面 / 工具 
   `cargo check` 诊断（continue-on-error），Linux / macOS 真正运行与发布需对应 nsh 后端 runner 验收。
 - 安装器未签名；不消费系统默认打开方式（仅 OpenWith 注册，可撤销）；更新清单已配置 `updater.publicKey`
   并由本地签名链路生成 `latest.json.sig`（真实 GitHub Release 下载→验签→安装仍需发布端到端执行，外部 gate）。
+  第 65 轮因本机缺失上轮私钥轮换本地签名密钥（新 `updater.publicKey`），GitHub Secret `NSH_UPDATER_SECRET_KEY`
+  需同步为同一私钥后方可签名发布（本地私钥保持在仓库外，未入库）。
 - 编辑器内建语言服务覆盖 Rust/JS/TS/Python/Go/Java/C/JSON/Markdown，不启动外部 LSP 进程；大文件（>2 MB）
   为只读行窗口流式视图，不含编辑写回。Markdown 所见即所得基于 `nsh/base` RichEditor 而非 TipTap 全扩展集，
   复杂 Markdown（脚注、自定义容器、Mermaid 源码内编辑）走源码/分屏模式。PDF 连续页按可见范围懒渲染、
@@ -147,9 +173,12 @@ nsh test                     # 320 项（Rust 277 + TSX 43）：页面 / 工具 
   Foundation。目录树交互未进无头测试，留给真机冒烟验收（底层 `files.*` 路由已由 Rust 测试覆盖）。
 - 在线更新（`nsh/updater` 检查 / 下载 / 安装 / 退出安装）已接入 GitHub Releases 白名单，开发环境按
   nsh 语义返回无更新；真实 Release 下载安装与验签端到端链路未在本机实测，界面保留 Releases 页回退。
-- 剩余边界：Markdown 粘贴图片落盘/打印、PDF 加密读取、Base64 音视频/PDF 内嵌预览、
-  非 Windows 视频转 GIF、旧 Office 二进制格式版式还原见 `prd/nsh-migration/10-capability-ledger.md`；
+- 剩余边界：Markdown 粘贴图片落盘/打印/HTML 导出保真、PDF 加密读取、Base64 音视频/PDF 内嵌播放
+  （第 65 轮提供 MIME 卡片 + 另存入口）、非 Windows 视频转 GIF、旧 Office 二进制格式版式还原与
+  Word 编号类型/超链接/分页/页眉页脚、JSON JMESPath 与完整 JSONPath 函数、媒体工具原图/结果对比网格、
+  正则速查参考与可编辑用例、哈希文件流式进度、编辑器标签批量关闭/对比双向编辑等见
+  `prd/nsh-migration/10-capability-ledger.md` 与 `prd/nsh-migration/17-round65-verification.md`；
   图片工具以「粘贴图片」按钮读取剪贴板图片（未注册全局 Ctrl+V 捕获）；颜色取色器使用 `nsh/base`
   ColorPicker + 预设色块替代原生 `<input type="color">`。
-- 可访问性：WCAG/焦点环/角色标签自动断言 + `scripts/nsh-a11y.ps1` 真实 UIA 树走查（82 节点 / 52 交互 / 0 未命名）通过；NVDA 屏幕阅读器与中文 IME 真机走查依赖外部运行环境，
+- 可访问性：WCAG/焦点环/角色标签自动断言 + `scripts/nsh-a11y.ps1` 真实 UIA 树走查（81 节点 / 51 交互 / 0 未命名）通过；NVDA 屏幕阅读器与中文 IME 真机走查依赖外部运行环境，
   按 BLOCKED 登记于 `prd/nsh-migration/11-a11y-checklist.md` 与 `docs/three-shell-external-validation.md`。
