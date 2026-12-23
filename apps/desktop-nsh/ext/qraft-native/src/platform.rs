@@ -122,6 +122,131 @@ pub fn save_snapshot(snapshot: WindowSnapshot) -> Result<(), String> {
     Ok(())
 }
 
+/// 系统高对比配色（Windows Contrast Themes / forced-colors）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemContrast {
+    pub active: bool,
+    pub window: String,
+    pub text: String,
+    pub highlight: String,
+    pub highlight_text: String,
+    pub disabled: String,
+    pub button: String,
+    pub button_text: String,
+    pub link: String,
+}
+
+impl SystemContrast {
+    fn inactive() -> Self {
+        Self {
+            active: false,
+            window: String::new(),
+            text: String::new(),
+            highlight: String::new(),
+            highlight_text: String::new(),
+            disabled: String::new(),
+            button: String::new(),
+            button_text: String::new(),
+            link: String::new(),
+        }
+    }
+}
+
+/// 高对比预设：便于截图 / 自动化走查，不修改整机主题。
+pub fn contrast_preset(name: &str) -> Option<SystemContrast> {
+    let (window, text, highlight, highlight_text, disabled, button, button_text, link) = match name
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "black" | "night-sky" | "nightsky" => (
+            "#000000", "#ffffff", "#d6b4fd", "#2b2b2b", "#a6a6a6", "#000000", "#ffffff", "#8080ff",
+        ),
+        "aquatic" => (
+            "#202020", "#ffffff", "#8ee3f0", "#263b50", "#a6a6a6", "#202020", "#ffffff", "#75e9fc",
+        ),
+        "desert" => (
+            "#fffaef", "#3d3d3d", "#903909", "#fff5e3", "#6d6d6d", "#fffaef", "#3d3d3d", "#1c5e75",
+        ),
+        "dusk" => (
+            "#2d3236", "#ffffff", "#a1bfde", "#212d3b", "#a6a6a6", "#2d3236", "#ffffff", "#70ebde",
+        ),
+        _ => return None,
+    };
+    Some(SystemContrast {
+        active: true,
+        window: window.to_owned(),
+        text: text.to_owned(),
+        highlight: highlight.to_owned(),
+        highlight_text: highlight_text.to_owned(),
+        disabled: disabled.to_owned(),
+        button: button.to_owned(),
+        button_text: button_text.to_owned(),
+        link: link.to_owned(),
+    })
+}
+
+/// 读取当前系统高对比配色；未开启高对比时返回 `active=false`。
+pub fn system_contrast() -> SystemContrast {
+    if let Ok(name) = std::env::var("QRAFT_NSH_HIGH_CONTRAST")
+        && let Some(preset) = contrast_preset(&name)
+    {
+        return preset;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Graphics::Gdi::GetSysColor;
+        use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SPI_GETHIGHCONTRAST, SystemParametersInfoW,
+        };
+
+        let mut contrast = HIGHCONTRASTW {
+            cbSize: u32::try_from(std::mem::size_of::<HIGHCONTRASTW>()).unwrap_or(0),
+            dwFlags: 0,
+            lpszDefaultScheme: std::ptr::null_mut(),
+        };
+        // SAFETY: the API fills the HIGHCONTRASTW whose size `cbSize` reports.
+        let read = unsafe {
+            SystemParametersInfoW(
+                SPI_GETHIGHCONTRAST,
+                contrast.cbSize,
+                (&raw mut contrast).cast(),
+                0,
+            )
+        } != 0;
+        if read && contrast.dwFlags & HCF_HIGHCONTRASTON != 0 {
+            let color = |index: i32| {
+                // SAFETY: GetSysColor is a read-only query for a standard COLOR_* index.
+                let packed = unsafe { GetSysColor(index) };
+                format!(
+                    "#{:02x}{:02x}{:02x}",
+                    packed & 0xff,
+                    (packed >> 8) & 0xff,
+                    (packed >> 16) & 0xff
+                )
+            };
+            return SystemContrast {
+                active: true,
+                window: color(5),
+                text: color(8),
+                highlight: color(13),
+                highlight_text: color(14),
+                disabled: color(17),
+                button: color(15),
+                button_text: color(18),
+                link: color(26),
+            };
+        }
+    }
+    SystemContrast::inactive()
+}
+
+/// JSON 形式供 TSX 主题构建使用。
+pub fn system_contrast_json() -> String {
+    serde_json::to_string(&system_contrast()).unwrap_or_else(|_| r#"{"active":false}"#.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +257,18 @@ mod tests {
         assert_eq!((entry.width, entry.height), (1200., 800.));
         assert!(entry.visible);
         assert!(!entry.maximized);
+    }
+
+    #[test]
+    fn contrast_presets_expose_all_system_colors() {
+        let night = contrast_preset("night-sky").expect("night sky preset");
+        assert!(night.active);
+        assert_eq!(night.window, "#000000");
+        assert_eq!(night.text, "#ffffff");
+        assert_eq!(night.highlight, "#d6b4fd");
+        assert_eq!(night.highlight_text, "#2b2b2b");
+        assert!(contrast_preset("unknown").is_none());
+        let json = serde_json::to_string(&night).expect("json");
+        assert!(json.contains("\"highlightText\":\"#2b2b2b\""));
     }
 }

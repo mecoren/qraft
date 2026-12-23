@@ -6081,6 +6081,9 @@ pub fn apply_theme(cx: &mut gpui::App, palette: PaletteId) {
     if let Some(color) = theme::token(palette, "scrollbar-slider-bg") {
         t.scrollbar = color;
     }
+    if let Some(contrast) = crate::platform::system_contrast() {
+        theme::apply_high_contrast(t, &contrast);
+    }
     gpui::base::Theme::global_mut(cx).scrollbar = scrollbar_theme(palette);
     Theme::sync_base(cx);
 }
@@ -6158,8 +6161,12 @@ pub fn test_shared(dir: &std::path::Path) -> ShellShared {
 mod tests {
     //! 壳层路由/侧栏宽度/快捷键/设置浮层的无头断言；prefs 与窗口态都注入临时目录。
 
+    use gpui::component::ActiveTheme as _;
     use gpui::test::TestWindowExt as _;
-    use gpui::{AppContext as _, Entity, TestAppContext, WindowHandle, point, px, size};
+    use gpui::{
+        AppContext as _, Entity, EntityInputHandler as _, TestAppContext, WindowHandle, point, px,
+        size,
+    };
 
     use super::{
         AboutSection, HistoryRow, OVERLAY_MARGIN, Overlay, OverlayCorner, OverlayRect, QraftShell,
@@ -7827,6 +7834,60 @@ mod tests {
             assert_eq!(shell.read(cx).search_query(), "base64");
             assert!(window.try_find("tool-base64_codec").is_some());
             assert!(window.try_find("tool-json_formatter").is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn sidebar_search_commits_ime_composition(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let input = cx.update(|cx| shell.read(cx).search_input().clone());
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let focus = shell.read(cx).search_handle(cx);
+            window.focus(&focus, cx);
+            input.update(cx, |input, cx| {
+                input.replace_and_mark_text_in_range(None, "nihao", Some(5..5), window, cx);
+            });
+        });
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                shell.read(cx).search_query(),
+                "",
+                "未上屏的 IME 组合文本不应写入查询值"
+            );
+            input.update(cx, |input, cx| {
+                input.replace_text_in_range(None, "你好", window, cx);
+            });
+            assert_eq!(input.read(cx).value().as_ref(), "你好");
+        });
+        cx.run_until_parked();
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(shell.read(cx).search_query(), "你好");
+        });
+    }
+
+    #[gpui::test]
+    fn high_contrast_system_colors_apply_to_shell(cx: &mut TestAppContext) {
+        let Some(contrast) = crate::platform::system_contrast() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, _shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let theme = cx.theme();
+            assert_eq!(theme.background, contrast.window);
+            assert_eq!(theme.foreground, contrast.text);
+            assert_eq!(theme.primary, contrast.highlight);
+            assert_eq!(theme.border, contrast.text);
+            assert!(window.try_find("welcome-page").is_some());
         });
     }
 

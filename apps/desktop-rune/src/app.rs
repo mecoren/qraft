@@ -142,6 +142,8 @@ pub struct ThemeCache {
     pub dark: bool,
     pub accent: Option<rune::Color>,
     pub translucent: bool,
+    pub increased_contrast: bool,
+    pub contrast: Option<rune::SystemContrast>,
     pub theme: Theme,
     pub kit: rune_kit::Kit,
 }
@@ -2774,25 +2776,34 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         app.applied_scale.set(scale);
     }
     let translucent = cx.window_backdrop().is_active();
+    let increased_contrast = cx.system_increased_contrast();
+    let system_contrast = cx.system_contrast();
     let mut cache = app.theme_cache.borrow_mut();
     let rebuild = cache.as_ref().is_none_or(|previous| {
         previous.palette != app.palette
             || previous.dark != system_dark
             || previous.accent != app.custom_accent
             || previous.translucent != translucent
+            || previous.increased_contrast != increased_contrast
+            || previous.contrast != system_contrast
     });
     if rebuild {
         *cache = None;
     }
     let current = cache.get_or_insert_with(|| {
         let mut theme = app.theme(system_dark);
+        if let Some(contrast) = system_contrast {
+            theme.apply_system_contrast(contrast);
+        }
         theme.translucent = translucent;
         ThemeCache {
             palette: app.palette,
             dark: system_dark,
             accent: app.custom_accent,
             translucent,
-            kit: theme.kit(),
+            increased_contrast,
+            contrast: system_contrast,
+            kit: theme.kit_accessible(increased_contrast, system_contrast.map(|c| c.highlight)),
             theme,
         }
     });

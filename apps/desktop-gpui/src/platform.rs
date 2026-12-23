@@ -4,7 +4,134 @@
 //! 起）。在 build 22000 上请求 Mica 会留下未填充的透明表面，因此与 Argus 同口径
 //! 先探测系统版本，不满足时回退不透明背景。
 
-use gpui::WindowBackgroundAppearance;
+use gpui::{Hsla, WindowBackgroundAppearance};
+
+/// 系统高对比配色（Windows Contrast Themes / forced-colors）。
+#[derive(Clone, Copy, Debug)]
+pub struct SystemContrast {
+    pub window: Hsla,
+    pub text: Hsla,
+    pub highlight: Hsla,
+    pub highlight_text: Hsla,
+    pub disabled: Hsla,
+    pub button: Hsla,
+    pub button_text: Hsla,
+    pub link: Hsla,
+}
+
+fn rgb_hex(value: u32) -> Hsla {
+    gpui::rgb(value).into()
+}
+
+/// 高对比预设：供测试 / 截图强制进入高对比外观，不修改整机主题。
+pub fn contrast_preset(name: &str) -> Option<SystemContrast> {
+    let (window, text, highlight, highlight_text, disabled, button, button_text, link) =
+        match name.to_ascii_lowercase().as_str() {
+            "black" | "night-sky" | "nightsky" => (
+                0x0000_0000,
+                0x00FF_FFFF,
+                0x00D6_B4FD,
+                0x002B_2B2B,
+                0x00A6_A6A6,
+                0x0000_0000,
+                0x00FF_FFFF,
+                0x0080_80FF,
+            ),
+            "aquatic" => (
+                0x0020_2020,
+                0x00FF_FFFF,
+                0x008E_E3F0,
+                0x0026_3B50,
+                0x00A6_A6A6,
+                0x0020_2020,
+                0x00FF_FFFF,
+                0x0075_E9FC,
+            ),
+            "desert" => (
+                0x00FF_FAEF,
+                0x003D_3D3D,
+                0x0090_3909,
+                0x00FF_F5E3,
+                0x006D_6D6D,
+                0x00FF_FAEF,
+                0x003D_3D3D,
+                0x001C_5E75,
+            ),
+            "dusk" => (
+                0x002D_3236,
+                0x00FF_FFFF,
+                0x00A1_BFDE,
+                0x0021_2D3B,
+                0x00A6_A6A6,
+                0x002D_3236,
+                0x00FF_FFFF,
+                0x0070_EBDE,
+            ),
+            _ => return None,
+        };
+    Some(SystemContrast {
+        window: rgb_hex(window),
+        text: rgb_hex(text),
+        highlight: rgb_hex(highlight),
+        highlight_text: rgb_hex(highlight_text),
+        disabled: rgb_hex(disabled),
+        button: rgb_hex(button),
+        button_text: rgb_hex(button_text),
+        link: rgb_hex(link),
+    })
+}
+
+/// 读取当前系统高对比配色；未开启高对比时返回 `None`。
+pub fn system_contrast() -> Option<SystemContrast> {
+    if let Ok(name) = std::env::var("QRAFT_GPUI_HIGH_CONTRAST")
+        && let Some(preset) = contrast_preset(&name)
+    {
+        return Some(preset);
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Graphics::Gdi::GetSysColor;
+        use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SPI_GETHIGHCONTRAST, SystemParametersInfoW,
+        };
+
+        let mut contrast = HIGHCONTRASTW {
+            cbSize: u32::try_from(std::mem::size_of::<HIGHCONTRASTW>()).unwrap_or(0),
+            dwFlags: 0,
+            lpszDefaultScheme: std::ptr::null_mut(),
+        };
+        // SAFETY: SPI_GETHIGHCONTRAST fills the HIGHCONTRASTW whose size `cbSize` reports.
+        let read = unsafe {
+            SystemParametersInfoW(
+                SPI_GETHIGHCONTRAST,
+                contrast.cbSize,
+                (&raw mut contrast).cast(),
+                0,
+            )
+        } != 0;
+        if read && contrast.dwFlags & HCF_HIGHCONTRASTON != 0 {
+            let color = |index: i32| {
+                // SAFETY: GetSysColor is a read-only query for a standard COLOR_* index.
+                let packed = unsafe { GetSysColor(index) };
+                let rgb =
+                    (packed & 0xff) << 16 | ((packed >> 8) & 0xff) << 8 | ((packed >> 16) & 0xff);
+                rgb_hex(rgb)
+            };
+            return Some(SystemContrast {
+                window: color(5),
+                text: color(8),
+                highlight: color(13),
+                highlight_text: color(14),
+                disabled: color(17),
+                button: color(15),
+                button_text: color(18),
+                link: color(26),
+            });
+        }
+    }
+    None
+}
 
 /// 让 Mica 背景跟随应用调色板（而不是系统明暗）。
 ///
@@ -242,5 +369,14 @@ mod tests {
         assert!(!composition_length_is_active(0));
         assert!(!composition_length_is_active(-1));
         assert!(composition_length_is_active(2));
+    }
+
+    #[test]
+    fn contrast_presets_cover_system_palette() {
+        let night = super::contrast_preset("night-sky").expect("night sky preset");
+        assert_eq!(night.window, gpui::rgb(0x0000_0000).into());
+        assert_eq!(night.text, gpui::rgb(0x00FF_FFFF).into());
+        assert_eq!(night.highlight, gpui::rgb(0x00D6_B4FD).into());
+        assert!(super::contrast_preset("unknown").is_none());
     }
 }

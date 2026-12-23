@@ -59,5 +59,8 @@
 | 侧栏 `role=navigation` + aria_label「工具导航」、标题栏最小化/最大化/关闭可读名称 | `ui::shell::tests::sidebar_and_titlebar_expose_accessible_names` | 同上全量 |
 | Windows 真实 UIA 树自动走查（非 NVDA）：AccessKit → UIAutomationClient，节点/交互可读名称断言 | `scripts/gpui-a11y.ps1`（2026-12-23 第 62 轮 release 重建后：nodes=65 / interactive=64 / unnamedInteractive=0 / passed=True，`dist/gpui-a11y-r62.json`；脚本改为 RootElement 按 PID 重试，规避启动慢时 FromHandle 早于 AccessKit 树就绪） | release 执行 |
 | IME 合成长度判定纯函数（`GCS_COMPSTR` 字节长度 >0 视为合成中） | `platform::tests::ime_composition_length_maps_to_active`；真实拼音候选窗与 I1–I5 仍待真机执行 | 同上全量 |
+| 系统高对比主题（第 64 轮） | `platform::system_contrast()`（`SPI_GETHIGHCONTRAST` + `GetSysColor`）→ `theme::apply_high_contrast` 覆盖 Theme/legacy tokens；`QRAFT_GPUI_HIGH_CONTRAST=night-sky` 实跑壳体主题断言 | `high_contrast_theme_uses_system_colors_and_meets_wcag`、`high_contrast_system_colors_apply_to_shell`、`contrast_presets_cover_system_palette` |
+| IME 组合/提交（第 64 轮） | `replace_and_mark_text_in_range` Preedit 不写查询值 → `replace_text_in_range(None,"你好")` 提交后查询值更新；真实候选窗与 I1–I5 仍待真机执行 | `ui::shell::tests::sidebar_search_commits_ime_composition` |
+| 字号/缩放（第 64 轮复核） | 5 档字号 × 5 档字重落到 rem/权重；`font_scale_and_weight_prefs_apply_to_rem_and_weight` 通过 | `cargo test --locked` 690 passed |
 
 > 结论：自动断言通过 ≠ NVDA/IME 真机通过；A1–A6、I1–I5 仍按第 4 节待外部环境执行。

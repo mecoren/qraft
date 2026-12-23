@@ -1482,6 +1482,102 @@ fn settings_overlay_is_modal_traps_focus_and_escape_closes() {
 }
 
 #[test]
+fn sidebar_search_commits_ime_composition() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-sidebar-ime-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    let (x, y) = runtime.find("input").expect("sidebar search input");
+    runtime.pointer_move(x, y);
+    runtime.pointer_down(x, y);
+    runtime.pointer_up(x, y);
+    runtime.frame(0.0);
+    assert_eq!(runtime.presented_focus_key(), Some("input"));
+
+    runtime.ime(rune::Ime::Preedit("nihao".into(), Some((5, 5)), Vec::new()));
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        assert!(
+            app.sidebar_query.text.is_empty(),
+            "未上屏的组合文本不应写入查询值: {}",
+            app.sidebar_query.text
+        );
+    });
+
+    runtime.ime(rune::Ime::Commit("你好".into()));
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        assert_eq!(app.sidebar_query.text, "你好");
+    });
+    assert_eq!(runtime.presented_focus_key(), Some("input"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn app_view_tracks_system_contrast_and_increased_contrast() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-contrast-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    let contrast = rune::SystemContrast {
+        window: rune::theme::hex("#000000").expect("black"),
+        text: rune::theme::hex("#FFFFFF").expect("white"),
+        highlight: rune::theme::hex("#FFFF00").expect("yellow"),
+        highlight_text: rune::theme::hex("#000000").expect("black"),
+        disabled: rune::theme::hex("#C0C0C0").expect("gray"),
+        button: rune::theme::hex("#101010").expect("button"),
+        button_text: rune::theme::hex("#FFFFFF").expect("button text"),
+        link: rune::theme::hex("#00FFFF").expect("cyan"),
+    };
+
+    runtime.set_system_increased_contrast(true);
+    runtime.set_system_contrast(Some(contrast));
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        let cache = app.theme_cache.borrow();
+        let cache = cache.as_ref().expect("theme cache");
+        assert!(cache.increased_contrast);
+        assert_eq!(cache.contrast, Some(contrast));
+        assert!(!cache.theme.light);
+        assert_eq!(cache.theme.background.hex(), "#000000ff");
+        assert_eq!(cache.theme.foreground.hex(), "#ffffffff");
+        assert_eq!(cache.theme.primary.hex(), "#ffff00ff");
+        assert!(cache.kit.is_increased_contrast());
+        assert_eq!(cache.kit.forced, Some(contrast.highlight));
+        assert_eq!(cache.kit.c.border_base.hex(), "#ffffffff");
+    });
+
+    runtime.set_system_increased_contrast(false);
+    runtime.set_system_contrast(None);
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        let cache = app.theme_cache.borrow();
+        let cache = cache.as_ref().expect("theme cache");
+        assert!(!cache.increased_contrast);
+        assert!(cache.contrast.is_none());
+        assert!(!cache.kit.is_increased_contrast());
+        assert!(cache.kit.forced.is_none());
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn update_modal_is_modal_and_restores_focus_on_escape() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-update-modal-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);

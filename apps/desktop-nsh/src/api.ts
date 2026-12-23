@@ -300,6 +300,19 @@ export interface TextFilePayload {
   mtimeMs: number;
 }
 
+/** Windows 高对比 / forced-colors 的系统配色（`#rrggbb`）。 */
+export interface SystemContrast {
+  active: boolean;
+  window: string;
+  text: string;
+  highlight: string;
+  highlightText: string;
+  disabled: string;
+  button: string;
+  buttonText: string;
+  link: string;
+}
+
 let cachedBoot: BootstrapData | null = null;
 
 /** 启动引导数据（同步一次，模块级缓存）。 */
@@ -308,6 +321,30 @@ export function boot(): BootstrapData {
     cachedBoot = JSON.parse(Qraft.bootstrap()) as BootstrapData;
   }
   return cachedBoot;
+}
+
+let cachedContrast: SystemContrast | null = null;
+
+/** 系统高对比配色（同步一次，模块级缓存；未开启时 active=false）。 */
+export function systemContrast(): SystemContrast {
+  if (!cachedContrast) {
+    try {
+      cachedContrast = JSON.parse(Qraft.systemContrast()) as SystemContrast;
+    } catch {
+      cachedContrast = {
+        active: false,
+        window: "",
+        text: "",
+        highlight: "",
+        highlightText: "",
+        disabled: "",
+        button: "",
+        buttonText: "",
+        link: "",
+      };
+    }
+  }
+  return cachedContrast;
 }
 
 /** 异步 JSON 路由：请求体序列化，响应解析；原生错误原样抛出。 */

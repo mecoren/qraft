@@ -44,3 +44,10 @@
 
 外部验证门禁：`node scripts/check-three-shell-external.mjs` 保持 `nvda-nsh` / `ime-nsh` 为 BLOCKED，
 未写成已通过。
+
+## 第 64 轮自动化补充（2026-12-23）
+
+- 系统高对比：`ext/qraft-native/src/platform.rs` 新增 `systemContrast()`（Windows `SPI_GETHIGHCONTRAST` + `GetSysColor`，支持 `QRAFT_NSH_HIGH_CONTRAST=night-sky` 预设）；`src/theme.ts` `highContrastTokens` 映射全部语义 token 并在 `applyThemeTokens` 同时覆盖 light/dark；`App.test.tsx` 的 `high contrast tokens follow system colors and meet wcag thresholds` 与强制高对比根背景用例通过。
+- IME 组合/提交：`App.test.tsx` `sidebar search commits IME composition and stays focused` 通过（`app.compose` Preedit 不写查询值 → Enter 提交「你好」并保持焦点）。
+- 缩放：5 档字号/字重与 `setFontScale` 回归仍在 `nsh test` 326 全量中通过。
+- 结论：本地自动化 A 证据补齐；NVDA 与真实 Microsoft 拼音真机走查仍为外部 BLOCKED（外部验证表状态不变）。

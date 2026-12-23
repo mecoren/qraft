@@ -18,12 +18,12 @@
 | rune-mac-linux   | Rune 平台矩阵                  | BLOCKED | `apps/desktop-rune/scripts/package.mjs`                   | 只发 Windows x64；缺 macOS/Linux runner 与跨平台 rune 快照             |
 | nvda-tauri       | Tauri 屏幕阅读器               | BLOCKED | `prd/gpui-migration/evidence/a11y-ime-checklist.md`       | 无 NVDA 2024.4+ / 讲述人真机走查                                       |
 | nvda-gpui        | GPUI 屏幕阅读器                | BLOCKED | `prd/gpui-migration/evidence/a11y-ime-checklist.md`       | 清单状态仍为“未执行”；AccessKit 全树未验收                             |
-| ime-gpui         | GPUI 中文 IME                  | BLOCKED | `prd/gpui-migration/evidence/a11y-ime-checklist.md`       | 无 Microsoft 拼音真机组合输入走查                                      |
+| ime-gpui         | GPUI 中文 IME                  | BLOCKED | `prd/gpui-migration/77-round64-verification.md`           | 第 64 轮自动化 Preedit/Commit 与系统高对比通过；真实 Microsoft 拼音真机组合输入走查未执行 |
 | nvda-rune        | Rune 屏幕阅读器                | BLOCKED | —                                                         | 无 NVDA + Accessibility Insights 走查；140 处 role/label 仅静态审计    |
-| ime-rune         | Rune 中文 IME                  | BLOCKED | —                                                         | 无中文输入法真机验证                                                   |
+| ime-rune         | Rune 中文 IME                  | BLOCKED | `prd/rune-migration/64-round64-verification.md`           | 第 64 轮自动化 Ime::Preedit/Commit 与强制配色通过；真实中文输入法真机验证未执行 |
 | nvda-nsh         | NSH 屏幕阅读器                 | BLOCKED | `prd/nsh-migration/11-a11y-checklist.md`                  | 无 NVDA 2024.4+ 真机走查；第 61 轮已补全 role/accessibilityState/焦点环静态接线与清单 |
-| ime-nsh          | NSH 中文 IME                   | BLOCKED | `prd/nsh-migration/11-a11y-checklist.md`                  | 无 Microsoft 拼音真机组合输入走查（仅 Windows x64）                    |
-| nsh-release-closure | NSH 安装器/更新闭环         | BLOCKED | —                                                         | 本机无 NSIS/Inno 安装器产物与静默安装冒烟（CI release workflow 构建 NSIS）；`nsh.json` 已配置 `updater.publicKey` 且本地签名清单/资产校验通过，但 CI 仓库 Secret 注入后真实 Release 下载→验签→安装→重启未端到端执行 |
+| ime-nsh          | NSH 中文 IME                   | BLOCKED | `prd/nsh-migration/15-round64-verification.md`            | 第 64 轮 `app.compose` Preedit→Enter 提交与系统高对比通过；真实 Microsoft 拼音真机走查未执行（仅 Windows x64） |
+| nsh-release-closure | NSH 安装器/更新闭环         | BLOCKED | `prd/nsh-migration/15-round64-verification.md`            | 第 64 轮新增本地 NSIS Setup 17,199,487 B 并纳入 SHA256SUMS；安装器未签名、未做静默安装冒烟，真实 Release 下载→验签→安装→重启未端到端执行 |
 
 ## 1. Windows 签名与更新验签
 

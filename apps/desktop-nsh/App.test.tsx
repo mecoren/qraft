@@ -3,7 +3,7 @@ import { expect, open, test } from "nsh/test";
 
 import { PALETTE_PRESETS } from "./src/palettes";
 import { applySyncedPrefs, shell } from "./src/state";
-import { contrastRatio, paletteTokens } from "./src/theme";
+import { contrastRatio, highContrastTokens, paletteTokens } from "./src/theme";
 import {
   bracketMarks,
   editorDiagnostics,
@@ -1331,7 +1331,7 @@ test("editor guards binary files and previews markdown split", async () => {
   await app.press("id:editor-new");
   await app.waitFor("id:editor-workspace");
   await app.clear("id:editor-workspace");
-  await app.type("id:editor-workspace", "preview");
+  await app.paste("id:editor-workspace", { text: "preview" });
   await app.press("id:editor-format-trigger");
   await app.waitFor("id:editor-format-popover");
   await app.press("id:editor-language-trigger");
@@ -1360,4 +1360,48 @@ test("markdown save detects external modification and reloads from disk", async 
   await app.press("id:markdown-conflict-reload");
   await app.waitUntil(() => app.texts().some((text) => text.includes("External change")));
   await deleteTempFixture(mdPath);
+});
+
+test("sidebar search commits IME composition and stays focused", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.compose("id:sidebar-search", "nihao");
+  expect(app.value("id:sidebar-search") ?? "").toBe("");
+  expect(app.shows("id:sidebar-search")).toBe(true);
+  await app.compose("id:sidebar-search", "你好");
+  await app.keyboard.press("Enter");
+  await app.waitUntil(() => (app.value("id:sidebar-search") ?? "") === "你好");
+  expect(app.value("id:sidebar-search")).toBe("你好");
+});
+
+test("high contrast tokens follow system colors and meet wcag thresholds", () => {
+  const tokens = highContrastTokens({
+    active: true,
+    window: "#000000",
+    text: "#ffffff",
+    highlight: "#ffff00",
+    highlightText: "#000000",
+    disabled: "#c0c0c0",
+    button: "#101010",
+    buttonText: "#ffffff",
+    link: "#00ffff",
+  });
+  expect(tokens.background).toBe("#000000ff");
+  expect(tokens.foreground).toBe("#ffffffff");
+  expect(tokens.border).toBe("#ffffffff");
+  expect(tokens.primary).toBe("#ffff00ff");
+  expect(contrastRatio(tokens.foreground, tokens.background)).toBeGreaterThanOrEqual(7);
+  expect(contrastRatio(tokens["muted-foreground"], tokens.background)).toBeGreaterThanOrEqual(4.5);
+  expect(contrastRatio(tokens.primary, tokens["primary-foreground"])).toBeGreaterThanOrEqual(4.5);
+  expect(contrastRatio(tokens["sidebar-primary"], tokens["sidebar-primary-foreground"])).toBeGreaterThanOrEqual(4.5);
+  expect(contrastRatio(tokens.ring, tokens.background)).toBeGreaterThanOrEqual(3);
+});
+
+test("high contrast system colors reach the app root when forced", async () => {
+  const contrast = JSON.parse(Qraft.systemContrast()) as { active: boolean };
+  if (!contrast.active) return;
+  const app = await open("./App.tsx", DESKTOP);
+  await app.waitUntil(() =>
+    (app.viewStyle("id:app-root")?.backgroundColor ?? "").toLowerCase().startsWith("#000000"),
+  );
+  expect((app.viewStyle("id:app-root")?.backgroundColor ?? "").toLowerCase()).toContain("#000000");
 });

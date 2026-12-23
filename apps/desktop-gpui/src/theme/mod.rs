@@ -522,6 +522,88 @@ pub fn palette_shadow() -> Vec<gpui::BoxShadow> {
     ]
 }
 
+/// 把系统高对比配色应用到 gpui-component Theme（含颜色与遗留 tokens）。
+pub fn apply_high_contrast(
+    t: &mut gpui::component::Theme,
+    contrast: &crate::platform::SystemContrast,
+) {
+    let c = contrast;
+    t.background = c.window;
+    t.foreground = c.text;
+    t.popover = c.window;
+    t.popover_foreground = c.text;
+    t.primary = c.highlight;
+    t.primary_foreground = c.highlight_text;
+    t.button_primary = c.highlight;
+    t.button_primary_hover = c.highlight;
+    t.button_primary_active = c.highlight;
+    t.button_primary_foreground = c.highlight_text;
+    t.secondary = c.button;
+    t.secondary_foreground = c.button_text;
+    t.muted = c.button;
+    t.muted_foreground = c.disabled;
+    t.accent = c.highlight;
+    t.accent_foreground = c.highlight_text;
+    t.border = c.text;
+    t.input = c.text;
+    t.ring = c.highlight;
+    t.danger = c.link;
+    t.danger_foreground = c.window;
+    t.success = c.text;
+    t.warning = c.text;
+    t.info = c.link;
+    t.sidebar = c.window;
+    t.sidebar_foreground = c.text;
+    t.sidebar_accent = c.highlight;
+    t.sidebar_accent_foreground = c.highlight_text;
+    t.sidebar_border = c.text;
+    t.sidebar_primary = c.highlight;
+    t.sidebar_primary_foreground = c.highlight_text;
+    t.title_bar = c.window;
+    t.title_bar_border = c.text;
+    t.scrollbar = c.text;
+    t.secondary_hover = c.highlight;
+    t.secondary_active = c.highlight;
+    t.list_hover = c.highlight;
+    t.list_active = c.highlight;
+    t.list_active_border = c.text;
+    t.caret = c.text;
+    t.selection = c.highlight;
+
+    t.tokens.background = c.window.into();
+    t.tokens.foreground = c.text.into();
+    t.tokens.popover = c.window.into();
+    t.tokens.popover_foreground = c.text.into();
+    t.tokens.primary = c.highlight.into();
+    t.tokens.primary_foreground = c.highlight_text.into();
+    t.tokens.button_primary = c.highlight.into();
+    t.tokens.button_primary_foreground = c.highlight_text.into();
+    t.tokens.secondary = c.button.into();
+    t.tokens.secondary_foreground = c.button_text.into();
+    t.tokens.muted = c.button.into();
+    t.tokens.muted_foreground = c.disabled.into();
+    t.tokens.accent = c.highlight.into();
+    t.tokens.accent_foreground = c.highlight_text.into();
+    t.tokens.border = c.text.into();
+    t.tokens.input = c.text.into();
+    t.tokens.ring = c.highlight.into();
+    t.tokens.danger = c.link.into();
+    t.tokens.danger_foreground = c.window.into();
+    t.tokens.success = c.text.into();
+    t.tokens.warning = c.text.into();
+    t.tokens.info = c.link.into();
+    t.tokens.sidebar = c.window.into();
+    t.tokens.sidebar_foreground = c.text.into();
+    t.tokens.sidebar_accent = c.highlight.into();
+    t.tokens.sidebar_accent_foreground = c.highlight_text.into();
+    t.tokens.sidebar_border = c.text.into();
+    t.tokens.sidebar_primary = c.highlight.into();
+    t.tokens.sidebar_primary_foreground = c.highlight_text.into();
+    t.tokens.title_bar = c.window.into();
+    t.tokens.title_bar_border = c.text.into();
+    t.tokens.scrollbar = c.text.into();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -561,6 +643,23 @@ mod tests {
     fn system_resolves_to_linear_light_or_dark() {
         assert_eq!(PaletteId::System.resolve(false), PaletteId::Daylight);
         assert_eq!(PaletteId::System.resolve(true), PaletteId::Obsidian);
+    }
+
+    #[test]
+    fn high_contrast_theme_uses_system_colors_and_meets_wcag() {
+        let contrast = crate::platform::contrast_preset("night-sky").expect("night sky");
+        let mut theme = gpui::component::Theme::default();
+        apply_high_contrast(&mut theme, &contrast);
+        assert_eq!(theme.background, contrast.window);
+        assert_eq!(theme.foreground, contrast.text);
+        assert_eq!(theme.border, contrast.text);
+        assert_eq!(theme.primary, contrast.highlight);
+        assert_eq!(theme.primary_foreground, contrast.highlight_text);
+        assert_eq!(theme.sidebar, contrast.window);
+        assert_eq!(theme.tokens.border.color, contrast.text);
+        assert!(relative_contrast(theme.foreground, theme.background) >= 7.0);
+        assert!(relative_contrast(theme.primary, theme.primary_foreground) >= 4.5);
+        assert!(relative_contrast(theme.ring, theme.background) >= 3.0);
     }
 
     #[test]

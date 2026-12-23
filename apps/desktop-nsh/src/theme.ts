@@ -7,6 +7,7 @@
 
 import { setTheme } from "nsh";
 
+import { systemContrast, type SystemContrast } from "./api";
 import { PALETTE_PRESETS, type PalettePreset } from "./palettes";
 import { FONT_MONO_FAMILY, FONT_SANS_FAMILY } from "./tokens";
 
@@ -276,6 +277,65 @@ export function paletteTokens(
   return accentTokens(dark ? DARK_TOKENS : LIGHT_TOKENS, dark, customAccent);
 }
 
+function opaqueHex(value: string, fallback: string): string {
+  const color = parseHex(value) ?? parseHex(fallback);
+  if (!color) return fallback;
+  return toHex({ ...color, a: 1 });
+}
+
+/**
+ * 把 Windows 高对比 / forced-colors 系统色映射为完整 NSH 语义 token。
+ * 强制配色下关闭半透明发丝线与装饰色：所有表面 / 边框 / 文本均取系统不透明色，
+ * 保证对比度不依赖主题预设，且焦点环使用系统 Highlight。
+ */
+export function highContrastTokens(contrast: SystemContrast): Record<string, string> {
+  const canvas = opaqueHex(contrast.window, "#000000");
+  const ink = opaqueHex(contrast.text, "#ffffff");
+  const highlight = opaqueHex(contrast.highlight, "#ffff00");
+  const highlightInk = opaqueHex(contrast.highlightText, "#000000");
+  const disabled = opaqueHex(contrast.disabled, "#c0c0c0");
+  const button = opaqueHex(contrast.button, "#000000");
+  const buttonInk = opaqueHex(contrast.buttonText, "#ffffff");
+  const link = opaqueHex(contrast.link, "#00ffff");
+  return {
+    background: canvas,
+    foreground: ink,
+    card: button,
+    "card-foreground": buttonInk,
+    popover: canvas,
+    "popover-foreground": ink,
+    primary: highlight,
+    "primary-foreground": highlightInk,
+    secondary: button,
+    "secondary-foreground": buttonInk,
+    muted: button,
+    "muted-foreground": ink,
+    accent: highlight,
+    "accent-foreground": highlightInk,
+    border: ink,
+    input: ink,
+    ring: highlight,
+    destructive: link,
+    "destructive-foreground": canvas,
+    warning: ink,
+    success: ink,
+    sidebar: canvas,
+    "sidebar-foreground": ink,
+    "sidebar-primary": highlight,
+    "sidebar-primary-foreground": highlightInk,
+    "sidebar-accent": highlight,
+    "sidebar-accent-foreground": highlightInk,
+    "sidebar-border": ink,
+    "sidebar-ring": highlight,
+    "ink-2": ink,
+    "ink-3": disabled,
+    "surface-2": button,
+    "accent-ink": link,
+    "card-hover-border": highlight,
+    "secondary-hover": highlight,
+  };
+}
+
 /** 把主题与字体族落到 NSH 主题（`setTheme`）；外观切换由 `setColorScheme` 驱动。 */
 export function applyThemeTokens(
   fontUi: string,
@@ -285,6 +345,9 @@ export function applyThemeTokens(
 ): void {
   const sans = fontUi.trim() || FONT_SANS_FAMILY;
   const mono = fontMono.trim() || FONT_MONO_FAMILY;
+  const contrast = systemContrast();
+  const light = contrast.active ? highContrastTokens(contrast) : paletteTokens(palette, false, customAccent);
+  const dark = contrast.active ? highContrastTokens(contrast) : paletteTokens(palette, true, customAccent);
   setTheme({
     cssVars: {
       theme: {
@@ -292,8 +355,8 @@ export function applyThemeTokens(
         "font-sans": sans,
         "font-mono": mono,
       },
-      light: paletteTokens(palette, false, customAccent),
-      dark: paletteTokens(palette, true, customAccent),
+      light,
+      dark,
     },
   });
 }

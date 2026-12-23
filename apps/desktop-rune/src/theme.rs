@@ -403,6 +403,102 @@ impl Theme {
         color.alpha(self.layer_base)
     }
 
+    /// 应用系统高对比 / 强制配色（Windows Contrast Themes / forced-colors）。
+    ///
+    /// 系统只给出有限语义色，这里覆盖应用自绘区域的主色与表面，避免 Continue/卡片仍使用
+    /// 低对比的装饰色；控件级边框与焦点环由 `kit_accessible` 同步为系统高对比色。
+    pub fn apply_system_contrast(&mut self, contrast: rune::SystemContrast) {
+        self.light = contrast.window.luminance() > 0.5;
+        self.translucent = false;
+        self.background = contrast.window;
+        self.foreground = contrast.text;
+        self.card = contrast.button;
+        self.popover = contrast.window;
+        self.sidebar = contrast.window;
+        self.sidebar_foreground = contrast.text;
+        self.sidebar_accent = contrast.highlight;
+        self.sidebar_accent_foreground = contrast.highlight_text;
+        self.sidebar_primary = contrast.highlight;
+        self.sidebar_border = contrast.text;
+        self.muted = contrast.button;
+        self.muted_foreground = contrast.text;
+        self.secondary = contrast.button;
+        self.surface_2 = contrast.button;
+        self.ink_2 = contrast.text;
+        self.ink_3 = contrast.disabled;
+        self.accent_ink = contrast.link;
+        self.accent = contrast.highlight;
+        self.accent_foreground = contrast.highlight_text;
+        self.primary = contrast.highlight;
+        self.primary_foreground = contrast.highlight_text;
+        self.border = contrast.text;
+        self.input = contrast.text;
+        self.ring = contrast.highlight;
+        self.destructive = contrast.link;
+        self.success = contrast.text;
+        self.warning = contrast.text;
+        self.info = contrast.link;
+        self.card_glow = Color::TRANSPARENT;
+        self.diff_add_line = contrast.highlight.alpha(0.24);
+        self.diff_add_emph = contrast.highlight.alpha(0.45);
+        self.diff_remove_line = contrast.link.alpha(0.24);
+        self.diff_remove_emph = contrast.link.alpha(0.45);
+        self.editor_selection_bg = contrast.highlight.alpha(0.35);
+        self.editor_line_highlight_bg = contrast.button;
+        self.scrollbar_slider = contrast.text;
+        self.hero_from = contrast.window;
+        self.hero_via = contrast.window;
+        self.hero_to = contrast.window;
+        self.hero_foreground = contrast.text;
+        self.logo_fg = contrast.text;
+        self.layer_base = 1.0;
+        self.layer_content = 0.0;
+    }
+
+    /// 构造 rune-kit 语义 token，并接入系统增加对比度 / 强制配色开关。
+    ///
+    /// `increased_contrast` 走 rune-kit 的提升对比度 token；`forced` 存在时控件改用
+    /// 2px 实线边框与系统高亮焦点环，匹配 Windows 高对比主题的可见性要求。
+    pub fn kit_accessible(&self, increased_contrast: bool, forced: Option<Color>) -> Kit {
+        let mut k = self.kit();
+        if increased_contrast {
+            k = k.increased_contrast();
+        }
+        if let Some(highlight) = forced {
+            let text = self.foreground;
+            k.forced = Some(highlight);
+            k.c.text_base = text;
+            k.c.text_strong = text;
+            k.c.text_weak = text;
+            k.c.text_muted = text;
+            k.c.text_faint = text;
+            k.c.icon_base = text;
+            k.c.icon_muted = text;
+            k.c.icon_faint = text;
+            k.c.icon_weaker = text;
+            k.c.border_muted = text;
+            k.c.border_weak = text;
+            k.c.border_base = text;
+            k.c.border_strong = text;
+            k.c.border_hover = highlight;
+            k.c.border_active = highlight;
+            k.c.border_disabled = text;
+            k.c.border_focus = highlight;
+            k.c.std_border = text;
+            k.c.bg_base = self.background;
+            k.c.bg_deep = self.background;
+            k.c.page = self.background;
+            k.c.layer_01 = self.card;
+            k.c.layer_02 = self.card;
+            k.c.layer_03 = self.card;
+            k.c.layer_04 = self.card;
+            k.c.surface_base = self.card;
+            k.c.surface_raised = self.card;
+            k.c.surface_float = self.background;
+        }
+        k
+    }
+
     /// 构造 rune-kit 语义 token，逐项映射到 Linear 色板与字体/圆角尺度。
     pub fn kit(&self) -> Kit {
         let light = self.light;
@@ -775,6 +871,38 @@ mod tests {
                 assert!(ratio >= 3.0, "{name}: {label} 对比度 {ratio:.2} 应 ≥3:1");
             }
         }
+    }
+
+    #[test]
+    fn system_contrast_override_and_accessible_kit_are_high_contrast() {
+        let contrast = rune::SystemContrast {
+            window: hex_color("#000000"),
+            text: hex_color("#FFFFFF"),
+            highlight: hex_color("#FFFF00"),
+            highlight_text: hex_color("#000000"),
+            disabled: hex_color("#C0C0C0"),
+            button: hex_color("#101010"),
+            button_text: hex_color("#FFFFFF"),
+            link: hex_color("#00FFFF"),
+        };
+        let mut theme = Theme::build(PaletteId::Obsidian, true, None);
+        theme.apply_system_contrast(contrast);
+        assert!(!theme.light);
+        assert_eq!(theme.background.hex(), "#000000ff");
+        assert_eq!(theme.foreground.hex(), "#ffffffff");
+        assert_eq!(theme.border.hex(), "#ffffffff");
+        assert_eq!(theme.primary.hex(), "#ffff00ff");
+        assert_eq!(theme.primary_foreground.hex(), "#000000ff");
+        assert!(relative_contrast(theme.foreground, theme.background) >= 7.0);
+
+        let kit = theme.kit_accessible(true, Some(contrast.highlight));
+        assert!(kit.is_increased_contrast());
+        assert_eq!(kit.forced, Some(contrast.highlight));
+        assert_eq!(kit.c.text_base.hex(), "#ffffffff");
+        assert_eq!(kit.c.text_muted.hex(), "#ffffffff");
+        assert_eq!(kit.c.border_base.hex(), "#ffffffff");
+        assert_eq!(kit.c.bg_base.hex(), "#000000ff");
+        assert_eq!(kit.c.bg_accent.hex(), "#ffff00ff");
     }
 
     #[test]

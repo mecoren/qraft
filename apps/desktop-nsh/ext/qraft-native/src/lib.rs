@@ -61,6 +61,11 @@ impl Qraft {
         bridge::bootstrap()
     }
 
+    /// 系统高对比配色（JSON）：`{"active":bool,"window":...,"text":...}`；未开启时 `active=false`。
+    pub fn system_contrast() -> String {
+        platform::system_contrast_json()
+    }
+
     /// 按扩展名选择默认工具 id（与 Tauri / GPUI 文件关联同口径）。
     pub fn route_tool(path: String) -> String {
         files::tool_for_path(std::path::Path::new(&path)).to_owned()

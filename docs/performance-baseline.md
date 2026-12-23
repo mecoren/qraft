@@ -546,3 +546,10 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 - release 产物沿用既往构建：GPUI 第 62 轮（exe 71,058,432 B / zip 25,263,776 B / SBOM 1052 组件），Rune 第 59 轮（exe 64,216,576 B / zip 25,732,248 B / Setup 19,496,863 B），NSH 第 62 轮（exe 58,064,384 B / zip 22,606,757 B / archive 34,212,695 B / SBOM 465 / `latest.json.sig`）。
 - 性能分项维持：GPUI P1 8.0（external 中位 262ms / firstFrame 272ms）、Rune P1 10.0（external 74ms / firstFrame 33.6ms）、NSH P1 6.0（410.3ms，300–600ms 档）；P2 RSS（76.6 / 68.46 / 84.71MB）与 P3 空闲 CPU（均 0%）不变。
 - 评分复算：Tauri 89.00 / GPUI **95.75**（+0.35）/ Rune **96.35**（+0.80）/ NSH **94.40**（+0.35）；外部 NVDA/IME、签名/公证与多平台资产仍为 BLOCKED 13。
+
+## 第 64 轮（2026-12-23）：可访问性与发行物复核（未重建 release，性能口径不变）
+
+- 源码改动：GPUI/Rune/NSH 补齐系统高对比接入（Windows `SPI_GETHIGHCONTRAST` + `GetSysColor` / Rune `cx.system_contrast`）与 IME 组合/提交自动化回归；测试计数 GPUI **690 passed ×2**、Rune **635 passed / 0 failed / 2 ignored ×2**、NSH ext **278 passed**、隔离 `nsh test` **326 passed**（一次受外部构建 77% 负载影响的既有编辑器键入用例单测隔离复跑通过）。
+- 发行物：GPUI 重打 Setup **18,302,127 B（17.45MiB，sha256 42493a91…350dd）**；NSH 新增 Setup **17,199,487 B（16.40MiB，sha256 733ed8fa…95994）**；两者已登记各自 SHA256SUMS 并通过 `check-gpui-release-assets` / `check-nsh-release-assets`。便携 exe/zip 沿用第 62/59 轮产物。
+- 性能读数：release 未重建，GPUI P1 262/272ms、Rune P1 74/33.6ms、NSH P1 410.3ms、P2/P3/P6 口径与第 62 轮一致；本轮复核时同机存在外部 `rustc` 构建（CPU 负载 30–77%），新测启动值波动大，仅作趋势记录不作定稿（`dist/nsh-perf-r64-*.json`）。
+- 评分复算：Tauri 89.00 / GPUI **95.90**（+0.15）/ Rune **96.50**（+0.15）/ NSH **94.55**（+0.15）；外部 NVDA/真机 IME、签名/公证与多平台资产仍为 BLOCKED 13。
