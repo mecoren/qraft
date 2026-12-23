@@ -74,6 +74,31 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
         .id("settings-panel")
         .test_support()
         .track_focus(shell.overlay_focus())
+        // 录制态临时挂载上下文：Tab / Shift+Tab 作为待录入快捷键处理，
+        // 否则会被 gpui-base Root 的焦点切换绑定消费。
+        .when(shell.capturing_shortcut().is_some(), |this| {
+            this.key_context(crate::state::actions::SHORTCUT_CAPTURE_CONTEXT)
+        })
+        .on_action(cx.listener(
+            |this: &mut QraftShell,
+             _: &crate::state::actions::CaptureShortcutTab,
+             window,
+             cx| {
+                if let Some(field) = this.capturing_shortcut() {
+                    this.set_shortcut(field, "Tab".to_string(), window, cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut QraftShell,
+             _: &crate::state::actions::CaptureShortcutTabPrev,
+             window,
+             cx| {
+                if let Some(field) = this.capturing_shortcut() {
+                    this.set_shortcut(field, "Shift+Tab".to_string(), window, cx);
+                }
+            },
+        ))
         .relative()
         .size_full()
         .flex()
@@ -94,6 +119,27 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
             }),
         )
         .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            // 录制快捷键时优先在捕获阶段处理：Esc 只取消录制（不关闭设置面板，
+            // 保留未保存的快捷键草稿），Tab 可作为普通按键录入而不移动焦点。
+            if let Some(field) = this.capturing_shortcut() {
+                cx.stop_propagation();
+                let key = event.keystroke.key.as_str();
+                if key == "escape" {
+                    this.cancel_shortcut_capture(cx);
+                } else if matches!(key, "backspace" | "delete")
+                    && !event.keystroke.modifiers.control
+                    && !event.keystroke.modifiers.alt
+                    && !event.keystroke.modifiers.shift
+                    && !event.keystroke.modifiers.platform
+                {
+                    this.set_shortcut(field, String::new(), window, cx);
+                } else if let Some(combo) =
+                    crate::ui::shell::combo_from_keystroke(&event.keystroke)
+                {
+                    this.set_shortcut(field, combo, window, cx);
+                }
+                return;
+            }
             if event.keystroke.key == "tab" {
                 cx.stop_propagation();
                 if event.keystroke.modifiers.shift {

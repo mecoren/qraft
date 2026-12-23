@@ -22,8 +22,8 @@ use gpui::component::{ActiveTheme, Icon, IndexPath, Theme, ThemeMode};
 use gpui::{
     Animation, AnimationExt as _, AnyWindowHandle, AppContext as _, Bounds, Context, Entity,
     Focusable, Hsla, InteractiveElement, IntoElement, ParentElement, Point, Render, Rgba,
-    StatefulInteractiveElement, Styled, Subscription, Window, WindowBounds, WindowOptions, div, px,
-    size,
+    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window, WindowBounds,
+    WindowOptions, div, px, size,
 };
 
 use crate::catalog::{self, Entry};
@@ -731,7 +731,10 @@ impl QraftShell {
             },
             |id| PaletteId::from_str(&id),
         );
-        let lang = Lang::from_code(&prefs.data().language);
+        // 共享 `config.json` 的 `general.language` 是 Tauri / GPUI 共同的真相源；
+        // 仅在缺失时回退 `prefs.json`，避免 Tauri 改英文后 GPUI 首启仍显示中文。
+        let config = load_user_config(&qraft_runtime::paths::config_path());
+        let lang = resolved_startup_language(&prefs.data().language, &config.general.language);
         let resolved_palette = palette.resolve(appearance_dark(window.appearance()));
         apply_theme(cx, resolved_palette);
         // 显式暗色调色板时同步 DWM 暗色，Mica 才不会透出亮底。
@@ -743,7 +746,6 @@ impl QraftShell {
         i18n::set_current(lang);
         crate::boot::startup::mark("shell:theme");
 
-        let config = load_user_config(&qraft_runtime::paths::config_path());
         crate::ui::tools::config::set_editor_font_size(config.editor.display.font_size);
         crate::state::actions::apply_config(cx, &config.shortcuts);
         // 自定义调色板启动时应用已保存的 accent；否则主题停留在生成物的默认蓝。
@@ -781,7 +783,7 @@ impl QraftShell {
                 .position(|item| item == &prefs.data().font_mono)
         });
         let language_items = vec!["简体中文".to_string(), "English".to_string()];
-        let language_index = usize::from(config.general.language == "en-US");
+        let language_index = usize::from(lang == Lang::EnUs);
 
         let font_sizes: Vec<String> = ["11", "12", "13", "14", "15", "16", "18"]
             .iter()
@@ -1973,7 +1975,6 @@ impl QraftShell {
         self.prefs.data().smart_detection
     }
 
-    #[allow(dead_code)] // 设置页（P2）接入前先保留接口
     pub fn set_smart_detection(
         &mut self,
         enabled: bool,
@@ -1987,6 +1988,9 @@ impl QraftShell {
         } else {
             self.clipboard_task = None;
             self.clipboard.clear();
+            self.clipboard_text.clear();
+            // Content 是 cached view：不刷新时关闭检测后建议条仍留在画面上。
+            self.refresh_region(RegionKind::Content, cx);
         }
         cx.notify();
     }
@@ -2372,53 +2376,34 @@ impl QraftShell {
             "pdf" => Some("pdf_editor"),
             "docx" | "docm" | "doc" | "xlsx" | "xlsm" | "xlsb" | "ods" | "pptx" | "pptm"
             | "ppt" => Some("office_editor"),
-            "md" | "markdown" => Some("markdown_editor"),
+            "md" | "markdown" | "mdx" => Some("markdown_editor"),
             _ => None,
         }
     }
 
-    /// 启动剪贴板轮询（1.5s 一次；内容变化才重新探测）。
+    /// 智能检测读取：启用时读一次剪贴板；之后仅在窗口重新激活时刷新
+    /// （与 Tauri 的 focus 触发一致，不做周期轮询，关闭态零剪贴板访问）。
     fn start_clipboard_watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::env::var_os("QRAFT_GPUI_CLIP_TRACE").is_some() {
             eprintln!("clipboard-watch: started");
         }
         self.clipboard_task = Some(cx.spawn_in(window, async move |this, async_cx| {
-            let mut last = String::new();
-            loop {
-                async_cx
-                    .background_executor()
-                    .timer(std::time::Duration::from_millis(1500))
-                    .await;
-                // 后台/最小化时跳过读取，避免无意义的剪贴板访问。
-                let active = this
-                    .read_with(async_cx, |shell, _| shell.window_active)
-                    .unwrap_or(true);
-                if !active {
-                    continue;
-                }
-                let executor = async_cx.background_executor().clone();
-                let text = executor
-                    .spawn(async { read_clipboard_text().unwrap_or_default() })
-                    .await;
-                if std::env::var_os("QRAFT_GPUI_CLIP_TRACE").is_some() {
-                    eprintln!("clipboard-watch: read {} chars", text.chars().count());
-                }
-                if text.is_empty() || text == last {
-                    continue;
-                }
-                last.clone_from(&text);
-                let detections = crate::logic::clipboard_detect::detect(&text);
-                let alive = this
-                    .update_in(async_cx, |this, _, cx| {
-                        this.clipboard = detections;
-                        this.clipboard_text = text;
-                        this.refresh_region(RegionKind::Content, cx);
-                    })
-                    .is_ok();
-                if !alive {
-                    break;
-                }
+            let executor = async_cx.background_executor().clone();
+            let text = executor
+                .spawn(async { read_clipboard_text().unwrap_or_default() })
+                .await;
+            if std::env::var_os("QRAFT_GPUI_CLIP_TRACE").is_some() {
+                eprintln!("clipboard-watch: read {} chars", text.chars().count());
             }
+            if text.is_empty() {
+                return;
+            }
+            let detections = crate::logic::clipboard_detect::detect(&text);
+            let _ = this.update_in(async_cx, |this, _, cx| {
+                this.clipboard = detections;
+                this.clipboard_text = text;
+                this.refresh_region(RegionKind::Content, cx);
+            });
         }));
     }
 
@@ -3569,7 +3554,8 @@ impl QraftShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> usize {
-        let needle = self.global_input.read(cx).value().to_string();
+        // 与搜索结果匹配保持一致：查询先 trim，替换文本保持原样。
+        let needle = self.global_input.read(cx).value().trim().to_string();
         let replacement = self.global_replace_input.read(cx).value().to_string();
         if needle.is_empty() {
             return 0;
@@ -3617,7 +3603,8 @@ impl QraftShell {
 
     /// 文本模式「全部替换」：替换当前文本编辑器缓冲区，并汇总文件/次数。
     pub fn replace_global(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let needle = self.global_input.read(cx).value().to_string();
+        // 与搜索结果匹配保持一致：查询先 trim，替换文本保持原样。
+        let needle = self.global_input.read(cx).value().trim().to_string();
         let replacement = self.global_replace_input.read(cx).value().to_string();
         if needle.is_empty() {
             return;
@@ -4022,7 +4009,9 @@ impl QraftShell {
             "tabSize" => "editor.display.tabSize",
             _ => return,
         };
-        if let Some(view) = self.tool_view.clone() {
+        // 文本编辑器可能被缓存但当前不在前台：按 tool_views 取实体，不能只看
+        // `tool_view`（否则在其它工具页改设置对编辑器无效）。
+        if let Some(view) = self.tool_views.get("text_editor").cloned() {
             let display = self.config.editor.display.clone();
             match key {
                 "indentationGuides" => view.update(cx, |view, cx| {
@@ -4039,6 +4028,15 @@ impl QraftShell {
                 }),
                 "minimap" => view.update(cx, |view, cx| {
                     view.editor_set_minimap(display.minimap, cx);
+                }),
+                "wordWrap" | "tabSize" | "insertSpaces" => view.update(cx, |view, cx| {
+                    view.editor_set_display_defaults(
+                        display.word_wrap,
+                        usize::try_from(display.tab_size).unwrap_or(2),
+                        display.insert_spaces,
+                        window,
+                        cx,
+                    );
                 }),
                 _ => {}
             }
@@ -5570,6 +5568,7 @@ fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::A
     Some(
         div()
             .id("clipboard-detect-bar")
+            .test_support()
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -5748,10 +5747,21 @@ const fn appearance_dark(appearance: gpui::WindowAppearance) -> bool {
     )
 }
 
+/// 启动语言：共享 `config.general.language` 优先（与 Tauri 同源），
+/// 仅当配置缺失/为空时回退 `prefs.json`。
+fn resolved_startup_language(prefs_language: &str, config_language: &str) -> Lang {
+    if config_language.trim().is_empty() {
+        Lang::from_code(prefs_language)
+    } else {
+        Lang::from_code(config_language)
+    }
+}
+
 /// 同步读取 `config.json`；解析失败回退默认值（写回仍走 runtime 的原子存储）。
 ///
-/// 读取后做一次**只读修补**：空语言 / 空 accent / 空快捷键 / 0 字号视为
-/// 未写入，回退到默认值，避免旧版或半写文件让设置页显示空字段。
+/// 读取后做一次**只读修补**：空语言 / 空 accent / 0 字号视为缺失，回退到默认值，
+/// 避免旧版或半写文件让设置页显示空字段。空快捷键与 `max_history = 0` 是用户
+/// 明确选择的禁用 / 不限制语义，原样保留（缺失字段由 serde 默认值补齐）。
 fn load_user_config(path: &std::path::Path) -> qraft_runtime::store::config::UserConfig {
     let Some(raw) = std::fs::read_to_string(path).ok() else {
         return normalize_user_config(qraft_runtime::store::config::UserConfig::default());
@@ -5766,13 +5776,8 @@ fn load_user_config(path: &std::path::Path) -> qraft_runtime::store::config::Use
 fn normalize_user_config(
     mut config: qraft_runtime::store::config::UserConfig,
 ) -> qraft_runtime::store::config::UserConfig {
-    use qraft_runtime::store::config::ShortcutBinding;
-
     if config.general.language.is_empty() {
         config.general.language = "zh-CN".to_string();
-    }
-    if config.general.max_history == 0 {
-        config.general.max_history = 100;
     }
     if config.general.font_size == 0 {
         config.general.font_size = 14;
@@ -5786,43 +5791,6 @@ fn normalize_user_config(
     if config.editor.display.tab_size == 0 {
         config.editor.display.tab_size = 2;
     }
-
-    let defaults = ShortcutBinding::default();
-    let shortcuts = &mut config.shortcuts;
-    macro_rules! fill {
-        ($field:ident) => {
-            if shortcuts.$field.is_empty() {
-                shortcuts.$field = defaults.$field.clone();
-            }
-        };
-    }
-    fill!(open_command_palette);
-    fill!(toggle_sidebar);
-    fill!(execute_tool);
-    fill!(clear_input);
-    fill!(copy_output);
-    fill!(toggle_settings);
-    fill!(switch_tool);
-    fill!(open_history);
-    fill!(search);
-    fill!(close_panel);
-    fill!(save_file);
-    fill!(global_search);
-    fill!(cycle_naming_case);
-    fill!(toggle_case);
-    fill!(new_file);
-    fill!(open_file);
-    fill!(save_all);
-    fill!(close_editor);
-    fill!(close_all_editors);
-    fill!(toggle_editor_sidebar);
-    fill!(next_tab);
-    fill!(previous_tab);
-    fill!(reopen_closed_tab);
-    fill!(navigate_edit_back);
-    fill!(navigate_edit_forward);
-    fill!(diff_prev_change);
-    fill!(diff_next_change);
 
     config
 }
@@ -5908,7 +5876,7 @@ fn catalog_fuzzy_score(entry: &'static catalog::Entry, query: &str) -> Option<i3
 }
 
 /// 把 GPUI keystroke 转成设置页的 `Ctrl+Shift+F` 形式；纯修饰键返回 `None`。
-fn combo_from_keystroke(keystroke: &gpui::Keystroke) -> Option<String> {
+pub fn combo_from_keystroke(keystroke: &gpui::Keystroke) -> Option<String> {
     let key = keystroke.key.as_str();
     if matches!(
         key,
@@ -11402,6 +11370,193 @@ mod tests {
                 assert_eq!(office.test_active_tab(), Some(0));
                 let x = office.test_tabs_scroll_x();
                 assert!(x > -5.0, "切回首个标签后应滚回左端，offset x={x}");
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn welcome_recent_and_catalog_cards_have_unique_a11y_nodes(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("prefs.json"),
+            r#"{"version":1,"favorites":["base64_codec"],"recents":["base64_codec","json_formatter"]}"#,
+        )
+        .unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+        visual.simulate_accessibility_activation();
+        visual.update(|window, cx| {
+            // 修复前 debug 版会在此触发 Duplicate a11y node id 断言。
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("tool-card-recent-base64_codec").is_some());
+            assert!(window.try_find("tool-card-favorite-base64_codec").is_some());
+            assert!(window.try_find("tool-card-base64_codec").is_some());
+            assert!(window.try_find("tool-card-recent-json_formatter").is_some());
+            assert!(window.try_find("tool-card-json_formatter").is_some());
+        });
+        drop(shell);
+    }
+
+    #[test]
+    fn normalize_keeps_disabled_shortcuts_and_unlimited_history() {
+        let mut config = qraft_runtime::store::config::UserConfig::default();
+        config.general.max_history = 0;
+        config.shortcuts.toggle_sidebar = String::new();
+        let normalized = super::normalize_user_config(config);
+        assert_eq!(normalized.general.max_history, 0);
+        assert_eq!(normalized.shortcuts.toggle_sidebar, "");
+
+        // 缺失的快捷键字段由 serde 默认补齐，显式空串保持禁用语义。
+        let parsed: qraft_runtime::store::config::UserConfig =
+            serde_json::from_str(r#"{"shortcuts":{"toggle_settings":""}}"#).unwrap();
+        assert_eq!(parsed.shortcuts.toggle_settings, "");
+        assert_eq!(parsed.shortcuts.toggle_sidebar, "Ctrl+B");
+    }
+
+    #[test]
+    fn startup_language_prefers_shared_config() {
+        use crate::i18n::Lang;
+        assert_eq!(
+            super::resolved_startup_language("zh-CN", "en-US"),
+            Lang::EnUs
+        );
+        assert_eq!(super::resolved_startup_language("en-US", ""), Lang::EnUs);
+        assert_eq!(
+            super::resolved_startup_language("en-US", "zh-CN"),
+            Lang::ZhCn
+        );
+    }
+
+    #[test]
+    fn mdx_files_route_to_markdown_editor() {
+        assert_eq!(
+            QraftShell::tool_id_for_path(std::path::Path::new("doc.mdx")),
+            Some("markdown_editor")
+        );
+        assert_eq!(
+            QraftShell::tool_id_for_path(std::path::Path::new("doc.pdf")),
+            Some("pdf_editor")
+        );
+    }
+
+    #[gpui::test]
+    fn shortcut_recorder_cancels_with_escape_and_records_tab(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.open_overlay(Overlay::Settings, window, cx);
+                this.settings_menu = SettingsMenu::Shortcuts;
+                this.begin_shortcut_capture("toggle_sidebar", cx);
+            });
+            let focus = shell.read(cx).overlay_focus().clone();
+            window.draw(cx).clear(cx);
+            focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+            assert!(focus.is_focused(window), "overlay focus must take");
+            assert!(window.try_find("settings-panel").is_some());
+        });
+
+        cx.simulate_keystrokes(any, "escape");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(shell.read(cx).overlay(), Some(Overlay::Settings));
+            assert_eq!(shell.read(cx).capturing_shortcut(), None);
+            shell.update(cx, |this, cx| {
+                this.begin_shortcut_capture("toggle_sidebar", cx);
+            });
+            window.draw(cx).clear(cx);
+            assert_eq!(shell.read(cx).capturing_shortcut(), Some("toggle_sidebar"));
+        });
+
+        cx.simulate_keystrokes(any, "tab");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(shell.read(cx).overlay(), Some(Overlay::Settings));
+            assert_eq!(shell.read(cx).shortcut_edit_value("toggle_sidebar"), "Tab");
+            assert_eq!(shell.read(cx).capturing_shortcut(), None);
+        });
+    }
+
+    #[gpui::test]
+    fn disabling_smart_detection_removes_suggestion_bar(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.prefs.data_mut().smart_detection = true;
+                this.clipboard = vec![crate::logic::clipboard_detect::Detection {
+                    tool_id: "base64_codec",
+                    reason: "chrome.detect.reason_hash",
+                }];
+                this.clipboard_text = "deadbeef".to_string();
+                this.refresh_region(super::RegionKind::Content, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("clipboard-detect-bar").is_some());
+            shell.update(cx, |this, cx| {
+                this.set_smart_detection(false, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("clipboard-detect-bar").is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn search_replace_trims_query_whitespace(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.editor_new_tab(window, cx);
+                view.editor_test_set_text_cursor("foo bar foo", 0, window, cx);
+            });
+            shell.update(cx, |this, cx| {
+                this.global_input
+                    .update(cx, |state, cx| state.set_value(" foo ", window, cx));
+                this.global_replace_input
+                    .update(cx, |state, cx| state.set_value("baz", window, cx));
+                this.global_query = " foo ".to_string();
+                this.replace_global(window, cx);
+            });
+            assert_eq!(tool.read(cx).editor_test_text(cx), "baz bar baz");
+        });
+    }
+
+    #[gpui::test]
+    fn editor_display_defaults_reach_cached_tabs_and_new_tabs(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.editor_new_tab(window, cx);
+                view.editor_set_display_defaults(false, 4, false, window, cx);
+                assert_eq!(view.editor_test_global_display(), (false, false, 4));
+                view.editor_new_tab(window, cx);
+                assert_eq!(view.editor_test_word_wrap(), Some(false));
+                view.editor_toggle_word_wrap(window, cx);
+                assert_eq!(view.editor_test_word_wrap(), Some(true));
             });
         });
     }

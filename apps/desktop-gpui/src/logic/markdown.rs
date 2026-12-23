@@ -29,8 +29,17 @@ pub struct InlineRun {
     pub math: Option<String>,
     /// 图片目标（本地路径或 `file://`）；普通文本为 `None`。
     pub image: Option<String>,
+    /// 图片 `=WxH` 尺寸语法（Typora 风格；缺省侧为 `None`）。
+    pub image_size: Option<ImageSize>,
     /// 链接目标；普通文本为 `None`。
     pub link: Option<String>,
+}
+
+/// 图片 title 中的 `=WxH` 尺寸约束（Tauri `parseImageSizeTitle` 同语义）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ImageSize {
+    pub width: Option<u32>,
+    pub height: Option<u32>,
 }
 
 /// 列表项：`checked` 为 `Some` 时是任务列表。
@@ -152,7 +161,7 @@ struct Builder {
     html: Option<String>,
     /// 处于 `<script>` / `<style>` 内时丢弃其中的文本。
     html_skip: Option<String>,
-    image: Option<(String, String)>,
+    image: Option<(String, String, String)>,
     table: Option<TableBuilder>,
     pending_task: Option<bool>,
 }
@@ -295,8 +304,10 @@ impl Builder {
                 }
             }
             Tag::Emphasis => self.style.italic += 1,
-            Tag::Image { dest_url, .. } => {
-                self.image = Some((dest_url.to_string(), String::new()));
+            Tag::Image {
+                dest_url, title, ..
+            } => {
+                self.image = Some((dest_url.to_string(), title.to_string(), String::new()));
             }
             Tag::Strong => self.style.bold += 1,
             Tag::Strikethrough => self.style.strike += 1,
@@ -379,11 +390,12 @@ impl Builder {
                 }
             }
             TagEnd::Image => {
-                if let Some((dest, alt)) = self.image.take() {
+                if let Some((dest, title, alt)) = self.image.take() {
                     self.ensure_inline();
                     self.push_run(InlineRun {
                         text: alt,
                         image: Some(dest),
+                        image_size: parse_image_size_title(&title),
                         ..InlineRun::default()
                     });
                 }
@@ -488,7 +500,7 @@ impl Builder {
         if self.html_skip.is_some() {
             return;
         }
-        if let Some((_, alt)) = self.image.as_mut() {
+        if let Some((_, _, alt)) = self.image.as_mut() {
             alt.push_str(text);
             return;
         }
@@ -531,6 +543,7 @@ impl Builder {
             code: self.style.code > 0,
             math: None,
             image: None,
+            image_size: None,
             link: self.style.link.clone(),
         });
     }
@@ -815,6 +828,25 @@ fn blocks_html(blocks: &[Block]) -> String {
     out
 }
 
+/// 解析图片 title 末尾的 `=WxH`（Typora 语法）：两侧可只写其一，未知侧为 `None`。
+fn parse_image_size_title(title: &str) -> Option<ImageSize> {
+    let trimmed = title.trim();
+    let eq = trimmed.rfind('=')?;
+    let suffix = trimmed[eq + 1..].trim();
+    let (width_raw, height_raw) = suffix.split_once(['x', 'X'])?;
+    let width_raw = width_raw.trim();
+    let height_raw = height_raw.trim();
+    let parse = |raw: &str| -> Option<Option<u32>> {
+        if raw.is_empty() {
+            return Some(None);
+        }
+        raw.parse::<u32>().ok().filter(|value| *value > 0).map(Some)
+    };
+    let width = parse(width_raw)?;
+    let height = parse(height_raw)?;
+    (width.is_some() || height.is_some()).then_some(ImageSize { width, height })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -824,6 +856,46 @@ mod tests {
             text: text.to_string(),
             ..InlineRun::default()
         }
+    }
+
+    #[test]
+    fn parses_image_size_title_variants() {
+        assert_eq!(
+            parse_image_size_title("=300x200"),
+            Some(ImageSize {
+                width: Some(300),
+                height: Some(200)
+            })
+        );
+        assert_eq!(
+            parse_image_size_title("caption = 300x"),
+            Some(ImageSize {
+                width: Some(300),
+                height: None
+            })
+        );
+        assert_eq!(parse_image_size_title("x200"), None);
+        assert_eq!(
+            parse_image_size_title("=x200"),
+            Some(ImageSize {
+                width: None,
+                height: Some(200)
+            })
+        );
+        assert_eq!(parse_image_size_title("plain title"), None);
+        assert_eq!(parse_image_size_title("=0x10"), None);
+        let blocks = parse_markdown("![alt](img.png \"=300x200\")");
+        let Block::Paragraph(runs) = &blocks[0] else {
+            panic!("expected paragraph");
+        };
+        assert_eq!(runs[0].image.as_deref(), Some("img.png"));
+        assert_eq!(
+            runs[0].image_size,
+            Some(ImageSize {
+                width: Some(300),
+                height: Some(200)
+            })
+        );
     }
 
     #[test]

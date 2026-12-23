@@ -3838,6 +3838,21 @@ enum TreeKind {
     Null,
 }
 
+/// 字符串叶子的内容类型推断（与 Tauri `json-infer.ts` 同规则）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InferredKind {
+    Url,
+    Color,
+    Date,
+}
+
+#[derive(Clone, Debug)]
+struct InferredTag {
+    kind: InferredKind,
+    /// 原始字符串值（chip 点击复制用）。
+    value: String,
+}
+
 struct TreeRow {
     path: String,
     depth: usize,
@@ -3848,8 +3863,110 @@ struct TreeRow {
     expandable: bool,
     expanded: bool,
     kind: TreeKind,
+    /// 字符串叶子推断出的 URL / 颜色 / 日期标签。
+    inferred: Option<InferredTag>,
     /// 该容器被截断的子节点数；> 0 时本行是「其余 N 项」提示行。
     hidden: usize,
+}
+
+/// 推断字符串叶子的内容类型；只对确凿形态返回，避免把普通字符串误标。
+fn infer_content_kind(value: &str) -> Option<InferredKind> {
+    let s = value.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let lower = s.to_ascii_lowercase();
+    if (lower.starts_with("http://") || lower.starts_with("https://"))
+        && !s.chars().any(char::is_whitespace)
+    {
+        return Some(InferredKind::Url);
+    }
+    if s.starts_with('#')
+        && matches!(s.len(), 4 | 5 | 7 | 9)
+        && s[1..].chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return Some(InferredKind::Color);
+    }
+    if is_iso_datetime(s) {
+        return Some(InferredKind::Date);
+    }
+    None
+}
+
+/// 严格 ISO 8601 日期时间：`YYYY-MM-DDTHH:MM[:SS[.fff]][Z|±HH:MM]`（仅日期不推断）。
+fn is_iso_datetime(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() < 16 || bytes[4] != b'-' || bytes[7] != b'-' || bytes[10] != b'T' || bytes[13] != b':' {
+        return false;
+    }
+    let digits = |mut range: std::ops::Range<usize>| {
+        range.clone().count() > 0 && range.all(|i| bytes[i].is_ascii_digit())
+    };
+    if !(digits(0..4) && digits(5..7) && digits(8..10) && digits(11..13) && digits(14..16)) {
+        return false;
+    }
+    let mut index = 16;
+    if bytes.get(index) == Some(&b':') {
+        if !digits(index + 1..index + 3) {
+            return false;
+        }
+        index += 3;
+        if bytes.get(index) == Some(&b'.') {
+            index += 1;
+            let start = index;
+            while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+                index += 1;
+            }
+            let count = index - start;
+            if !(1..=9).contains(&count) {
+                return false;
+            }
+        }
+    }
+    match bytes.get(index) {
+        None => true,
+        Some(b'Z' | b'z') => index + 1 == bytes.len(),
+        Some(b'+' | b'-') => {
+            index + 6 == bytes.len()
+                && bytes[index + 3] == b':'
+                && digits(index + 1..index + 3)
+                && digits(index + 4..index + 6)
+        }
+        _ => false,
+    }
+}
+
+/// 解析 `#RGB` / `#RGBA` / `#RRGGBB` / `#RRGGBBAA` 为 (0xRRGGBB, alpha)。
+fn parse_inferred_color(value: &str) -> Option<(u32, f32)> {
+    let hex = value.trim().strip_prefix('#')?;
+    let expand = |c: u8| -> u8 {
+        (c as char)
+            .to_digit(16)
+            .and_then(|d| u8::try_from(d * 17).ok())
+            .unwrap_or(0)
+    };
+    let bytes = hex.as_bytes();
+    let (rgb, alpha) = match bytes.len() {
+        3 => {
+            let (r, g, b) = (expand(bytes[0]), expand(bytes[1]), expand(bytes[2]));
+            ((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b), 1.0)
+        }
+        4 => {
+            let (r, g, b, a) = (expand(bytes[0]), expand(bytes[1]), expand(bytes[2]), expand(bytes[3]));
+            ((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b), f32::from(a) / 255.0)
+        }
+        6 => {
+            let rgb = u32::from_str_radix(hex, 16).ok()?;
+            (rgb, 1.0)
+        }
+        8 => {
+            let rgb = u32::from_str_radix(&hex[..6], 16).ok()?;
+            let alpha = u8::try_from(u32::from_str_radix(&hex[6..], 16).ok()?).ok()?;
+            (rgb, f32::from(alpha) / 255.0)
+        }
+        _ => return None,
+    };
+    Some((rgb, alpha))
 }
 
 /// 树形视图缓存键：输出文本与折叠态任一变化都会重建。
@@ -3906,13 +4023,19 @@ fn collect_tree(
         serde_json::Value::Object(map) if !map.is_empty()
     ) || matches!(value, serde_json::Value::Array(list) if !list.is_empty());
     let expanded = expandable && !collapsed.contains(path);
-    let (preview, kind) = match value {
-        serde_json::Value::Object(map) => (Some(format!("{{{}}}", map.len())), TreeKind::Object),
-        serde_json::Value::Array(list) => (Some(format!("[{}]", list.len())), TreeKind::Array),
-        serde_json::Value::String(text) => (Some(format!("\"{text}\"")), TreeKind::String),
-        serde_json::Value::Number(number) => (Some(number.to_string()), TreeKind::Number),
-        serde_json::Value::Bool(flag) => (Some(flag.to_string()), TreeKind::Bool),
-        serde_json::Value::Null => (Some("null".to_string()), TreeKind::Null),
+    let (preview, kind, inferred) = match value {
+        serde_json::Value::Object(map) => (Some(format!("{{{}}}", map.len())), TreeKind::Object, None),
+        serde_json::Value::Array(list) => (Some(format!("[{}]", list.len())), TreeKind::Array, None),
+        serde_json::Value::String(text) => {
+            let inferred = infer_content_kind(text).map(|kind| InferredTag {
+                kind,
+                value: text.clone(),
+            });
+            (Some(format!("\"{text}\"")), TreeKind::String, inferred)
+        }
+        serde_json::Value::Number(number) => (Some(number.to_string()), TreeKind::Number, None),
+        serde_json::Value::Bool(flag) => (Some(flag.to_string()), TreeKind::Bool, None),
+        serde_json::Value::Null => (Some("null".to_string()), TreeKind::Null, None),
     };
     rows.push(TreeRow {
         path: path.to_string(),
@@ -3923,6 +4046,7 @@ fn collect_tree(
         expandable,
         expanded,
         kind,
+        inferred,
         hidden: 0,
     });
     if !expanded {
@@ -3976,6 +4100,7 @@ fn hidden_children_row(path: &str, depth: usize, hidden: usize) -> TreeRow {
         expandable: false,
         expanded: false,
         kind: TreeKind::Null,
+        inferred: None,
         hidden,
     }
 }
@@ -4177,6 +4302,52 @@ fn tree_body(
                     .when(row.kind == TreeKind::Null, gpui::Styled::italic)
                     .child(value.clone()),
             );
+        }
+        if let Some(tag) = &row.inferred {
+            let label_key = match tag.kind {
+                InferredKind::Url => "chrome.json_tree.inferred_url",
+                InferredKind::Color => "chrome.json_tree.inferred_color",
+                InferredKind::Date => "chrome.json_tree.inferred_date",
+            };
+            let label = i18n::t(lang, label_key);
+            let copy_value = tag.value.clone();
+            let mut chip = div()
+                .id(gpui::SharedString::from(format!("json-tree-inferred-{index}")))
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .h(px(16.))
+                .px(px(4.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.accent.opacity(0.35))
+                .cursor_pointer()
+                .text_size(px(10.))
+                .text_color(theme.muted_foreground)
+                .hover(move |style| style.text_color(theme.foreground))
+                .on_click(cx.listener(move |_: &mut ToolView, _, _, cx| {
+                    cx.stop_propagation();
+                    crate::ui::toast_bus::copy(copy_value.clone(), cx);
+                }));
+            if tag.kind == InferredKind::Color
+                && let Some((rgb, alpha)) = parse_inferred_color(&tag.value)
+            {
+                chip = chip.child(
+                    div()
+                        .flex_shrink_0()
+                        .size(px(10.))
+                        .rounded(px(2.))
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(gpui::Hsla::from(gpui::rgb(rgb)).opacity(alpha)),
+                );
+            }
+            chip = chip.child(label);
+            line = line.child(chip);
         }
         line = line.child(div().flex_1());
 
@@ -4399,6 +4570,30 @@ fn jsonpath_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) ->
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn infers_url_color_and_iso_datetime_without_false_positives() {
+        assert_eq!(infer_content_kind("https://example.com/a?b=1"), Some(InferredKind::Url));
+        assert_eq!(infer_content_kind("ftp://example.com"), None);
+        assert_eq!(infer_content_kind("https://example.com/a b"), None);
+        assert_eq!(infer_content_kind("#3B82F6"), Some(InferredKind::Color));
+        assert_eq!(infer_content_kind("#abc"), Some(InferredKind::Color));
+        assert_eq!(infer_content_kind("#abcd"), Some(InferredKind::Color));
+        assert_eq!(infer_content_kind("#11223344"), Some(InferredKind::Color));
+        assert_eq!(infer_content_kind("#12345"), None);
+        assert_eq!(infer_content_kind("#xyz"), None);
+        assert_eq!(infer_content_kind("2026-12-24T06:30:00Z"), Some(InferredKind::Date));
+        assert_eq!(infer_content_kind("2026-12-24T06:30"), Some(InferredKind::Date));
+        assert_eq!(infer_content_kind("2026-12-24T06:30:00.123+08:00"), Some(InferredKind::Date));
+        assert_eq!(infer_content_kind("2026-12-24"), None);
+        assert_eq!(infer_content_kind("notepad.exe"), None);
+        assert_eq!(infer_content_kind(""), None);
+        assert_eq!(parse_inferred_color("#3B82F6"), Some((0x003B_82F6, 1.0)));
+        assert_eq!(parse_inferred_color("#fff"), Some((0x00FF_FFFF, 1.0)));
+        let (rgb, alpha) = parse_inferred_color("#11223380").unwrap();
+        assert_eq!(rgb, 0x0011_2233);
+        assert!((alpha - 128.0 / 255.0).abs() < f32::EPSILON);
+    }
 
     #[test]
     fn collect_tree_caps_children_and_marks_hidden_count() {

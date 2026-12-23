@@ -2441,6 +2441,55 @@ impl TextEditorView {
             .collect()
     }
 
+    /// per-Tab 自动换行开关（文本编辑器「视图」菜单；持久化到工作区）。
+    pub fn toggle_active_word_wrap(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.active_tab_mut() else {
+            return;
+        };
+        tab.word_wrap = !tab.word_wrap;
+        let word_wrap = tab.word_wrap;
+        if let Some(editor) = tab.editor.clone() {
+            editor.update(cx, |state, cx| state.set_soft_wrap(word_wrap, window, cx));
+        }
+        self.workspace_dirty = true;
+        cx.notify();
+    }
+
+    /// 全局编辑器展示项变化：更新默认自动换行 / 缩进，并让没有 per-Tab 覆盖的
+    /// 已打开 Tab 立即跟随（与 Tauri 设置页改动对新旧 Tab 的生效方式一致）。
+    pub fn set_display_defaults(
+        &mut self,
+        word_wrap: bool,
+        tab_size: usize,
+        insert_spaces: bool,
+        _window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.global_word_wrap = word_wrap;
+        self.global_indent = IndentStyle {
+            insert_spaces,
+            tab_size: tab_size.clamp(1, 8),
+        };
+        let indent = self.global_indent;
+        for tab in &self.tabs {
+            if tab.indent_override.is_some() {
+                continue;
+            }
+            if let Some(editor) = tab.editor.as_ref() {
+                editor.update(cx, |state, cx| {
+                    state.set_tab_size(
+                        TabSize {
+                            tab_size: indent.tab_size,
+                            hard_tabs: !indent.insert_spaces,
+                        },
+                        cx,
+                    );
+                });
+            }
+        }
+        cx.notify();
+    }
+
     /// 运行时切换缩进参考线（设置页「缩进参考线」开关）。
     pub fn set_indent_guides(
         &mut self,
@@ -4368,6 +4417,20 @@ impl TextEditorView {
         cx: &mut Context<ToolView>,
     ) {
         self.open_indent_picker(window, cx);
+    }
+
+    /// 无头测试：当前 Tab 的自动换行开关。
+    pub fn test_word_wrap(&self) -> Option<bool> {
+        self.active_tab().map(|tab| tab.word_wrap)
+    }
+
+    /// 无头测试：全局编辑器展示默认值（换行, `insert_spaces`, `tab_size`）。
+    pub const fn test_global_display(&self) -> (bool, bool, usize) {
+        (
+            self.global_word_wrap,
+            self.global_indent.insert_spaces,
+            self.global_indent.tab_size,
+        )
     }
 
     /// 无头测试：当前 Tab 的缩进覆盖（`insert_spaces`、`tab_size`）。

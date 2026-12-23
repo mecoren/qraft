@@ -18,6 +18,10 @@ pub const KEY_CONTEXT: &str = "Qraft";
 /// 文本编辑器工作区的 key context（编辑器内快捷键只在焦点落进该子树时生效）。
 pub const EDITOR_KEY_CONTEXT: &str = "QraftEditor";
 
+/// 快捷键录制中的临时 key context：仅在设置面板录制态挂载，用于抢占
+/// gpui-base Root 的 Tab 焦点切换绑定，把 Tab 录入为快捷键。
+pub const SHORTCUT_CAPTURE_CONTEXT: &str = "QraftShortcutCapture";
+
 // Zed 风格编辑命令按平台取主修饰键：macOS 用 Cmd（与 Zed 默认键位一致），
 // Windows/Linux 用 Ctrl；移动行在 macOS 是 Ctrl+Cmd+↑/↓（Alt+↑ 被系统占用）。
 const SELECT_NEXT_KEY: &str = if cfg!(target_os = "macos") {
@@ -141,7 +145,9 @@ actions!(
         CycleNamingCase,
         ToggleCase,
         DiffPrevChange,
-        DiffNextChange
+        DiffNextChange,
+        CaptureShortcutTab,
+        CaptureShortcutTabPrev
     ]
 );
 
@@ -178,6 +184,13 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-shift-l", ToggleCase, Some(KEY_CONTEXT)),
         KeyBinding::new("f7", DiffPrevChange, Some(KEY_CONTEXT)),
         KeyBinding::new("shift-f7", DiffNextChange, Some(KEY_CONTEXT)),
+        // 仅录制态挂载的上下文：Tab / Shift+Tab 优先于 gpui-base Root 的焦点切换。
+        KeyBinding::new("tab", CaptureShortcutTab, Some(SHORTCUT_CAPTURE_CONTEXT)),
+        KeyBinding::new(
+            "shift-tab",
+            CaptureShortcutTabPrev,
+            Some(SHORTCUT_CAPTURE_CONTEXT),
+        ),
         KeyBinding::new("ctrl-n", EditorNewTab, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-o", EditorOpenFile, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-s", EditorSaveFile, Some(EDITOR_KEY_CONTEXT)),

@@ -22,6 +22,7 @@ pub fn render(
     shell: &QraftShell,
     entry: &'static Entry,
     width: f32,
+    section: &'static str,
     window: &Window,
     cx: &Context<QraftShell>,
 ) -> impl IntoElement {
@@ -33,10 +34,18 @@ pub fn render(
     let selected_bg = theme::token_for(theme.background, "selected").unwrap_or(hover_bg);
     let focus_color = theme.primary;
     let id = entry.id;
-    let focus = shell.row_focus(format!("tool-card-{id}"), cx);
+    // 同一工具可同时出现在最近 / 收藏 / 所有工具三区；卡片 ID 与焦点键按分区区分，
+    // 否则同一帧出现重复的全局 ElementId（debug 触发 AccessKit 重复节点断言，
+    // release 静默丢失可访问节点）并让两处卡片共用同一焦点。
+    let card_key = if section.is_empty() {
+        format!("tool-card-{id}")
+    } else {
+        format!("tool-card-{section}-{id}")
+    };
+    let focus = shell.row_focus(card_key.clone(), cx);
 
     div()
-        .id(SharedString::from(format!("tool-card-{id}")))
+        .id(SharedString::from(card_key))
         .test_support()
         .role(gpui::Role::Button)
         .aria_label(catalog::name(entry, shell.lang()))

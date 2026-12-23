@@ -455,6 +455,27 @@ impl ToolView {
         }
     }
 
+    /// 文本编辑器当前 Tab 的自动换行开关。
+    pub fn editor_toggle_word_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.toggle_active_word_wrap(window, cx);
+        }
+    }
+
+    /// 文本编辑器全局展示默认值（自动换行 / 缩进）同步。
+    pub fn editor_set_display_defaults(
+        &mut self,
+        word_wrap: bool,
+        tab_size: usize,
+        insert_spaces: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Self::TextEditor(view) = self {
+            view.set_display_defaults(word_wrap, tab_size, insert_spaces, window, cx);
+        }
+    }
+
     /// 文本编辑器缩进参考线开关。
     pub fn editor_set_indent_guides(
         &mut self,
@@ -618,6 +639,22 @@ impl ToolView {
     pub fn editor_test_open_indent_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Self::TextEditor(view) = self {
             view.test_open_indent_picker(window, cx);
+        }
+    }
+
+    /// 无头测试：当前编辑 Tab 的自动换行开关。
+    pub fn editor_test_word_wrap(&self) -> Option<bool> {
+        match self {
+            Self::TextEditor(view) => view.test_word_wrap(),
+            _ => None,
+        }
+    }
+
+    /// 无头测试：全局编辑器展示默认值。
+    pub fn editor_test_global_display(&self) -> (bool, bool, usize) {
+        match self {
+            Self::TextEditor(view) => view.test_global_display(),
+            _ => (true, true, 2),
         }
     }
 

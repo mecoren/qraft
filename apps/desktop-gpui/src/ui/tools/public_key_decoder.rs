@@ -282,24 +282,32 @@ fn report_body(report: &KeyReport, lang: Lang, cx: &Context<ToolView>) -> AnyEle
             i18n::t(lang, "tools.public_key_decoder.label_algorithm"),
             &report.algorithm,
             false,
+            None,
+            lang,
             cx,
         ),
         field_row(
             i18n::t(lang, "tools.public_key_decoder.label_key_size"),
             &format!("{} bits", report.key_size),
             false,
+            None,
+            lang,
             cx,
         ),
         field_row(
             i18n::t(lang, "tools.public_key_decoder.label_oid"),
             &report.oid,
             true,
+            None,
+            lang,
             cx,
         ),
         field_row(
             i18n::t(lang, "tools.public_key_decoder.label_size"),
             &format!("{} bytes", report.data_size),
             false,
+            None,
+            lang,
             cx,
         ),
     ];
@@ -315,6 +323,8 @@ fn report_body(report: &KeyReport, lang: Lang, cx: &Context<ToolView>) -> AnyEle
                 },
             ),
             false,
+            None,
+            lang,
             cx,
         ));
     }
@@ -332,12 +342,16 @@ fn report_body(report: &KeyReport, lang: Lang, cx: &Context<ToolView>) -> AnyEle
                     i18n::t(lang, "tools.public_key_decoder.label_exponent"),
                     &rsa.exponent,
                     true,
+                    Some("pk-copy-exponent"),
+                    lang,
                     cx,
                 ),
                 field_row(
                     i18n::t(lang, "tools.public_key_decoder.label_modulus"),
-                    &truncate_hex(&rsa.modulus_hex, 64),
+                    &rsa.modulus_hex,
                     true,
+                    Some("pk-copy-modulus"),
+                    lang,
                     cx,
                 ),
             ],
@@ -350,13 +364,17 @@ fn report_body(report: &KeyReport, lang: Lang, cx: &Context<ToolView>) -> AnyEle
             i18n::t(lang, "tools.public_key_decoder.label_curve"),
             &ec.curve,
             false,
+            None,
+            lang,
             cx,
         )];
         if !ec.point_hex.is_empty() {
             ec_rows.push(field_row(
                 i18n::t(lang, "tools.public_key_decoder.label_point"),
-                &truncate_hex(&ec.point_hex, 64),
+                &ec.point_hex,
                 true,
+                Some("pk-copy-point"),
+                lang,
                 cx,
             ));
         }
@@ -372,8 +390,10 @@ fn report_body(report: &KeyReport, lang: Lang, cx: &Context<ToolView>) -> AnyEle
             i18n::t(lang, "tools.public_key_decoder.section_ed25519"),
             vec![field_row(
                 i18n::t(lang, "tools.public_key_decoder.label_raw"),
-                &truncate_hex(raw, 64),
+                raw,
                 true,
+                Some("pk-copy-raw"),
+                lang,
                 cx,
             )],
             cx,
@@ -392,7 +412,14 @@ fn report_body(report: &KeyReport, lang: Lang, cx: &Context<ToolView>) -> AnyEle
         cx,
     ));
 
-    scroll = scroll.child(field_row("PEM", &report.pem, true, cx));
+    scroll = scroll.child(field_row(
+        "PEM",
+        &report.pem,
+        true,
+        Some("pk-copy-pem"),
+        lang,
+        cx,
+    ));
 
     scroll.into_any_element()
 }
@@ -412,14 +439,27 @@ fn section(title: &str, rows: Vec<AnyElement>, cx: &gpui::App) -> AnyElement {
     container.into_any_element()
 }
 
-fn field_row(label: &str, value: &str, mono: bool, cx: &gpui::App) -> AnyElement {
+fn field_row(
+    label: &str,
+    value: &str,
+    mono: bool,
+    copy_id: Option<&'static str>,
+    lang: Lang,
+    cx: &Context<ToolView>,
+) -> AnyElement {
     let theme = cx.theme();
+    let display = if copy_id.is_some() && mono {
+        wrap_hex_for_display(value)
+    } else {
+        value.to_string()
+    };
     let value_element = div()
         .flex_1()
         .min_w_0()
+        .whitespace_normal()
         .text_size(px(12.))
         .text_color(theme.foreground)
-        .child(value.to_string());
+        .child(display);
     let value_element = if mono {
         value_element
             .font_family(theme.mono_font_family.clone())
@@ -427,7 +467,7 @@ fn field_row(label: &str, value: &str, mono: bool, cx: &gpui::App) -> AnyElement
     } else {
         value_element
     };
-    div()
+    let mut row = div()
         .flex()
         .items_start()
         .gap(px(12.))
@@ -440,8 +480,37 @@ fn field_row(label: &str, value: &str, mono: bool, cx: &gpui::App) -> AnyElement
                 .text_color(theme.muted_foreground)
                 .child(label.to_string()),
         )
-        .child(value_element)
-        .into_any_element()
+        .child(value_element);
+    if let Some(id) = copy_id {
+        let value = value.to_string();
+        row = row.child(
+            Button::new(id)
+                .small()
+                .ghost()
+                .label(i18n::t(lang, "chrome.copy"))
+                .on_click(cx.listener(move |_this: &mut ToolView, _, _, cx| {
+                    crate::ui::toast_bus::copy(value.clone(), cx);
+                }))
+                .into_any_element(),
+        );
+    }
+    row.into_any_element()
+}
+
+/// 长十六进制展示：每 64 字符断行，避免单行溢出把复制按钮挤出可视区；复制仍用完整原值。
+fn wrap_hex_for_display(value: &str) -> String {
+    if value.len() <= 96 {
+        return value.to_string();
+    }
+    let chars: Vec<char> = value.chars().collect();
+    let mut out = String::with_capacity(value.len() + chars.len() / 64);
+    for (index, chunk) in chars.chunks(64).enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        out.extend(chunk);
+    }
+    out
 }
 
 fn fingerprint_row(
@@ -488,14 +557,6 @@ fn fingerprint_row(
                 .into_any_element(),
         )
         .into_any_element()
-}
-
-fn truncate_hex(value: &str, limit: usize) -> String {
-    if value.len() <= limit {
-        value.to_string()
-    } else {
-        format!("{}…", &value[..limit])
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1213,12 +1274,13 @@ mod tests {
     }
 
     #[test]
-    fn truncates_long_hex_values() {
+    fn wraps_long_hex_values_without_truncating() {
         let value = "AB".repeat(80);
-        let truncated = truncate_hex(&value, 64);
-        assert_eq!(truncated.chars().count(), 65);
-        assert!(truncated.ends_with('…'));
-        assert_eq!(truncate_hex("AB", 64), "AB");
+        let wrapped = wrap_hex_for_display(&value);
+        assert_eq!(wrapped.replace('\n', ""), value);
+        assert_eq!(wrapped.lines().count(), 3);
+        assert!(wrapped.lines().all(|line| line.chars().count() <= 64));
+        assert_eq!(wrap_hex_for_display("AB"), "AB");
     }
 
     #[test]

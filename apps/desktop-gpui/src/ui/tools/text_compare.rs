@@ -248,6 +248,8 @@ struct InlineLine {
     prefix: char,
     text: String,
     kind: RowKind,
+    /// > 0 时本行是折叠占位行，值为被折叠的未变更行数。
+    folded: usize,
 }
 
 #[allow(clippy::struct_excessive_bools)] // 文档 / 选项 / 视图状态各自独立
@@ -278,6 +280,8 @@ pub struct TextCompareView {
     /// 并排模式滚动同步开关（行内模式无意义）。
     sync_scroll: bool,
     visible_rows: Arc<Vec<usize>>,
+    /// 行内模式折叠长段未变更区域（只保留上下文）。
+    inline_fold: bool,
     inline_lines: Arc<Vec<InlineLine>>,
     inline_scroll: UniformListScrollHandle,
     /// 当前导航差异块（0 基）；None 表示尚未定位。
@@ -349,6 +353,7 @@ impl TextCompareView {
             view_mode: CompareViewMode::SideBySide,
             sync_scroll: true,
             visible_rows: Arc::new(Vec::new()),
+            inline_fold: false,
             inline_lines: Arc::new(Vec::new()),
             inline_scroll: UniformListScrollHandle::new(),
             current_block: None,
@@ -732,13 +737,23 @@ impl TextCompareView {
         self.rebuild_inline_lines();
     }
 
-    /// 由对齐差异行生成单栏行内视图（隐藏未变更行时跟随可见行窗口）。
+    /// 由对齐差异行生成单栏行内视图（隐藏未变更行时跟随可见行窗口）；
+    /// 开启「折叠未变更区域」时把长 Equal 段收敛为上下文 + 占位行。
     fn rebuild_inline_lines(&mut self) {
-        self.inline_lines = Arc::new(build_inline_lines(
-            self.rows.as_slice(),
-            self.visible_rows.as_slice(),
-        ));
+        let lines = build_inline_lines(self.rows.as_slice(), self.visible_rows.as_slice());
+        self.inline_lines = Arc::new(if self.inline_fold {
+            fold_inline_lines(&lines, INLINE_FOLD_CONTEXT)
+        } else {
+            lines
+        });
     }
+
+    fn toggle_inline_fold(&mut self, cx: &mut Context<ToolView>) {
+        self.inline_fold = !self.inline_fold;
+        self.rebuild_inline_lines();
+        cx.notify();
+    }
+
 
     /// 切换并排 / 行内视图。
     fn toggle_view_mode(&mut self, window: &Window, cx: &mut Context<ToolView>) {
@@ -1441,6 +1456,7 @@ fn build_inline_lines(rows: &[DiffRow], visible: &[usize]) -> Vec<InlineLine> {
                         prefix: ' ',
                         text: cell.text.clone(),
                         kind: RowKind::Equal,
+                        folded: 0,
                     });
                 }
             }
@@ -1452,6 +1468,7 @@ fn build_inline_lines(rows: &[DiffRow], visible: &[usize]) -> Vec<InlineLine> {
                         prefix: '-',
                         text: cell.text.clone(),
                         kind: RowKind::Delete,
+                        folded: 0,
                     });
                 }
             }
@@ -1463,6 +1480,7 @@ fn build_inline_lines(rows: &[DiffRow], visible: &[usize]) -> Vec<InlineLine> {
                         prefix: '+',
                         text: cell.text.clone(),
                         kind: RowKind::Insert,
+                        folded: 0,
                     });
                 }
             }
@@ -1474,6 +1492,7 @@ fn build_inline_lines(rows: &[DiffRow], visible: &[usize]) -> Vec<InlineLine> {
                         prefix: '-',
                         text: cell.text.clone(),
                         kind: RowKind::Delete,
+                        folded: 0,
                     });
                 }
                 if let Some(cell) = row.right.as_ref() {
@@ -1483,12 +1502,50 @@ fn build_inline_lines(rows: &[DiffRow], visible: &[usize]) -> Vec<InlineLine> {
                         prefix: '+',
                         text: cell.text.clone(),
                         kind: RowKind::Insert,
+                        folded: 0,
                     });
                 }
             }
         }
     }
     lines
+}
+
+/// 行内折叠时每个未变更段保留的上下上下文行数。
+const INLINE_FOLD_CONTEXT: usize = 2;
+
+/// 把行内视图中的长未变更段折叠成「上下文 + 占位行」；占位行 `folded` 为隐藏行数。
+fn fold_inline_lines(lines: &[InlineLine], context: usize) -> Vec<InlineLine> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut index = 0;
+    while index < lines.len() {
+        if lines[index].kind != RowKind::Equal {
+            out.push(lines[index].clone());
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < lines.len() && lines[index].kind == RowKind::Equal {
+            index += 1;
+        }
+        let run = &lines[start..index];
+        let min_fold = context.saturating_mul(2).saturating_add(2);
+        if run.len() >= min_fold {
+            out.extend_from_slice(&run[..context]);
+            out.push(InlineLine {
+                left_no: None,
+                right_no: None,
+                prefix: ' ',
+                text: String::new(),
+                kind: RowKind::Equal,
+                folded: run.len() - context * 2,
+            });
+            out.extend_from_slice(&run[run.len() - context..]);
+        } else {
+            out.extend_from_slice(run);
+        }
+    }
+    out
 }
 
 /// 双栏滚动同步的决策：只跟随本拍发生滚动的一侧。
@@ -2023,6 +2080,19 @@ fn render_toolbar(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) ->
                     }
                 }),
             ))
+        })
+        .when(view.view_mode == CompareViewMode::Inline, |this| {
+            this.child(option_toggle(
+                "tc-inline-fold",
+                "⋯",
+                view.inline_fold,
+                ToggleColors::new(theme),
+                cx.listener(|this: &mut ToolView, _: &ClickEvent, _window, cx| {
+                    if let Some(view) = this.text_compare_mut() {
+                        view.toggle_inline_fold(cx);
+                    }
+                }),
+            ))
         });
 
     for (id, glyph, option, active) in [
@@ -2102,6 +2172,26 @@ fn render_inline(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) -> 
             range
                 .filter_map(|position| {
                     let line = lines.get(position)?;
+                    if line.folded > 0 {
+                        let label = format!(
+                            "··· {} ({})",
+                            i18n::t(lang, "tools.text_compare.inline_fold"),
+                            line.folded
+                        );
+                        return Some(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .h(px(18.))
+                                .w_full()
+                                .bg(theme.accent.opacity(0.4))
+                                .text_size(px(12.))
+                                .text_color(theme.muted_foreground)
+                                .child(label)
+                                .into_any_element(),
+                        );
+                    }
                     let (background, prefix_color) = match line.kind {
                         RowKind::Delete => (theme.danger.opacity(0.12), theme.danger),
                         RowKind::Insert => (theme.success.opacity(0.12), theme.success),
@@ -3029,6 +3119,39 @@ mod tests {
     fn patch_file_name_is_sanitized() {
         assert_eq!(sanitize_file_name("a b/c.txt"), "a_b_c.txt");
         assert_eq!(sanitize_file_name(""), "compare");
+    }
+
+    #[test]
+    fn inline_fold_collapses_long_equal_runs_and_keeps_context() {
+        let equal = |line_no: usize| InlineLine {
+            left_no: Some(line_no),
+            right_no: Some(line_no),
+            prefix: ' ',
+            text: format!("line {line_no}"),
+            kind: RowKind::Equal,
+            folded: 0,
+        };
+        let diff = InlineLine {
+            left_no: Some(99),
+            right_no: None,
+            prefix: '-',
+            text: "gone".to_string(),
+            kind: RowKind::Delete,
+            folded: 0,
+        };
+        let mut lines: Vec<InlineLine> = (1..=10).map(equal).collect();
+        lines.push(diff);
+        let folded = fold_inline_lines(&lines, 2);
+        assert_eq!(folded.len(), 2 + 1 + 2 + 1);
+        assert_eq!(folded[0].left_no, Some(1));
+        assert_eq!(folded[1].left_no, Some(2));
+        assert_eq!(folded[2].folded, 6);
+        assert_eq!(folded[3].left_no, Some(9));
+        assert_eq!(folded[4].left_no, Some(10));
+        assert_eq!(folded[5].prefix, '-');
+        // 短段（<= 2*context+1）原样保留
+        let short: Vec<InlineLine> = (1..=4).map(equal).collect();
+        assert_eq!(fold_inline_lines(&short, 2).len(), 4);
     }
 
     #[test]

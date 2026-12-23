@@ -177,60 +177,34 @@ pub enum ThemeMode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ShortcutBinding {
-    #[serde(default)]
     pub open_command_palette: String,
-    #[serde(default)]
     pub toggle_sidebar: String,
-    #[serde(default)]
     pub execute_tool: String,
-    #[serde(default)]
     pub clear_input: String,
-    #[serde(default)]
     pub copy_output: String,
-    #[serde(default)]
     pub toggle_settings: String,
-    #[serde(default)]
     pub switch_tool: String,
-    #[serde(default)]
     pub open_history: String,
-    #[serde(default)]
     pub search: String,
-    #[serde(default)]
     pub close_panel: String,
-    #[serde(default)]
     pub save_file: String,
-    #[serde(default)]
     pub global_search: String,
-    #[serde(default)]
     pub cycle_naming_case: String,
-    #[serde(default)]
     pub toggle_case: String,
-    #[serde(default)]
     pub new_file: String,
-    #[serde(default)]
     pub open_file: String,
-    #[serde(default)]
     pub save_all: String,
-    #[serde(default)]
     pub close_editor: String,
-    #[serde(default)]
     pub close_all_editors: String,
-    #[serde(default)]
     pub toggle_editor_sidebar: String,
-    #[serde(default)]
     pub next_tab: String,
-    #[serde(default)]
     pub previous_tab: String,
-    #[serde(default)]
     pub reopen_closed_tab: String,
-    #[serde(default)]
     pub navigate_edit_back: String,
-    #[serde(default)]
     pub navigate_edit_forward: String,
-    #[serde(default)]
     pub diff_prev_change: String,
-    #[serde(default)]
     pub diff_next_change: String,
 }
 

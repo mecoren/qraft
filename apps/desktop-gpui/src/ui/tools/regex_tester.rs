@@ -376,6 +376,8 @@ pub struct RegexTesterView {
     aux_query: gpui::Entity<InputState>,
     collapsed_ref: HashSet<String>,
     collapsed_tpl: HashSet<String>,
+    /// 解释树折叠节点路径集合；不在集合内即展开。
+    collapsed_explain: HashSet<String>,
     subs: Vec<Subscription>,
     /// 会话落盘的 800ms 防抖任务。
     session_task: Option<Task<()>>,
@@ -473,6 +475,7 @@ impl RegexTesterView {
             aux_query,
             collapsed_ref: HashSet::new(),
             collapsed_tpl: HashSet::new(),
+            collapsed_explain: HashSet::new(),
             subs: Vec::new(),
             session_task: None,
         };
@@ -1475,7 +1478,14 @@ impl RegexTesterView {
                 .min_w_0()
                 .overflow_y_scroll()
                 .py(px(4.))
-                .children(render_explain_nodes(nodes, 0, cx.theme()))
+                .children(render_explain_nodes(
+                    nodes,
+                    0,
+                    "",
+                    &self.collapsed_explain,
+                    lang,
+                    cx,
+                ))
                 .into_any_element()
         };
         let explain = config::text_pane(
@@ -2437,18 +2447,144 @@ fn render_match_row(
         );
     }
 
+    if !row.named_groups.is_empty() {
+        let named: Vec<AnyElement> = row
+            .named_groups
+            .iter()
+            .enumerate()
+            .map(|(slot, group)| {
+                let span_title = i18n::t_with(
+                    lang,
+                    "tools.regex_tester.group_span_title",
+                    &[
+                        ("name", &group.name),
+                        ("start", &group.start.to_string()),
+                        ("end", &group.end.to_string()),
+                    ],
+                );
+                div()
+                    .id(gpui::SharedString::from(format!(
+                        "regex-named-group-{index}-{slot}"
+                    )))
+                    .max_w(px(220.))
+                    .truncate()
+                    .rounded(px(6.))
+                    .bg(theme.primary.opacity(0.12))
+                    .px(px(4.))
+                    .py(px(1.))
+                    .font_family(theme.mono_font_family.clone())
+                    .text_size(px(12.))
+                    .text_color(theme.primary)
+                    .tooltip(move |window, cx| {
+                        crate::ui::tooltip(span_title.clone()).build(window, cx)
+                    })
+                    .child(format!("{} = {}", group.name, group.text))
+                    .into_any_element()
+            })
+            .collect();
+        card = card.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(i18n::t(lang, "tools.regex_tester.named_groups_label")),
+                )
+                .children(named),
+        );
+    }
+
     card.into_any_element()
 }
 
-/// 解释树：逐 token 行 + 递归子节点（缩进 12px）。
+/// 解释树：逐 token 行 + 递归子节点（缩进 12px）。带子节点的行可折叠/展开。
 fn render_explain_nodes(
     nodes: &[regex_lab::RegexExplainNode],
     depth: usize,
-    theme: &gpui::component::Theme,
+    parent_path: &str,
+    collapsed: &HashSet<String>,
+    lang: Lang,
+    cx: &Context<ToolView>,
 ) -> Vec<AnyElement> {
+    let theme = cx.theme();
     let mut out = Vec::new();
     let indent = f32::from(u16::try_from(depth).unwrap_or(0)).mul_add(12.0, 8.0);
-    for node in nodes {
+    for (index, node) in nodes.iter().enumerate() {
+        let path = format!("{parent_path}/{index}:{}", node.token);
+        let has_children = !node.children.is_empty();
+        let is_collapsed = has_children && collapsed.contains(&path);
+        let mut header = div()
+            .flex()
+            .flex_wrap()
+            .items_start()
+            .w_full()
+            .min_w_0()
+            .gap(px(6.))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .font_family(theme.mono_font_family.clone())
+                    .text_size(px(12.))
+                    .text_color(theme.foreground)
+                    .child(node.token.clone()),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .text_size(px(12.))
+                    .text_color(theme.primary)
+                    .child(node.title.clone()),
+            );
+        let row_children = if has_children {
+            let toggle_path = path.clone();
+            let label = if is_collapsed {
+                i18n::t(lang, "tools.regex_tester.expand")
+            } else {
+                i18n::t(lang, "tools.regex_tester.collapse")
+            };
+            header = header.child(div().flex_1());
+            let toggle = div()
+                .id(gpui::SharedString::from(format!(
+                    "regex-explain-toggle-{path}"
+                )))
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(16.))
+                .rounded(px(4.))
+                .cursor_pointer()
+                .hover(move |style| style.bg(theme.accent))
+                .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(view) = this.regex_mut() {
+                        if !view.collapsed_explain.remove(&toggle_path) {
+                            view.collapsed_explain.insert(toggle_path.clone());
+                        }
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path(if is_collapsed {
+                            "chevron-right"
+                        } else {
+                            "chevron-down"
+                        }))
+                        .size(px(11.))
+                        .text_color(theme.muted_foreground),
+                );
+            vec![header.child(toggle).into_any_element()]
+        } else {
+            vec![header.into_any_element()]
+        };
         out.push(
             div()
                 .flex()
@@ -2458,31 +2594,7 @@ fn render_explain_nodes(
                 .gap(px(1.))
                 .pl(px(indent))
                 .py(px(2.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_start()
-                        .w_full()
-                        .min_w_0()
-                        .gap(px(6.))
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .font_family(theme.mono_font_family.clone())
-                                .text_size(px(12.))
-                                .text_color(theme.foreground)
-                                .child(node.token.clone()),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .whitespace_normal()
-                                .text_size(px(12.))
-                                .text_color(theme.primary)
-                                .child(node.title.clone()),
-                        ),
-                )
+                .children(row_children)
                 .child(
                     div()
                         .w_full()
@@ -2494,8 +2606,15 @@ fn render_explain_nodes(
                 )
                 .into_any_element(),
         );
-        if !node.children.is_empty() {
-            out.extend(render_explain_nodes(&node.children, depth + 1, theme));
+        if has_children && !is_collapsed {
+            out.extend(render_explain_nodes(
+                &node.children,
+                depth + 1,
+                &path,
+                collapsed,
+                lang,
+                cx,
+            ));
         }
     }
     out

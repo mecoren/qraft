@@ -168,7 +168,9 @@ pub fn render(
                 ink_2,
                 ink_3,
             ))
-            .child(tool_grid(shell, &recents, columns, row_width, window, cx));
+            .child(tool_grid(
+                shell, &recents, columns, row_width, "recent", window, cx,
+            ));
     }
 
     // 收藏（为空隐藏）。
@@ -183,7 +185,9 @@ pub fn render(
                 ink_2,
                 ink_3,
             ))
-            .child(tool_grid(shell, &favorites, columns, row_width, window, cx));
+            .child(tool_grid(
+                shell, &favorites, columns, row_width, "favorite", window, cx,
+            ));
     }
 
     // 所有工具：按分类分组，组间 22pt 留白，无整宽色带。
@@ -203,7 +207,7 @@ pub fn render(
                 ink_2,
                 ink_3,
             ))
-            .child(tool_grid(shell, &tools, columns, row_width, window, cx));
+            .child(tool_grid(shell, &tools, columns, row_width, "", window, cx));
     }
 
     // 底部反馈栏：一行安静的文字链接，不用卡片包裹。
@@ -353,13 +357,14 @@ fn tool_grid(
     entries: &[&'static catalog::Entry],
     columns: u16,
     row_width: f32,
+    section: &'static str,
     window: &gpui::Window,
     cx: &Context<QraftShell>,
 ) -> impl IntoElement {
     let mut grid = div().grid().grid_cols(columns).gap(px(8.));
     for entry in entries {
         grid = grid.child(crate::ui::tool_card::render(
-            shell, entry, row_width, window, cx,
+            shell, entry, row_width, section, window, cx,
         ));
     }
     grid

@@ -615,6 +615,12 @@ fn menu_button_view(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
                     view.editor_unfold_all(cx);
                 },
             ))
+            .separator()
+            .item(make(
+                i18n::t(lang, "chrome.editor_menu.word_wrap"),
+                String::new(),
+                ToolView::editor_toggle_word_wrap,
+            ))
         })
         .on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx))
 }

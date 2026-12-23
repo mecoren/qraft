@@ -2216,6 +2216,7 @@ impl MarkdownEditorView {
             let task_counter = Cell::new(0_usize);
             let table_counter = Cell::new(0_usize);
             let html_counter = Cell::new(0_usize);
+            let code_counter = Cell::new(0_usize);
             let mut body = div()
                 .id("markdown-preview-body")
                 .flex()
@@ -2277,6 +2278,7 @@ impl MarkdownEditorView {
                                     &task_counter,
                                     &table_counter,
                                     &html_counter,
+                                    &code_counter,
                                     cx,
                                 )
                             }),
@@ -3737,6 +3739,7 @@ fn render_block(
     tasks: &Cell<usize>,
     tables: &Cell<usize>,
     htmls: &Cell<usize>,
+    codes: &Cell<usize>,
     cx: &Context<ToolView>,
 ) -> AnyElement {
     let foreground = style.foreground;
@@ -3781,7 +3784,9 @@ fn render_block(
                     )
                     .into_any_element();
             }
-            code_block(language, text, style)
+            let index = codes.get();
+            codes.set(index + 1);
+            code_block(language, text, style, index, cx)
         }
         Block::Quote(inner) => div()
             .flex()
@@ -3793,7 +3798,7 @@ fn render_block(
             .children(
                 inner
                     .iter()
-                    .map(|block| render_block(view, block, dpr, style, tasks, tables, htmls, cx)),
+                    .map(|block| render_block(view, block, dpr, style, tasks, tables, htmls, codes, cx)),
             )
             .into_any_element(),
         Block::List {
@@ -3864,7 +3869,7 @@ fn render_block(
                 row = row.child(div().flex().flex_col().gap(px(4.)).children(
                     item.blocks
                         .iter()
-                        .map(|block| render_block(view, block, dpr, style, tasks, tables, htmls, cx)),
+                        .map(|block| render_block(view, block, dpr, style, tasks, tables, htmls, codes, cx)),
                 ));
                 list = list.child(row);
             }
@@ -4002,12 +4007,15 @@ fn single_run_text(run: &InlineRun, color: gpui::Hsla, style: &PreviewStyle) -> 
 }
 
 /// 行内图片：仅本地路径（相对 Markdown 文件）或 `file://`；远程 URL 不联网。
+/// `image_size` 来自 Typora `=WxH` 语法，按请求尺寸渲染并受 640×360 视图框约束。
+#[allow(clippy::too_many_arguments)]
 fn image_element(
     view: &MarkdownEditorView,
     source: &str,
     alt: &str,
     size: f32,
     style: &PreviewStyle,
+    image_size: Option<crate::logic::markdown::ImageSize>,
     cx: &Context<ToolView>,
 ) -> AnyElement {
     let _ = cx;
@@ -4017,17 +4025,24 @@ fn image_element(
     if !path.is_file() {
         return image_placeholder(source, alt, size, style);
     }
+    let mut image = img(path)
+        .max_w(px(640.))
+        .max_h(px(360.))
+        .object_fit(gpui::ObjectFit::Contain)
+        .rounded(px(6.));
+    if let Some(size) = image_size {
+        if let Some(width) = size.width {
+            image = image.w(px(f32::from(u16::try_from(width).unwrap_or(u16::MAX))));
+        }
+        if let Some(height) = size.height {
+            image = image.h(px(f32::from(u16::try_from(height).unwrap_or(u16::MAX))));
+        }
+    }
     div()
         .flex()
         .items_center()
         .py(px(2.))
-        .child(
-            img(path)
-                .max_w(px(640.))
-                .max_h(px(360.))
-                .object_fit(gpui::ObjectFit::Contain)
-                .rounded(px(6.)),
-        )
+        .child(image)
         .into_any_element()
 }
 
@@ -4198,9 +4213,57 @@ fn render_math(
     )
 }
 
-/// 代码块外观（Mermaid 渲染失败时也复用它显示源码）。
-fn code_block(language: &str, text: &str, style: &PreviewStyle) -> AnyElement {
-    let mut block = div()
+/// 代码块外观（Mermaid 渲染失败时也复用它显示源码）；标题行带语言与复制按钮。
+fn code_block(
+    language: &str,
+    text: &str,
+    style: &PreviewStyle,
+    index: usize,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let copy_text = text.to_string();
+    let copy_label = i18n::t(i18n::current(), "chrome.copy");
+    let chip_hover_bg = style.border;
+    let chip_text = style.foreground;
+    let header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(style.muted)
+                .child(language.to_uppercase()),
+        )
+        .child(
+            div()
+                .id(gpui::SharedString::from(format!("md-code-copy-{index}")))
+                .test_support()
+                .role(gpui::Role::Button)
+                .aria_label(copy_label)
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .rounded(px(4.))
+                .px(px(4.))
+                .py(px(1.))
+                .cursor_pointer()
+                .text_size(px(12.))
+                .text_color(style.muted)
+                .hover(move |this| this.bg(chip_hover_bg).text_color(chip_text))
+                .on_click(cx.listener(move |_: &mut ToolView, _, _, cx| {
+                    cx.stop_propagation();
+                    crate::ui::toast_bus::copy(copy_text.clone(), cx);
+                }))
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path("copy"))
+                        .size(px(12.)),
+                )
+                .child(copy_label),
+        );
+    div()
         .flex()
         .flex_col()
         .gap(px(4.))
@@ -4209,16 +4272,8 @@ fn code_block(language: &str, text: &str, style: &PreviewStyle) -> AnyElement {
         .p(px(10.))
         .font_family(style.mono.clone())
         .text_size(px(12.))
-        .text_color(style.foreground);
-    if !language.is_empty() {
-        block = block.child(
-            div()
-                .text_size(px(12.))
-                .text_color(style.muted)
-                .child(language.to_uppercase()),
-        );
-    }
-    block
+        .text_color(style.foreground)
+        .child(header)
         .child(StyledText::new(text.to_string()))
         .into_any_element()
 }
@@ -4336,7 +4391,15 @@ fn inline_element(
         let mut row = div().flex().flex_wrap().items_center();
         for run in runs {
             if let Some(source) = run.image.as_deref() {
-                row = row.child(image_element(view, source, &run.text, size, style, cx));
+                row = row.child(image_element(
+                    view,
+                    source,
+                    &run.text,
+                    size,
+                    style,
+                    run.image_size,
+                    cx,
+                ));
             } else if let Some(latex) = run.math.as_deref() {
                 if let Some(math) = math_image(view, latex, size, dpr, style) {
                     row = row.child(
