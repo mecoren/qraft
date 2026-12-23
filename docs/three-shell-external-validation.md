@@ -12,7 +12,7 @@
 | id               | 范围                           | 状态    | 证据                                                      | 原因 / 外部条件                                                        |
 | ---------------- | ------------------------------ | ------- | --------------------------------------------------------- | ---------------------------------------------------------------------- |
 | win-authenticode | Tauri/GPUI/Rune Windows 安装器 | BLOCKED | —                                                         | 无代码签名证书与 `signtool.exe`；三壳 exe/安装器均未 Authenticode 签名 |
-| win-updater      | 四壳更新验签                   | BLOCKED | `docs/release-checklist.md`                               | 本机无 `TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)` 与 NSH updater 生产密钥；未跑下载→验签→安装闭环 |
+| win-updater      | 四壳更新验签                   | BLOCKED | `docs/release-checklist.md`                               | 本机无 `TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)` 与 CI 侧 NSH `NSH_UPDATER_SECRET_KEY`；NSH 本地已用离线密钥签名 `latest.json.sig`（`updater.publicKey` 已配置），真实 Release 下载→验签→安装→重启闭环未执行 |
 | mac-notarize     | Tauri dmg / GPUI 归档          | BLOCKED | —                                                         | 无 Apple Developer ID、`APPLE_ID`/`APPLE_TEAM_ID`/专用密码             |
 | gpui-mac-linux   | GPUI 真机                      | BLOCKED | `prd/gpui-migration/evidence/cross-platform-checklist.md` | 本机只有 Windows；Linux/macOS 仅 CI 编译与诊断冒烟                     |
 | rune-mac-linux   | Rune 平台矩阵                  | BLOCKED | `apps/desktop-rune/scripts/package.mjs`                   | 只发 Windows x64；缺 macOS/Linux runner 与跨平台 rune 快照             |
@@ -21,9 +21,9 @@
 | ime-gpui         | GPUI 中文 IME                  | BLOCKED | `prd/gpui-migration/evidence/a11y-ime-checklist.md`       | 无 Microsoft 拼音真机组合输入走查                                      |
 | nvda-rune        | Rune 屏幕阅读器                | BLOCKED | —                                                         | 无 NVDA + Accessibility Insights 走查；140 处 role/label 仅静态审计    |
 | ime-rune         | Rune 中文 IME                  | BLOCKED | —                                                         | 无中文输入法真机验证                                                   |
-| nvda-nsh         | NSH 屏幕阅读器                 | BLOCKED | —                                                         | 无 NVDA 2024.4+ 真机走查；TSX 仅 accessibilityLabel/role 静态接线      |
-| ime-nsh          | NSH 中文 IME                   | BLOCKED | —                                                         | 无 Microsoft 拼音真机组合输入走查（仅 Windows x64）                    |
-| nsh-release-closure | NSH 安装器/更新闭环         | BLOCKED | —                                                         | 本机无 Inno Setup 安装器产物/静默冒烟；更新清单未配置 `updater.publicKey` 与签名密钥（保持 unsigned），未在真实 Release 上端到端下载→验签→安装；N11 SBOM 已产出 |
+| nvda-nsh         | NSH 屏幕阅读器                 | BLOCKED | `prd/nsh-migration/11-a11y-checklist.md`                  | 无 NVDA 2024.4+ 真机走查；第 61 轮已补全 role/accessibilityState/焦点环静态接线与清单 |
+| ime-nsh          | NSH 中文 IME                   | BLOCKED | `prd/nsh-migration/11-a11y-checklist.md`                  | 无 Microsoft 拼音真机组合输入走查（仅 Windows x64）                    |
+| nsh-release-closure | NSH 安装器/更新闭环         | BLOCKED | —                                                         | 本机无 NSIS/Inno 安装器产物与静默安装冒烟（CI release workflow 构建 NSIS）；`nsh.json` 已配置 `updater.publicKey` 且本地签名清单/资产校验通过，但 CI 仓库 Secret 注入后真实 Release 下载→验签→安装→重启未端到端执行 |
 
 ## 1. Windows 签名与更新验签
 
@@ -33,7 +33,7 @@
 | Tauri 更新包    | `latest.json` + minisign 验签已接；发布需 secret                                         | `TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)` | 应用内更新：下载 → 验签 → 静默安装 → 重启成功                        |
 | GPUI 便携包     | 未签名；更新复用 Tauri `latest.json` + NSIS 验签                                         | 同上                                   | GPUI 更新流程走到 NSIS 安装成功；失败时拒绝执行                      |
 | Rune 便携包     | exe 内嵌 VERSIONINFO；包内 SBOM/SHA256；未签名                                           | 同上                                   | 解压 exe 可启动；`signtool` 通过；`latest.json` 验签失败即删除安装包 |
-| NSH 更新包      | 打包脚本已支持 `NSH_UPDATER_SECRET_KEY`（`nsh update-manifest --key` 生成 `latest.json.sig` 并纳入 SHA256SUMS）；当前 `nsh.json` 未配置 `updater.publicKey`，清单未签名 | `nsh keygen` 密钥对（仅 `.pub` 入库）+ 发布环境 secret | 真实 Release：下载 → Ed25519 验签 → 安装 → 重启成功；错误密钥拒绝 |
+| NSH 更新包      | `nsh.json` 已配置 `updater.publicKey`；打包脚本强制 `NSH_UPDATER_SECRET_KEY` → `nsh update-manifest --key` 生成 `latest.json.sig` 并纳入 SHA256SUMS，本地签名清单与 `check-nsh-release-assets` 通过；CI 侧生产 secret 与真实 Release 端到端未闭环 | 发布环境 `NSH_UPDATER_SECRET_KEY` secret + 真实 Release | 真实 Release：下载 → Ed25519 验签 → 安装 → 重启成功；错误密钥拒绝 |
 
 ## 2. macOS 签名/公证与 Rune 发布
 
@@ -50,7 +50,7 @@
 | Tauri | DOM/ARIA；WebView 原生可读                                     | NVDA 2024.4+ / Windows 讲述人 | 侧栏、工具页、设置/关于、命令面板可读；焦点顺序合理                                       |
 | GPUI  | gpui-kit AccessKit；侧栏 aria 与 UIAutomation 全树仍登记为差异 | NVDA + Accessibility Insights | 逐项走查 `prd/gpui-migration/evidence/a11y-ime-checklist.md`；关闭 DIFF-BEH-01/DIFF-11-04 |
 | Rune  | `rune` 默认 accessibility feature；应用 140 处 role/label      | NVDA + Accessibility Insights | 工具栏/侧栏/设置/PDF 工具条可读；角色/名称/状态正确；键盘可达                             |
-| NSH   | TSX `accessibilityLabel`/`role` 基础接线；`nsh/base` 原语          | NVDA + 讲述人真机             | 侧栏/设置/编辑器/PDF 工具条可读；键盘可达与读序正确                                        |
+| NSH   | 侧栏 navigation / 行 button+selected/expanded、标签 tablist/tab、弹层 dialog、菜单 menubar、Word header、诊断 status、焦点环与 WCAG 对比度自动断言（`prd/nsh-migration/11-a11y-checklist.md`） | NVDA + 讲述人真机             | 侧栏/设置/编辑器/PDF 工具条可读；键盘可达与读序正确                                        |
 
 ### NVDA 快速走查脚本（三壳通用）
 

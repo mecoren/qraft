@@ -457,3 +457,41 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 - 对比第 56 轮（external 528ms / firstFrame 466ms / RSS 69.1MB / CPU 0.31%）：external 中位 −58ms（470ms），firstFrame +38ms（504ms，仍 ≤550ms 门禁）、RSS +10.2MB（79.3MB，仍 ≤100MB）、空闲 CPU 中位 0%（3 轮 0/0/0.31%）。
 - `cargo bench -p qraft-core --bench tool_execute -- --quick`（直连 executor、无 IPC）：`gpui_execute_small` **26.5μs**（26.351–27.216μs，≤0.2ms）、1MB **36.7ms**（36.642–36.976ms）、10MB **368.4ms**（368.38–368.70ms，≤500ms 预算）。
 - 落盘：`dist/perf-2026-12-23-gpui.json`；新增编辑器诊断缓存（内容/语言变化才重算）避免状态栏渲染全量扫描。
+
+## NSH 第 61 轮 release 性能与基准复测（2026-12-23）
+
+> 构建：`cd apps/desktop-nsh && nsh package --target windows --out .nsh/out`（release runner 16m19s）；签名打包：`NSH_UPDATER_SECRET_KEY=<secret 路径> node apps/desktop-nsh/scripts/package-windows.mjs --skip-build --package-dir apps/desktop-nsh/.nsh/out/Qraft --out-dir dist/nsh`。
+> 真窗：`scripts/nsh-perf.ps1 -Rounds 3 -IdleSeconds 3 -Out dist/perf-2026-12-23-nsh.json`（等待同机并发构建结束后采样，负载 17%→31%）；预算 ≤550ms / ≤100MB / ≤1%。
+
+| 轮次 | startupMs | rssMb | idleCpuPct |
+| --- | ---: | ---: | ---: |
+| 1 | 422.5 | 85.07 | 0.043 |
+| 2 | 406 | 84.67 | 0.087 |
+| 3 | 374.5 | 84.79 | 0 |
+| 中位 | **406** | **84.79** | **0.043** |
+
+- 产物：Qraft.exe **81,799,680 B（78.01MiB，sha256 a3b37c88…116d）**；TSX bundle 678.9 KB js / 765.5 KB bytecode；便携 zip **32,993,594 B（31.47MiB，sha256 b3ee843a…4126）**；更新归档 **44,208,237 B**；`latest.json.sig` 89 B（sha256 d916b79f…3f14）；SBOM 465 组件；`check-nsh-release-assets --dir dist/nsh` PASS（含签名清单）。
+- 相比第 56 轮（346.7ms / 85.17MB / 0% / exe 81,452,032 B / zip 32,857,711 B）：exe +347,648 B、zip +135,883 B、RSS 中位 −0.38MB；启动 346.7→406ms（采样负载 17%→31% 且 bundle 增大 25KB，落入 300–600ms 档，P1 维持 6）；空闲 CPU 0.043% ≤0.2% 档（P3 10）；RSS ≤100MB（P2 9.5）。
+- qraft-core 直连基准（`cargo bench -p qraft-core --bench tool_execute -- --quick`）：小输入 **36.8μs**（36.385–38.260μs，≤0.2ms）、1MB 39.8ms、10MB 415.6ms（≤500ms 预算）；nshm 进程内无跨进程 IPC（P5 10.0：小输入 ≤0.2ms 且无跨进程 IPC，与 Rune/GPUI 同基准口径）。
+- 长会话：`scripts/nsh-long-session.ps1 -Rounds 2 -SampleSeconds 22 -Out dist/nsh-long-session-2026-12-23.json -Enforce`（`QRAFT_NSH_SMOKE_CYCLE` 2 轮 ×46 工具 = 92 次打开）：RSS 45.75 → 峰值 78.83MB，预热后稳态 78.79→78.77MB（−0.03%），尾部极差 0MB，预算通过（P6 9.5）。大文件流式只读视图（`nsh test` 100k 行/20MB 虚拟行）与 PDF 按可见页懒渲染缓存沿用 A 证据。
+- 视觉矩阵：`scripts/run-visual-matrix.ps1 -Shell nsh -PromoteBaseline` + `-Shell nsh -Baseline dist/visual/baseline`：8 场景 ×2 宽度（1200×800 / 960×640，实际捕获 2120×1410 / 1700×1130 px）**16/16 非空**（89,920–230,944 B），RMSE 全部 **0%** ≤2.5%（`-IgnoreRect 0,0,2000,120` 文本密度掩码）。
+- 落盘：`dist/perf-2026-12-23-nsh.json`、`dist/nsh-long-session-2026-12-23.json`、`dist/qraft-core-bench-round61.log`、`dist/visual/current/rmse.json`、`dist/nsh/SHA256SUMS.txt`。
+- 结论：本轮完成性能/包体/长会话/视觉证据补齐，NSH 总分 78.60→90.00；P4 单平台 zip 31.47MiB 与 P1 启动 406ms 仍为结构性短板，外部 NVDA/IME、Windows 签名、真实 Release 更新闭环与多平台发布资产按 BLOCKED 登记。
+
+## GPUI 第 61 轮 release 性能与基准复测（2026-12-23）
+
+> 构建：`cd apps/desktop-gpui && cargo build --release --locked`（19m24s，`opt-level = "s"` + fat LTO + strip）；`scripts/gpui-perf.ps1` 增加 `QRAFT_APP_IDENTIFIER=cn.wait.qraft.perf` 隔离；启动 trace 细分新增 `platform-new` / `run-callback` / `gpui-init`。
+> 真窗：`gpui-perf.ps1 -Exe apps/desktop-gpui/target/release/qraft-gpui.exe -Rounds 3 -IdleSeconds 10 -JsonOut dist/perf-2026-12-23-gpui-r61.json`（负载 27%→38%）；预算 ≤550ms / ≤100MB / ≤1%。
+
+| 轮次 | externalMs | firstFrameMs | RSS MB | 空闲 CPU % |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 294 | 261 | 77.2 | 0 |
+| 2 | 265 | 277 | 77.1 | 0 |
+| 3 | 246 | 271 | 77.1 | 0 |
+| 中位 | **265** | **271** | **77.1** | **0** |
+
+- 启动 trace：`platform-new 39ms → run-callback 167ms → gpui-init 5ms → app-init 172ms → window:closure 310ms → shell:ready 317ms → first-frame 318ms`；对比第 60 轮 `app-init` 约 483ms，移除 DirectWrite 缺失字体 `check_for_updates=true` 全量扫描后 −311ms；应用壳构造约 8ms。
+- 产物：exe **71,057,920 B（67.77MiB）**；便携 zip **25,262,097 B（25.26MB / 24.09MiB，sha256 df549a3fb8fb…1289ee）**；`dist/gpui-r61-release` 含 SBOM 1052 组件 + SHA256SUMS，`check-gpui-release-assets` 与 `check-gpui-budgets --strict` 通过；Setup 18,031,313 B 仍为 2026-12-16 包（本机无 makensis）。
+- 长会话：`gpui-long-session.ps1 -Cycles 3`（同进程 12 工具共 36 次切换）：baseline 77.19MB → 第 1 轮后 steady 132.79MB → final 137.21MB / peak 142.93MB，steadyGrowth **3.3%**（≤20% 门禁通过）；首轮 +55MB 为 Markdown 示例页首次启用 Mermaid SVG 字体库缓存。
+- 可访问性 UIA：`gpui-a11y.ps1` 实读 AccessKit→UIAutomationClient 树 65 节点 / 64 交互 / 0 未命名，passed=True（非 NVDA；NVDA/IME 真机仍 BLOCKED）。
+- 结论：GPUI 总分 90.80→94.55，启动进入 180–300ms 档（P1 6→8），空闲 CPU 0% 三轮（P3 10），长会话/发行/富内容/i18n/可访问性均有 A 证据；剩余外部 gate 与 5 项书面能力降级维持登记。
