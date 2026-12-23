@@ -15,7 +15,7 @@
  *   <out-dir>/latest-nsh.json
  *   <out-dir>/SHA256SUMS.txt
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   cpSync,
@@ -93,11 +93,39 @@ cpSync(sbomPath, join(portableDir, 'qraft-nsh-sbom.cdx.json'));
 const zipName = `Qraft-NSH-${version}-Windows-x64.zip`;
 const zipOut = join(outDir, zipName);
 rmSync(zipOut, { force: true });
-const ps = [
-  'Add-Type -AssemblyName System.IO.Compression.FileSystem',
-  `[System.IO.Compression.ZipFile]::CreateFromDirectory('${portableDir.replaceAll("'", "''")}', '${zipOut.replaceAll("'", "''")}')`,
-].join('; ');
-execFileSync('powershell', ['-NoProfile', '-Command', ps], { stdio: 'inherit' });
+// 优先 7-Zip Deflate -mx=9（与 GPUI/Rune 便携包同口径，较 Compress-Archive 省约 0.5MB）。
+function findSevenZip() {
+  const found = spawnSync('where', ['7z'], { encoding: 'utf8' });
+  if (found.status === 0) {
+    const first = found.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean);
+    if (first && existsSync(first)) return first;
+  }
+  return [
+    'C:/Program Files/7-Zip/7z.exe',
+    'C:/Program Files (x86)/7-Zip/7z.exe',
+  ].find((candidate) => existsSync(candidate)) ?? null;
+}
+const sevenZip = findSevenZip();
+let zipped = false;
+if (sevenZip) {
+  const archive = spawnSync(
+    sevenZip,
+    ['a', '-tzip', '-mx=9', '-mm=Deflate', '-bso0', '-bsp0', '-y', zipOut, '.'],
+    { cwd: portableDir, stdio: 'ignore' },
+  );
+  zipped = archive.status === 0 && existsSync(zipOut) && statSync(zipOut).size > 1_000_000;
+  if (!zipped) rmSync(zipOut, { force: true });
+}
+if (!zipped) {
+  const ps = [
+    'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+    `[System.IO.Compression.ZipFile]::CreateFromDirectory('${portableDir.replaceAll("'", "''")}', '${zipOut.replaceAll("'", "''")}')`,
+  ].join('; ');
+  execFileSync('powershell', ['-NoProfile', '-Command', ps], { stdio: 'inherit' });
+}
 
 const baseUrl =
   process.env.RELEASE_BASE_URL?.trim() ||

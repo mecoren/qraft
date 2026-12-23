@@ -58,8 +58,9 @@ fn unix_millis_now() -> u64 {
 }
 
 /// 启动加载偏好：读取 `prefs.json` 与共享快照（谁新用谁）并同步语言标志。
+/// 共享配置路径走本壳的 `QRAFT_NSH_CONFIG` 隔离口径，避免测试/多档案串读生产 config.json。
 pub fn init_store() -> Value {
-    let loaded = PrefsStore::load(prefs_path());
+    let loaded = PrefsStore::load_with_config(prefs_path(), Some(shared_config_path()));
     let data = loaded.data().clone();
     crate::i18n::set_language_flag(Lang::parse(&data.language));
     let (accent, animations) = load_nsh_ui();

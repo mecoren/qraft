@@ -860,9 +860,18 @@ pub struct SheetDto {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SlideImageDto {
+    pub data_uri: String,
+    pub alt: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SlideDto {
     pub title: String,
     pub lines: Vec<String>,
+    #[serde(default)]
+    pub images: Vec<SlideImageDto>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -930,6 +939,26 @@ fn legacy_hint(extension: &str) -> String {
         tr("旧版二进制 Office 格式"),
         tr("请使用 Office 或 LibreOffice 另存为 docx / xlsx / pptx 后再打开；当前仅展示文本信息。")
     )
+}
+
+/// Office 嵌入图片（Word 版式 / 幻灯片图片）转 data URI，保持与 GPUI 版同口径。
+fn office_image_data_uri(bytes: &[u8]) -> String {
+    let mime = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "image/png"
+    } else if bytes.starts_with(&[0xFF, 0xD8]) {
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF8") {
+        "image/gif"
+    } else if bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else if bytes.starts_with(b"<svg") || bytes.starts_with(b"<?xml") {
+        "image/svg+xml"
+    } else {
+        "image/png"
+    };
+    use base64::Engine as _;
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    format!("data:{mime};base64,{data}")
 }
 
 fn office_layout_json(layout: &crate::logic::office_layout::OfficeLayout) -> Value {
@@ -1004,25 +1033,10 @@ fn office_layout_json(layout: &crate::logic::office_layout::OfficeLayout) -> Val
             .images
             .iter()
             .map(|(key, image)| {
-                let mime = if image.bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-                    "image/png"
-                } else if image.bytes.starts_with(&[0xFF, 0xD8]) {
-                    "image/jpeg"
-                } else if image.bytes.starts_with(b"GIF8") {
-                    "image/gif"
-                } else if image.bytes.len() > 12 && &image.bytes[8..12] == b"WEBP" {
-                    "image/webp"
-                } else if image.bytes.starts_with(b"<svg") || image.bytes.starts_with(b"<?xml") {
-                    "image/svg+xml"
-                } else {
-                    "image/png"
-                };
-                use base64::Engine as _;
-                let data = base64::engine::general_purpose::STANDARD.encode(&image.bytes);
                 (
                     key.clone(),
                     json!({
-                        "dataUri": format!("data:{mime};base64,{data}"),
+                        "dataUri": office_image_data_uri(&image.bytes),
                         "alt": image.alt,
                     }),
                 )
@@ -1091,6 +1105,14 @@ pub fn office_open(path: &Path) -> Result<Value, String> {
                     .map(|slide| SlideDto {
                         title: slide.title.clone(),
                         lines: slide.lines.clone(),
+                        images: slide
+                            .images
+                            .iter()
+                            .map(|image| SlideImageDto {
+                                data_uri: office_image_data_uri(&image.bytes),
+                                alt: image.alt.clone(),
+                            })
+                            .collect(),
                     })
                     .collect(),
             },
@@ -1410,6 +1432,43 @@ mod tests {
         assert_eq!(layout["sheets"][0]["colWidths"], json!([18.5, 18.5, 6.0]));
         assert_eq!(layout["sheets"][0]["merges"][0]["row"], 0);
         assert_eq!(layout["sheets"][0]["merges"][0]["colSpan"], 3);
+    }
+
+    #[test]
+    fn office_open_slides_expose_embedded_images() {
+        use std::io::Write as _;
+
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, content) in [
+            (
+                "ppt/slides/slide1.xml",
+                r#"<p:sld xmlns:a="a" xmlns:p="p" xmlns:r="r"><a:t>第一页</a:t><a:t>要点一</a:t><p:pic><p:nvPicPr><p:cNvPr descr="示意图"/></p:nvPicPr><a:blip r:embed="rId2"/></p:pic></p:sld>"#,
+            ),
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                r#"<Relationships xmlns="r"><Relationship Id="rId2" Type="image" Target="../media/pic.png"/></Relationships>"#,
+            ),
+            ("ppt/media/pic.png", "PNGDATA"),
+        ] {
+            writer.start_file(name, options).expect("start zip entry");
+            writer
+                .write_all(content.as_bytes())
+                .expect("write zip entry");
+        }
+        let pptx = writer.finish().expect("finish zip").into_inner();
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("slides.pptx");
+        std::fs::write(&path, &pptx).expect("write fixture");
+        let payload = office_open(&path).expect("open pptx");
+        assert_eq!(payload["format"], "slides");
+        let slide = &payload["data"]["slides"][0];
+        assert_eq!(slide["title"], "第一页");
+        assert_eq!(slide["lines"], json!(["要点一"]));
+        let image = slide["images"][0]["dataUri"].as_str().expect("image uri");
+        assert!(image.starts_with("data:image/png;base64,"), "{image}");
+        assert_eq!(slide["images"][0]["alt"], "示意图");
+        office_close(payload["id"].as_u64().expect("id"));
     }
 
     #[test]

@@ -205,9 +205,15 @@ export interface SheetDto {
   truncated: boolean;
 }
 
+export interface SlideImageDto {
+  dataUri: string;
+  alt: string;
+}
+
 export interface SlideDto {
   title: string;
   lines: string[];
+  images?: SlideImageDto[];
 }
 
 export type OfficeDataDto =

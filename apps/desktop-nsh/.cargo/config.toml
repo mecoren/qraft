@@ -1,0 +1,147 @@
+# 发布包体优化（nsh package 使用 profile.runner，继承 release）。
+# nsh 预构建 Windows runtime 默认按 opt-level=3 编译，Qraft.exe 约 78MiB、便携 zip 31.47MiB；
+# 这里覆盖为 z，并同步覆盖 nsh 默认按 "s" 的 46 个 UI/字体/图片依赖（见 nsh-cli build.rs
+# SIZE_OPTIMIZED_CRATES），把便携 zip 压回 25MiB 档。dev/test/describe 档位不受影响。
+[profile.release]
+opt-level = "z"
+
+[profile.runner]
+opt-level = "z"
+
+[profile.runner.package.syntect]
+opt-level = "z"
+
+[profile.runner.package.two-face]
+opt-level = "z"
+
+[profile.runner.package.resvg]
+opt-level = "z"
+
+[profile.runner.package.usvg]
+opt-level = "z"
+
+[profile.runner.package.harfrust]
+opt-level = "z"
+
+[profile.runner.package.fontdb]
+opt-level = "z"
+
+[profile.runner.package.skrifa]
+opt-level = "z"
+
+[profile.runner.package.read-fonts]
+opt-level = "z"
+
+[profile.runner.package.tiny-skia]
+opt-level = "z"
+
+[profile.runner.package.tiny-skia-path]
+opt-level = "z"
+
+[profile.runner.package.image]
+opt-level = "z"
+
+[profile.runner.package.zune-jpeg]
+opt-level = "z"
+
+[profile.runner.package.zune-core]
+opt-level = "z"
+
+[profile.runner.package.png]
+opt-level = "z"
+
+[profile.runner.package.fdeflate]
+opt-level = "z"
+
+[profile.runner.package.gif]
+opt-level = "z"
+
+[profile.runner.package.simplecss]
+opt-level = "z"
+
+[profile.runner.package.flate2]
+opt-level = "z"
+
+[profile.runner.package.miniz_oxide]
+opt-level = "z"
+
+[profile.runner.package.imagesize]
+opt-level = "z"
+
+[profile.runner.package.wuff]
+opt-level = "z"
+
+[profile.runner.package.brotli-decompressor]
+opt-level = "z"
+
+[profile.runner.package.ed25519-dalek]
+opt-level = "z"
+
+[profile.runner.package.curve25519-dalek]
+opt-level = "z"
+
+[profile.runner.package.sha2]
+opt-level = "z"
+
+[profile.runner.package.rustls]
+opt-level = "z"
+
+[profile.runner.package.ring]
+opt-level = "z"
+
+[profile.runner.package.ureq]
+opt-level = "z"
+
+[profile.runner.package.html5ever]
+opt-level = "z"
+
+[profile.runner.package.markup5ever]
+opt-level = "z"
+
+[profile.runner.package.markup5ever_rcdom]
+opt-level = "z"
+
+[profile.runner.package.markdown]
+opt-level = "z"
+
+[profile.runner.package.naga]
+opt-level = "z"
+
+[profile.runner.package.oxc_sourcemap]
+opt-level = "z"
+
+[profile.runner.package.nsh-package]
+opt-level = "z"
+
+[profile.runner.package.nsh-updater]
+opt-level = "z"
+
+[profile.runner.package.url]
+opt-level = "z"
+
+[profile.runner.package.idna]
+opt-level = "z"
+
+[profile.runner.package.cap-std]
+opt-level = "z"
+
+[profile.runner.package.cap-primitives]
+opt-level = "z"
+
+[profile.runner.package.quickjs-jit-stdlib]
+opt-level = "z"
+
+[profile.runner.package.serde_json]
+opt-level = "z"
+
+[profile.runner.package.chrono]
+opt-level = "z"
+
+[profile.runner.package.regex-automata]
+opt-level = "z"
+
+[profile.runner.package.regex-syntax]
+opt-level = "z"
+
+[profile.runner.package.aho-corasick]
+opt-level = "z"

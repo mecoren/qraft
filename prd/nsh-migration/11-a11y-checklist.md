@@ -17,6 +17,7 @@
 | 减少动效 | `motionMs()` 跟随「减少动效」开关与系统 `reduceMotion()`，关闭时过渡 0ms | `src/ui.tsx` |
 | Word 版式 | 标题 `role="header"` + 完整文本 `accessibilityLabel`；版式区域 `role="region"`；表格单元格可读 | `src/workspaces/office.tsx`、`App.test.tsx` |
 | 编辑器语言服务 | 诊断计数徽标 `role="status"` + `accessibilityLabel`；hover 卡片 `role="status"`；粘性作用域条 `accessibilityLabel` | `src/workspaces/editor.tsx`、`src/workspaces/editor-language.ts` |
+| Windows UIA 树走查（非 NVDA） | NSH Windows runtime 暴露真实 UIA 树；标题栏菜单（应用菜单）、侧栏（主导航 / 所有工具 / 文本编辑器 / 设置 / 关于）与全部交互控件可读名称，未命名交互控件 0 | `scripts/nsh-a11y.ps1`（第 62 轮 release：nodes=82 / interactive=52 / unnamedInteractive=0 / passed=True，`dist/nsh-a11y-r62.json`） |
 
 ## 自动断言（本机 A 证据）
 
@@ -28,6 +29,10 @@
 - 键盘路径回归：`titlebar menus open from keyboard and expose accessible items`、
   `settings palette presets and virtualized history list work`、`editor workspace wires diagnostics
   badge, sticky scope and minimap` 等 `nsh test` 用例。
+- 真实 Windows UIA 树自动走查：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/nsh-a11y.ps1 -JsonOut dist/nsh-a11y-r62.json`
+  → **nodes=82 / interactive=52 / unnamedInteractive=0 / passed=True**（`ControlType.Window | Qraft | NshWindow` 下
+  `MenuBar 应用菜单`、`Group 主导航`、`Button 所有工具 / 文本编辑器 / 设置 / 关于` 等名称可读）；
+  与 GPUI `scripts/gpui-a11y.ps1`、Rune `scripts/rune-a11y.ps1` 同口径。
 
 ## 外部环境清单（BLOCKED，本机无读屏/多输入法真机）
 

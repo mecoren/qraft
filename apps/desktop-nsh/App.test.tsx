@@ -15,6 +15,7 @@ import {
   stickyScopeAt,
 } from "./src/workspaces/editor-language";
 import { editorWordCompletions } from "./src/workspaces/editor";
+import { decodeHtmlBlocks, encodeHtmlBlocks } from "./src/workspaces/markdown";
 
 const DESKTOP = { width: 1200, height: 800, platform: "windows" as const };
 
@@ -1059,6 +1060,40 @@ test("markdown wysiwyg mode edits rich text and syncs markdown", async () => {
   await app.press("id:md-mode-source");
   await app.waitFor("id:markdown-source");
   await app.waitUntil(() => app.texts().some((text) => text.includes("WYSIWYG Title")));
+});
+
+test("markdown wysiwyg mode keeps html blocks editable and roundtrips source", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  const mdPath = await writeTempFixture(
+    "n63-html-block.md",
+    '<div class="box">html-left</div>\n\n# Tail Head\n',
+  );
+  await app.dropFiles("id:app-root", [fileUrlFor(mdPath)]);
+  await app.waitFor("id:markdown-source");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("html-left")));
+  await app.press("id:md-mode-wysiwyg");
+  await app.waitFor("id:markdown-wysiwyg");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("html-left")));
+  await app.press("id:md-mode-source");
+  await app.waitFor("id:markdown-source");
+  await app.waitUntil(() =>
+    app.texts().some((text) => text.includes('<div class="box">html-left</div>')),
+  );
+  await app.waitUntil(() => app.texts().some((text) => text.includes("# Tail Head")));
+  await deleteTempFixture(mdPath);
+});
+
+test("markdown html block codec skips fences and roundtrips comments", () => {
+  const source =
+    '```html\n<div>fenced</div>\n```\n\n<div class="box">raw</div>\n\n<!-- note -->\n\n# Tail';
+  const encoded = encodeHtmlBlocks(source);
+  expect(encoded).toContain('```qraft-html\n<div class="box">raw</div>\n```');
+  expect(encoded).toContain("```html\n<div>fenced</div>\n```");
+  expect(encoded).toContain("```qraft-html\n<!-- note -->\n```");
+  const decoded = decodeHtmlBlocks(encoded);
+  expect(decoded).toContain('<div class="box">raw</div>');
+  expect(decoded).toContain("<!-- note -->");
+  expect(decoded).not.toContain("qraft-html");
 });
 
 test("editor menus, naming case, large file streaming and history compare work", async () => {

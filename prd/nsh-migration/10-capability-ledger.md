@@ -7,9 +7,10 @@
 ## 汇总
 
 - 工具数：**46/46**
-- 能力行数：**100**（每工具 2 行 + 跨工具边界 8 行）
-- 已实现：**92**；降级：**8**；砍掉：**0**
-- 降级+砍掉占比：**8.0%**（≤30% 门槛）
+- 能力行数：**101**（每工具 2 行 + 跨工具边界 9 行）
+- 已实现：**94**；降级：**7**；砍掉：**0**
+- 降级+砍掉占比：**6.9%**（≤30% 门槛）
+- 第 63 轮补齐：Markdown 所见即所得把顶层 HTML 块（块级标签/注释/raw text）编码为 `qraft-html` 可编辑代码块并在写回时解码还原，CAP-01 转已实现。
 - 第 61 轮补齐：Office Word 版式还原（标题/对齐/缩进/间距/字符样式/表格跨列底纹/嵌入图片）、xlsx 列宽/跨列跨行合并；编辑器内建语言服务（符号/F12/语义补全/诊断/hover）、粘性作用域、Minimap 与括号着色。
 
 ## 台账
@@ -108,9 +109,10 @@
 | TOOL-json_array_table-002 | json_array_table | 专用 TSX 视图/工作区、配置栏、输出与复制/导出交互 | 已实现 | apps/desktop-nsh/src/tool-view.tsx:84 | ToolView 按 workspaceKind 与 toolId 分派到专用视图/工作区；nsh test 全量覆盖 |
 | TOOL-color_converter-001 | color_converter | 颜色格式互转与解析 | 已实现 | apps/desktop-nsh/ext/qraft-native/src/tools/handlers.rs:1 | qraft-core 共享执行器 / 共享纯逻辑，错误结构与 Tauri 一致 |
 | TOOL-color_converter-002 | color_converter | 专用 TSX 视图/工作区、配置栏、输出与复制/导出交互 | 已实现 | apps/desktop-nsh/src/tool-view.tsx:84 | ToolView 按 workspaceKind 与 toolId 分派到专用视图/工作区；nsh test 全量覆盖 |
-| CAP-01 | markdown_editor | HTML 块在所见即所得视图中编辑 | 降级 | apps/desktop-nsh/src/workspaces/markdown.tsx:1 | HTML 块仍走源码/分屏与白名单预览，不做富文本块编辑 |
+| CAP-01 | markdown_editor | HTML 块在所见即所得视图中编辑 | 已实现 | apps/desktop-nsh/src/workspaces/markdown.tsx:960 | `encodeHtmlBlocks` 把顶层 HTML 块编码为 `qraft-html` 代码块供 RichEditor 直接编辑，`decodeHtmlBlocks` 写回时还原原始 HTML 块并跳过普通围栏代码 |
 | CAP-02 | text_editor | 外部 LSP 协议接入 | 降级 | apps/desktop-nsh/ext/qraft-native/src/logic.rs:28 | 以内建语言服务替代（符号/F12 定义/语义补全/诊断/hover），不启动外部进程 |
-| CAP-03 | office_editor | 幻灯片图片与动画版式还原 | 降级 | apps/desktop-nsh/ext/qraft-native/src/workspaces.rs:1084 | 幻灯片保持标题/文本大纲，不解析嵌入图片与动画 |
+| CAP-03 | office_editor | 幻灯片嵌入图片解析与渲染 | 已实现 | apps/desktop-nsh/ext/qraft-native/src/workspaces.rs:1098 | 复用共享 `office` 解析 slide rels + ppt/media，DTO 携带 data URI，Office 工作区按页渲染图片（240×135 contain） |
+| CAP-09 | office_editor | 幻灯片动画版式 | 降级 | apps/desktop-nsh/src/workspaces/office.tsx:1068 | 图片已解析渲染；动画/绝对定位与 Tauri 参考壳同样未实现 |
 | CAP-04 | pdf_editor | 加密 PDF 读取 | 降级 | apps/desktop-nsh/ext/qraft-native/src/workspaces.rs:554 | 加密 PDF 返回可读错误，不绕过密码保护 |
 | CAP-05 | base64_codec | 音视频/PDF 解码内嵌预览播放 | 降级 | apps/desktop-nsh/README.md:117 | 仅提供文件信息与另存，不做内嵌媒体播放器 |
 | CAP-06 | video_to_gif | 非 Windows 平台视频转 GIF | 降级 | apps/desktop-nsh/ext/qraft-native/src/logic.rs:71 | 依赖 Windows Media Foundation，非 Windows 返回明确错误 |

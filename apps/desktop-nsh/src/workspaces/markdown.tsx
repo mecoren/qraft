@@ -909,6 +909,122 @@ export function parseFrontMatter(source: string): FrontMatter {
   return { raw: match[0], body: source.slice(match[0].length), meta };
 }
 
+/** Markdown 富文本块中承载原始 HTML 块的语言标记（确保 HTML 在所见即所得中可编辑并原样回写）。 */
+const HTML_BLOCK_LANG = "qraft-html";
+
+const HTML_BLOCK_TAGS = new Set([
+  "address", "article", "aside", "base", "basefont", "blockquote", "body", "caption",
+  "center", "col", "colgroup", "dd", "details", "dialog", "dir", "div", "dl", "dt",
+  "fieldset", "figcaption", "figure", "footer", "form", "frame", "frameset", "h1", "h2",
+  "h3", "h4", "h5", "h6", "head", "header", "hr", "html", "iframe", "legend", "li",
+  "link", "main", "menu", "menuitem", "nav", "noframes", "ol", "optgroup", "option", "p",
+  "param", "pre", "script", "search", "section", "style", "summary", "table", "tbody",
+  "td", "textarea", "tfoot", "th", "thead", "title", "tr", "track", "ul",
+]);
+
+function isHtmlBlockStart(line: string): boolean {
+  const trimmed = line.trimStart();
+  if (trimmed.startsWith("<!--") || trimmed.startsWith("<?") || trimmed.startsWith("<!")) {
+    return true;
+  }
+  const match = /^<([A-Za-z][A-Za-z0-9-]*)(?:[\s/>]|$)/.exec(trimmed);
+  return match !== null && HTML_BLOCK_TAGS.has(match[1].toLowerCase());
+}
+
+/** 收集从 `start` 开始的 HTML 块，返回 [结束下标, 块文本]。 */
+function collectHtmlBlock(lines: string[], start: number): [number, string] {
+  const first = lines[start];
+  const lower = first.trimStart().toLowerCase();
+  let endMarker: string | null = null;
+  if (lower.startsWith("<!--")) endMarker = "-->";
+  else if (lower.startsWith("<![cdata[")) endMarker = "]]>";
+  else if (lower.startsWith("<?")) endMarker = "?>";
+  else if (lower.startsWith("<!")) endMarker = ">";
+  else {
+    const rawEnd = /^<(script|pre|style|textarea)(?:[\s>]|$)/.exec(lower);
+    if (rawEnd) endMarker = `</${rawEnd[1]}>`;
+  }
+  const block: string[] = [];
+  let index = start;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (endMarker === null && index > start && line.trim() === "") break;
+    block.push(line);
+    index += 1;
+    if (endMarker !== null && line.toLowerCase().includes(endMarker)) break;
+  }
+  return [index, block.join("\n")];
+}
+
+/** 把源码中的顶层 HTML 块编码为带 `qraft-html` 标记的代码块，供 RichEditor 直接编辑。 */
+export function encodeHtmlBlocks(markdown: string): string {
+  const lines = markdown.split("\n");
+  const out: string[] = [];
+  let fenceChar = "";
+  let fenceLen = 0;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fenceChar) {
+      out.push(line);
+      if (
+        fence &&
+        fence[1][0] === fenceChar &&
+        fence[1].length >= fenceLen &&
+        fence[2].trim() === ""
+      ) {
+        fenceChar = "";
+        fenceLen = 0;
+      }
+      continue;
+    }
+    if (fence) {
+      fenceChar = fence[1][0];
+      fenceLen = fence[1].length;
+      out.push(line);
+      continue;
+    }
+    if (!isHtmlBlockStart(line)) {
+      out.push(line);
+      continue;
+    }
+    const [end, body] = collectHtmlBlock(lines, index);
+    const longest = (body.match(/`+/g) ?? []).reduce((max, run) => Math.max(max, run.length), 0);
+    const ticks = "`".repeat(Math.max(3, longest + 1));
+    out.push(`${ticks}${HTML_BLOCK_LANG}`, body, ticks);
+    index = end - 1;
+  }
+  return out.join("\n");
+}
+
+/** 把 RichEditor 序列化出的 `qraft-html` 代码块还原为原始 HTML 块。 */
+export function decodeHtmlBlocks(markdown: string): string {
+  const lines = markdown.split("\n");
+  const out: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const open = /^\s*(`{3,}|~{3,})\s*qraft-html\s*$/.exec(lines[index]);
+    if (!open) {
+      out.push(lines[index]);
+      continue;
+    }
+    const marker = open[1];
+    index += 1;
+    while (index < lines.length) {
+      const close = /^\s*(`{3,}|~{3,})\s*$/.exec(lines[index]);
+      if (
+        close &&
+        close[1][0] === marker[0] &&
+        close[1].length >= marker.length
+      ) {
+        break;
+      }
+      out.push(lines[index]);
+      index += 1;
+    }
+  }
+  return out.join("\n");
+}
+
 async function wrapMarkdown(before: string, after: string, placeholder: string): Promise<void> {
   const editor = markdownEditor();
   if (!editor) return;
@@ -1509,7 +1625,7 @@ function WysiwygPane(props: { doc: () => MdDoc }) {
   let richRef!: RichEditorRef;
   const session = createRichEditor({
     extensions: [StarterKit, TableKit],
-    content: front.body,
+    content: encodeHtmlBlocks(front.body),
     format: "markdown",
     plugins: [markdownPlugin(), richSearch()],
   });
@@ -1518,7 +1634,7 @@ function WysiwygPane(props: { doc: () => MdDoc }) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const apply = () => {
     try {
-      const body = session.getMarkdown();
+      const body = decodeHtmlBlocks(session.getMarkdown());
       const next = front.raw ? `${front.raw}${body}` : body;
       updateDocContent(docId, next);
     } catch {

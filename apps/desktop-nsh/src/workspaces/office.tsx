@@ -1085,17 +1085,34 @@ function OfficeSlidesView(props: { tabId: number }) {
             index,
             title: slide.title,
             lines: slide.lines.map((line, lineIndex) => ({ key: `${lineIndex}`, text: line })),
+            images: (slide.images ?? []).map((image, imageIndex) => ({
+              key: `${imageIndex}`,
+              dataUri: image.dataUri,
+              alt: image.alt,
+            })),
           }))}
           key={(slide) => slide.key}
         >
           {(slide) => (
-            <View class="flex-col gap-1 p-2.5 rounded-[7px] border border-border">
+            <View class="flex-col gap-1 p-2.5 rounded-[7px] border border-border" testID={`office-slide-${slide().index}`}>
               <Text class="text-[12px] font-medium text-foreground">
                 {`${t("幻灯片")} ${slide().index + 1} · ${slide().title}`}
               </Text>
               <Each of={slide().lines} key={(line) => line.key}>
                 {(line) => <Text class="text-[12px] text-ink-2">{line().text}</Text>}
               </Each>
+              <If when={slide().images.length > 0}>
+                <View class="flex-row flex-wrap gap-2 pt-1">
+                  <Each of={slide().images} key={(image) => image.key}>
+                    {(image) => (
+                      <Image
+                        src={image().dataUri}
+                        style={{ width: 240, height: 135, objectFit: "contain", borderRadius: 4 }}
+                      />
+                    )}
+                  </Each>
+                </View>
+              </If>
             </View>
           )}
         </Each>
