@@ -277,6 +277,15 @@ function PopoutRoot(props: { toolId: string }) {
   );
 }
 
+/** 字重档位 → 根视图 Tailwind 字重类（文本样式沿视图树继承，显式字重类覆盖）。 */
+const FONT_WEIGHT_CLASS: Record<string, string> = {
+  light: "font-[300]",
+  regular: "font-[400]",
+  medium: "font-[500]",
+  semibold: "font-[600]",
+  bold: "font-[700]",
+};
+
 /** 壳层根组件（主窗口内容）。 */
 export function App() {
   registerShortcuts();
@@ -288,7 +297,9 @@ export function App() {
 
   return (
     <View
-      class="flex-1 w-full h-full relative overflow-hidden flex-col bg-background text-foreground font-sans"
+      class={`flex-1 w-full h-full relative overflow-hidden flex-col bg-background text-foreground font-sans ${
+        FONT_WEIGHT_CLASS[shell().fontWeight] ?? "font-[400]"
+      }`}
       onFileDrop={({ uris }) => {
         void handleDrop(uris ?? []);
       }}

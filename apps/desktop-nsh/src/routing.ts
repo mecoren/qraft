@@ -6,6 +6,7 @@ import { t } from "./i18n";
 import {
   checkUpdate,
   closeOverlay,
+  leaveAuxiliaryView,
   openOverlay,
   openTool,
   requestPopout,
@@ -202,8 +203,8 @@ export function shortcutEscape(): void {
   const state = shell();
   if (state.overlay !== null) {
     closeOverlay();
-  } else if (state.view === "tool" && state.currentTool) {
-    clearInput(state.currentTool);
+  } else if (state.view === "history" || state.view === "extensions") {
+    leaveAuxiliaryView();
   }
 }
 

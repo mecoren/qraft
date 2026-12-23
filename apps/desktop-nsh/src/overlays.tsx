@@ -6,7 +6,7 @@ import { Button } from "nsh/base";
 import { displayDescription, displayName } from "./catalog";
 import { pick, t, tFmt } from "./i18n";
 import { featureResults, type FeatureHit } from "./search";
-import { AboutModal, SettingsModal } from "./settings-sections";
+import { AboutModal, SettingsModal, selectSettingsToolTab } from "./settings-sections";
 import {
   checkUpdate,
   closeOverlay,
@@ -17,6 +17,7 @@ import {
   openOverlay,
   openTool,
   paletteItems,
+  pulseSearchAnchor,
   setGlobalQuery,
   setPaletteQuery,
   setSearchMode,
@@ -289,9 +290,16 @@ function SearchModal() {
       openTool(hit.toolId);
       return;
     }
+    if (hit.kind === "tool-section" && hit.toolId) {
+      openTool(hit.toolId);
+      pulseSearchAnchor(hit.anchor ?? null);
+      return;
+    }
     if (hit.kind === "setting") {
+      if (hit.settingsTab) selectSettingsToolTab(hit.settingsTab);
       setSettingsSection(hit.settingsSection ?? "theme");
       openOverlay("settings");
+      pulseSearchAnchor(hit.anchor ?? null);
       return;
     }
     if (hit.kind === "page") {
