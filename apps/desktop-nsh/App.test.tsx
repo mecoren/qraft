@@ -185,6 +185,12 @@ test("pdf workspace opens via drop, edits overlays and switches text view", asyn
   await app.type("id:pdf-overlay-text", "note one");
   await app.press("id:pdf-overlay-add");
   await app.waitUntil(() => app.texts().some((text) => text.includes("p1 · 文本 · note one")));
+  await app.press("id:pdf-overlay-edit-0");
+  await app.waitFor("id:pdf-overlay-edit-field-0");
+  await app.clear("id:pdf-overlay-edit-field-0");
+  await app.type("id:pdf-overlay-edit-field-0", "note edited");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("p1 · 文本 · note edited")));
+  await app.press("id:pdf-image-scale-2");
   await app.press("id:pdf-view-text");
   await app.press("id:pdf-view-viewer");
   expect(app.shows("id:pdf-overlay-add")).toBe(true);
@@ -680,6 +686,8 @@ test("editor workspace status controls, tabs and reopen work", async () => {
   await app.waitUntil(() => app.texts().includes("固定标签"));
   await app.press("text:固定标签");
   await app.press("id:tab-close-0");
+  await app.waitFor("id:close-confirm-bar");
+  await app.press("text:不保存");
   await app.waitUntil(() => !app.texts().includes("PinnedNote"));
   await app.press("id:editor-reopen");
   await app.waitUntil(() => app.texts().includes("PinnedNote"));

@@ -1262,6 +1262,18 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
                 .map_err(|error| format!("合并任务中断: {error}"))??;
             Ok("{}".to_owned())
         }
+        "pdf.merge_tabs" => {
+            let tab_ids: Vec<u64> = body_value
+                .get("tabIds")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().filter_map(Value::as_u64).collect())
+                .unwrap_or_default();
+            let path = body_str(&body_value, "path").to_owned();
+            blocking(move || workspaces::pdf_merge_tabs(&tab_ids, Path::new(&path)))
+                .await
+                .map_err(|error| format!("合并任务中断: {error}"))??;
+            Ok("{}".to_owned())
+        }
         "pdf.export_png" => {
             let tab_id = body_u64(&body_value, "tabId");
             let page = u32::try_from(body_u64(&body_value, "page")).unwrap_or(1);

@@ -798,6 +798,30 @@ pub fn pdf_merge(paths: &[String], out_path: &Path) -> Result<(), String> {
     files::write_bytes(out_path, &merged)
 }
 
+/// 合并多个已打开（含未保存）的 PDF 标签到目标路径。
+///
+/// # Errors
+///
+/// 少于两个标签、标签已关闭、合并失败或写盘失败时返回可读错误。
+pub fn pdf_merge_tabs(tab_ids: &[u64], out_path: &Path) -> Result<(), String> {
+    if tab_ids.len() < 2 {
+        return Err(tr("请选择至少两个 PDF 文件").to_owned());
+    }
+    let documents: Vec<Vec<u8>> = {
+        let store = lock(pdf_store());
+        let mut list = Vec::with_capacity(tab_ids.len());
+        for id in tab_ids {
+            let Some(state) = store.tabs.get(id) else {
+                return Err("文档已关闭".to_owned());
+            };
+            list.push(state.bytes.as_ref().clone());
+        }
+        list
+    };
+    let merged = crate::logic::pdf_edit::merge_documents(&documents)?;
+    files::write_bytes(out_path, &merged)
+}
+
 /// 导出当前页为 PNG 或 JPEG（`format` 为 `"jpeg"` 时走 JPEG，其余走 PNG）。
 ///
 /// # Errors

@@ -84,23 +84,42 @@ const LANGUAGES: Array<{ value: string; title: string }> = [
   { value: "typescript", title: "TypeScript" },
   { value: "tsx", title: "TSX" },
   { value: "javascript", title: "JavaScript" },
+  { value: "jsx", title: "JSX" },
   { value: "json", title: "JSON" },
   { value: "markdown", title: "Markdown" },
   { value: "html", title: "HTML" },
   { value: "css", title: "CSS" },
+  { value: "scss", title: "SCSS" },
+  { value: "vue", title: "Vue" },
+  { value: "svelte", title: "Svelte" },
   { value: "python", title: "Python" },
   { value: "go", title: "Go" },
   { value: "java", title: "Java" },
+  { value: "kotlin", title: "Kotlin" },
   { value: "c", title: "C" },
   { value: "cpp", title: "C++" },
   { value: "csharp", title: "C#" },
+  { value: "ruby", title: "Ruby" },
+  { value: "php", title: "PHP" },
+  { value: "swift", title: "Swift" },
+  { value: "lua", title: "Lua" },
   { value: "toml", title: "TOML" },
   { value: "yaml", title: "YAML" },
   { value: "sql", title: "SQL" },
   { value: "xml", title: "XML" },
+  { value: "ini", title: "INI / Properties" },
   { value: "shell", title: "Shell" },
+  { value: "bash", title: "Bash" },
+  { value: "powershell", title: "PowerShell" },
   { value: "dockerfile", title: "Dockerfile" },
   { value: "makefile", title: "Makefile" },
+  { value: "diff", title: "Diff" },
+  { value: "graphql", title: "GraphQL" },
+  { value: "protobuf", title: "Protobuf" },
+  { value: "dart", title: "Dart" },
+  { value: "scala", title: "Scala" },
+  { value: "perl", title: "Perl" },
+  { value: "r", title: "R" },
 ];
 
 export interface EditorDoc {
@@ -121,6 +140,7 @@ export interface EditorDoc {
   indent: "2" | "4" | "tab";
   mtimeMs: number;
   largeFile: boolean;
+  wordWrap: boolean;
 }
 
 interface EditorState {
@@ -186,6 +206,7 @@ function untitledDoc(id = newId()): EditorDoc {
     indent,
     mtimeMs: 0,
     largeFile: false,
+    wordWrap: shell().editorDisplay.wordWrap,
   };
 }
 
@@ -324,7 +345,7 @@ export async function persistNow(): Promise<void> {
       title: doc.title,
       pinned: doc.pinned,
       language: doc.language,
-      wordWrap: state.wrap,
+      wordWrap: doc.wordWrap,
       indent: doc.indent,
       encoding: doc.encoding,
       eol: doc.eol,
@@ -442,6 +463,7 @@ async function ensureHydrated(): Promise<void> {
       indent: tab.indent === "4" || tab.indent === "tab" ? tab.indent : "2",
       mtimeMs: tab.mtimeMs ?? 0,
       largeFile: tab.largeFile ?? false,
+      wordWrap: tab.wordWrap ?? loaded.wordWrap ?? shell().editorDisplay.wordWrap,
     }));
     const state = editorState();
     const contentUntouched = state.docs.every(
@@ -544,6 +566,7 @@ export async function openEditorPath(path: string, allowLossy = false): Promise<
         indent: "2",
         mtimeMs: stat.mtimeMs,
         largeFile: true,
+        wordWrap: shell().editorDisplay.wordWrap,
       };
       patch({
         docs: [...editorState().docs, doc],
@@ -585,6 +608,7 @@ export async function openEditorPath(path: string, allowLossy = false): Promise<
       indent: detectIndent(normalized.content),
       mtimeMs: file.mtimeMs,
       largeFile: false,
+      wordWrap: shell().editorDisplay.wordWrap,
     };
     patch({
       docs: [...editorState().docs, doc],
@@ -674,7 +698,7 @@ export function selectEditorTab(id: number): void {
 
 export function requestCloseEditorTab(id: number): void {
   const doc = editorState().docs.find((item) => item.id === id);
-  if (doc && isDirty(doc)) {
+  if (doc && (isDirty(doc) || doc.pinned)) {
     patch({ closeConfirm: id, closeAll: false });
   } else {
     closeEditorNow(id);
@@ -985,9 +1009,58 @@ export function setEditorContent(text: string): void {
   schedulePersist();
 }
 
-function setEditorEncoding(id: number, encoding: string): void {
-  updateDoc(id, () => ({ encoding }));
-  void persistNow();
+async function setEditorEncoding(id: number, encoding: string): Promise<void> {
+  const doc = editorState().docs.find((item) => item.id === id);
+  if (!doc) return;
+  if (!doc.path || doc.largeFile) {
+    updateDoc(id, () => ({ encoding }));
+    void persistNow();
+    return;
+  }
+  if (isDirty(doc)) {
+    updateDoc(id, () => ({ encoding }));
+    void persistNow();
+    toast(
+      "info",
+      pick(
+        "编码已记录，保存时生效；重新载入文件以按该编码读取",
+        "Encoding recorded for saving; reload the file to read it with this encoding",
+      ),
+    );
+    return;
+  }
+  try {
+    const file = await api.request<{
+      content: string;
+      bytes: number;
+      mtimeMs: number;
+      encoding: string;
+    }>("files.read_text_encoded", {
+      path: doc.path,
+      maxBytes: MAX_EDITOR_BYTES,
+      encoding,
+    });
+    const normalized = normalizeEol(file.content);
+    const state = editorState();
+    patch({
+      docs: state.docs.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              content: normalized.content,
+              savedContent: normalized.content,
+              eol: normalized.eol,
+              encoding: file.encoding || encoding,
+              indent: detectIndent(normalized.content),
+              mtimeMs: file.mtimeMs,
+            }
+          : item,
+      ),
+    });
+    void persistNow();
+  } catch (error) {
+    toastError(error);
+  }
 }
 
 function setEditorEol(id: number, eol: "lf" | "crlf"): void {
@@ -1328,7 +1401,11 @@ function adjustFont(delta: number): void {
 }
 
 function toggleWrap(): void {
-  patch({ wrap: !editorState().wrap });
+  const state = editorState();
+  const doc = state.docs.find((item) => item.id === state.active);
+  if (!doc) return;
+  updateDoc(doc.id, (item) => ({ wordWrap: !item.wordWrap }));
+  void persistNow();
 }
 
 function toggleEditorSidebar(): void {
@@ -1689,6 +1766,36 @@ async function copyTabCompareDiff(): Promise<void> {
   }
 }
 
+async function exportTabComparePatch(): Promise<void> {
+  const current = tabCompare();
+  if (!current) return;
+  const state = editorState();
+  const a = state.docs.find((doc) => doc.id === (current.swap ? current.rightId : current.leftId));
+  const b = state.docs.find((doc) => doc.id === (current.swap ? current.leftId : current.rightId));
+  if (!a || !b) return;
+  try {
+    const result = await api.request<api.ToolRunResult>("tools.run", {
+      id: "text_compare",
+      input: `${a.content}\n---\n${b.content}`,
+      params: { ignore_whitespace: "false", ignore_case: "false", ignore_eol: "false" },
+    });
+    const extra = (result.extra as { text?: string } | null) ?? {};
+    const patch = extra.text ?? result.output ?? "";
+    if (!patch) return;
+    const path = await api.request<string | null>("files.pick_save", {
+      title: pick("导出补丁", "Export patch"),
+      defaultName: "changes.patch",
+      filterName: "Patch",
+      extensions: ["patch", "diff"],
+    });
+    if (!path) return;
+    await api.request("files.write_text", { path, content: patch });
+    toast("success", pick("已导出补丁", "Patch exported"));
+  } catch (error) {
+    toastError(error);
+  }
+}
+
 function closeTabCompare(): void {
   tabCompare.set(null);
 }
@@ -1928,16 +2035,23 @@ export function shortcutEditorNavigateForward(): void {
   void revealEditLocation(target);
 }
 
-/** 全局快捷键：保存全部有路径的脏标签。 */
+/** 全局快捷键：保存全部脏标签（未命名标签逐个走另存为）。 */
 export function shortcutEditorSaveAll(): void {
-  const docs = editorState().docs;
-  const dirty = docs.filter((doc) => doc.path && isDirty(doc) && !doc.largeFile);
-  if (dirty.length === 0) {
+  void saveAllEditorTabs();
+}
+
+async function saveAllEditorTabs(): Promise<void> {
+  const docs = editorState().docs.filter((doc) => isDirty(doc) && !doc.largeFile);
+  if (docs.length === 0) {
     toast("info", pick("没有需要保存的更改", "Nothing to save"));
     return;
   }
-  for (const doc of dirty) {
-    if (doc.path) void writeEditorFile(doc.id, doc.path, false);
+  for (const doc of docs) {
+    if (doc.path) {
+      await writeEditorFile(doc.id, doc.path, false);
+    } else {
+      await saveEditorAs(doc.id);
+    }
   }
 }
 
@@ -2350,7 +2464,7 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                             }}
                             fontSize={state().fontSize}
                             lineHeight={Math.max(18, state().fontSize + 7)}
-                            softWrap={state().wrap}
+                            softWrap={activeDoc().wordWrap}
                             readOnly={false}
                             tabSize={activeDoc().indent === "tab" ? 4 : Number(activeDoc().indent)}
                             hardTabs={activeDoc().indent === "tab"}
@@ -2715,6 +2829,12 @@ function TabComparePanel() {
           icon="copy"
           onPress={() => void copyTabCompareDiff()}
           testID="editor-compare-copy"
+        />
+        <ActionButton
+          label={pick("导出补丁", "Export patch")}
+          icon="save"
+          onPress={() => void exportTabComparePatch()}
+          testID="editor-compare-patch"
         />
         <ActionButton
           label={t("关闭")}
