@@ -543,7 +543,7 @@ export async function openMarkdownPath(path: string): Promise<void> {
     const state = markdownState();
     const existing = state.docs.find((doc) => doc.path === path);
     if (existing) {
-      patch({ active: existing.id, closeConfirm: null });
+      patch({ active: existing.id, closeConfirm: null, rename: null, conflict: null });
       return;
     }
     const doc: MdDoc = {
@@ -556,7 +556,13 @@ export async function openMarkdownPath(path: string): Promise<void> {
       path,
       mtimeMs: file.mtimeMs,
     };
-    patch({ docs: [...state.docs, doc], active: doc.id, closeConfirm: null });
+    patch({
+      docs: [...state.docs, doc],
+      active: doc.id,
+      closeConfirm: null,
+      rename: null,
+      conflict: null,
+    });
     void persistDocsNow();
   } catch (error) {
     toastError(error);
@@ -590,13 +596,19 @@ export function newMarkdownTab(): void {
     mtimeMs: null,
   };
   const state = markdownState();
-  patch({ docs: [...state.docs, doc], active: doc.id, closeConfirm: null });
+  patch({
+    docs: [...state.docs, doc],
+    active: doc.id,
+    closeConfirm: null,
+    rename: null,
+    conflict: null,
+  });
   void persistDocsNow();
 }
 
 function selectMarkdownTab(id: number): void {
   if (markdownState().docs.some((doc) => doc.id === id)) {
-    patch({ active: id, closeConfirm: null });
+    patch({ active: id, closeConfirm: null, rename: null, conflict: null });
   }
 }
 
@@ -621,7 +633,13 @@ function closeMarkdownNow(id: number): void {
   } else if (active === id) {
     active = docs[docs.length - 1].id;
   }
-  patch({ docs, active, closeConfirm: null });
+  patch({
+    docs,
+    active,
+    closeConfirm: null,
+    rename: null,
+    conflict: state.conflict?.id === id ? null : state.conflict,
+  });
   void persistDocsNow();
 }
 

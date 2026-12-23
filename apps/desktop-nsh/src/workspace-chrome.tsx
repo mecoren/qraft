@@ -320,9 +320,10 @@ export function StatusBar(props: { left: string; right: string }) {
   );
 }
 
-/** 脏关闭确认条：保存并关闭 / 不保存 / 取消。 */
+/** 脏关闭确认条：保存并关闭 / 不保存 / 取消；批量关闭（Close All）隐藏保存按钮。 */
 export function CloseConfirmBar(props: {
   title: string;
+  hideSave?: boolean;
   onSaveClose: () => void;
   onDiscard: () => void;
   onCancel: () => void;
@@ -335,9 +336,11 @@ export function CloseConfirmBar(props: {
       <Text class="flex-1 min-w-0 text-[12px] text-foreground truncate">
         {tFmt("是否保存对 {{count}} 的更改？", [props.title])}
       </Text>
-      <Btn variant="primary" onPress={props.onSaveClose} class="h-7">
-        <Text class="text-[12px] text-primary-foreground">{t("保存并关闭")}</Text>
-      </Btn>
+      {props.hideSave ? null : (
+        <Btn variant="primary" onPress={props.onSaveClose} class="h-7">
+          <Text class="text-[12px] text-primary-foreground">{t("保存并关闭")}</Text>
+        </Btn>
+      )}
       <ActionButton label={t("不保存")} onPress={props.onDiscard} />
       <ActionButton label={t("取消")} onPress={props.onCancel} />
     </View>

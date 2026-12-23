@@ -2,7 +2,7 @@
 //! 字符样式/表格跨列底纹/嵌入图片）与段落编辑写回、工作表列宽/合并单元格、幻灯片大纲、
 //! 文本 / CSV 导出。
 
-import { Clipboard, Image, Scroll, Text, View, signal } from "nsh";
+import { Clipboard, Image, Scroll, Text, View, computed, signal } from "nsh";
 
 import * as api from "../api";
 import type {
@@ -28,8 +28,13 @@ import {
   WorkspaceToolbar,
 } from "../workspace-chrome";
 
-const DISPLAY_ROWS = 200;
-const DISPLAY_COLS = 26;
+const DISPLAY_ROWS = 2000;
+const DISPLAY_COLS = 100;
+const ROW_HEIGHT = 26;
+const VIEWPORT_EST_HEIGHT = 900;
+const VIEWPORT_EST_WIDTH = 1400;
+const ROW_OVERSCAN = 10;
+const COL_OVERSCAN = 2;
 
 export interface OfficeTab {
   id: number;
@@ -313,6 +318,11 @@ function isExportable(tab: OfficeTab): boolean {
 function saveOfficeTab(tabId: number): void {
   const tab = officeState().tabs.find((item) => item.id === tabId);
   if (!tab) return;
+  if (tab.data.kind === "workbook") {
+    // 工作簿导出重建最小 OOXML（丢失样式/公式/合并等）：只允许另存为新文件，避免覆盖原始工作簿。
+    void saveOfficeAs(tabId);
+    return;
+  }
   const closeAfter = officeState().closeConfirm === tabId;
   if (tab.path && isExportable(tab)) {
     void writeOfficeTo(tabId, tab.path, closeAfter);
@@ -335,6 +345,25 @@ async function saveOfficeAs(tabId: number): Promise<void> {
       });
       if (!picked) return;
       const path = api.extensionOf(picked) === "" ? `${picked}.xlsx` : picked;
+      if (tab.path && path.toLowerCase() === tab.path.toLowerCase()) {
+        toast(
+          "error",
+          pick(
+            "无法覆盖原始工作簿，请另存为新文件",
+            "Cannot overwrite the original workbook; save to a new file",
+          ),
+        );
+        return;
+      }
+      if (tab.data.truncated) {
+        toast(
+          "info",
+          pick(
+            "工作簿超出 2000 行 / 100 列上限，导出仅包含已加载部分",
+            "Workbook exceeds the 2000-row / 100-column limit; only the loaded part is exported",
+          ),
+        );
+      }
       await writeOfficeTo(tabId, path, closeAfter);
     } catch (error) {
       toastError(error);
@@ -857,13 +886,20 @@ interface SheetCellEntry {
   value: string;
 }
 
-/** 工作表版式网格：列宽（字符数 → px）、合并单元格（跨列/跨行占位），未覆盖单元格跳过。 */
-function sheetGridLayout(
+/** 工作表版式网格：列宽（字符数 → px）、合并单元格（跨列/跨行占位），按可视窗口生成单元格。 */
+export function sheetGridLayout(
   sheet: { rows: string[][] } | undefined,
   layout: OfficeSheetLayout | undefined,
   rows: number,
   cols: number,
-): { widths: number[]; totalWidth: number; cells: SheetCellEntry[] } {
+  scrollTop: number,
+  scrollLeft: number,
+): {
+  widths: number[];
+  totalWidth: number;
+  cells: SheetCellEntry[];
+  rowIndices: number[];
+} {
   const widths: number[] = [];
   for (let col = 0; col < cols; col += 1) {
     const raw = layout?.colWidths?.[col];
@@ -885,39 +921,85 @@ function sheetGridLayout(
       colSpan: Math.max(1, Math.min(merge.colSpan, cols - merge.col)),
     }))
     .filter((merge) => merge.rowSpan > 1 || merge.colSpan > 1);
+  const firstRow = Math.max(
+    0,
+    Math.min(
+      Math.floor(scrollTop / ROW_HEIGHT) - ROW_OVERSCAN,
+      Math.max(0, rows - 1),
+    ),
+  );
+  const lastRow = Math.min(
+    rows,
+    Math.ceil((scrollTop + VIEWPORT_EST_HEIGHT) / ROW_HEIGHT) + ROW_OVERSCAN,
+  );
+  let firstCol = 0;
+  while (
+    firstCol < cols - 1 &&
+    (offsets[firstCol] ?? 0) + (widths[firstCol] ?? 0) < scrollLeft - 64
+  ) {
+    firstCol += 1;
+  }
+  firstCol = Math.max(0, firstCol - COL_OVERSCAN);
+  let lastCol = firstCol + 1;
+  while (lastCol < cols && (offsets[lastCol] ?? totalWidth) < scrollLeft + VIEWPORT_EST_WIDTH) {
+    lastCol += 1;
+  }
+  lastCol = Math.min(cols, lastCol + COL_OVERSCAN);
+  const visibleMerges = merges.filter(
+    (merge) =>
+      merge.row < lastRow &&
+      merge.row + merge.rowSpan > firstRow &&
+      merge.col < lastCol &&
+      merge.col + merge.colSpan > firstCol,
+  );
   const origin = new Map<string, { rowSpan: number; colSpan: number }>();
   const covered = new Set<string>();
-  for (const merge of merges) {
-    origin.set(`${merge.row}:${merge.col}`, { rowSpan: merge.rowSpan, colSpan: merge.colSpan });
-    for (let row = merge.row; row < merge.row + merge.rowSpan; row += 1) {
-      for (let col = merge.col; col < merge.col + merge.colSpan; col += 1) {
+  for (const merge of visibleMerges) {
+    origin.set(`${merge.row}:${merge.col}`, {
+      rowSpan: merge.rowSpan,
+      colSpan: merge.colSpan,
+    });
+    const rowFrom = Math.max(merge.row, firstRow);
+    const rowTo = Math.min(merge.row + merge.rowSpan, lastRow);
+    const colFrom = Math.max(merge.col, firstCol);
+    const colTo = Math.min(merge.col + merge.colSpan, lastCol);
+    for (let row = rowFrom; row < rowTo; row += 1) {
+      for (let col = colFrom; col < colTo; col += 1) {
         if (row !== merge.row || col !== merge.col) covered.add(`${row}:${col}`);
       }
     }
   }
   const cells: SheetCellEntry[] = [];
-  for (let row = 0; row < rows; row += 1) {
-    for (let col = 0; col < cols; col += 1) {
-      const key = `${row}:${col}`;
-      if (covered.has(key)) continue;
-      const span = origin.get(key) ?? { rowSpan: 1, colSpan: 1 };
-      const left = offsets[col] ?? 0;
-      const right = offsets[col + span.colSpan] ?? totalWidth;
-      cells.push({
-        key,
-        row,
-        col,
-        rowSpan: span.rowSpan,
-        colSpan: span.colSpan,
-        left,
-        top: row * 26,
-        width: right - left,
-        height: span.rowSpan * 26,
-        value: sheet?.rows[row]?.[col] ?? "",
-      });
+  const added = new Set<string>();
+  const pushCell = (row: number, col: number): void => {
+    const key = `${row}:${col}`;
+    if (covered.has(key) || added.has(key)) return;
+    added.add(key);
+    const span = origin.get(key) ?? { rowSpan: 1, colSpan: 1 };
+    const left = offsets[col] ?? 0;
+    const right = offsets[col + span.colSpan] ?? totalWidth;
+    cells.push({
+      key,
+      row,
+      col,
+      rowSpan: span.rowSpan,
+      colSpan: span.colSpan,
+      left,
+      top: row * ROW_HEIGHT,
+      width: right - left,
+      height: span.rowSpan * ROW_HEIGHT,
+      value: sheet?.rows[row]?.[col] ?? "",
+    });
+  };
+  for (const merge of visibleMerges) pushCell(merge.row, merge.col);
+  for (let row = firstRow; row < lastRow; row += 1) {
+    for (let col = firstCol; col < lastCol; col += 1) {
+      pushCell(row, col);
     }
   }
-  return { widths, totalWidth, cells };
+  const rowIndices: number[] = [];
+  for (let row = firstRow; row < lastRow; row += 1) rowIndices.push(row);
+  return { widths, totalWidth, cells, rowIndices };
 }
 
 function OfficeWorkbookView(props: { tabId: number }) {
@@ -929,16 +1011,20 @@ function OfficeWorkbookView(props: { tabId: number }) {
   const sheets = () => workbook()?.sheets ?? [];
   const sheet = () => sheets()[tab()?.sheetIndex ?? 0];
   const sheetLayout = () => tab()?.layout?.sheets?.[tab()?.sheetIndex ?? 0];
+  const scrollTop = signal(0);
+  const scrollLeft = signal(0);
   const displayRows = () => Math.min(sheet()?.rows.length ?? 0, DISPLAY_ROWS);
   const displayCols = () => {
     const rows = sheet()?.rows ?? [];
     const maxCols = rows.reduce((max, cells) => Math.max(max, cells.length), 1);
     return Math.min(DISPLAY_COLS, Math.max(1, maxCols));
   };
-  const grid = () => sheetGridLayout(sheet(), sheetLayout(), displayRows(), displayCols());
+  const grid = computed(() =>
+    sheetGridLayout(sheet(), sheetLayout(), displayRows(), displayCols(), scrollTop(), scrollLeft()),
+  );
   const cellValue = (row: number, col: number): string =>
     sheet()?.rows[row]?.[col] ?? "";
-  const rowIndices = () => Array.from({ length: displayRows() }, (_, index) => index);
+  const rowIndices = () => grid().rowIndices;
   const colIndices = () => Array.from({ length: displayCols() }, (_, index) => index);
   const selected = () => tab()?.selectedCell ?? [0, 0];
   const truncatedNote = () => {
@@ -996,7 +1082,15 @@ function OfficeWorkbookView(props: { tabId: number }) {
           testID="office-cell-editor"
         />
       </View>
-      <Scroll class="flex-1 min-h-0">
+      <Scroll
+        class="flex-1 min-h-0"
+        onScroll={(event) => {
+          const nextY = Math.max(0, event.offset.y);
+          const nextX = Math.max(0, event.offset.x);
+          if (Math.abs(nextY - scrollTop()) > 0.5) scrollTop.set(nextY);
+          if (Math.abs(nextX - scrollLeft()) > 0.5) scrollLeft.set(nextX);
+        }}
+      >
         <View class="flex-col" style={{ width: 44 + grid().totalWidth }}>
           <View class="h-6 flex-row border-b border-border">
             <View class="w-11 h-full shrink-0 bg-muted" />
@@ -1015,14 +1109,14 @@ function OfficeWorkbookView(props: { tabId: number }) {
           </View>
           <View
             class="relative"
-            style={{ width: 44 + grid().totalWidth, height: displayRows() * 26 }}
+            style={{ width: 44 + grid().totalWidth, height: displayRows() * ROW_HEIGHT }}
             testID="office-sheet-layout"
           >
             <Each of={rowIndices()} key={(row) => String(row)}>
               {(row) => (
                 <View
                   class="absolute w-11 items-center justify-center border-b border-r border-border bg-muted"
-                  style={{ left: 0, top: row() * 26, height: 26 }}
+                  style={{ left: 0, top: row() * ROW_HEIGHT, height: ROW_HEIGHT }}
                 >
                   <Text class="text-[11px] font-mono text-muted-foreground">
                     {String(row() + 1)}
