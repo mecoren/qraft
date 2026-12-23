@@ -10,7 +10,15 @@ Qraft 的第四原生桌面壳：基于 **Native Shell (nsh) nightly `a6ab419`**
 
 - **工具链**：从 `v0.11.0`（`02c8f4f`）升级到互联网最新 `nightly` 通道 `a6ab419`（领先 122 提交）；
   生成 Rust workspace 的 `nsh-core` / `nsh-base` / `nsh-testing` / `nsh-updater` 全部解析到 git rev；
-  CI / Release / 视觉矩阵 workflow 改为下载校验 nightly zip 并写入 `GITHUB_PATH`。
+  CI / Release / 视觉矩阵 workflow 改为下载校验 nightly zip 并写入 `GITHUB_PATH`；parity 门禁强制 CLI 为 nightly。
+- **功能对齐**：JSON 查询补齐双引擎（Rust `jsonpath-rust` + `jmespath`，`json.query` 路由，查询视图引擎切换 /
+  过滤与函数 / 错误回显）；正则移植 9 类 69 token 快速参考（搜索/折叠/点击追加）并把用例改成可编辑
+  （描述 / 文本 / 期望切换 / 清空确认，修复既有 `regex.tests` camelCase 字段错配致用例运行始终失败）；
+  媒体对比（色盲 2×2 原图 + 3 缺陷逐图保存；PNG 原图/结果并排 + 节省 % + 批量节省）；哈希文件流式
+  进度/取消（`hash.start/poll/cancel` + 进度条/取消）；修复 Base64 binary 解码图片预览与字节统计；
+  PDF 页内标注按归一化坐标渲染（类型配色）；Markdown 大纲列表折叠接线。
+- **性能**：编辑器大文件索引移出 effect 写信号（消除 14 条告警）、`utf8Bytes` / JSON 解析与精度扫描按输入缓存、
+  编辑器搜索按（查询/选项/文档引用）缓存与逐文档行拆分 WeakMap、构建期预备见 Phase 3。
 - 三阶段交付细节与验证读数见本节随阶段更新的记录与 `prd/nsh-migration/19-round66-verification.md`。
 
 ## 构建与运行

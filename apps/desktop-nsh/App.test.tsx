@@ -145,6 +145,10 @@ test("markdown workspace switches modes, toggles outline and renames", async () 
   expect(app.shows("id:markdown-outline")).toBe(false);
   await app.press("id:md-toggle-outline");
   await app.waitFor("id:markdown-outline");
+  await app.press("id:md-outline-toggle-list");
+  await app.waitFor("id:md-outline-collapsed");
+  await app.press("id:md-outline-toggle-list");
+  await app.waitUntil(() => !app.shows("id:md-outline-collapsed"));
 
   await app.press("id:md-theme-github");
   await app.press("id:md-rename");
@@ -185,6 +189,7 @@ test("pdf workspace opens via drop, edits overlays and switches text view", asyn
   await app.type("id:pdf-overlay-text", "note one");
   await app.press("id:pdf-overlay-add");
   await app.waitUntil(() => app.texts().some((text) => text.includes("p1 · 文本 · note one")));
+  await app.waitFor("id:pdf-overlay-1-0");
   await app.press("id:pdf-overlay-edit-0");
   await app.waitFor("id:pdf-overlay-edit-field-0");
   await app.clear("id:pdf-overlay-edit-field-0");
@@ -472,6 +477,83 @@ test("specialized json, regex, text and compare views work", async () => {
   await app.type("id:compare-input-right", "alpha\ngamma");
   await app.waitUntil(() => app.shows("id:compare-stats"));
   expect(app.texts()).toContain("gamma");
+});
+
+test("json query supports jsonpath and jmespath engines with filters and functions", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await openPaletteTool(app, "JSON 格式化", "json_formatter");
+  await app.waitFor("id:json-input");
+  await app.clear("id:json-input");
+  await app.type(
+    "id:json-input",
+    '{"store":{"book":[{"category":"fiction","price":10},{"category":"fiction","price":20}]}}',
+  );
+  await app.waitUntil(() => (app.value("id:json-output") ?? "").includes('"price": 10'));
+  await app.press("id:json-view-jsonpath");
+  await app.waitFor("id:json-engine-jsonpath");
+
+  await app.clear("id:json-query-expr");
+  await app.type("id:json-query-expr", "$.store.book[*].price");
+  await app.waitUntil(() => {
+    const text = app.value("id:json-query-result") ?? "";
+    return text.includes("10") && text.includes("20");
+  });
+
+  await app.press("id:json-engine-jmespath");
+  await app.clear("id:json-query-expr");
+  await app.type("id:json-query-expr", "store.book[?price > `15`].price");
+  await app.waitUntil(() => {
+    const text = app.value("id:json-query-result") ?? "";
+    return text.includes("20") && !text.includes("10");
+  });
+
+  await app.clear("id:json-query-expr");
+  await app.type("id:json-query-expr", "length(store.book)");
+  await app.waitUntil(() => (app.value("id:json-query-result") ?? "").trim() === "2");
+
+  await app.clear("id:json-query-expr");
+  await app.type("id:json-query-expr", "store..[");
+  await app.waitUntil(() => (app.value("id:json-query-result") ?? "").includes("JMESPath"));
+});
+
+test("regex quick reference inserts tokens and test cases are editable", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await openPaletteTool(app, "正则", "regex_tester");
+  await app.waitFor("id:regex-pattern");
+  await app.press("id:regex-quickref-toggle");
+  await app.waitFor("id:regex-quickref-panel");
+  await app.type("id:regex-quickref-search", "digit");
+  await app.waitFor("id:regex-quickref-token-meta-digit");
+  await app.press("id:regex-quickref-token-meta-digit");
+  await app.waitUntil(() => (app.value("id:regex-pattern") ?? "").endsWith("\\d"));
+  await app.press("id:regex-quickref-close");
+  await app.waitUntil(() => !app.shows("id:regex-quickref-panel"));
+
+  await app.press("id:regex-mode-tests");
+  await app.waitFor("id:regex-case-desc-0");
+  await app.clear("id:regex-case-desc-0");
+  await app.type("id:regex-case-desc-0", "custom case");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(app.value("id:regex-case-desc-0")).toBe("custom case");
+  await app.clear("id:regex-case-text-0");
+  await app.type("id:regex-case-text-0", "nomatch");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(app.value("id:regex-case-text-0")).toBe("nomatch");
+  await app.press("id:regex-tests-run");
+  await app.waitUntil(() => app.texts().includes("1 ✓ / 1 ✗"));
+  await app.press("id:regex-case-match-0");
+  await app.press("id:regex-tests-run");
+  await app.waitUntil(() => app.texts().includes("2 ✓ / 0 ✗"));
+
+  await app.press("id:regex-tests-clear");
+  await app.waitFor("id:regex-tests-clear-confirm");
+  await app.press("id:regex-tests-clear-cancel");
+  await app.waitUntil(() => !app.shows("id:regex-tests-clear-confirm"));
+  await app.press("id:regex-tests-clear");
+  await app.waitFor("id:regex-tests-clear-confirm");
+  await app.press("id:regex-tests-clear-ok");
+  await app.waitUntil(() => !app.shows("id:regex-case-desc-0"));
+  await app.waitFor("id:regex-tests-empty");
 });
 
 test("json formatter multi-document tabs create, switch, rename, pin and close", async () => {
@@ -862,17 +944,46 @@ test("media views qrcode, image tools and metadata work", async () => {
   await app.waitFor("id:img-input");
   await app.press("id:img-sample");
   await app.waitFor("id:img-preview");
+  await app.waitFor("id:png-original");
+  await app.waitFor("id:png-result");
+  await app.waitUntil(() => app.shows("id:png-saving"));
+  expect(app.shows("id:png-save-original")).toBe(true);
 
   await openPaletteTool(app, "色盲", "color_blindness_simulator");
   await app.waitFor("id:img-input");
   await app.press("id:img-sample");
   await app.waitFor("id:img-preview");
+  await app.waitFor("id:blind-grid");
+  await app.waitFor("id:blind-tile-original");
+  await app.waitFor("id:blind-tile-protanopia");
+  await app.waitFor("id:blind-tile-deuteranopia");
+  await app.waitFor("id:blind-tile-tritanopia");
+  expect(app.shows("id:blind-save-protanopia")).toBe(true);
 
   await openPaletteTool(app, "图片元数据", "image_metadata");
   await app.waitFor("id:img-input");
   await app.press("id:img-sample");
   await app.waitFor("id:img-meta-base");
   expect(app.texts().some((text) => text.includes("GIF") || text.includes("PNG"))).toBe(true);
+});
+
+test("hash calculator streams file digest through the progress route", async () => {
+  const path = await writeTempFixture("hash-stream-input.txt", "qraft streaming hash");
+  const app = await open("./App.tsx", DESKTOP);
+  await openPaletteTool(app, "哈希", "hash_calculator");
+  await app.waitFor("id:hash-input");
+  await app.press("id:hash-source-file");
+  await app.waitFor("id:hash-pick");
+  await app.clear("id:hash-input");
+  await app.type("id:hash-input", path);
+  await app.press("id:hash-run");
+  await app.waitUntil(
+    () =>
+      app.value("id:hash-output") ===
+      "1543f081f752ebd2cd6777d349ade30ed2100aa45d0ddfd8480c4b6597731d1e",
+  );
+  expect(app.shows("id:hash-cancel")).toBe(false);
+  await deleteTempFixture(path);
 });
 
 test("formatter views xml, yaml, toml and sql format with stats and errors", async () => {
@@ -1629,3 +1740,4 @@ test("default editor excludes favorite actions", async () => {
   await app.keyboard.press("ctrl+k");
   await app.waitFor("id:palette-input");
 });
+

@@ -1181,6 +1181,33 @@ pub fn simulate_color_blindness(input: &str, mode: &str) -> Result<String, Strin
     ))
 }
 
+/// 把图片输入（文件路径 / Base64 / data URI）封装为原始字节的 data URI（对比预览用）。
+pub fn image_data_uri(input: &str) -> Result<String, String> {
+    let bytes = load_bytes(input)?;
+    let mime = if bytes.starts_with(b"\x89PNG") {
+        "image/png"
+    } else if bytes.starts_with(b"\xff\xd8") {
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF8") {
+        "image/gif"
+    } else if bytes.starts_with(b"RIFF") {
+        "image/webp"
+    } else if bytes.starts_with(b"BM") {
+        "image/bmp"
+    } else {
+        "application/octet-stream"
+    };
+    Ok(format!("data:{mime};base64,{}", BASE64.encode(&bytes)))
+}
+
+/// 从 `simulate_color_blindness` 输出中取回 data URI。
+pub fn color_blindness_uri(output: &str) -> Option<String> {
+    output
+        .lines()
+        .find(|line| line.starts_with("data:image/"))
+        .map(str::to_owned)
+}
+
 pub fn convert_image(input: &str, format: &str, quality: u32) -> Result<String, String> {
     convert_image_opts(input, format, quality, 100, 0, true, "#ffffff")
 }
@@ -1783,6 +1810,20 @@ mod tests {
         assert!(out.contains("RSA Exponent: 65537"), "{out}");
         assert!(out.contains("RSA Key Size: 256 bits"), "{out}");
         assert!(out.contains("RSA Modulus:"), "{out}");
+    }
+
+    #[test]
+    fn image_data_uri_and_color_blindness_uri_keep_png_payload() {
+        let img = DynamicImage::ImageRgba8(RgbaImage::from_pixel(2, 2, Rgba([200, 40, 40, 255])));
+        let uri = encode_png_base64(&img).unwrap();
+        let original = image_data_uri(&uri).unwrap();
+        assert!(original.starts_with("data:image/png;base64,"));
+        let sim = simulate_color_blindness(&uri, "protanopia").unwrap();
+        assert!(
+            color_blindness_uri(&sim)
+                .is_some_and(|value| value.starts_with("data:image/png;base64,"))
+        );
+        assert_ne!(color_blindness_uri(&sim).unwrap(), original);
     }
 
     #[test]

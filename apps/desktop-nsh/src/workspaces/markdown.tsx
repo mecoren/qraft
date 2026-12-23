@@ -890,6 +890,11 @@ function toggleOutline(): void {
   persistUiNow();
 }
 
+function toggleOutlineList(): void {
+  patch({ outlineListOpen: !markdownState().outlineListOpen });
+  persistUiNow();
+}
+
 function confirmRename(): void {
   const state = markdownState();
   if (!state.rename) return;
@@ -1615,13 +1620,35 @@ function OutlinePanel(props: { doc: () => MdDoc }) {
   return (
     <View class="w-full h-full min-h-0 flex-col border-r border-border bg-card" testID="markdown-outline">
       <PanelHeader title={t("大纲")}>
+        <Btn
+          variant="action"
+          onPress={toggleOutlineList}
+          class="h-[20px] px-1"
+          accessibilityLabel={
+            markdownState().outlineListOpen
+              ? pick("折叠大纲列表", "Collapse outline")
+              : pick("展开大纲列表", "Expand outline")
+          }
+          testID="md-outline-toggle-list"
+        >
+          <Icon
+            name={markdownState().outlineListOpen ? "chevron-down" : "chevron-right"}
+            size={12}
+          />
+        </Btn>
         <Text class="text-[12px] text-muted-foreground">{String(items().length)}</Text>
       </PanelHeader>
       <Scroll class="flex-1 min-h-0">
         <View class="w-full flex-col gap-px p-1.5">
-          <If when={items().length === 0}>
+          <If when={!markdownState().outlineListOpen}>
+            <Text class="text-[12px] text-muted-foreground px-1.5 py-2" testID="md-outline-collapsed">
+              {pick("大纲列表已折叠", "Outline list collapsed")}
+            </Text>
+          </If>
+          <If when={markdownState().outlineListOpen && items().length === 0}>
             <Text class="text-[12px] text-muted-foreground px-1.5 py-2">{t("暂无标题")}</Text>
           </If>
+          <If when={markdownState().outlineListOpen}>
           <Each of={items()} key={(item) => `${item.line}-${item.level}-${item.text}`}>
             {(item) => (
               <View
@@ -1671,6 +1698,7 @@ function OutlinePanel(props: { doc: () => MdDoc }) {
               </View>
             )}
           </Each>
+          </If>
         </View>
       </Scroll>
     </View>

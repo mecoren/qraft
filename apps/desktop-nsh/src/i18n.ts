@@ -36,17 +36,17 @@ export function isEnglish(): boolean {
   return lang() === "en-US";
 }
 
-/** 替换 `{{count}}` / `{{query}}` / `{{message}}` / `{}` 占位符。 */
+/** 替换 `{{count}}` / `{{query}}` / `{{message}}` / `{{percent}}` 等命名占位符与 `{}`。 */
 export function tFmt(key: string, args: string[]): string {
   let out = t(key);
   for (const arg of args) {
-    for (const marker of ["{{count}}", "{{query}}", "{{message}}", "{}"]) {
-      const index = out.indexOf(marker);
-      if (index >= 0) {
-        out = out.slice(0, index) + arg + out.slice(index + marker.length);
-        break;
-      }
+    const named = /\{\{[A-Za-z0-9_]+\}\}/.exec(out);
+    if (named) {
+      out = out.slice(0, named.index) + arg + out.slice(named.index + named[0].length);
+      continue;
     }
+    const index = out.indexOf("{}");
+    if (index >= 0) out = out.slice(0, index) + arg + out.slice(index + 2);
   }
   return out;
 }

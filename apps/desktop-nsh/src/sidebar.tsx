@@ -374,6 +374,11 @@ function ToolRow(props: {
   return (
     <ContextMenu
       trigger={row}
+      header={
+        <Text class="px-2 pb-1 text-[12px] font-medium text-foreground truncate">
+          {displayName(entry)}
+        </Text>
+      }
       popupClass="rounded-[10px] border border-border bg-popover p-1 shadow-md min-w-[170px]"
     >
       <View class="flex-col">
