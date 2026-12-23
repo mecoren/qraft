@@ -35,7 +35,7 @@ import {
   version,
 } from "./state";
 import { PALETTE_WIDTH, SEARCH_WIDTH, UPDATE_WIDTH } from "./tokens";
-import { Btn, DialogFrame, Divider, Icon, SmallField } from "./ui";
+import { Btn, DialogFrame, Divider, Icon, SmallField, motionMs } from "./ui";
 import {
   EDITOR_SEARCH_BATCH,
   editorSearchRanges,
@@ -134,7 +134,7 @@ function PaletteModal() {
         />
       </View>
       <Divider />
-      <Scroll class="max-h-[420px]">
+      <Scroll class="max-h-[420px]" smoothWheel>
         <View class="flex-col gap-[2px] py-1">
           <If
             when={items().length > 0}
@@ -158,10 +158,10 @@ function PaletteModal() {
                       </Text>
                     </If>
                     <View
-                      class={`w-full px-3 py-1 flex-row items-center gap-2 rounded-[6px] hover:bg-accent ${
+                      class={`w-full px-3 py-1 flex-row items-center gap-2 rounded-[6px] hover:bg-accent transition-colors ${
                         cursor() === rowIndex ? "bg-accent" : ""
                       }`}
-                      style={{ minHeight: current.description ? 48 : 36 }}
+                      style={{ minHeight: current.description ? 48 : 36, transitionDuration: motionMs(120) }}
                       onPress={() => {
                         closeOverlay();
                         current.run();
@@ -491,7 +491,7 @@ function SearchModal() {
         </If>
       </View>
       <Divider />
-      <Scroll class="max-h-[380px]">
+      <Scroll class="max-h-[380px]" smoothWheel>
         <View class="flex-col gap-[2px] py-1">
           <If when={shell().searchMode === "feature"}>
             <If
@@ -508,9 +508,10 @@ function SearchModal() {
                   const rowIndex = index();
                   return (
                     <View
-                      class={`w-full min-h-12 px-3 py-1 flex-row items-center gap-2 rounded-[6px] hover:bg-accent ${
+                      class={`w-full min-h-12 px-3 py-1 flex-row items-center gap-2 rounded-[6px] hover:bg-accent transition-colors ${
                         shell().searchCursor === rowIndex ? "bg-accent" : ""
                       }`}
+                      style={{ transitionDuration: motionMs(120) }}
                       onPress={() => runHit(current)}
                       accessibilityLabel={current.label}
                       testID={`search-hit-${current.key}`}
@@ -593,9 +594,10 @@ function SearchModal() {
                             );
                           return (
                             <View
-                              class={`w-full min-h-10 px-3 py-1 flex-row items-center gap-2 rounded-[6px] hover:bg-accent ${
+                              class={`w-full min-h-10 px-3 py-1 flex-row items-center gap-2 rounded-[6px] hover:bg-accent transition-colors ${
                                 shell().searchCursor === flatIndex() ? "bg-accent" : ""
                               }`}
+                              style={{ transitionDuration: motionMs(120) }}
                               onPress={() => jumpToHit(current)}
                               accessibilityLabel={`${current.title} ${current.line}`}
                               testID="search-text-hit"
@@ -726,7 +728,7 @@ function UpdateAvailable() {
       </View>
       <If when={state().notes.trim() !== ""}>
         <View class="w-full max-h-[180px] p-2 rounded-[14px] border border-border bg-muted">
-          <Scroll class="max-h-[164px]">
+          <Scroll class="max-h-[164px]" smoothWheel>
             <Text class="text-[12px] text-foreground">{state().notes}</Text>
           </Scroll>
         </View>

@@ -37,7 +37,7 @@ import {
   type Toast,
 } from "./state";
 import { ToolView } from "./tool-view";
-import { Icon } from "./ui";
+import { Icon, motionMs } from "./ui";
 import { WelcomePage } from "./welcome";
 import {
   newEditorTab,
@@ -493,7 +493,8 @@ function TitlebarToolMenus() {
     <View
       focusable
       role="button"
-      class="h-6 px-2 flex-row items-center rounded-[5px] hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+      class="h-6 px-2 flex-row items-center rounded-[5px] hover:bg-accent transition-colors focus-visible:ring-2 focus-visible:ring-ring"
+      style={{ transitionDuration: motionMs(120) }}
       testID={testID}
       accessibilityLabel={label}
       accessibilityState={{ expanded }}
@@ -506,7 +507,7 @@ function TitlebarToolMenus() {
   const entry = (testID: string, label: string, onSelect: () => void) => (
     <MenuItem
       onSelect={onSelect}
-      class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent"
+      class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent transition-colors"
       testID={testID}
     >
       <Text class="text-[12px] text-popover-foreground">{label}</Text>

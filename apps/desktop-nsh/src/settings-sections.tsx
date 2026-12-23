@@ -49,7 +49,7 @@ import {
 } from "./state";
 import { parseHex, swatchList } from "./theme";
 import { ABOUT_WIDTH, SETTINGS_HEIGHT, SETTINGS_WIDTH } from "./tokens";
-import { Btn, DialogFrame, Divider, Icon, PreferenceRow, SmallField, Toggle } from "./ui";
+import { Btn, DialogFrame, Divider, Icon, PreferenceRow, SmallField, Toggle, motionMs } from "./ui";
 
 /* ------------------------------- 共享小部件 ------------------------------- */
 
@@ -65,6 +65,7 @@ function SettingsSelect(props: {
   width?: number;
   testID?: string;
   accessibilityLabel?: string;
+  header?: string;
 }) {
   return (
     <Select
@@ -78,13 +79,18 @@ function SettingsSelect(props: {
       offset={4}
       searchable={props.items.length > 24}
       searchPlaceholder={pick("搜索…", "Search…")}
+      header={
+        props.header ? (
+          <Text class="px-2 py-1 text-[12px] font-medium text-foreground">{props.header}</Text>
+        ) : undefined
+      }
       popupClass="rounded-[10px] border border-border bg-popover p-1 shadow-md max-h-[300px]"
       listClass="flex-col"
       itemClass="h-7 px-2 rounded-[6px] flex-row items-center text-[12px] text-popover-foreground focus:bg-accent selected:bg-sidebar-accent"
       trigger={
         <View
-          class="h-8 min-w-[120px] flex-row items-center justify-between gap-2 px-2 rounded-[6px] border border-input bg-card hover:bg-accent"
-          style={{ width: props.width ?? 180 }}
+          class="h-8 min-w-[120px] flex-row items-center justify-between gap-2 px-2 rounded-[6px] border border-input bg-card hover:bg-accent transition-colors"
+          style={{ width: props.width ?? 180, transitionDuration: motionMs(120) }}
           testID={props.testID ? `${props.testID}-trigger` : undefined}
         >
           <Text class="text-[12px] text-foreground truncate">
@@ -515,6 +521,7 @@ function FontSection() {
           width={230}
           testID="font-ui-select"
           accessibilityLabel={t("settings.font_ui_label")}
+          header={t("settings.font_ui_label")}
         />
       </PreferenceRow>
       <PreferenceRow
@@ -530,6 +537,7 @@ function FontSection() {
           width={230}
           testID="font-mono-select"
           accessibilityLabel={t("settings.font_mono_label")}
+          header={t("settings.font_mono_label")}
         />
       </PreferenceRow>
       <PreferenceRow

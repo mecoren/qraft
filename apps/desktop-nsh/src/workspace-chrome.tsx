@@ -29,7 +29,7 @@ export function ToolHeader(props: { entry: CatalogEntry; extra?: JSX.Element }) 
         <Icon name={entry.icon} size={15} color="ink-2" />
       </View>
       <View class="flex-1 min-w-0 flex-col gap-[1px]">
-        <Text class="text-[15px] font-semibold text-foreground">{displayName(entry)}</Text>
+        <Text class="text-[15px] font-semibold text-foreground truncate">{displayName(entry)}</Text>
         <Text class="text-[12px] text-muted-foreground truncate">{displayDescription(entry)}</Text>
       </View>
       <View class="flex-row items-center gap-1">
@@ -195,6 +195,11 @@ export function TabStrip(props: {
           return props.onTogglePin || props.onRename || props.onMove || props.onClose ? (
             <ContextMenu
               trigger={body}
+              header={
+                <Text class="px-2 pb-1 text-[12px] font-medium text-foreground truncate">
+                  {tab().title}
+                </Text>
+              }
               popupClass="rounded-[10px] border border-border bg-popover p-1 shadow-md min-w-[160px]"
             >
               <View class="flex-col">

@@ -17,6 +17,11 @@ Qraft 的第四原生桌面壳：基于 **Native Shell (nsh) nightly `a6ab419`**
   媒体对比（色盲 2×2 原图 + 3 缺陷逐图保存；PNG 原图/结果并排 + 节省 % + 批量节省）；哈希文件流式
   进度/取消（`hash.start/poll/cancel` + 进度条/取消）；修复 Base64 binary 解码图片预览与字节统计；
   PDF 页内标注按归一化坐标渲染（类型配色）；Markdown 大纲列表折叠接线。
+- **UI 优化**：主滚动区统一 `smoothWheel`（侧栏 / PDF 查看器 / Office / Markdown 预览与大纲 / 大文件 / 命令面板 /
+  全局搜索 / 更新说明）；命令面板与搜索条目、标题栏菜单与菜单项、设置下拉触发器接入 `motionMs` 过渡（跟随减少动效）；
+  侧栏工具与标签右键菜单接入 nightly `ContextMenu` `header` 槽（工具名 / 标签名），设置字体下拉接入 `Select`
+  `header` 槽；工具头标题截断；哈希工具条窄窗 `flex-wrap` + 状态文本省略；色盲对比空态双向居中；PDF 标注
+  按类型配色（高亮 / 删除线 / 文本 / 便签对比度自适应）；32px 状态栏数字对齐保持。
 - **性能**：编辑器大文件索引移出 effect 写信号（消除 14 条告警）、`utf8Bytes` / JSON 解析与精度扫描按输入缓存、
   编辑器搜索按（查询/选项/文档引用）缓存与逐文档行拆分 WeakMap、构建期预备见 Phase 3。
 - 三阶段交付细节与验证读数见本节随阶段更新的记录与 `prd/nsh-migration/19-round66-verification.md`。

@@ -705,7 +705,7 @@ export function PdfWorkspace(props: { entry: CatalogEntry }) {
                   class="h-full shrink-0 border-l border-border bg-card"
                   style={{ width: SIDE_WIDTH }}
                 >
-                  <Scroll class="flex-1 min-h-0">
+                  <Scroll class="flex-1 min-h-0" smoothWheel>
                     <PdfSidePanel tabId={current().id} />
                   </Scroll>
                 </View>
@@ -986,6 +986,7 @@ function PdfViewer(props: { tabId: number }) {
           <Scroll
             ref={scrollRef}
             class="flex-1 min-h-0 w-full h-full"
+            smoothWheel
             onScroll={onScroll}
             testID="pdf-scroll"
           >

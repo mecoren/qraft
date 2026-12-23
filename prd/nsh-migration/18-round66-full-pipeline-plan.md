@@ -95,6 +95,8 @@
 | N2.3 a11y/主题/动效 | 角色/标签/焦点环/键盘路径；`motionMs`、减少动效联动；UIA 走查；主题对比度门禁 | `nsh-a11y.ps1` 0 未命名；`check-nsh-theme` 通过；新断言通过 | 30 min |
 | N2.4 收口提交 | 视觉矩阵 + 全量门禁；提交 `style(nsh): …` → merge main → push | `main == origin/main` | 20 min |
 
+**Phase 2 验收（2026-12-24）**：主滚动区 `smoothWheel`、`motionMs` 过渡、nightly `header` 槽（侧栏/标签右键菜单 + 设置字体下拉）、工具头截断、哈希窄窗换行、色盲空态居中、PDF 标注类型配色全部落地；`nsh check` 0 类型错误；隔离 `nsh test` 全量 **352 passed / 0 failed**（1m03s）。
+
 ### Phase 3 · 性能优化与生产交付
 
 | 节点 | 交付 | 验收 | 预计 |

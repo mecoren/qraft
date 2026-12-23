@@ -140,7 +140,7 @@ function SidebarFiltered() {
         </View>
       }
     >
-      <Scroll class="flex-1 min-h-0">
+      <Scroll class="flex-1 min-h-0" smoothWheel>
         <View class="flex-col gap-[2px]">
           <Each of={results()} key={(entry) => entry.id}>
             {(entry) => {
@@ -164,7 +164,7 @@ function SidebarFiltered() {
 
 function SidebarBrowse() {
   return (
-    <Scroll class="flex-1 min-h-0">
+    <Scroll class="flex-1 min-h-0" smoothWheel>
       <View class="flex-col gap-[2px]">
         <NavRow
           icon="house"
@@ -364,6 +364,7 @@ function ToolRow(props: {
           variant="icon"
           onPress={() => toggleFavorite(entry.id)}
           accessibilityLabel={t("收藏 / 取消收藏")}
+          tooltip={<Tip text={t("收藏 / 取消收藏")} />}
           class="size-[22px] h-[22px] w-[22px] shrink-0"
         >
           <Icon name="star" size={14} color={favorite() ? "primary" : "muted-foreground"} />
@@ -438,7 +439,7 @@ function SidebarRail() {
       <View class="h-12 shrink-0 w-full items-center justify-center">
         <ToggleButton rail />
       </View>
-      <Scroll class="flex-1 min-h-0">
+      <Scroll class="flex-1 min-h-0" smoothWheel>
         <View class="w-full flex-col items-center gap-[2px] py-1">
           <RailButton
             icon="house"

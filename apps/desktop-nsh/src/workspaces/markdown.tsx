@@ -1638,7 +1638,7 @@ function OutlinePanel(props: { doc: () => MdDoc }) {
         </Btn>
         <Text class="text-[12px] text-muted-foreground">{String(items().length)}</Text>
       </PanelHeader>
-      <Scroll class="flex-1 min-h-0">
+      <Scroll class="flex-1 min-h-0" smoothWheel>
         <View class="w-full flex-col gap-px p-1.5">
           <If when={!markdownState().outlineListOpen}>
             <Text class="text-[12px] text-muted-foreground px-1.5 py-2" testID="md-outline-collapsed">
@@ -1858,7 +1858,7 @@ function PreviewPanel(props: { doc: () => MdDoc }) {
         />
       </PanelHeader>
       <View class="flex-1 min-h-0 w-full" testID="markdown-preview">
-        <Scroll class="flex-1 min-h-0">
+        <Scroll class="flex-1 min-h-0" smoothWheel>
           <View class="w-full p-4">
             <TextView markdown={markdown()} selectable classes={classes()} />
           </View>

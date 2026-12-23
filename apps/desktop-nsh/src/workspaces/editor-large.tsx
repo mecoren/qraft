@@ -503,6 +503,7 @@ export function LargeFileView(props: { path: string; fontSize: number }) {
         <Scroll
           ref={scrollRef}
           class="flex-1 min-h-0 w-full"
+          smoothWheel
           testID="editor-large-scroll"
           onScroll={(event: {
             offset: { x: number; y: number };
