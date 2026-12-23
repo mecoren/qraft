@@ -434,21 +434,31 @@ impl Base64View {
         });
         // Select 只在自己的实体里维护状态；订阅后重绘 ToolView，渲染侧才能
         // 读到新选中的模式，并在切换模式时清空上一次的输出。
-        let encode_sub = cx.subscribe(
+        let encode_sub = cx.subscribe_in(
             &encode_mode,
-            |this: &mut ToolView, _window, _: &SelectEvent<SearchableVec<&'static str>>, cx| {
+            window,
+            |this: &mut ToolView,
+             _,
+             _: &SelectEvent<SearchableVec<&'static str>>,
+             window,
+             cx| {
                 if let Some(view) = this.base64_mut() {
-                    view.reset_workspace();
+                    view.reset_workspace(window, cx);
                     view.schedule_auto_run(cx);
                 }
                 cx.notify();
             },
         );
-        let decode_sub = cx.subscribe(
+        let decode_sub = cx.subscribe_in(
             &decode_mode,
-            |this: &mut ToolView, _window, _: &SelectEvent<SearchableVec<&'static str>>, cx| {
+            window,
+            |this: &mut ToolView,
+             _,
+             _: &SelectEvent<SearchableVec<&'static str>>,
+             window,
+             cx| {
                 if let Some(view) = this.base64_mut() {
-                    view.reset_workspace();
+                    view.reset_workspace(window, cx);
                     view.schedule_auto_run(cx);
                 }
                 cx.notify();
@@ -521,13 +531,16 @@ impl Base64View {
         }));
     }
 
-    /// 清空执行产物（输出 / 状态 / 文件信息 / 二进制预览），输入文本保留。
-    fn reset_workspace(&mut self) {
+    /// 清空执行产物（输出 / 告警 / 状态 / 文件信息 / 二进制预览），输入文本保留。
+    fn reset_workspace(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         self.error = None;
         self.status = None;
+        self.alerts.clear();
         self.file_name = None;
         self.file_bytes = None;
         self.binary = None;
+        self.output
+            .update(cx, |state, cx| state.set_value("", window, cx));
     }
 
     fn mode_index(&self, cx: &gpui::App) -> usize {
@@ -916,7 +929,7 @@ impl Base64View {
             .on_click(cx.listener(|this: &mut ToolView, index, window, cx| {
                 if let Some(view) = this.base64_mut() {
                     view.encode = *index == 0;
-                    view.reset_workspace();
+                    view.reset_workspace(window, cx);
                     // 切方向后模式回到该方向的第一个（Text），与 Tauri 一致。
                     let state = if view.encode {
                         &view.encode_mode
@@ -927,6 +940,11 @@ impl Base64View {
                     state.update(cx, |state, cx| {
                         state.set_selected_index(Some(IndexPath::default().row(0)), window, cx);
                     });
+                    // 文本输入非空时立即按新方向重算（与 Tauri 一致）。
+                    let has_input = !view.input.read(cx).value().trim().is_empty();
+                    if has_input && !view.is_file_mode(cx) {
+                        view.run(window, cx);
+                    }
                 }
                 cx.notify();
             }))

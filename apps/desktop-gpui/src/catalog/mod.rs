@@ -94,7 +94,7 @@ fn is_word_boundary(prev: Option<char>, cur: char) -> bool {
 /// fzf 风格模糊得分：子串命中最高档，否则按序贪心子序列（连续/词首/起始奖励）。
 ///
 /// 与 `src/lib/fuzzy-match.ts` 的 `fuzzyScore` 同口径，保证前后端排序一致。
-fn fuzzy_score(query: &str, target: &str) -> Option<i32> {
+pub fn fuzzy_score(query: &str, target: &str) -> Option<i32> {
     if query.is_empty() {
         return Some(0);
     }

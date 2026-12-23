@@ -73,6 +73,17 @@ const NAMED: &[(&str, char)] = &[
     ("auml", '\u{00e4}'),
     ("ouml", '\u{00f6}'),
     ("uuml", '\u{00fc}'),
+    ("Alpha", '\u{0391}'),
+    ("Beta", '\u{0392}'),
+    ("Gamma", '\u{0393}'),
+    ("Delta", '\u{0394}'),
+    ("Omega", '\u{03a9}'),
+    ("alpha", '\u{03b1}'),
+    ("beta", '\u{03b2}'),
+    ("gamma", '\u{03b3}'),
+    ("delta", '\u{03b4}'),
+    ("omega", '\u{03c9}'),
+    ("pi", '\u{03c0}'),
 ];
 
 fn named_entity(ch: char) -> Option<&'static str> {
@@ -109,7 +120,7 @@ pub fn encode(input: &str, mode: Mode) -> String {
                     }
                 }
                 Mode::All => {
-                    if ch.is_whitespace() {
+                    if ch.is_ascii_whitespace() {
                         output.push(ch);
                     } else if let Some(name) = named_entity(ch) {
                         output.push('&');
@@ -213,6 +224,13 @@ mod tests {
         assert_eq!(decode("A&#66;&#x43;&amp;&copy;"), "ABC&©");
         assert_eq!(decode("&unknown;"), "&unknown;");
         assert_eq!(decode("&#xD800;"), "\u{fffd}");
+    }
+
+    #[test]
+    fn greek_entities_decode_and_nbsp_escapes_in_all_mode() {
+        assert_eq!(decode("&Alpha;&beta;&pi;&Omega;"), "ΑβπΩ");
+        assert_eq!(encode("a\u{00a0}b", Mode::All), "&#97;&nbsp;&#98;");
+        assert_eq!(decode("a&nbsp;b"), "a\u{00a0}b");
     }
 
     #[test]

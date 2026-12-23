@@ -415,6 +415,8 @@ impl QrcodeToolView {
 
     /// 从剪贴板图片解码二维码。
     pub fn load_clipboard(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        // 与 Tauri 一致：粘贴/选择图片先切到读取页，识别结果才能立即可见。
+        self.mode = QrMode::Scan;
         let Some(rgba) = config::clipboard_rgba() else {
             self.scan_error =
                 Some(i18n::t(self.lang, "tools.qrcode_tool.error_image_load").to_string());
@@ -478,8 +480,13 @@ impl QrcodeToolView {
             return;
         }
         if let Ok(image) = image::open(path) {
-            let thumb = image.thumbnail(160, 160).to_rgba8();
-            self.scan_preview = Some(to_render_image(thumb));
+            // 保留清晰预览：大图才缩小到 1024，避免 160px 缩略图糊掉。
+            let preview = if image.width() > 1024 || image.height() > 1024 {
+                image.thumbnail(1024, 1024)
+            } else {
+                image
+            };
+            self.scan_preview = Some(to_render_image(preview.to_rgba8()));
         }
         self.mode = QrMode::Scan;
         match decode_file(path) {

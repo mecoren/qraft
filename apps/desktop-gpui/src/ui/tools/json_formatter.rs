@@ -40,7 +40,7 @@ use gpui::component::{ActiveTheme, Disableable, Icon, IndexPath, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    IntoElement, MouseButton, ParentElement, ScrollHandle, StatefulInteractiveElement, Styled, Subscription, Task, Window,
     div, px,
 };
 use jsonpath_rust::JsonPath as _;
@@ -398,6 +398,7 @@ pub struct JsonFormatterView {
     global_indent: json_ops::IndentChoice,
     tabs: Vec<JsonTab>,
     active: usize,
+    tabs_scroll: ScrollHandle,
     tree_mode: bool,
     collapsed: HashSet<String>,
     /// 用户是否手动调整过树的展开状态；false 时按「前两层展开」默认。
@@ -496,6 +497,7 @@ impl JsonFormatterView {
                 _sub: initial_sub,
             }],
             active: 0,
+            tabs_scroll: ScrollHandle::new(),
             tree_mode: std::env::var("QRAFT_GPUI_JSON_TREE").is_ok(),
             collapsed: HashSet::new(),
             tree_touched: false,
@@ -696,8 +698,26 @@ impl JsonFormatterView {
         self.reset_output_state(window, cx);
         self.refresh_clipboard_candidate(cx);
         self.schedule_docs_persist(cx);
+        self.scroll_active_tab_into_view();
         cx.notify();
         self.active
+    }
+
+    /// Tab 显示顺序：固定项在前，其余保持原顺序。
+    fn display_order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.tabs.len()).collect();
+        order.sort_by_key(|&index| !self.tabs[index].pinned);
+        order
+    }
+
+    fn scroll_active_tab_into_view(&self) {
+        if let Some(position) = self
+            .display_order()
+            .iter()
+            .position(|index| *index == self.active)
+        {
+            self.tabs_scroll.scroll_to_item(position);
+        }
     }
 
     /// 请求关闭标签页：一律先弹确认（与 Tauri 一致），确认后才真正关闭。
@@ -746,6 +766,7 @@ impl JsonFormatterView {
         self.refresh_clipboard_candidate(cx);
         self.schedule_auto_format(cx);
         self.schedule_docs_persist(cx);
+        self.scroll_active_tab_into_view();
         cx.notify();
     }
 
@@ -757,6 +778,7 @@ impl JsonFormatterView {
             self.reset_output_state(window, cx);
             self.refresh_clipboard_candidate(cx);
             self.schedule_auto_format(cx);
+            self.scroll_active_tab_into_view();
             cx.notify();
         }
     }
@@ -867,13 +889,13 @@ impl JsonFormatterView {
         if source.trim().is_empty() || expression.trim().is_empty() {
             return;
         }
-        let value = match serde_json::from_str::<serde_json::Value>(&source) {
+        let value = match json_ops::parse_smart(&source) {
             Ok(value) => value,
-            Err(error) => {
+            Err(message) => {
                 self.query_error = Some(i18n::t_with(
                     i18n::current(),
                     "tools.json_formatter.jsonpath_parse_failed",
-                    &[("message", &error.to_string())],
+                    &[("message", &message)],
                 ));
                 return;
             }
@@ -3556,7 +3578,7 @@ where
 /// 3px 主色条，不再使用胶囊圆角背景。
 fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
     let theme = cx.theme();
-    let mut bar = div()
+    let bar = div()
         .flex_shrink_0()
         .flex()
         .items_stretch()
@@ -3564,8 +3586,15 @@ fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyE
         .border_b_1()
         .border_color(theme.border)
         .bg(theme.title_bar);
-    let mut order: Vec<usize> = (0..view.tabs.len()).collect();
-    order.sort_by_key(|&index| !view.tabs[index].pinned);
+    let mut scroll = div()
+        .id("json-tab-scroll")
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_stretch()
+        .overflow_x_scroll()
+        .track_scroll(&view.tabs_scroll);
+    let order = view.display_order();
     for index in order {
         let tab = &view.tabs[index];
         let active = index == view.active;
@@ -3588,7 +3617,7 @@ fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyE
         } else {
             gpui::transparent_black()
         };
-        bar = bar.child(
+        scroll = scroll.child(
             div()
                 .id(gpui::SharedString::from(format!("json-tab-{index}")))
                 .flex_shrink_0()
@@ -3687,7 +3716,7 @@ fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyE
                 .child(div().h(px(3.)).w_full().flex_shrink_0().bg(bar_bg)),
         );
     }
-    bar.child(
+    bar.child(scroll).child(
         div()
             .id("json-tab-add")
             .flex_shrink_0()
@@ -3969,7 +3998,7 @@ fn tree_body(
     cx: &Context<ToolView>,
 ) -> AnyElement {
     let theme = cx.theme();
-    let parsed = serde_json::from_str::<serde_json::Value>(output_text);
+    let parsed = json_ops::parse_smart(output_text);
     let Ok(value) = parsed else {
         let key = if output_text.trim().is_empty() {
             "tools.json_formatter.empty_output"

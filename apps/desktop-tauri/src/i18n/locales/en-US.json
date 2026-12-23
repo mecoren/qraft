@@ -510,6 +510,8 @@
     "new_version_found": "New version v{{version}} available",
     "current_version": "Current version v{{version}}",
     "install_mode_label": "Install mode:",
+    "install_mode_auto": "Silent install (signed NSIS package)",
+    "install_mode_manual": "Manual download from GitHub Releases",
     "go_download": "Download full package from GitHub",
     "downloading": "Downloading & installing{{progress}}",
     "install_now": "Update now",

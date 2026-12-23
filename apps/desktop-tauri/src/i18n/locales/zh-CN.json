@@ -510,6 +510,8 @@
     "new_version_found": "发现新版本 v{{version}}",
     "current_version": "当前版本 v{{version}}",
     "install_mode_label": "安装方式:",
+    "install_mode_auto": "静默安装（已验签 NSIS 包）",
+    "install_mode_manual": "从 GitHub Releases 手动下载",
     "go_download": "前往 GitHub 下载整包",
     "downloading": "下载并安装中{{progress}}",
     "install_now": "立即更新",

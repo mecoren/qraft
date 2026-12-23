@@ -209,6 +209,17 @@ pub struct OfficeEditorView {
 
 #[allow(clippy::needless_pass_by_ref_mut)]
 impl OfficeEditorView {
+    /// 切换语言后更新视图语言字段，保留已打开文档与编辑态。
+    pub fn relocalize(
+        &mut self,
+        lang: Lang,
+        _window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.lang = lang;
+        cx.notify();
+    }
+
     /// 创建视图。
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let cell_input = cx.new(|cx| InputState::new(window, cx));

@@ -192,11 +192,11 @@ impl JwtParserView {
                         view.times = JwtTimes {
                             issued_at: claims
                                 .and_then(|claims| claims.get("iat"))
-                                .and_then(serde_json::Value::as_i64)
+                                .and_then(claim_seconds)
                                 .and_then(format_timestamp),
                             expires_at: claims
                                 .and_then(|claims| claims.get("exp"))
-                                .and_then(serde_json::Value::as_i64)
+                                .and_then(claim_seconds)
                                 .and_then(format_timestamp),
                         };
                     }
@@ -432,25 +432,41 @@ impl JwtParserView {
     }
 }
 
+/// 读取 JWT 数值时间声明：接受整数或有限浮点秒，截断到整秒。
+#[allow(clippy::cast_possible_truncation)]
+fn claim_seconds(value: &serde_json::Value) -> Option<i64> {
+    value.as_i64().or_else(|| {
+        value.as_f64().filter(|seconds| seconds.is_finite()).map(|seconds| {
+            let clamped = seconds.clamp(-9_223_372_036_854_775_808.0, 9_223_372_036_854_775_807.0);
+            clamped.trunc() as i64
+        })
+    })
+}
+
 /// 按 exp / nbf 与当前时间判定状态。
 fn jwt_status(claims: Option<&serde_json::Value>) -> JwtStatus {
     let Some(claims) = claims else {
         return JwtStatus::Unknown;
     };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs());
-    if let Some(exp) = claims.get("exp").and_then(serde_json::Value::as_i64)
-        && now >= u64::try_from(exp).unwrap_or(u64::MAX)
+    let now = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_secs()),
+    )
+    .unwrap_or(i64::MAX);
+    let exp = claims.get("exp").and_then(claim_seconds);
+    let nbf = claims.get("nbf").and_then(claim_seconds);
+    if let Some(exp) = exp
+        && now >= exp
     {
         return JwtStatus::Expired;
     }
-    if let Some(nbf) = claims.get("nbf").and_then(serde_json::Value::as_i64)
-        && now < u64::try_from(nbf).unwrap_or(0)
+    if let Some(nbf) = nbf
+        && now < nbf
     {
         return JwtStatus::NotYetValid;
     }
-    if claims.get("exp").is_some() {
+    if exp.is_some() || nbf.is_some() {
         JwtStatus::Valid
     } else {
         JwtStatus::Unknown
@@ -491,6 +507,17 @@ mod tests {
             jwt_status(Some(&json!({ "nbf": now + 60 }))),
             JwtStatus::NotYetValid
         );
+        assert_eq!(
+            jwt_status(Some(&json!({ "nbf": now - 60 }))),
+            JwtStatus::Valid,
+            "nbf-only token that is already active is valid"
+        );
+        assert_eq!(
+            jwt_status(Some(&json!({ "exp": 4_102_444_800.5 }))),
+            JwtStatus::Valid,
+            "fractional numeric claims are accepted"
+        );
+        assert_eq!(claim_seconds(&json!(1_700_000_000.75)), Some(1_700_000_000));
         assert_eq!(jwt_status(Some(&json!({}))), JwtStatus::Unknown);
         assert_eq!(jwt_status(None), JwtStatus::Unknown);
     }
