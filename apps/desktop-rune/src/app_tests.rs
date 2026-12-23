@@ -3323,11 +3323,8 @@ fn markdown_rich_mode_renders_edits_and_syncs_source() {
 }
 
 #[test]
-fn markdown_rich_mode_supports_tables_and_falls_back_on_html() {
-    let dir = std::env::temp_dir().join(format!(
-        "qraft-rune-md-rich-fallback-{}",
-        std::process::id()
-    ));
+fn markdown_rich_mode_supports_tables_and_html_blocks() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-md-rich-html-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     crate::prefs::set_test_data_dir(dir.clone());
@@ -3382,12 +3379,25 @@ fn markdown_rich_mode_supports_tables_and_falls_back_on_html() {
         let state = app.tool_state("markdown_editor");
         assert_eq!(
             state.markdown_view_mode,
-            crate::tools::documents::MarkdownViewMode::Split
+            crate::tools::documents::MarkdownViewMode::Rich
         );
-        assert!(!state.texts.contains_key("markdown_rich"));
+        assert!(state.texts.contains_key("markdown_rich"));
+        assert!(
+            state
+                .texts
+                .get("markdown_rich")
+                .is_some_and(|rich| rich.text.contains("<div>raw</div>")),
+            "HTML 块应作为可编辑块保留在富文本模型中"
+        );
+        assert!(
+            state.input.text.contains("<div>raw</div>"),
+            "HTML 块应原样回写 Markdown 源码: {}",
+            state.input.text
+        );
         assert!(state.error.is_none());
     });
     runtime.frame(0.0);
+    assert!(runtime.find("markdown-rich-pane").is_some());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -3502,16 +3512,21 @@ fn pdf_search_zoom_and_office_views_render() {
     assert!(runtime.find("office-word-block-0").is_some());
 
     runtime.update(|app, _| {
-        use crate::logic::office::{OfficeDoc, Slide, SlidesDoc};
+        use crate::logic::office::{OfficeDoc, Slide, SlideImage, SlidesDoc};
         let doc = OfficeDoc::Slides(SlidesDoc {
             slides: vec![
                 Slide {
                     title: "First".to_string(),
                     lines: vec!["one".to_string()],
+                    images: vec![SlideImage {
+                        bytes: vec![1, 2, 3],
+                        alt: "diagram".to_string(),
+                    }],
                 },
                 Slide {
                     title: "Second".to_string(),
                     lines: vec!["two".to_string()],
+                    images: Vec::new(),
                 },
             ],
             truncated: false,
@@ -3523,6 +3538,15 @@ fn pdf_search_zoom_and_office_views_render() {
     });
     runtime.frame(0.0);
     assert!(runtime.find("office-slide-canvas").is_some());
+    assert!(
+        runtime.find("office-slide-image-0").is_some(),
+        "幻灯片嵌入图片应在画布中渲染"
+    );
+    let slide_a11y = runtime.accessibility_json().to_string();
+    assert!(
+        slide_a11y.contains("\"role\":\"image\"") && slide_a11y.contains("diagram"),
+        "幻灯片图片应暴露 image 角色与 alt: {slide_a11y}"
+    );
     runtime.click("office-slide-next");
     runtime.frame(0.0);
     runtime.update(|app, _| {
@@ -3684,6 +3708,16 @@ fn office_word_layout_and_sheet_merge_render() {
     });
     runtime.frame(0.0);
     assert!(runtime.find("office-sheet-header").is_some());
+    let merged_cell = runtime
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("office-cell-0-0"))
+        .expect("行跨合并起始单元格");
+    assert!(
+        (merged_cell.rect[3] - 48.0).abs() < 0.5,
+        "行跨合并起始格应按 row_span×24 整块绘制: {:?}",
+        merged_cell.rect
+    );
     assert!(
         runtime.find("office-cell-spacer-1-0").is_some(),
         "行跨合并覆盖格应渲染同宽占位"

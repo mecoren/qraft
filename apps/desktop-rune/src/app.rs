@@ -3946,10 +3946,12 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
                         "Office / PDF 阅读工作流".to_string(),
                         "工具长尾与可访问性".to_string(),
                     ],
+                    images: Vec::new(),
                 },
                 Slide {
                     title: "四壳评分同步".to_string(),
                     lines: vec!["Rune 功能与 UI 对齐证据".to_string()],
+                    images: Vec::new(),
                 },
             ],
             truncated: false,

@@ -2,15 +2,14 @@
 //!
 //! 支持：标题 H1–H6、段落、引用、无序/有序/任务列表（含嵌套）、围栏代码块（保留语言）、
 //! 分隔线、粗体/斜体/删除线/行内代码/链接、图片（原子 pill）、行内/行间公式（原子 pill）、
-//! GFM 表格（结构化行内编辑：`▦ 表头` / `▥ 数据行`，单元格以 ` │ ` 分隔）。
-//! HTML 块仍显式返回 `RichUnsupported::Html`，由 UI 回退分屏并提示，不做有损静默转换。
+//! GFM 表格（结构化行内编辑：`▦ 表头` / `▥ 数据行`，单元格以 ` │ ` 分隔）与 HTML 块
+//! （编码为带 `qraft-html` 语言标记的可编辑代码块，写回时还原为原始 HTML 块）。
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use rune::{Block, HtmlOptions, HtmlPill, IMAGE_FALLBACK_LABEL, Mark, MarkRange, TextEdit};
 
-use crate::i18n::{Lang, bi};
 use crate::logic::markdown::Block as MdBlock;
 
 /// 表格表头行前缀（富文本模式内的可编辑表格编码）。
@@ -29,27 +28,8 @@ pub const IMAGE_PILL_PREFIX: &str = "img:";
 pub const INLINE_MATH_PILL_PREFIX: &str = "math:";
 /// 行间公式 pill id 前缀（后接 LaTeX 源码）。
 pub const DISPLAY_MATH_PILL_PREFIX: &str = "dmath:";
-
-/// Rich 模式暂不支持、需要诚实回退的 Markdown 特性。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RichUnsupported {
-    /// HTML 块。
-    Html,
-}
-
-impl RichUnsupported {
-    /// 当前语言的回退原因文案。
-    #[must_use]
-    pub const fn label(self, lang: Lang) -> &'static str {
-        match self {
-            Self::Html => bi(
-                lang,
-                "HTML 块（请用源码/分屏编辑）",
-                "HTML blocks (use source/split)",
-            ),
-        }
-    }
-}
+/// HTML 块在富文本模型中的代码块语言标记（写回 Markdown 时还原为原始 HTML 块）。
+pub const HTML_BLOCK_LANG: &str = "qraft-html";
 
 /// Rich 模式转换结果：富文本模型 + 按出现顺序的代码围栏语言。
 pub struct RichDoc {
@@ -57,14 +37,10 @@ pub struct RichDoc {
     pub code_langs: Vec<String>,
 }
 
-/// Markdown 源码 → 富文本模型；仅 HTML 块返回原因，不丢数据。
-///
-/// # Errors
-///
-/// 源码包含 HTML 块时返回 [`RichUnsupported::Html`]。
-pub fn markdown_to_rich(source: &str) -> Result<RichDoc, RichUnsupported> {
+/// Markdown 源码 → 富文本模型（HTML 块编码为可编辑 `qraft-html` 代码块）。
+#[must_use]
+pub fn markdown_to_rich(source: &str) -> RichDoc {
     let blocks = crate::logic::markdown::parse_markdown(source);
-    validate_blocks(&blocks)?;
     let mut code_langs = Vec::new();
     collect_code_langs(&blocks, &mut code_langs);
     let html = blocks_to_rich_html(&blocks);
@@ -72,29 +48,14 @@ pub fn markdown_to_rich(source: &str) -> Result<RichDoc, RichUnsupported> {
         Some(HtmlPill::from_alt(format!("{IMAGE_PILL_PREFIX}{src}"), alt))
     });
     let edit = TextEdit::from_html_with(&html, options);
-    Ok(RichDoc { edit, code_langs })
-}
-
-fn validate_blocks(blocks: &[MdBlock]) -> Result<(), RichUnsupported> {
-    for block in blocks {
-        match block {
-            MdBlock::Html(_) => return Err(RichUnsupported::Html),
-            MdBlock::List { items, .. } => {
-                for item in items {
-                    validate_blocks(&item.blocks)?;
-                }
-            }
-            MdBlock::Quote(inner) => validate_blocks(inner)?,
-            _ => {}
-        }
-    }
-    Ok(())
+    RichDoc { edit, code_langs }
 }
 
 fn collect_code_langs(blocks: &[MdBlock], out: &mut Vec<String>) {
     for block in blocks {
         match block {
             MdBlock::Code { language, .. } => out.push(language.clone()),
+            MdBlock::Html(_) => out.push(HTML_BLOCK_LANG.to_string()),
             MdBlock::Quote(inner) => collect_code_langs(inner, out),
             MdBlock::List { items, .. } => {
                 for item in items {
@@ -111,7 +72,14 @@ fn collect_code_langs(blocks: &[MdBlock], out: &mut Vec<String>) {
 #[allow(clippy::format_push_string)]
 fn blocks_to_rich_html(blocks: &[MdBlock]) -> String {
     let mut out = String::new();
-    for block in blocks {
+    for (index, block) in blocks.iter().enumerate() {
+        if matches!(block, MdBlock::Html(_))
+            && index > 0
+            && matches!(blocks[index - 1], MdBlock::Code { .. })
+        {
+            // 连续 `<pre>` 会被富文本模型合并为同一代码块，插入空段落保留边界。
+            out.push_str("<p></p>\n");
+        }
         match block {
             MdBlock::Heading { level, runs } => {
                 let _ = writeln!(out, "<h{level}>{}</h{level}>", inline_html(runs));
@@ -197,7 +165,17 @@ fn blocks_to_rich_html(blocks: &[MdBlock]) -> String {
                 );
             }
             MdBlock::Html(html) => {
-                let _ = writeln!(out, "<p>{}</p>", escape_html(html));
+                let _ = writeln!(
+                    out,
+                    "<pre><code class=\"language-{HTML_BLOCK_LANG}\">{}</code></pre>",
+                    escape_html(html)
+                );
+                if blocks
+                    .get(index + 1)
+                    .is_some_and(|next| matches!(next, MdBlock::Code { .. } | MdBlock::Html(_)))
+                {
+                    out.push_str("<p></p>\n");
+                }
             }
         }
     }
@@ -297,15 +275,26 @@ pub fn rich_to_markdown(edit: &TextEdit, code_langs: &[String]) -> String {
                 }
                 let language = code_langs.get(code_index).map_or("", String::as_str);
                 code_index += 1;
-                let body = lines.join("\n");
-                let fence = if body.contains("```") { "````" } else { "```" };
+                let body = lines.join(
+                    "
+",
+                );
                 ensure_blank(&mut out);
-                let _ = writeln!(out, "{fence}{language}");
-                out.push_str(&body);
-                if !out.ends_with('\n') {
-                    out.push('\n');
+                if language == HTML_BLOCK_LANG {
+                    // HTML 块：还原为原始 HTML 块，不写代码围栏。
+                    out.push_str(&body);
+                    if !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                } else {
+                    let fence = if body.contains("```") { "````" } else { "```" };
+                    let _ = writeln!(out, "{fence}{language}");
+                    out.push_str(&body);
+                    if !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    let _ = writeln!(out, "{fence}");
                 }
-                let _ = writeln!(out, "{fence}");
             }
             Block::Rule => {
                 ensure_blank(&mut out);
@@ -646,7 +635,7 @@ mod tests {
     #[test]
     fn rich_roundtrips_supported_blocks() {
         let source = "# Title\n\nHello **bold** and *italic* ~~gone~~ `code` [site](https://qraft.dev).\n\n- one\n- two\n\n> quote line\n\n```rust\nfn main() {}\n```\n\n---\n";
-        let doc = markdown_to_rich(source).expect("supported doc");
+        let doc = markdown_to_rich(source);
         assert_eq!(doc.code_langs, vec!["rust".to_string()]);
         let out = rich_to_markdown(&doc.edit, &doc.code_langs);
         assert!(out.contains("# Title"), "{out}");
@@ -665,7 +654,7 @@ mod tests {
     #[test]
     fn rich_supports_tasks_images_math_and_tables() {
         let source = "- [ ] todo\n- [x] done\n\n![shot](img/a.png)\n\nInline $x^2$ math.\n\n$$\na+b\n$$\n\n| Name | Age |\n| --- | --- |\n| Ada | 36 |\n";
-        let doc = markdown_to_rich(source).expect("rich doc");
+        let doc = markdown_to_rich(source);
         let out = rich_to_markdown(&doc.edit, &doc.code_langs);
         assert!(out.contains("- [ ] todo"), "{out}");
         assert!(out.contains("- [x] done"), "{out}");
@@ -680,23 +669,36 @@ mod tests {
     }
 
     #[test]
-    fn rich_rejects_html_blocks_only() {
+    fn rich_edits_html_blocks_and_roundtrips() {
+        let source = "<div class=\"box\">raw</div>\n\n```rust\nfn main() {}\n```\n";
+        let doc = markdown_to_rich(source);
         assert_eq!(
-            markdown_to_rich("<div>raw</div>\n").err(),
-            Some(RichUnsupported::Html)
+            doc.code_langs,
+            vec![HTML_BLOCK_LANG.to_string(), "rust".to_string()]
         );
-        assert!(markdown_to_rich("| a | b |\n| - | - |\n| 1 | 2 |\n").is_ok());
+        assert!(
+            doc.edit
+                .paragraphs()
+                .iter()
+                .any(|paragraph| paragraph.block == Block::Code)
+        );
+        let out = rich_to_markdown(&doc.edit, &doc.code_langs);
+        assert!(out.contains("<div class=\"box\">raw</div>"), "{out}");
+        assert!(!out.contains(HTML_BLOCK_LANG), "{out}");
+        assert!(out.contains("```rust"), "{out}");
+        let table_doc = markdown_to_rich("| a | b |\n| - | - |\n| 1 | 2 |\n");
+        assert!(table_doc.edit.text.contains("▦"));
     }
 
     #[test]
     fn rich_serializes_live_edits() {
-        let mut doc = markdown_to_rich("para\n").expect("doc");
+        let mut doc = markdown_to_rich("para\n");
         doc.edit.set_selection(1, 3);
         doc.edit.toggle_mark(Mark::Bold);
         assert!(!doc.edit.marks().is_empty(), "mark should apply");
         let out = rich_to_markdown(&doc.edit, &doc.code_langs);
         assert!(out.contains("p**ar**a"), "{out}");
-        let mut doc = markdown_to_rich("para\n").expect("doc");
+        let mut doc = markdown_to_rich("para\n");
         doc.edit.set_block(Block::Heading(2));
         assert!(rich_to_markdown(&doc.edit, &doc.code_langs).contains("## para"));
     }

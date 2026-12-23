@@ -1137,37 +1137,23 @@ fn sync_markdown_rich_text(state: &mut ToolState) {
     }
 }
 
-/// 从当前 Markdown 源构建 Rich 模型（不支持的语法返回原因）。
-fn build_markdown_rich(
-    state: &mut ToolState,
-) -> Result<(), crate::logic::markdown_rich::RichUnsupported> {
-    let doc = crate::logic::markdown_rich::markdown_to_rich(&state.input.text)?;
+/// 从当前 Markdown 源构建 Rich 模型。
+fn build_markdown_rich(state: &mut ToolState) {
+    let doc = crate::logic::markdown_rich::markdown_to_rich(&state.input.text);
     state.texts.insert(MARKDOWN_RICH_KEY, doc.edit);
     state.markdown_rich_langs = doc.code_langs;
     state.markdown_rich_tab = state
         .markdown_tabs
         .get(state.markdown_active_tab)
         .map(|tab| tab.id);
-    Ok(())
 }
 
-/// 标签切换/打开/关闭后如有必要重建 Rich 模型；失败时回退到分屏并返回原因。
-fn refresh_markdown_rich_after_tab_change(
-    state: &mut ToolState,
-) -> Option<crate::logic::markdown_rich::RichUnsupported> {
+/// 标签切换/打开/关闭后如有必要重建 Rich 模型。
+fn refresh_markdown_rich_after_tab_change(state: &mut ToolState) {
     if state.markdown_view_mode != MarkdownViewMode::Rich {
-        return None;
+        return;
     }
-    match build_markdown_rich(state) {
-        Ok(()) => None,
-        Err(reason) => {
-            state.markdown_view_mode = MarkdownViewMode::Split;
-            state.texts.remove(MARKDOWN_RICH_KEY);
-            state.markdown_rich_langs.clear();
-            state.markdown_rich_tab = None;
-            Some(reason)
-        }
-    }
+    build_markdown_rich(state);
 }
 
 /// Rich 编辑回调：实时把富文本同步回 Markdown 源并写回活动标签快照。
@@ -1399,7 +1385,7 @@ pub fn ensure_markdown_loaded(app: &mut QraftApp) {
             .unwrap_or(0);
         restore_markdown_tab(state, active);
     }
-    let _ = refresh_markdown_rich_after_tab_change(state);
+    refresh_markdown_rich_after_tab_change(state);
 }
 
 /// 把当前工作区写入 `prefs.json#markdownWorkspace`（保留其它已发布字段）。
@@ -1630,7 +1616,7 @@ pub fn markdown_reload_external(app: &mut QraftApp, tab_id: u64) -> bool {
         }
     };
     let mtime = file_mtime_ms(&path);
-    let rich_error = {
+    {
         let Some(state) = app.tools.get_mut("markdown_editor") else {
             return false;
         };
@@ -1660,19 +1646,11 @@ pub fn markdown_reload_external(app: &mut QraftApp, tab_id: u64) -> bool {
         }
         state.markdown_close_after_save = None;
         if index == active {
-            refresh_markdown_rich_after_tab_change(state)
-        } else {
-            None
+            refresh_markdown_rich_after_tab_change(state);
         }
     };
     app.markdown_close_pending = false;
     app.close_requested = false;
-    if let Some(reason) = rich_error {
-        app.notify_error(
-            bi(lang, "富文本模式不可用", "Rich mode unavailable").to_string(),
-            reason.label(lang).to_string(),
-        );
-    }
     persist_markdown_workspace(app);
     app.notify(
         bi(lang, "已重新载入", "Reloaded").to_string(),
@@ -1780,7 +1758,7 @@ pub fn open_markdown(app: &mut QraftApp, path: PathBuf) {
         Ok(text) => {
             let mtime = file_mtime_ms(&path);
             let title = markdown_file_title(&path);
-            let rich_error = {
+            {
                 let state = app.tools.ensure("markdown_editor");
                 stash_active_markdown(state);
                 let existing = state.markdown_tabs.iter().position(|tab| {
@@ -1814,14 +1792,7 @@ pub fn open_markdown(app: &mut QraftApp, path: PathBuf) {
                 restore_markdown_tab(state, index);
                 state.error = None;
                 state.status = None;
-                refresh_markdown_rich_after_tab_change(state)
-            };
-            if let Some(reason) = rich_error {
-                let lang = app.lang;
-                app.notify_error(
-                    bi(lang, "富文本模式不可用", "Rich mode unavailable").to_string(),
-                    reason.label(lang).to_string(),
-                );
+                refresh_markdown_rich_after_tab_change(state);
             }
             persist_markdown_workspace(app);
         }
@@ -1882,14 +1853,14 @@ pub fn new_markdown(app: &mut QraftApp) {
         stash_active_markdown(state);
         let index = push_markdown_draft(state, String::new(), String::new());
         restore_markdown_tab(state, index);
-        let _ = refresh_markdown_rich_after_tab_change(state);
+        refresh_markdown_rich_after_tab_change(state);
     }
     persist_markdown_workspace(app);
 }
 
 /// 切换 Markdown 标签：保存当前快照并恢复目标标签。
 pub fn switch_markdown_tab(app: &mut QraftApp, index: usize) {
-    let (switched, rich_error) = {
+    {
         let Some(state) = app.tools.get_mut("markdown_editor") else {
             return;
         };
@@ -1904,18 +1875,9 @@ pub fn switch_markdown_tab(app: &mut QraftApp, index: usize) {
         }
         stash_active_markdown(state);
         restore_markdown_tab(state, index);
-        (true, refresh_markdown_rich_after_tab_change(state))
-    };
-    if let Some(reason) = rich_error {
-        let lang = app.lang;
-        app.notify_error(
-            bi(lang, "富文本模式不可用", "Rich mode unavailable").to_string(),
-            reason.label(lang).to_string(),
-        );
+        refresh_markdown_rich_after_tab_change(state);
     }
-    if switched {
-        persist_markdown_workspace(app);
-    }
+    persist_markdown_workspace(app);
 }
 
 /// 循环切换 Markdown 标签（Ctrl+Tab / Ctrl+Shift+Tab）；返回新标签下标。
@@ -1958,7 +1920,7 @@ pub fn request_close_markdown_tab(app: &mut QraftApp, index: usize) {
         restore_markdown_tab(state, index);
         stash_active_markdown(state);
         restore_markdown_tab(state, active);
-        let _ = refresh_markdown_rich_after_tab_change(state);
+        refresh_markdown_rich_after_tab_change(state);
     }
     let pinned = state.markdown_tabs[index].pinned;
     let dirty = state.markdown_tabs[index].dirty();
@@ -1990,11 +1952,11 @@ fn close_markdown_tab_now(app: &mut QraftApp, index: usize) {
         if state.markdown_tabs.is_empty() {
             let blank = push_markdown_draft(state, String::new(), String::new());
             restore_markdown_tab(state, blank);
-            let _ = refresh_markdown_rich_after_tab_change(state);
+            refresh_markdown_rich_after_tab_change(state);
         } else if was_active {
             let next = index.min(state.markdown_tabs.len() - 1);
             restore_markdown_tab(state, next);
-            let _ = refresh_markdown_rich_after_tab_change(state);
+            refresh_markdown_rich_after_tab_change(state);
         } else if index < active {
             state.markdown_active_tab = active.saturating_sub(1);
         }
@@ -2149,9 +2111,9 @@ pub fn cancel_markdown_rename(app: &mut QraftApp) {
     }
 }
 
-/// 设置主区视图模式并持久化；进入 Rich 时构建富文本模型，不支持则保持原模式并提示。
+/// 设置主区视图模式并持久化；进入 Rich 时构建富文本模型。
 pub fn set_markdown_view_mode(app: &mut QraftApp, mode: MarkdownViewMode) {
-    let error = {
+    {
         let Some(state) = app.tools.get_mut("markdown_editor") else {
             return;
         };
@@ -2160,13 +2122,8 @@ pub fn set_markdown_view_mode(app: &mut QraftApp, mode: MarkdownViewMode) {
                 return;
             }
             stash_active_markdown_raw(state);
-            match build_markdown_rich(state) {
-                Ok(()) => {
-                    state.markdown_view_mode = MarkdownViewMode::Rich;
-                    None
-                }
-                Err(reason) => Some(reason),
-            }
+            build_markdown_rich(state);
+            state.markdown_view_mode = MarkdownViewMode::Rich;
         } else {
             sync_markdown_rich_text(state);
             stash_active_markdown_raw(state);
@@ -2174,20 +2131,7 @@ pub fn set_markdown_view_mode(app: &mut QraftApp, mode: MarkdownViewMode) {
             state.texts.remove(MARKDOWN_RICH_KEY);
             state.markdown_rich_langs.clear();
             state.markdown_rich_tab = None;
-            None
         }
-    };
-    if let Some(reason) = error {
-        let lang = app.lang;
-        app.notify_error(
-            bi(lang, "无法进入富文本模式", "Cannot open rich mode").to_string(),
-            format!(
-                "{} {}",
-                bi(lang, "暂不支持", "Not supported:"),
-                reason.label(lang)
-            ),
-        );
-        return;
     }
     persist_markdown_workspace(app);
 }

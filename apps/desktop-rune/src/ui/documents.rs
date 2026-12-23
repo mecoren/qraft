@@ -1650,19 +1650,21 @@ fn office_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang
     page.child(body).child(hint_bar(
         bi(
             lang,
-            "Word 按标题/对齐/表格/图片版式渲染并可编辑另存 DOCX；工作表支持列宽与合并单元格并导出 xlsx/CSV",
-            "Word renders heading/alignment/table/image layout and can edit/save DOCX; sheets support column widths, merged cells and xlsx/CSV export",
+            "Word 按标题/对齐/表格/图片版式渲染并可编辑另存 DOCX；工作表支持列宽、跨行跨列合并并导出 xlsx/CSV；幻灯片支持文本与嵌入图片",
+            "Word renders heading/alignment/table/image layout and can edit/save DOCX; sheets support column widths, row/column merges and xlsx/CSV export; slides show text and embedded images",
         ),
         theme,
     ))
 }
 
 /// 工作表单元格：数字右对齐、首行加粗底纹、可编辑时支持点击进入编辑。
+#[allow(clippy::too_many_arguments)]
 fn sheet_cell_el(
     theme: &Theme,
     row_index: usize,
     column: usize,
     width: f32,
+    height: f32,
     value: String,
     editable: bool,
     editing: bool,
@@ -1677,10 +1679,13 @@ fn sheet_cell_el(
     let mut cell_el = rune::el()
         .key(format!("office-cell-{row_index}-{column}"))
         .w(width)
-        .h(24.0)
+        .h(height)
         .px(8.0)
         .items_center()
         .border_sides([0.0, 1.0, 1.0, 0.0], theme.border);
+    if height > 24.0 {
+        cell_el = cell_el.paint_order(2);
+    }
     if numeric {
         cell_el = cell_el.justify_end();
     }
@@ -1982,11 +1987,16 @@ fn sheet_body(
                     },
                     move |_: &QraftApp, row_index| {
                         let cells = &rows[row_index];
-                        let mut line = row().w(total_width).h(24.0).fill(if row_index % 2 == 1 {
-                            theme_copy.muted.alpha(0.28)
-                        } else {
-                            rune::Color::TRANSPARENT
+                        let covered_by_vertical = merges.iter().any(|merge| {
+                            merge.row < row_index && row_index < merge.row + merge.row_span
                         });
+                        let mut line = row().w(total_width).h(24.0).fill(
+                            if covered_by_vertical || row_index % 2 == 0 {
+                                rune::Color::TRANSPARENT
+                            } else {
+                                theme_copy.muted.alpha(0.28)
+                            },
+                        );
                         let number = rune::el()
                             .key(format!("office-row-number-{row_index}"))
                             .w(row_number_width)
@@ -2014,11 +2024,17 @@ fn sheet_body(
                                     let width = widths
                                         .get(column..end)
                                         .map_or(96.0, |slice| slice.iter().sum::<f32>().max(56.0));
+                                    let row_span = merge
+                                        .row_span
+                                        .max(1)
+                                        .min(row_count.saturating_sub(row_index));
+                                    let height = 24.0 * row_span as f32;
                                     line = line.child(sheet_cell_el(
                                         &theme_copy,
                                         row_index,
                                         column,
                                         width,
+                                        height,
                                         cells.get(column).cloned().unwrap_or_default(),
                                         editable,
                                         editing_cell == Some((row_index, column)),
@@ -2033,11 +2049,7 @@ fn sheet_body(
                                         rune::el()
                                             .key(format!("office-cell-spacer-{row_index}-{column}"))
                                             .w(width)
-                                            .h(24.0)
-                                            .border_sides(
-                                                [0.0, 1.0, 1.0, 0.0],
-                                                theme_copy.border.alpha(0.45),
-                                            ),
+                                            .h(24.0),
                                     );
                                     column += 1;
                                     continue;
@@ -2052,6 +2064,7 @@ fn sheet_body(
                                 row_index,
                                 column,
                                 width,
+                                24.0,
                                 cells[column].clone(),
                                 editable,
                                 editing_cell == Some((row_index, column)),
@@ -2155,7 +2168,7 @@ fn sheet_body(
 }
 
 fn slides_body(
-    _app: &QraftApp,
+    app: &QraftApp,
     state: &ToolState,
     slides: &office::SlidesDoc,
     theme: &Theme,
@@ -2289,7 +2302,7 @@ fn slides_body(
                 ),
         );
     }
-    if slide.lines.is_empty() && slide.title.is_empty() {
+    if slide.lines.is_empty() && slide.title.is_empty() && slide.images.is_empty() {
         body = body.child(
             rune::text(bi(
                 lang,
@@ -2299,6 +2312,32 @@ fn slides_body(
             .font(ui::small())
             .color(theme.muted_foreground),
         );
+    }
+    for (image_index, image) in slide.images.iter().enumerate() {
+        let alt = if image.alt.trim().is_empty() {
+            bi(lang, "幻灯片图片", "Slide image").to_string()
+        } else {
+            image.alt.clone()
+        };
+        let mut picture = rune::el()
+            .key(format!("office-slide-image-{image_index}"))
+            .role("image")
+            .label(alt.clone())
+            .w(240.0)
+            .h(135.0)
+            .radius(4.0)
+            .border(1.0, theme.border);
+        if let Some(cache) = app.image_cache.as_ref() {
+            let loaded = cache.load(image.bytes.clone());
+            picture = picture.pixels_fit(loaded.pixels(), rune::SurfaceFit::Fit);
+        } else {
+            picture = picture.items_center().justify_center().child(
+                rune::text(alt)
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
+            );
+        }
+        body = body.child(picture);
     }
     canvas = canvas.child(body);
     let actions = row()

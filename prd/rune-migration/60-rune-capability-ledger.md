@@ -8,8 +8,9 @@
 
 - 工具数：**46/46**
 - 能力行数：**101**（每工具 2 行 + 跨工具边界 9 行）
-- 已实现：**92**；降级：**9**；砍掉：**0**
-- 降级+砍掉占比：**8.9%**（≤30% 门槛）
+- 已实现：**95**；降级：**6**；砍掉：**0**
+- 降级+砍掉占比：**5.9%**（≤30% 门槛）
+- 第 63 轮补齐：Markdown 富文本视图以可编辑 `qraft-html` 代码块承载 HTML 块并原样写回；幻灯片解析并渲染嵌入图片（role=image/alt）；工作表行跨合并按 `row_span×24` 整块绘制。CAP-01/CAP-03/CAP-07 转已实现。
 
 ## 台账
 
@@ -107,12 +108,12 @@
 | TOOL-json_array_table-002 | json_array_table | 壳层配置栏、输出与复制/导出交互 | 已实现 | apps/desktop-rune/src/app_tests.rs:8 | every_tool_opens_and_renders 覆盖 46 工具打开与渲染冒烟 |
 | TOOL-color_converter-001 | color_converter | 颜色格式互转与解析 | 已实现 | apps/desktop-rune/src/tools/run.rs:185 | qraft-core 共享执行器 / 共享纯逻辑，输入校验与错误结构一致 |
 | TOOL-color_converter-002 | color_converter | 壳层配置栏、输出与复制/导出交互 | 已实现 | apps/desktop-rune/src/app_tests.rs:8 | every_tool_opens_and_renders 覆盖 46 工具打开与渲染冒烟 |
-| CAP-01 | markdown_editor | HTML 块在富文本视图中编辑 | 降级 | apps/desktop-rune/src/logic/markdown_rich.rs:81 | HTML 块仍回退源码/分屏并提示，避免有损转换 |
+| CAP-01 | markdown_editor | HTML 块在富文本视图中编辑 | 已实现 | apps/desktop-rune/src/logic/markdown_rich.rs:32 | HTML 块编码为可编辑 `qraft-html` 代码块，`rich_to_markdown` 还原原始 HTML 块，不再回退分屏 |
 | CAP-02 | text_editor | 外部 LSP 协议接入 | 降级 | apps/desktop-rune/src/logic/lang_service.rs:1 | 以本地内建语言服务替代（符号/语义补全/F12 定义/诊断），不启动外部进程 |
-| CAP-03 | office_editor | 幻灯片图片与动画版式还原 | 降级 | apps/desktop-gpui/src/logic/office.rs:119 | 幻灯片保持标题/文本画布，不解析嵌入图片与动画 |
+| CAP-03 | office_editor | 幻灯片嵌入图片解析与渲染 | 已实现 | apps/desktop-rune/src/ui/documents.rs:2323 | 共享 `office` 解析 slide rels + ppt/media 并按页渲染图片（240×135 contain，role=image/alt）；动画与参考壳同边界 |
 | CAP-04 | pdf_editor | 加密 PDF 读取 | 降级 | apps/desktop-rune/src/tools/documents.rs:2520 | 加密 PDF 返回可读错误，不绕过密码保护 |
 | CAP-05 | base64_codec | 音视频/PDF 解码内嵌预览播放 | 降级 | apps/desktop-rune/README.md:162 | 仅提供文件信息与另存，不做内嵌媒体播放 |
 | CAP-06 | video_to_gif | 非 Windows 平台视频转 GIF | 降级 | apps/desktop-rune/README.md:152 | 依赖 Windows Media Foundation，非 Windows 返回明确错误 |
-| CAP-07 | office_editor | 工作表行跨合并单元格整块绘制 | 降级 | apps/desktop-rune/src/ui/documents.rs:2030 | 列跨合并按跨列宽渲染，行跨合并以同宽占位保持列对齐 |
+| CAP-07 | office_editor | 工作表行跨合并单元格整块绘制 | 已实现 | apps/desktop-rune/src/ui/documents.rs:2027 | 行跨合并起始格按 `row_span×24` 整块绘制并提升绘制层，覆盖行透明背景 + 占位保持列对齐 |
 | CAP-08 | text_editor | 吸顶与缩进参考线绘制 | 降级 | apps/desktop-rune/README.md:169 | rune-kit CodeEditor 暂无对应绘制钩子，已用粘性作用域条与折叠补足导航 |
 | CAP-09 | markdown_editor | 富文本表格网格化渲染 | 降级 | apps/desktop-rune/src/logic/markdown_rich.rs:17 | 富文本以 ▦/▥ 行编码结构化编辑表格，网格渲染在预览/分屏完成 |
