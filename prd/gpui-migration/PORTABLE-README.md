@@ -68,14 +68,14 @@ GPUI 壳的默认发布形态是**便携归档**（zip / tar.gz，解压即用�
 ## 已知限制（与 Tauri 版差异）
 
 - PDF 为阅读器 + 轻编辑：68/32 可拖拽分栏（左侧查看器 + 右侧表单/标注/页面操作三区）、连续多页虚拟化阅读（只渲染可见页 ±1 屏并释放滚出页位图）、多文档标签（同路径复用刷新、关闭前保存/不保存/取消确认、合并全部标签、提取页/合并产物进入无路径新标签、每标签保留页码/缩放/标注/表单编辑态；关闭激活相邻标签）、50%–300% 缩放（工具条 / Ctrl / Cmd+滚轮）、导出全文与复制本页文本，支持按范围提取页、合并多文件另存、填写 AcroForm 表单、添加文本/便签/高亮/删除线标注，以及按范围把页面导出为 PNG/JPEG；单文件上限 100MB（与 Tauri `PDF_FILE_MAX_BYTES` 一致，读前校验并本地化超限提示）；不重排版式、签名域仅只读识别、不重建批注外观流。
-- Office 为数据视图：多文档标签（同路径复用刷新、关闭激活相邻、每标签保留工作表/幻灯片索引与 xlsx 单元格编辑 / Word 编辑文本）；xlsx 表格可点击单元格编辑并导出为 xlsx 新文件（超过 2000 行 / 100 列的大表保持只读）；docx 按 `office_layout` 还原 Word 版式并支持段落/表格文本编辑另存为 `<原文件名>-edited.docx`、xlsx 支持列宽/跨列合并（跨行合并按占位降级）；pptx 为文本大纲；单文件上限 100MB（与 Tauri `OFFICE_FILE_MAX_BYTES` 一致）。
-- Markdown 为源码 + 富预览（非 TipTap 所见即所得）：支持多文档标签（新建/切换/固定排序/中键与 × 关闭、右键菜单激活/固定/重命名/关闭、未保存三选与固定标签二选关闭确认、保存并关闭）、首次无草稿注入中英示例文档、路径面包屑栏、Tauri 同款状态栏（源码行列/预览章节、选区字数、字数汇总+阅读时间、编码、大小）、大纲导航、5 套排版主题、分屏/源码/预览切换、复制富文本与 HTML 源码、导出 Markdown/HTML、GFM 表格、任务列表、行内/行间公式（`$…$` / `$$…$$`）、Mermaid、本地图片与白名单内联 HTML（`b/strong/i/em/s/del/code/a[href]/br`）；单文件上限 20MB（与 Tauri `EDITOR_FILE_MAX_BYTES` 一致）；不支持 WYSIWYG 富文本编辑、完整 HTML 块渲染、远程图片、图片粘贴、脚注、打印与 PDF 导出（第 60 轮已补 front matter/alerts/任务回写与白名单内联 HTML）。
+- Office 为数据视图：多文档标签（同路径复用刷新、关闭激活相邻、每标签保留工作表/幻灯片索引与 xlsx 单元格编辑 / Word 编辑文本）；xlsx 表格可点击单元格编辑并导出为 xlsx 新文件（超过 2000 行 / 100 列的大表保持只读）；docx 按 `office_layout` 还原 Word 版式并支持段落/表格文本编辑另存为 `<原文件名>-edited.docx`（未修改段落保留原 run 格式）、xlsx 支持列宽/跨列与跨行合并整块绘制；pptx 为文本与嵌入图片；单文件上限 100MB（与 Tauri `OFFICE_FILE_MAX_BYTES` 一致）。
+- Markdown 为源码 + 富预览（非 TipTap 所见即所得）：支持多文档标签（新建/切换/固定排序/中键与 × 关闭、右键菜单激活/固定/重命名/关闭、未保存三选与固定标签二选关闭确认、保存并关闭）、首次无草稿注入中英示例文档、路径面包屑栏、Tauri 同款状态栏（源码行列/预览章节、选区字数、字数汇总+阅读时间、真实编码、大小）、大纲导航、5 套排版主题、分屏/源码/预览切换、复制富文本与 HTML 源码、导出 Markdown/HTML、GFM 表格与单元格内联编辑、HTML 块内联编辑、任务列表、行内/行间公式（`$…$` / `$$…$$`）、Mermaid、本地图片与 `mdasset:` 图片粘贴/拖入（共享资产目录）、白名单内联 HTML（`b/strong/i/em/s/del/code/a[href]/br`）、GBK/UTF-16 等编码保真读写、外部修改冲突三选（覆盖/重载/磁盘快照）、文件与格式快捷键（`Ctrl+S/O/N/Shift+S/W`、`Ctrl+B/I/E`、`Ctrl+Alt+1/2`）；单文件上限 20MB（与 Tauri `EDITOR_FILE_MAX_BYTES` 一致）；不支持 WYSIWYG 富文本编辑、完整 HTML 块渲染、远程图片、脚注、打印与 PDF 导出。
 - 代码编辑器已支持缩进折叠、括号配对高亮、括号配对着色、吸顶滚动、Minimap（画布绘制 + 点击/拖动滚动，>200k 字符自动关闭）与当前文档词级补全/hover（Ctrl+Space 或输入标识符自动触发）；内建语言服务已覆盖符号/定义/语义补全/诊断（不启动外部 LSP 进程）。
 - 文件对比为只读 diff（编辑请切回各自 Tab）。
 - 设置字段搜索命中会滚动并短暂高亮；工具内区块锚点仍只打开对应工具，不滚动到具体位置。
 - 「检查更新」在 Windows 安装版走静默安装；非 Windows 仅提示前往 Releases 手动下载；安装版文件关联由 NSIS 自动登记，便携版需在关于页手动注册/撤销。
 - 工具卡 hover 已实现 2px 上浮、阴影、左上光晕与图标 1.05 缩放；光晕用大模糊阴影近似 CSS `radial-gradient`。`backdrop-filter` 类背景模糊仍未实现（Windows 由 Mica 承担）。
-- 框架升级到 `gpui-kit 1.0.0`（官方 `gpui 0.3.0`）：无新的 UI 框架，`ratex-gpui` 与 `gpui_platform_windows` 使用本地补丁（后者按需帧唤醒，替代每 vsync 无条件重绘）；Argus 的其余私有 GPUI 补丁（hover 原地填充、绘制期 `LiveTransform`、content zoom）未迁移，按 `CAP-UPSTREAM-01` 以缓存 region 重绘、淡入淡出/相对偏移替代；第 60 轮已恢复 7 套预设主题与 5 档字号/字重。
+- 框架锁版 `gpui-kit 1.1.0`（官方 `gpui 0.3.0`，crates.io 最新版本）：`ratex-gpui` 与 `gpui_platform_windows` 使用本地补丁（后者按需帧唤醒，替代每 vsync 无条件重绘）；Argus 的其余私有 GPUI 补丁（hover 原地填充、绘制期 `LiveTransform`、content zoom）未迁移，按 `CAP-UPSTREAM-01` 以缓存 region 重绘、淡入淡出/相对偏移替代；7 套预设主题与 5 档字号/字重可用。
 - Tooltip 与菜单的互斥仍受 gpui-kit 组件库限制；本次未 fork 上游，避免维护整份 5MB 源码。
 - 收藏/最近使用/调色板/字体存 `prefs.json`，并与 `config.json` 的 `tool_prefs.shell_ui` 带时间戳双向同步（最后写入者胜出）；`config.json`、`history.jsonl`、`.window-state.json` 共享。
 
