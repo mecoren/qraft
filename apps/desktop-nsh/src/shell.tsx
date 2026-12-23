@@ -460,7 +460,7 @@ function TitlebarCenter() {
       <If when={shell().overlay === null && currentToolEntry() !== undefined}>
         <View class="flex-row items-center gap-2 h-full px-1">
           <Icon name={currentToolEntry()?.icon ?? "file"} size={16} />
-          <Text class="text-[12px] font-medium text-muted-foreground whitespace-nowrap">
+          <Text class="text-[12px] font-medium text-muted-foreground truncate">
             {currentToolEntry() ? displayName(currentToolEntry()!) : ""}
           </Text>
         </View>
@@ -602,7 +602,7 @@ function Titlebar() {
         <Text class="text-[12px] font-medium text-foreground">Qraft</Text>
       </View>
       <TitlebarToolMenus />
-      <View class="flex-1 min-w-0 h-full flex-row items-center justify-center">
+      <View class="flex-1 min-w-0 h-full flex-row items-center justify-center overflow-hidden">
         <TitlebarCenter />
       </View>
     </View>
@@ -657,6 +657,7 @@ function ToastLayer() {
     <View
       class="absolute flex-col items-end gap-2"
       style={{ right: 16, bottom: 16 }}
+      accessibilityLiveRegion="polite"
       testID="toast-layer"
     >
       <Each of={shell().toasts} key={(item) => item.id}>
@@ -664,10 +665,11 @@ function ToastLayer() {
           <View
             class="min-h-11 max-w-[380px] px-4 py-2 flex-row items-center gap-2 rounded-[14px] border border-border bg-popover shadow-lg"
             onPress={() => dismissToast(item().id)}
+            role="status"
             accessibilityLabel={item().message}
           >
             <Icon name={toastVisual(item().kind).icon} size={16} color={toastVisual(item().kind).color} />
-            <Text class="text-[12px] text-foreground">{item().message}</Text>
+            <Text class="flex-1 min-w-0 text-[12px] text-foreground">{item().message}</Text>
             <Icon name="x" size={14} />
           </View>
         )}

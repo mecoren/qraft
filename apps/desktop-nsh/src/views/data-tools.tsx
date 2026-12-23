@@ -513,7 +513,7 @@ export function NumberBaseView(props: { entry: api.CatalogEntry }) {
       <ToolHeader entry={props.entry} />
       <View class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border">
         <View class="w-full flex-row flex-wrap items-center gap-2">
-          <Text class="w-20 shrink-0 text-[12px] text-muted-foreground">
+          <Text class="w-24 shrink-0 text-[12px] text-muted-foreground">
             {pick("数字", "Number")}
           </Text>
           <SmallField

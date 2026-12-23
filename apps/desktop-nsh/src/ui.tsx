@@ -2,7 +2,7 @@
 //! 只依赖 `nsh` 原语与 `nsh/base` 无外观行为组件，颜色全部走主题 token。
 
 import { Image, Text, View, effect, reduceMotion, token, type JSX, type ViewRef } from "nsh";
-import { Button, Input, Switch } from "nsh/base";
+import { Button, Input, Switch, Tooltip } from "nsh/base";
 
 import { iconDataUri } from "./icons";
 import { searchAnchor, shell } from "./state";
@@ -81,6 +81,7 @@ export function Btn(props: {
   disabled?: boolean;
   accessibilityLabel?: string;
   accessibilityState?: { selected?: boolean; checked?: boolean; disabled?: boolean };
+  tooltip?: JSX.Element;
   testID?: string;
   class?: string;
   classList?: Record<string, boolean>;
@@ -94,6 +95,7 @@ export function Btn(props: {
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityState={props.accessibilityState}
+      tooltip={props.tooltip}
       testID={props.testID}
       class={`flex-row items-center justify-center ${BTN_BASE[variant]} ${props.class ?? ""}`}
       classList={props.classList}
@@ -106,6 +108,18 @@ export function Btn(props: {
 
 const FIELD_BASE =
   "h-8 px-2.5 rounded-[6px] border border-input bg-card text-[12px] text-foreground placeholder:text-muted-foreground caret-primary";
+
+/** 主题化悬浮提示气泡：配合 `tooltip={<Tip text="…" />}` 使用（0.11 `tooltip` 需传元素）。 */
+export function Tip(props: { text: string }) {
+  return (
+    <Tooltip
+      class="px-2 py-1 rounded-[6px] border border-border bg-popover shadow-md"
+      offset={6}
+    >
+      <Text class="text-[12px] text-popover-foreground">{props.text}</Text>
+    </Tooltip>
+  );
+}
 
 export function Field(props: {
   value?: string;

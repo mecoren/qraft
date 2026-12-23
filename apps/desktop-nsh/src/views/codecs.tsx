@@ -220,7 +220,7 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
       <ToolHeader entry={props.entry} />
       <View class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border">
         <View class="w-full flex-row flex-wrap items-center gap-2">
-          <Text class="w-20 shrink-0 text-[12px] text-muted-foreground">{pick("方向", "Action")}</Text>
+          <Text class="w-24 shrink-0 text-[12px] text-muted-foreground">{pick("方向", "Action")}</Text>
           <Seg
             value={action()}
             options={[
@@ -462,7 +462,7 @@ export function HashView(props: { entry: api.CatalogEntry }) {
       <ToolHeader entry={props.entry} />
       <View class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border">
         <View class="w-full flex-row flex-wrap items-center gap-2">
-          <Text class="w-20 shrink-0 text-[12px] text-muted-foreground">
+          <Text class="w-24 shrink-0 text-[12px] text-muted-foreground">
             {pick("算法", "Algorithm")}
           </Text>
           <Each of={algOption()?.choices ?? []} key={(choice) => choice.value}>
@@ -530,7 +530,7 @@ export function HashView(props: { entry: api.CatalogEntry }) {
       </View>
       <View class="flex-1 min-h-0 w-full flex-col gap-2 p-3">
         <View class="w-full flex-row items-center gap-2">
-          <Text class="w-20 shrink-0 text-[12px] text-muted-foreground">
+          <Text class="w-24 shrink-0 text-[12px] text-muted-foreground">
             {source() === "file" ? pick("文件路径", "File path") : pick("文本", "Text")}
           </Text>
           <If when={source() === "file"}>

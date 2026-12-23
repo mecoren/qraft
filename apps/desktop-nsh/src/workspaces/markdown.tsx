@@ -1605,12 +1605,14 @@ function OutlinePanel(props: { doc: () => MdDoc }) {
           <Each of={items()} key={(item) => `${item.line}-${item.level}-${item.text}`}>
             {(item) => (
               <View
+                focusable
+                role="button"
                 classList={{
                   "bg-sidebar-accent": activeLine() === item().line,
                   "text-foreground": item().level <= 1 || activeLine() === item().line,
                   "text-muted-foreground": item().level > 1 && activeLine() !== item().line,
                 }}
-                class="w-full h-[26px] flex-row items-center rounded-[6px] hover:bg-accent"
+                class="w-full h-[26px] flex-row items-center rounded-[6px] hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                 style={{
                   paddingLeft: (item().level - 1) * 10 + 6,
                   paddingRight: 6,
