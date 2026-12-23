@@ -553,3 +553,13 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 - 发行物：GPUI 重打 Setup **18,302,127 B（17.45MiB，sha256 42493a91…350dd）**；NSH 新增 Setup **17,199,487 B（16.40MiB，sha256 733ed8fa…95994）**；两者已登记各自 SHA256SUMS 并通过 `check-gpui-release-assets` / `check-nsh-release-assets`。便携 exe/zip 沿用第 62/59 轮产物。
 - 性能读数：release 未重建，GPUI P1 262/272ms、Rune P1 74/33.6ms、NSH P1 410.3ms、P2/P3/P6 口径与第 62 轮一致；本轮复核时同机存在外部 `rustc` 构建（CPU 负载 30–77%），新测启动值波动大，仅作趋势记录不作定稿（`dist/nsh-perf-r64-*.json`）。
 - 评分复算：Tauri 89.00 / GPUI **95.90**（+0.15）/ Rune **96.50**（+0.15）/ NSH **94.55**（+0.15）；外部 NVDA/真机 IME、签名/公证与多平台资产仍为 BLOCKED 13。
+
+## 第 65 轮（2026-12-24）：GPUI 三阶段交付与 release 重建
+
+- 构建：`cd apps/desktop-gpui && cargo build --release --bin qraft-gpui`；exe **71,144,960 B（67.85MiB）**；便携 zip **25,295,038 B（24.12MiB，sha256 3013a152…067165）**；Setup **18,324,003 B（17.48MiB，sha256 34b96107…d9ea13）**；SBOM 1052 组件（363,957 B）；`check-gpui-budgets --strict`（exe 71.14≤90MB / zip 25.30≤32MB）与 `check-gpui-release-assets` 3/3 通过。
+- 性能：`scripts/gpui-perf.ps1 -Rounds 3 -IdleSeconds 10 -JsonOut dist/perf-2026-12-24-gpui-r65.json`（测量期间同机存在外部 workspace `rustc` 构建负载）：external 410/312/301ms（中位 **312ms**）、firstFrame 342/354/335ms（中位 **342ms**）、RSS 76.5/76.6/76.5MB（中位 **76.5MB**）、空闲 CPU 0.31/0/0.62%（中位 **0.31%**）；预算门禁 550ms/100MB/1% 全通过，RSS/CPU 达目标（≤80MB/≤0.5%）。
+- 长会话：`scripts/gpui-long-session.ps1 -Cycles 3` → 36/36 切换，baseline 77.29MB → steady 132.00MB → final 137.08MB / peak 143.11MB，steadyGrowth **3.8%** ≤20% — 通过。
+- 可访问性：`scripts/gpui-a11y.ps1` → nodes=65 / interactive=64 / unnamedInteractive=0 / passed=True（非 NVDA）。
+- 冒烟：`scripts/gpui-smoke.ps1` → **TOTAL 46 FAIL 0**；视觉矩阵 welcome/editor/pdf × 1200×800/960×640 6 张非空。
+- 性能优化：JSON 树形视图按输出哈希/长度/折叠态缓存解析与行（不再每帧重建）；Base64 渲染期改用 `SharedString` 消除大文本克隆。
+- 测试：GPUI `cargo test --locked` **697 passed / 0 failed ×2**；根 workspace fmt/clippy/test 全绿；parity 20/20、i18n（2354 键）、capability ledger 106 行（102/4/0）。

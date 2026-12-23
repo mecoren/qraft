@@ -81,7 +81,7 @@
 | `node scripts/check-gpui-capability-ledger.mjs` | tools 46/46 · rows 106 · 已实现 102 / 降级 4 = 3.8% — 通过 |
 | `node scripts/check-three-shell-external.mjs` | PASS 0 / BLOCKED 13（状态一致） |
 | release 构建（`cargo build --release --bin qraft-gpui`） | 完成；exe **71,144,960 B（67.85 MiB）** |
-| 打包 / Setup / SBOM / SHA256SUMS | `dist/gpui-r65-release/`：便携 zip **25,295,038 B（24.12 MiB，sha256 3013a152…067165）**；Setup **18,324,003 B（17.47 MiB，sha256 34b96107…d9ea13）**；SBOM **363,957 B / 1052 组件**（sha256 b8aba7ac…352f7）；`check-gpui-release-assets` 3/3 哈希一致；`check-gpui-budgets --strict` 通过（exe 71.14≤90MB / zip 25.30≤32MB） |
+| 打包 / Setup / SBOM / SHA256SUMS | `dist/gpui-r65-release/`：便携 zip **25,295,038 B（24.12 MiB，sha256 3013a152…067165）**；Setup **18,324,003 B（17.48 MiB，sha256 34b96107…d9ea13）**；SBOM **363,957 B / 1052 组件**（sha256 b8aba7ac…352f7）；`check-gpui-release-assets` 3/3 哈希一致；`check-gpui-budgets --strict` 通过（exe 71.14≤90MB / zip 25.30≤32MB） |
 | 冒烟（`gpui-smoke.ps1`，46 工具） | **TOTAL 46 FAIL 0 ×2**（两轮连续通过） |
 | 启动 / RSS / 空闲 CPU（`gpui-perf.ps1 -Rounds 3 -IdleSeconds 10`） | external 410/312/301ms（中位 **312ms**）、firstFrame 342/354/335ms（中位 **342ms**）、RSS **76.5MB**、空闲 CPU 0.31/0/0.62%（中位 **0.31%**）；测量期间存在并行 workspace rustc 构建负载；预算门禁（首帧 550ms / RSS 100MB / CPU 1%）全部通过，RSS/CPU 达到目标（≤80MB / ≤0.5%） |
 | 长会话 3 轮（12 工具 × 3） | **36/36** 切换完成；baseline 77.29MB → steady 132.00MB → final 137.08MB / peak 143.11MB，steadyGrowth **3.8%** ≤20% — 通过 |
@@ -96,3 +96,5 @@
 - 能力降级 4 项：外部 LSP、加密 PDF、Base64 音视频内嵌播放、非 Windows 视频转 GIF；Markdown 仍非完整
   TipTap 级 WYSIWYG（表格单元格与 HTML 块可内联编辑）。
 - 仅 Windows x64 实测发布；macOS/Linux 由源码与 CI 矩阵覆盖。
+- 基线既有现象（非本轮引入）：`gpui 0.3.0` 的 debug 断言在窗口被外部激活时对重复 AccessKit node id 触发 panic；
+  已在 `31163a3` 基线 debug 复现；release 构建按上游逻辑静默丢弃重复节点、不受影响（本报告实测均基于 release）。
