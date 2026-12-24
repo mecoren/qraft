@@ -1,10 +1,17 @@
 # Qraft · desktop-nsh
 
-Qraft 的第四原生桌面壳：基于 **Native Shell (nsh) nightly `a6ab419`**（`nsh 0.11.0 (a6ab419 nightly 2026-12-23)`）
+Qraft 的第四原生桌面壳：基于 **Native Shell (nsh) nightly `b57d470`**（`nsh 0.11.0 (b57d470 nightly 2026-12-23)`）
 与 **nsh Kit**（TSX 界面 + `nsh/base` 组件层，`nsh-core` / `nsh-base` / `nsh-testing` / `nsh-updater` 同源 git rev）
 的 Windows 桌面实现，无 WebView；界面与交互全部写在 TSX（`App.tsx` + `src/`），工具引擎、文件、
 文档工作区与平台能力收在应用自带的 Rust nshm `ext/qraft-native`（`nsh-core 0.11.0` + `qraft-core` +
 `qraft-runtime`）。布局对齐 Qraft Tauri / GPUI，组件工艺以现有 Linear 设计语言为准。
+
+## 第 67 轮（nsh nightly b57d470 · 功能对齐 → UI 优化 → 性能优化）
+
+- **工具链**：升级到互联网最新 `nightly` 通道 `b57d470`（2026-12-23T22:55Z 发布，较上轮 `a6ab419` 领先 80 提交；
+  `nsh 0.11.0 (b57d470 nightly 2026-12-23)`）；生成 Rust workspace 的 `nsh-core` / `nsh-base` / `nsh-testing` /
+  `nsh-updater` 全部解析到 git rev `b57d470`；隔离 `nsh test` 基线 **353 passed / 0 failed**（Rust 291 + TSX 62）。
+- 三阶段交付细节与验证读数见本节随阶段更新的记录与 `prd/nsh-migration/21-round67-verification.md`。
 
 ## 第 66 轮（nsh nightly a6ab419 · 功能对齐 → UI 优化 → 性能优化）
 
@@ -184,7 +191,7 @@ nsh test                     # 341 项（Rust 283 + TSX 58）：页面 / 工具 
 
 ## 已登记边界
 
-- 仅 Windows x64 发布资产（`nsh 0.11.0 nightly a6ab419` 桌面后端）；`nsh-hosted-compile.yml` 在 Ubuntu / macOS 做
+- 仅 Windows x64 发布资产（`nsh 0.11.0 nightly b57d470` 桌面后端）；`nsh-hosted-compile.yml` 在 Ubuntu / macOS 做
   `cargo check` 诊断（continue-on-error），Linux / macOS 真正运行与发布需对应 nsh 后端 runner 验收。
 - 安装器未签名；不消费系统默认打开方式（仅 OpenWith 注册，可撤销）；更新清单已配置 `updater.publicKey`
   并由本地签名链路生成 `latest.json.sig`（真实 GitHub Release 下载→验签→安装仍需发布端到端执行，外部 gate）。
