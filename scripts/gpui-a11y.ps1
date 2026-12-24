@@ -115,7 +115,8 @@ try {
   $hasMinimize = $names -contains "最小化"
   $hasMaximize = $names -contains "最大化"
   # 欢迎页最近 / 收藏 / 所有工具会重复出现同一工具卡；修复重复 a11y 节点 ID 后
-  # 三处卡片都应保留在真实 UIA 树中（Base64 出现 3 次）。
+  # 三处卡片都应保留在真实 UIA 树中（Base64 还有侧栏收藏行，共 4 个节点；
+  # JSON 出现在最近 + 所有工具，共 2 个节点）。
   $base64Cards = @($nodes | Where-Object { $_.Current.Name -eq "Base64 转换器" }).Count
   $jsonCards = @($nodes | Where-Object { $_.Current.Name -eq "JSON 格式化器" }).Count
 
