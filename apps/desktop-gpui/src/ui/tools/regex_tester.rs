@@ -1733,7 +1733,12 @@ impl RegexTesterView {
                             .flex_1()
                             .min_w_0()
                             .h(px(48.))
-                            .child(CodeEditor::new(&row.text).h_full().w_full()),
+                            .child(
+                                CodeEditor::new(&row.text)
+                                    .find_labels(config::current_editor_find_labels())
+                                    .h_full()
+                                    .w_full(),
+                            ),
                     )
                     .child(
                         div()

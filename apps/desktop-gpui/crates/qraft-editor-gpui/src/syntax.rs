@@ -6,9 +6,43 @@
 use std::sync::LazyLock;
 
 use qraft_editor::{LineTokens, Token, TokenKind};
-use syntect::parsing::{ParseState, ScopeStack, SyntaxSet};
+use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxSet};
 
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
+
+fn scope(name: &str) -> Scope {
+    Scope::new(name).unwrap_or_default()
+}
+
+/// 预编译的作用域前缀 → token 类别表。
+///
+/// 改为位运算前缀判断后，分类一行代码不再为每个作用域分配 String 并加全局仓库锁。
+static CLASSIFIER_RULES: LazyLock<Vec<(Scope, TokenKind)>> = LazyLock::new(|| {
+    vec![
+        (scope("comment"), TokenKind::Comment),
+        (scope("string"), TokenKind::String),
+        (scope("constant.numeric"), TokenKind::Number),
+        (scope("keyword.operator"), TokenKind::Operator),
+        (scope("storage.modifier.operator"), TokenKind::Operator),
+        (scope("storage.type.operator"), TokenKind::Operator),
+        (scope("keyword"), TokenKind::Keyword),
+        (scope("storage.modifier"), TokenKind::Keyword),
+        (scope("storage.type"), TokenKind::Keyword),
+        (scope("entity.name.type"), TokenKind::Type),
+        (scope("entity.name.class"), TokenKind::Type),
+        (scope("support.type"), TokenKind::Type),
+        (scope("entity.name.function"), TokenKind::Function),
+        (scope("support.function"), TokenKind::Function),
+        (scope("constant.language"), TokenKind::Constant),
+        (scope("variable.other.constant"), TokenKind::Constant),
+        (scope("punctuation.operator"), TokenKind::Operator),
+        (scope("punctuation"), TokenKind::Punctuation),
+        (scope("entity.other.attribute-name"), TokenKind::Attribute),
+        (scope("meta.annotation"), TokenKind::Attribute),
+        (scope("variable"), TokenKind::Variable),
+        (scope("entity.name"), TokenKind::Variable),
+    ]
+});
 
 /// 把编辑器使用的语言别名映射到 Syntect 的语法名/扩展名。
 fn syntax_token(language: &str) -> &str {
@@ -52,49 +86,11 @@ fn syntax_token(language: &str) -> &str {
 fn classify(stack: &ScopeStack) -> TokenKind {
     // 从最内层作用域向外查找，先命中的语义优先。
     for scope in stack.as_slice().iter().rev() {
-        let name = scope.build_string();
-        let name = name.as_str();
-        if name.starts_with("comment") {
-            return TokenKind::Comment;
-        }
-        if name.starts_with("string") {
-            return TokenKind::String;
-        }
-        if name.starts_with("constant.numeric") {
-            return TokenKind::Number;
-        }
-        if name.starts_with("keyword")
-            || name.starts_with("storage.modifier")
-            || name.starts_with("storage.type")
-        {
-            if name.contains("operator") {
-                return TokenKind::Operator;
+        let scope = *scope;
+        for (prefix, kind) in CLASSIFIER_RULES.iter() {
+            if prefix.is_prefix_of(scope) {
+                return *kind;
             }
-            return TokenKind::Keyword;
-        }
-        if name.starts_with("entity.name.type")
-            || name.starts_with("entity.name.class")
-            || name.starts_with("support.type")
-        {
-            return TokenKind::Type;
-        }
-        if name.starts_with("entity.name.function") || name.starts_with("support.function") {
-            return TokenKind::Function;
-        }
-        if name.starts_with("constant.language") || name.starts_with("variable.other.constant") {
-            return TokenKind::Constant;
-        }
-        if name.starts_with("keyword.operator") || name.starts_with("punctuation.operator") {
-            return TokenKind::Operator;
-        }
-        if name.starts_with("punctuation") {
-            return TokenKind::Punctuation;
-        }
-        if name.starts_with("entity.other.attribute-name") || name.starts_with("meta.annotation") {
-            return TokenKind::Attribute;
-        }
-        if name.starts_with("variable") || name.starts_with("entity.name") {
-            return TokenKind::Variable;
         }
     }
     TokenKind::Plain
@@ -412,6 +408,28 @@ mod tests {
                 .tokens
                 .iter()
                 .any(|token| token.kind == TokenKind::Comment),
+            "{:?}",
+            tokens
+        );
+    }
+
+    #[test]
+    fn classifies_strings_and_numbers_without_scope_strings() {
+        let lines = vec!["let text = \"hi\"; let n = 42;".to_string()];
+        let tokens = tokenize_lines(&lines, "rust");
+        assert!(
+            tokens[0]
+                .tokens
+                .iter()
+                .any(|token| token.kind == TokenKind::String),
+            "{:?}",
+            tokens
+        );
+        assert!(
+            tokens[0]
+                .tokens
+                .iter()
+                .any(|token| token.kind == TokenKind::Number),
             "{:?}",
             tokens
         );

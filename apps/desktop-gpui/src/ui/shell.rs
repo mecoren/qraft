@@ -6604,7 +6604,7 @@ mod tests {
             .tool_view()
             .expect("text editor view")
             .read(cx)
-            .editor_test_state()
+            .editor_test_state(cx)
     }
 
     fn open_shell(

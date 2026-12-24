@@ -3,6 +3,7 @@
 //! 支持折叠与软换行后的可视行虚拟化；行内文本用 `StyledText` 绘制，选区、光标、
 //! 范围装饰与匹配高亮使用绝对定位块。
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use gpui::component::ActiveTheme as _;
@@ -25,8 +26,14 @@ pub(crate) fn render_editor(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
-    let (state_entity, style, readonly_override, font_size_override, theme_override) =
-        editor.into_parts();
+    let (
+        state_entity,
+        style,
+        readonly_override,
+        font_size_override,
+        theme_override,
+        find_labels_override,
+    ) = editor.into_parts();
     let mut theme = cx.theme().clone();
     if let Some(custom) = theme_override {
         if let Some(family) = custom.font_family {
@@ -146,6 +153,9 @@ pub(crate) fn render_editor(
         let document = inner.text.document();
         qraft_editor::matching_bracket(document, head, &document.language.bracket_pairs)
     };
+    let selection_highlights = state_entity.read(cx).selection_highlights();
+    let (range_decorations, match_highlights) = prepare_overlays(&state_entity, cx, &row_specs);
+    let no_prepared: &[PreparedRange] = &[];
 
     let focused = focus_handle.is_focused(window);
     let mut rows = Vec::with_capacity(row_specs.len());
@@ -164,6 +174,13 @@ pub(crate) fn render_editor(
             &theme,
             indent_guides,
             bracket_pair,
+            selection_highlights.as_slice(),
+            range_decorations
+                .get(&row.model_line)
+                .map_or(no_prepared, Vec::as_slice),
+            match_highlights
+                .get(&row.model_line)
+                .map_or(no_prepared, Vec::as_slice),
             focused,
         ));
     }
@@ -339,13 +356,101 @@ pub(crate) fn render_editor(
     );
     root = root.children(completion_popup);
 
-    if let Some(find_bar) =
-        super::find_view::render_find_bar(&state_entity, cx, &theme, minimap_width)
-    {
+    if let Some(find_bar) = super::find_view::render_find_bar(
+        &state_entity,
+        cx,
+        &theme,
+        minimap_width,
+        find_labels_override.as_ref(),
+    ) {
         root = root.child(find_bar);
     }
 
     root.refine_style(&style)
+}
+
+/// 把范围装饰与工具注入的匹配高亮预先换算成行位置，并按可视模型行分桶。
+///
+/// 渲染每帧只扫描一次全部装饰（此前每行都会遍历全部装饰并重新换算字节偏移），
+/// 对长 diff / 大量正则命中时的滚动帧耗时显著降低。
+fn prepare_overlays(
+    state_entity: &Entity<CodeEditorState>,
+    cx: &App,
+    row_specs: &[WrapRow],
+) -> (
+    HashMap<usize, Vec<PreparedRange>>,
+    HashMap<usize, Vec<PreparedRange>>,
+) {
+    let mut visible_lines: Vec<usize> = row_specs.iter().map(|row| row.model_line).collect();
+    visible_lines.sort_unstable();
+    visible_lines.dedup();
+    if visible_lines.is_empty() {
+        return (HashMap::new(), HashMap::new());
+    }
+
+    let state = state_entity.read(cx);
+    let inner = state.model.borrow();
+    let document = inner.text.document();
+    let eol = inner.text.eol();
+
+    let mut decorations: HashMap<usize, Vec<PreparedRange>> = HashMap::new();
+    let mut highlights: HashMap<usize, Vec<PreparedRange>> = HashMap::new();
+    let insert = |map: &mut HashMap<usize, Vec<PreparedRange>>,
+                  range: &Range<usize>,
+                  color: Hsla,
+                  frame: bool| {
+        if range.start > range.end {
+            return;
+        }
+        let start = document.byte_offset_to_position_with_eol(range.start, eol);
+        let end = document.byte_offset_to_position_with_eol(range.end, eol);
+        if start.line == end.line {
+            if visible_lines.binary_search(&start.line).is_ok() {
+                map.entry(start.line).or_default().push(PreparedRange {
+                    start,
+                    end,
+                    color,
+                    frame,
+                });
+            }
+            return;
+        }
+        for &line in &visible_lines {
+            if line >= start.line && line <= end.line {
+                map.entry(line).or_default().push(PreparedRange {
+                    start,
+                    end,
+                    color,
+                    frame,
+                });
+            }
+        }
+    };
+
+    for decoration in state.range_decorations.values().flatten() {
+        let Some(color) = decoration.color() else {
+            continue;
+        };
+        insert(
+            &mut decorations,
+            decoration.range(),
+            color,
+            matches!(decoration.style(), RangeDecorationStyle::Frame),
+        );
+    }
+    for (range, color) in &state.match_highlights {
+        insert(&mut highlights, range, *color, false);
+    }
+    (decorations, highlights)
+}
+
+/// 每帧预处理的装饰/高亮：已是文档位置，绘制行内矩形时无需再次借模型换算。
+#[derive(Clone, Copy)]
+struct PreparedRange {
+    start: ModelPosition,
+    end: ModelPosition,
+    color: Hsla,
+    frame: bool,
 }
 
 fn measure_char_width(
@@ -519,6 +624,9 @@ fn render_row(
     theme: &gpui::component::Theme,
     indent_guides: bool,
     bracket_pair: Option<qraft_editor::BracketMatch>,
+    selection_highlights: &[Range<usize>],
+    range_decorations: &[PreparedRange],
+    match_highlights: &[PreparedRange],
     focused: bool,
 ) -> AnyElement {
     let state = state_entity.read(cx);
@@ -634,17 +742,8 @@ fn render_row(
     }
 
     // 范围装饰与匹配高亮。
-    for decoration in state.range_decorations.values().flatten() {
-        let range = decoration.range();
-        let (start, end) = {
-            let inner = model.borrow();
-            let document = inner.text.document();
-            let eol = inner.text.eol();
-            (
-                document.byte_offset_to_position_with_eol(range.start, eol),
-                document.byte_offset_to_position_with_eol(range.end, eol),
-            )
-        };
+    for decoration in range_decorations {
+        let (start, end) = (decoration.start, decoration.end);
         if model_line < start.line || model_line > end.line {
             continue;
         }
@@ -663,28 +762,21 @@ fn render_row(
         if clipped_start >= clipped_end {
             continue;
         }
-        let Some(color) = decoration.color() else {
-            continue;
-        };
         let (display_start, display_end) = (map_col(clipped_start), map_col(clipped_end));
         let left = geometry.x(display_start, char_width, scroll_left);
         let width = geometry.width(display_start, display_end, char_width);
         let block = div().absolute().left(left).top_0().w(width).h(line_height);
-        children.push(match decoration.style() {
-            RangeDecorationStyle::Fill => block.bg(color).into_any_element(),
-            RangeDecorationStyle::Frame => block.border_1().border_color(color).into_any_element(),
+        children.push(if decoration.frame {
+            block
+                .border_1()
+                .border_color(decoration.color)
+                .into_any_element()
+        } else {
+            block.bg(decoration.color).into_any_element()
         });
     }
-    for (range, color) in &state.match_highlights {
-        let (start, end) = {
-            let inner = model.borrow();
-            let document = inner.text.document();
-            let eol = inner.text.eol();
-            (
-                document.byte_offset_to_position_with_eol(range.start, eol),
-                document.byte_offset_to_position_with_eol(range.end, eol),
-            )
-        };
+    for highlight in match_highlights {
+        let (start, end) = (highlight.start, highlight.end);
         if model_line < start.line || model_line > end.line {
             continue;
         }
@@ -711,17 +803,82 @@ fn render_row(
                 .top_0()
                 .w(geometry.width(display_start, display_end, char_width))
                 .h(line_height)
-                .bg(*color)
+                .bg(highlight.color)
                 .into_any_element(),
         );
     }
 
-    // 内置查找/替换的高亮（当前项用主色，其余用弱高亮）。
-    if state.find.open {
-        for (index, matched) in state.find.matches.iter().enumerate() {
-            if model_line < matched.start.line || model_line > matched.end.line {
+    // 当前选区相同文本的其余命中（Monaco selectionHighlight 语义）。
+    if !selection_highlights.is_empty() {
+        let (first, line_end) = {
+            let inner = model.borrow();
+            let document = inner.text.document();
+            let eol = qraft_editor::Eol::Lf;
+            let line_start =
+                document.position_to_byte_with_eol(ModelPosition::new(model_line, 0), eol);
+            let line_end =
+                document.position_to_byte_with_eol(ModelPosition::new(model_line, raw_len), eol);
+            (
+                selection_highlights.partition_point(|range| range.end <= line_start),
+                line_end,
+            )
+        };
+        for range in &selection_highlights[first..] {
+            if range.start >= line_end {
+                break;
+            }
+            let (start, end) = {
+                let inner = model.borrow();
+                let document = inner.text.document();
+                let eol = qraft_editor::Eol::Lf;
+                (
+                    document.byte_offset_to_position_with_eol(range.start, eol),
+                    document.byte_offset_to_position_with_eol(range.end, eol),
+                )
+            };
+            if model_line < start.line || model_line > end.line {
                 continue;
             }
+            let start_col = if model_line == start.line {
+                start.column
+            } else {
+                0
+            };
+            let end_col = if model_line == end.line {
+                end.column
+            } else {
+                raw_len
+            };
+            let clipped_start = start_col.max(raw_seg_start);
+            let clipped_end = end_col.min(raw_seg_end);
+            if clipped_start >= clipped_end {
+                continue;
+            }
+            let (display_start, display_end) = (map_col(clipped_start), map_col(clipped_end));
+            children.push(
+                div()
+                    .absolute()
+                    .left(geometry.x(display_start, char_width, scroll_left))
+                    .top_0()
+                    .w(geometry.width(display_start, display_end, char_width))
+                    .h(line_height)
+                    .bg(theme.primary.opacity(0.16))
+                    .into_any_element(),
+            );
+        }
+    }
+
+    // 内置查找/替换的高亮（当前项用主色，其余用弱高亮）。
+    if state.find.open && !state.find.matches.is_empty() {
+        let first = state
+            .find
+            .matches
+            .partition_point(|matched| matched.end.line < model_line);
+        for (offset, matched) in state.find.matches[first..].iter().enumerate() {
+            if matched.start.line > model_line {
+                break;
+            }
+            let index = first + offset;
             let start_col = if model_line == matched.start.line {
                 matched.start.column
             } else {
@@ -747,10 +904,16 @@ fn render_row(
                 geometry.width(clipped_start, clipped_end, char_width)
             };
             let _ = (display_start, display_end);
-            let color = if state.find.current == Some(index) {
-                theme.primary.opacity(0.45)
+            let current = state.find.current == Some(index);
+            let color = if current {
+                theme.primary.opacity(0.32)
             } else {
-                theme.primary.opacity(0.20)
+                theme.primary.opacity(0.16)
+            };
+            let border = if current {
+                theme.primary.opacity(0.85)
+            } else {
+                theme.primary.opacity(0.35)
             };
             children.push(
                 div()
@@ -760,6 +923,8 @@ fn render_row(
                     .w(width)
                     .h(line_height)
                     .bg(color)
+                    .border_1()
+                    .border_color(border)
                     .into_any_element(),
             );
         }
@@ -1140,7 +1305,7 @@ fn char_to_expanded_byte(line: &str, column: usize, tab_size: usize) -> usize {
             visible += spaces;
         } else {
             byte += ch.len_utf8();
-            visible += 1;
+            visible += qraft_editor::display_char_width(ch, visible, tab_size.max(1));
         }
     }
     byte

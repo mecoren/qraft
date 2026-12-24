@@ -13,60 +13,22 @@ use qraft_editor::{LineTokens, Selection, TextModel, TokenKind, config::Language
 use super::CodeEditorState;
 use super::syntax::SyntaxCache;
 
-/// 把 Tab 展开为空格，使渲染列宽、选区矩形与 token 字节偏移一致。
+/// 把 Tab 展开为空格，使渲染列宽、选区矩形与 token 字节偏移一致（全角感知）。
 #[must_use]
 pub fn expand_tabs(line: &str, tab_size: usize) -> String {
-    let tab_size = tab_size.max(1);
-    if !line.contains('\t') {
-        return line.to_string();
-    }
-    let mut out = String::with_capacity(line.len() + 8);
-    for ch in line.chars() {
-        if ch == '\t' {
-            let column = out.chars().count();
-            let spaces = tab_size - column % tab_size;
-            out.extend(std::iter::repeat_n(' ', spaces));
-        } else {
-            out.push(ch);
-        }
-    }
-    out
+    qraft_editor::expand_tabs(line, tab_size)
 }
 
-/// 字符列转显示列（Tab 按制表位展开）。
+/// 字符列转显示列（Tab 按制表位展开，全角字符占两列）。
 #[must_use]
 pub fn visible_column(line: &str, column: usize, tab_size: usize) -> usize {
-    let tab_size = tab_size.max(1);
-    line.chars().take(column).fold(0, |visible, ch| {
-        if ch == '\t' {
-            visible + tab_size - visible % tab_size
-        } else {
-            visible + 1
-        }
-    })
+    qraft_editor::line_visible_column(line, column, tab_size)
 }
 
 /// 显示列转最接近的字符列（用于鼠标命中）。
 #[must_use]
 pub fn column_at_visible(line: &str, target: usize, tab_size: usize) -> usize {
-    let tab_size = tab_size.max(1);
-    let mut visible = 0usize;
-    for (index, ch) in line.chars().enumerate() {
-        let width = if ch == '\t' {
-            tab_size - visible % tab_size
-        } else {
-            1
-        };
-        if target < visible + width {
-            return if target.saturating_sub(visible) * 2 >= width {
-                index + 1
-            } else {
-                index
-            };
-        }
-        visible += width;
-    }
-    line.chars().count()
+    qraft_editor::column_at_visible(line, target, tab_size)
 }
 
 /// 共享模型内部状态；仅在 crate 内通过 [`EditorModel::borrow_mut`] 访问。
@@ -356,6 +318,9 @@ mod tests {
         assert_eq!(visible_column("a\tb", 2, 4), 4);
         assert_eq!(column_at_visible("a\tb", 3, 4), 2);
         assert_eq!(column_at_visible("a\tb", 4, 4), 2);
+        assert_eq!(expand_tabs("汉\tb", 4), "汉  b");
+        assert_eq!(visible_column("汉a", 2, 4), 3);
+        assert_eq!(column_at_visible("汉a", 2, 4), 1);
     }
 
     #[test]

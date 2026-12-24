@@ -27,6 +27,7 @@ mod render;
 mod tree;
 
 use std::cell::{Cell, RefCell};
+#[cfg(test)]
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -42,7 +43,7 @@ use gpui::{
 use crate::i18n::{self, Lang};
 use crate::logic::naming;
 use qraft_editor_gpui::{
-    CodeEditor, CodeEditorEvent as InputEvent, CodeEditorState as EditorState,
+    CodeEditor, CodeEditorEvent as InputEvent, CodeEditorState as EditorState, EditorCommand,
     RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, TextDecoration,
     TextDecorationCollection, apply_fold_candidates,
 };
@@ -55,11 +56,9 @@ use qraft_runtime::store::file_history::FileHistoryStore;
 
 use large_file::LargeFileState;
 use model::{
-    Eol, FindOptions, IndentStyle, LocationEntry, LocationHistory, MAX_EDIT_BYTES,
-    WORKSPACE_MAX_CHARS, WorkspaceFile, WorkspaceTab, convert_eol, convert_indent_to_spaces,
-    convert_indent_to_tabs, detect_indent, find_ranges, highlight_language,
-    infer_language_from_path, regex_replace_all, regex_replace_range,
-    replace_ranges, trim_trailing_whitespace,
+    Eol, IndentStyle, LocationEntry, LocationHistory, MAX_EDIT_BYTES, WORKSPACE_MAX_CHARS,
+    WorkspaceFile, WorkspaceTab, convert_eol, convert_indent_to_spaces, convert_indent_to_tabs,
+    detect_indent, highlight_language, infer_language_from_path, trim_trailing_whitespace,
 };
 use tree::FolderTree;
 
@@ -192,8 +191,7 @@ pub(super) struct EditorTab {
     pub(super) encoding: String,
     large_file: Option<LargeFileState>,
     pub(super) editor: Option<gpui::Entity<EditorState>>,
-    pub(super) decorations: Option<RangeDecorationCollection>,
-    /// 括号配对高亮独立集合，避免查找高亮 `set()` 时清掉配对标记。
+    /// 括号配对高亮独立集合，避免装饰互相覆盖。
     pub(super) bracket_decorations: Option<RangeDecorationCollection>,
     /// 括号配对着色（按嵌套深度着色所有成对括号）。
     pub(super) bracket_color_decorations: Option<TextDecorationCollection>,
@@ -272,15 +270,13 @@ pub struct TextEditorView {
     pub(super) global_minimap: bool,
     /// Minimap 画布边界（画布 prepaint 写入，点击/拖动时把指针位置换算成滚动比例）。
     pub(super) minimap_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    pub(super) find: gpui::Entity<InputState>,
-    pub(super) replace: gpui::Entity<InputState>,
+    /// Tab 栏水平滚动状态与最近一次滚动的活动 Tab id（避免每帧重置用户滚动）。
+    pub(super) tabs_scroll: ScrollHandle,
+    pub(super) tab_scroll_target: Cell<Option<u64>>,
+    /// 查找/替换浮层是否打开（由活动编辑器的内置 find 状态驱动）。
     pub(super) find_visible: bool,
-    pub(super) find_case: bool,
-    pub(super) find_word: bool,
-    pub(super) find_regex: bool,
-    pub(super) find_ranges: Vec<Range<usize>>,
-    pub(super) find_current: usize,
-    find_query: String,
+    /// 当前查找状态所属的 Tab id，切换 Tab 时把查询与选项迁移到新 Tab。
+    pub(super) find_owner: Option<u64>,
     pub(super) sidebar_visible: bool,
     pub(super) sidebar_width: f32,
     pub(super) resizable: gpui::Entity<ResizableState>,
@@ -312,7 +308,6 @@ pub struct TextEditorView {
     workspace_dirty: bool,
     locations: LocationHistory,
     last_sample_ms: u64,
-    _find_subs: Vec<Subscription>,
     external_task: Option<Task<()>>,
 }
 
@@ -368,27 +363,9 @@ fn load_editor_defaults() -> EditorDefaults {
 }
 
 impl TextEditorView {
-    /// 构造编辑器：恢复工作区、创建查找输入与后台轮询。
-    pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+    /// 构造编辑器：恢复工作区与后台轮询。
+    pub fn new(_lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let defaults = load_editor_defaults();
-        let find = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(i18n::t(lang, "tools.text_editor.large_search_placeholder"))
-        });
-        let replace = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(i18n::t(lang, "chrome.search_dialog.replace_placeholder"))
-        });
-        let find_sub = cx.subscribe(&find, move |this, _, event: &InputEvent, cx| {
-            if let Some(view) = this.text_editor_mut() {
-                match event {
-                    InputEvent::Change => view.refresh_find(cx),
-                    InputEvent::PressEnter { shift, .. } => view.find_move(!*shift, cx),
-                    _ => {}
-                }
-            }
-            cx.notify();
-        });
         let resizable = cx.new(|_| ResizableState::default());
         let mut view = Self {
             tabs: Vec::new(),
@@ -402,15 +379,10 @@ impl TextEditorView {
             global_sticky_scroll: defaults.sticky_scroll,
             global_minimap: defaults.minimap,
             minimap_bounds: Rc::new(Cell::new(None)),
-            find,
-            replace,
+            tabs_scroll: ScrollHandle::new(),
+            tab_scroll_target: Cell::new(None),
             find_visible: false,
-            find_case: false,
-            find_word: false,
-            find_regex: false,
-            find_ranges: Vec::new(),
-            find_current: 0,
-            find_query: String::new(),
+            find_owner: None,
             sidebar_visible: true,
             sidebar_width: 288.,
             resizable,
@@ -437,15 +409,13 @@ impl TextEditorView {
             workspace_dirty: false,
             locations: LocationHistory::default(),
             last_sample_ms: 0,
-            _find_subs: vec![find_sub],
             external_task: None,
         };
         view.restore_workspace(window, cx);
         view.start_external_tick(window, cx);
         // 冒烟/截图用钩子：预置查找栏或浮层，避免自动化驱动输入。
         if std::env::var("QRAFT_GPUI_EDITOR_FIND").as_deref() == Ok("1") {
-            view.find_visible = true;
-            view.refresh_find(cx);
+            view.toggle_find(window, cx);
         }
         if std::env::var("QRAFT_GPUI_EDITOR_COMPARE").as_deref() == Ok("1")
             && view.tabs.len() >= 2
@@ -720,7 +690,6 @@ impl TextEditorView {
 
     /// 内容变化：标脏、未命名 Tab 按首行派生标题、刷新查找匹配。
     fn on_change(&mut self, id: u64, cx: &mut Context<ToolView>) {
-        let is_active = self.active_tab().map(|tab| tab.id) == Some(id);
         if let Some(tab) = self.tab_mut(id) {
             tab.dirty = true;
             tab.analysis.get_mut().dirty = true;
@@ -746,9 +715,6 @@ impl TextEditorView {
         self.status = None;
         self.workspace_dirty = true;
         self.refresh_tab_bracket_colors(id, cx);
-        if is_active && self.find_visible {
-            self.refresh_find(cx);
-        }
         if self
             .active_compare
             .and_then(|id| self.compare_ids(id))
@@ -790,7 +756,6 @@ impl TextEditorView {
             encoding: "utf-8".to_string(),
             large_file: None,
             editor: Some(editor),
-            decorations: None,
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
@@ -803,7 +768,8 @@ impl TextEditorView {
         self.status = None;
         self.error = None;
         self.workspace_dirty = true;
-        self.refresh_find(cx);
+        self.sync_find_after_switch(cx);
+        self.focus_active_editor(window, cx);
         cx.notify();
     }
 
@@ -845,7 +811,6 @@ impl TextEditorView {
             encoding: "utf-8".to_string(),
             large_file: None,
             editor: Some(editor),
-            decorations: None,
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
@@ -858,7 +823,8 @@ impl TextEditorView {
         self.status = None;
         self.error = None;
         self.workspace_dirty = true;
-        self.refresh_find(cx);
+        self.sync_find_after_switch(cx);
+        self.focus_active_editor(window, cx);
         cx.notify();
     }
 
@@ -977,7 +943,6 @@ impl TextEditorView {
             encoding,
             large_file: None,
             editor: Some(editor),
-            decorations: None,
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
@@ -1001,6 +966,7 @@ impl TextEditorView {
                 pinned: false,
             });
         }
+        self.focus_active_editor(window, cx);
         cx.notify();
     }
 
@@ -1045,7 +1011,6 @@ impl TextEditorView {
             encoding: "utf-8".to_string(),
             large_file: Some(state),
             editor: None,
-            decorations: None,
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
@@ -1447,7 +1412,7 @@ impl TextEditorView {
         cx.notify();
     }
 
-    fn select_tab(&mut self, index: usize, _window: &Window, cx: &mut Context<ToolView>) {
+    fn select_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<ToolView>) {
         if index >= self.tabs.len() {
             return;
         }
@@ -1465,10 +1430,11 @@ impl TextEditorView {
         self.refresh_tab_language(self.tabs[index].id, cx);
         self.sync_find_after_switch(cx);
         self.record_location(cx);
+        self.focus_active_editor(window, cx);
         cx.notify();
     }
 
-    fn select_tab_id(&mut self, id: u64, window: &Window, cx: &mut Context<ToolView>) {
+    fn select_tab_id(&mut self, id: u64, window: &mut Window, cx: &mut Context<ToolView>) {
         if let Some(index) = self.tab_index(id) {
             self.select_tab(index, window, cx);
         }
@@ -1752,7 +1718,6 @@ impl TextEditorView {
             encoding: snapshot.encoding,
             large_file: None,
             editor: Some(editor),
-            decorations: None,
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
@@ -1767,7 +1732,7 @@ impl TextEditorView {
         cx.notify();
     }
 
-    fn cycle_tab(&mut self, forward: bool, window: &Window, cx: &mut Context<ToolView>) {
+    fn cycle_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<ToolView>) {
         let order = self.display_order();
         if order.is_empty() {
             return;
@@ -1783,7 +1748,7 @@ impl TextEditorView {
         self.select_tab(order[next], window, cx);
     }
 
-    fn jump_to_tab_number(&mut self, number: usize, window: &Window, cx: &mut Context<ToolView>) {
+    fn jump_to_tab_number(&mut self, number: usize, window: &mut Window, cx: &mut Context<ToolView>) {
         let order = self.display_order();
         if order.is_empty() {
             return;
@@ -1813,178 +1778,92 @@ impl TextEditorView {
         self.open_path(path, window, cx);
     }
 
-    /// 切换查找栏：首次打开聚焦查找框，已打开时再次触发只聚焦（不关闭）。
+    /// 切换查找栏：统一走编辑器内置查找浮层；已打开时聚焦查找输入并全选查询。
     pub fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
-        if self.find_visible {
-            self.find
-                .update(cx, |state, cx| state.focus(window, cx));
-            cx.notify();
+        let Some(editor) = self.active_editor().cloned() else {
             return;
-        }
+        };
+        editor.update(cx, |state, cx| state.focus_find(false, window, cx));
         self.find_visible = true;
-        self.refresh_find(cx);
-        self.find
-            .update(cx, |state, cx| state.focus(window, cx));
+        self.find_owner = self.active_tab().map(|tab| tab.id);
         cx.notify();
     }
 
     /// 打开展开替换栏并聚焦替换框（Ctrl+H）。
     pub fn open_replace(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        editor.update(cx, |state, cx| state.focus_find(true, window, cx));
         self.find_visible = true;
-        self.refresh_find(cx);
-        self.replace
-            .update(cx, |state, cx| state.focus(window, cx));
+        self.find_owner = self.active_tab().map(|tab| tab.id);
         cx.notify();
     }
 
     fn close_find(&mut self, cx: &mut Context<ToolView>) {
-        if self.find_visible {
-            self.find_visible = false;
-            self.clear_find_decorations(cx);
-            self.find_ranges.clear();
-            self.find_current = 0;
-            self.find_query.clear();
-            cx.notify();
+        if let Some(editor) = self.active_editor().cloned() {
+            editor.update(cx, |state, cx| state.close_find(cx));
         }
-    }
-
-    pub(super) fn toggle_find_case(&mut self, cx: &mut Context<ToolView>) {
-        self.find_case = !self.find_case;
-        self.refresh_find(cx);
-        cx.notify();
-    }
-
-    pub(super) fn toggle_find_word(&mut self, cx: &mut Context<ToolView>) {
-        self.find_word = !self.find_word;
-        self.refresh_find(cx);
-        cx.notify();
-    }
-
-    pub(super) fn toggle_find_regex(&mut self, cx: &mut Context<ToolView>) {
-        self.find_regex = !self.find_regex;
-        self.refresh_find(cx);
+        self.find_visible = false;
+        self.find_owner = None;
         cx.notify();
     }
 
     /// Ctrl+D：无选区时选中光标所在单词；已有选区时追加下一个相同文本。
     ///
-    /// 与 Zed `SelectNext` 一致：第一次按选词，之后每次把下一处加入多光标，
-    /// 到文末后从开头绕回。追加的是活动选区之外的匹配，交给 gpui-base 的
-    /// `add_selection` 合并重叠区间。
-    pub(super) fn select_next_occurrence(&mut self, cx: &mut Context<ToolView>) {
+    /// 直接委托统一编辑器的 `SelectNextOccurrence` 命令，保持与组件内快捷键一致。
+    pub(super) fn select_next_occurrence(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
         let Some(editor) = self.active_editor().cloned() else {
             return;
         };
         editor.update(cx, |state, cx| {
-            let text = state.value().to_string();
-            let selection = state.selected_range();
-            if selection.is_empty() {
-                let word = model::word_range_at(&text, selection.start);
-                if !word.is_empty() {
-                    state.set_selected_range(word, cx);
-                }
-                return;
-            }
-            let Some(needle) = text.get(selection.clone()) else {
-                return;
-            };
-            if let Some(range) =
-                model::next_occurrence(&text, needle, selection.end, selection)
-            {
-                state.add_selection(range, cx);
-            }
+            state.execute(EditorCommand::SelectNextOccurrence, window, cx);
         });
         cx.notify();
     }
 
     /// Ctrl+Shift+L：把当前选区文本的全部出现位置变成多光标。
-    ///
-    /// 无选区时先选中光标所在单词，再选全部出现位置（上限 `10_000`，避免
-    /// 病态文件把选区数撑爆）。
-    pub(super) fn select_all_occurrences(&mut self, cx: &mut Context<ToolView>) {
+    pub(super) fn select_all_occurrences(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
         let Some(editor) = self.active_editor().cloned() else {
             return;
         };
         editor.update(cx, |state, cx| {
-            let text = state.value().to_string();
-            let selection = state.selected_range();
-            let range = if selection.is_empty() {
-                model::word_range_at(&text, selection.start)
-            } else {
-                selection
-            };
-            let Some(needle) = text.get(range) else {
-                return;
-            };
-            if needle.is_empty() {
-                return;
-            }
-            let ranges = model::occurrence_ranges(&text, needle, 10_000);
-            let Some(first) = ranges.first().cloned() else {
-                return;
-            };
-            state.set_selected_range(first, cx);
-            for range in &ranges[1..] {
-                state.add_selection(range.clone(), cx);
-            }
+            state.execute(EditorCommand::SelectAllOccurrences, window, cx);
         });
         cx.notify();
     }
 
-    /// Ctrl+Shift+K：删除活动选区覆盖的整行（Zed `DeleteLine`）。
+    /// Ctrl+Shift+K：删除活动选区覆盖的整行。
     pub(super) fn delete_line(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let Some(editor) = self.active_editor().cloned() else {
             return;
         };
         editor.update(cx, |state, cx| {
-            let text = state.value().to_string();
-            if text.is_empty() {
-                return;
-            }
-            let selection = state.selected_range();
-            let range = model::line_block_range(&text, selection.start, selection.end);
-            if range.is_empty() {
-                return;
-            }
-            state.set_selected_range(range, cx);
-            state.replace("", window, cx);
+            state.execute(EditorCommand::DeleteLines, window, cx);
         });
         cx.notify();
     }
 
-    /// Ctrl+Shift+D：复制活动选区覆盖的整行（Zed `DuplicateLine`）。
+    /// Ctrl+Shift+D：复制活动选区覆盖的整行。
     pub(super) fn duplicate_line(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let Some(editor) = self.active_editor().cloned() else {
             return;
         };
         editor.update(cx, |state, cx| {
-            let text = state.value().to_string();
-            let selection = state.selected_range();
-            let range = model::line_block_range(&text, selection.start, selection.end);
-            let Some(block) = text.get(range.clone()) else {
-                return;
-            };
-            if block.is_empty() {
-                return;
-            }
-            let block_ends_with_newline = block.ends_with('\n');
-            let replacement = if block_ends_with_newline {
-                format!("{block}{block}")
-            } else {
-                format!("{block}\n{block}")
-            };
-            let caret = range.start
-                + block.len()
-                + usize::from(!block_ends_with_newline)
-                + selection.start.saturating_sub(range.start);
-            state.set_selected_range(range, cx);
-            state.replace(replacement, window, cx);
-            state.set_selected_range(caret..caret, cx);
+            state.execute(EditorCommand::DuplicateLines, window, cx);
         });
         cx.notify();
     }
 
-    /// Alt+↑/↓：把活动行与上一行 / 下一行交换（Zed `MoveLineUp/Down`）。
+    /// Alt+↑/↓：把活动行与上一行 / 下一行交换。
     pub(super) fn move_line(
         &mut self,
         up: bool,
@@ -1995,16 +1874,12 @@ impl TextEditorView {
             return;
         };
         editor.update(cx, |state, cx| {
-            let text = state.value().to_string();
-            let selection = state.selected_range();
-            let Some((range, replacement, cursor)) =
-                model::move_line_block(&text, selection.start, up)
-            else {
-                return;
+            let command = if up {
+                EditorCommand::MoveLinesUp
+            } else {
+                EditorCommand::MoveLinesDown
             };
-            state.set_selected_range(range, cx);
-            state.replace(replacement, window, cx);
-            state.set_selected_range(cursor..cursor, cx);
+            state.execute(command, window, cx);
         });
         cx.notify();
     }
@@ -2212,221 +2087,60 @@ impl TextEditorView {
         cx.notify();
     }
 
-    const fn find_options(&self) -> FindOptions {
-        FindOptions {
-            case_sensitive: self.find_case,
-            whole_word: self.find_word,
-            regex: self.find_regex,
-        }
-    }
-
-    /// 重算当前 Tab 的匹配区间（不改变当前项，除非越界）。
-    fn refresh_find(&mut self, cx: &mut Context<ToolView>) {
-        if !self.find_visible {
-            self.clear_find_decorations(cx);
-            return;
-        }
-        let needle = self.find.read(cx).value().to_string();
-        let content = self.active_content(cx);
-        match find_ranges(&content, &needle, self.find_options()) {
-            Ok(ranges) => {
-                let query_changed = needle != self.find_query;
-                self.find_query.clone_from(&needle);
-                self.find_ranges = ranges;
-                if query_changed {
-                    // 从光标位置向后找第一个匹配（与 Monaco 的「下一个」语义一致）。
-                    let cursor = self
-                        .active_editor()
-                        .map_or(0, |editor| editor.read(cx).selected_range().start);
-                    self.find_current = self
-                        .find_ranges
-                        .iter()
-                        .position(|range| range.start >= cursor)
-                        .unwrap_or(0);
-                } else if self.find_current >= self.find_ranges.len() {
-                    self.find_current = 0;
-                }
-                self.apply_find_decorations(cx);
-            }
-            Err(error) => {
-                self.find_ranges.clear();
-                self.find_current = 0;
-                self.status = Some(error);
-                self.clear_find_decorations(cx);
-            }
-        }
-        cx.notify();
-    }
-
-    /// 把匹配区间写入当前 Tab 的装饰集合（当前项高亮更强）。
-    fn apply_find_decorations(&mut self, cx: &mut Context<ToolView>) {
-        let Some(tab) = self.active_tab() else {
-            return;
-        };
-        let Some(editor) = tab.editor.clone() else {
-            return;
-        };
-        let collection = if let Some(collection) = tab.decorations.clone() {
-            collection
-        } else {
-            let collection = editor.update(cx, |state, cx| {
-                state.create_range_decorations_collection(Vec::new(), cx)
-            });
-            if let Some(tab) = self.active_tab_mut() {
-                tab.decorations = Some(collection.clone());
-            }
-            collection
-        };
-        let theme = cx.theme();
-        let base = theme.warning.opacity(0.28);
-        let current = theme.primary.opacity(0.55);
-        let ranges = self.find_ranges.clone();
-        let current_index = self.find_current;
-        let decorations = ranges
-            .iter()
-            .enumerate()
-            .map(|(index, range)| {
-                RangeDecoration::new(range.clone())
-                    .with_style(RangeDecorationStyle::Fill)
-                    .with_color(if index == current_index { current } else { base })
-            })
-            .collect();
-        collection.set(decorations, cx);
-    }
-
-    fn clear_find_decorations(&mut self, cx: &mut Context<ToolView>) {
-        for tab in &mut self.tabs {
-            if let Some(collection) = tab.decorations.clone() {
-                collection.clear(cx);
-            }
-        }
-    }
-
-    /// 查找栏切换时清空/重算高亮与计数。
+    /// 切换 Tab 后把旧 Tab 上的查找查询/选项迁移到新编辑器（rscode 的共享
+    /// find widget 语义）；旧 Tab 的查找状态随即关闭。
     fn sync_find_after_switch(&mut self, cx: &mut Context<ToolView>) {
-        self.find_ranges.clear();
-        self.find_current = 0;
-        self.find_query.clear();
-        if self.find_visible {
-            self.refresh_find(cx);
-        } else {
-            self.clear_find_decorations(cx);
-        }
-    }
-
-    /// 跳到下一个/上一个匹配并选中；状态栏显示 `当前/总数`。
-    pub fn find_move(&mut self, forward: bool, cx: &mut Context<ToolView>) {
-        if self.find_ranges.is_empty() {
-            self.refresh_find(cx);
-        }
-        if self.find_ranges.is_empty() {
+        let active_id = self.active_tab().map(|tab| tab.id);
+        let owner_id = self.find_owner;
+        let Some(owner_id) = owner_id else {
+            self.find_visible = false;
+            return;
+        };
+        if Some(owner_id) == active_id {
+            let open = self.active_editor().is_some_and(|editor| {
+                editor.read(cx).find_snapshot().open
+            });
+            self.find_visible = open;
+            if !open {
+                self.find_owner = None;
+            }
             return;
         }
-        let len = self.find_ranges.len();
-        self.find_current = if forward {
-            (self.find_current + 1) % len
-        } else {
-            (self.find_current + len - 1) % len
+        let snapshot = self
+            .tab(owner_id)
+            .and_then(|tab| tab.editor.clone())
+            .map(|editor| editor.read(cx).find_snapshot())
+            .filter(|snapshot| snapshot.open);
+        if let Some(owner_editor) = self.tab(owner_id).and_then(|tab| tab.editor.clone()) {
+            owner_editor.update(cx, |state, cx| state.close_find(cx));
+        }
+        let Some(snapshot) = snapshot else {
+            self.find_visible = false;
+            self.find_owner = None;
+            return;
         };
-        let range = self.find_ranges[self.find_current].clone();
-        let content = self.active_content(cx);
-        let line = content[..range.start].bytes().filter(|byte| *byte == b'\n').count();
         let Some(editor) = self.active_editor().cloned() else {
+            self.find_visible = false;
+            self.find_owner = None;
             return;
         };
-        let line_height = editor.read(cx).line_height().map_or(20., f32::from);
         editor.update(cx, |state, cx| {
-            state.set_selected_range(range, cx);
-            let offset = f64::from(u32::try_from(line).unwrap_or(0)) * f64::from(line_height);
-            state.set_scroll_y_f64(offset, cx);
+            state.open_find(snapshot.replace_mode, cx);
+            state.set_find_options(
+                snapshot.case_sensitive,
+                snapshot.whole_word,
+                snapshot.regex,
+                snapshot.preserve_case,
+                cx,
+            );
+            state.set_find_replacement(snapshot.replacement.clone(), cx);
+            state.set_find_query(snapshot.query.clone(), cx);
         });
-        self.apply_find_decorations(cx);
+        self.find_visible = true;
+        self.find_owner = active_id;
         cx.notify();
     }
 
-    fn find_label(&self) -> Option<String> {
-        if self.find_ranges.is_empty() {
-            return None;
-        }
-        Some(format!("{}/{}", self.find_current + 1, self.find_ranges.len()))
-    }
-
-    /// 替换当前匹配（正则展开 `$1`）。
-    pub(super) fn replace_current(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
-        self.refresh_find(cx);
-        let Some(range) = self.find_ranges.get(self.find_current).cloned() else {
-            return;
-        };
-        let replacement = self.replace.read(cx).value().to_string();
-        let content = self.active_content(cx);
-        let replaced_at = range.start;
-        let next = if self.find_regex {
-            let needle = self.find.read(cx).value().to_string();
-            regex::RegexBuilder::new(&needle)
-                .case_insensitive(!self.find_case)
-                .build()
-                .ok()
-                .and_then(|pattern| regex_replace_range(&content, &pattern, range, &replacement))
-        } else {
-            Some(replace_ranges(&content, &[range], &replacement))
-        };
-        let Some(next) = next else {
-            return;
-        };
-        let Some(editor) = self.active_editor().cloned() else {
-            return;
-        };
-        editor.update(cx, |state, cx| state.replace_all(next, window, cx));
-        if let Some(tab) = self.active_tab_mut() {
-            tab.dirty = true;
-        }
-        self.refresh_find(cx);
-        // 替换后光标/当前项推进到替换点之后的下一个匹配，便于连续替换。
-        let next_index = self
-            .find_ranges
-            .iter()
-            .position(|candidate| candidate.start >= replaced_at)
-            .unwrap_or(0);
-        self.find_current = next_index.min(self.find_ranges.len().saturating_sub(1));
-        let caret = replaced_at.min(self.active_content(cx).len());
-        editor.update(cx, |state, cx| state.set_selected_range(caret..caret, cx));
-        self.apply_find_decorations(cx);
-        self.workspace_dirty = true;
-        cx.notify();
-    }
-
-    /// 替换全部（当前 Tab）。
-    pub(super) fn replace_all_active(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
-        self.refresh_find(cx);
-        if self.find_ranges.is_empty() {
-            return;
-        }
-        let replacement = self.replace.read(cx).value().to_string();
-        let content = self.active_content(cx);
-        let next = if self.find_regex {
-            let needle = self.find.read(cx).value().to_string();
-            regex::RegexBuilder::new(&needle)
-                .case_insensitive(!self.find_case)
-                .build()
-                .ok()
-                .map(|pattern| regex_replace_all(&content, &pattern, &replacement))
-        } else {
-            Some(replace_ranges(&content, &self.find_ranges, &replacement))
-        };
-        let Some(next) = next else {
-            return;
-        };
-        let Some(editor) = self.active_editor().cloned() else {
-            return;
-        };
-        editor.update(cx, |state, cx| state.replace_all(next, window, cx));
-        if let Some(tab) = self.active_tab_mut() {
-            tab.dirty = true;
-        }
-        self.refresh_find(cx);
-        self.workspace_dirty = true;
-        cx.notify();
-    }
 
     /// 所有可编辑 Tab 的 `(id, 标题, 内容)`（全局搜索文本模式）。
     pub fn buffers(&self, cx: &gpui::App) -> Vec<(u64, String, String)> {
@@ -2636,14 +2350,24 @@ impl TextEditorView {
             return;
         };
         self.select_tab(index, window, cx);
-        self.find.update(cx, |state, cx| state.set_value(query, window, cx));
-        self.find_case = case_sensitive;
-        self.find_regex = regex;
-        self.find_word = whole_word;
-        self.find_visible = true;
+        let Some(active_id) = self.tabs.get(index).map(|tab| tab.id) else {
+            return;
+        };
         self.goto_line_col(usize::try_from(line).unwrap_or(1), 1, cx);
-        self.refresh_find(cx);
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        editor.update(cx, |state, cx| {
+            state.open_find(false, cx);
+            state.set_find_options(case_sensitive, whole_word, regex, false, cx);
+            state.set_find_query(query, cx);
+            state.set_find_input_focused(false, cx);
+        });
+        self.find_visible = true;
+        self.find_owner = Some(active_id);
+        cx.notify();
     }
+
 
     /// 替换单个 Tab（全局搜索的「替换该文件」）；返回替换次数。
     #[allow(clippy::too_many_arguments, clippy::needless_pass_by_ref_mut)]
@@ -2699,7 +2423,6 @@ impl TextEditorView {
         }
         self.workspace_dirty = true;
         self.status = Some(format!("{hits}"));
-        self.refresh_find(cx);
         cx.notify();
         hits
     }
@@ -2894,7 +2617,7 @@ impl TextEditorView {
         );
         self.error = None;
         self.workspace_dirty = true;
-        self.refresh_find(cx);
+        self.sync_find_after_switch(cx);
         cx.notify();
     }
 
@@ -3133,7 +2856,6 @@ impl TextEditorView {
             encoding: "utf-8".to_string(),
             large_file: None,
             editor: Some(editor),
-            decorations: None,
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
@@ -3263,7 +2985,10 @@ impl TextEditorView {
             cx.notify();
             return true;
         }
-        if self.find_visible {
+        if self
+            .active_editor()
+            .is_some_and(|editor| editor.read(cx).find_snapshot().open)
+        {
             self.close_find(cx);
             return true;
         }
@@ -3387,8 +3112,7 @@ impl TextEditorView {
                 encoding: saved.encoding.unwrap_or_else(|| "utf-8".to_string()),
                 large_file: None,
                 editor: Some(editor),
-                decorations: None,
-            bracket_decorations: None,
+                bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
                 _sub: Some(sub),
@@ -3554,7 +3278,6 @@ impl TextEditorView {
         }
         self.workspace_dirty = true;
         self.picker = None;
-        self.refresh_find(cx);
         cx.notify();
     }
 
@@ -4399,9 +4122,10 @@ fn tree_error_message(error: &str, kind: &str) -> String {
 
 #[cfg(test)]
 impl TextEditorView {
-    /// 无头测试：查找栏是否可见。
-    pub fn test_find_visible(&self) -> bool {
-        self.find_visible
+    /// 无头测试：查找栏是否可见（读取活动编辑器内置 find 状态）。
+    pub fn test_find_visible(&self, cx: &gpui::App) -> bool {
+        self.active_editor()
+            .is_some_and(|editor| editor.read(cx).find_snapshot().open)
     }
 
     /// 无头测试：Tab 数。
@@ -4664,6 +4388,7 @@ pub(super) fn editor_element(tab: &EditorTab, font_size: f32) -> AnyElement {
         return div().into_any_element();
     };
     CodeEditor::new(editor)
+        .find_labels(crate::ui::tools::config::current_editor_find_labels())
         .h_full()
         .w_full()
         .text_size(px(font_size))

@@ -576,10 +576,10 @@ impl ToolView {
         }
     }
 
-    /// 无头测试：读取查找栏可见性与 Tab 数。
-    pub fn editor_test_state(&self) -> (bool, usize) {
+    /// 无头测试：读取查找栏可见性与 Tab 数（读取活动编辑器内置 find 状态）。
+    pub fn editor_test_state(&self, cx: &gpui::App) -> (bool, usize) {
         match self {
-            Self::TextEditor(view) => (view.test_find_visible(), view.test_tab_count()),
+            Self::TextEditor(view) => (view.test_find_visible(cx), view.test_tab_count()),
             _ => (false, 0),
         }
     }

@@ -13,7 +13,9 @@ use crate::folding::{FoldingModel, compute_fold_ranges};
 use crate::indentation::{
     convert_indentation as convert_text_indentation, guess_indentation, trim_trailing_whitespace,
 };
-use crate::search::{FindMatch, FindOptions, find_matches, replace_all as replace_all_matches};
+use crate::search::{
+    FindMatch, FindOptions, find_matches, replace_all_with as replace_all_matches_with,
+};
 use crate::selection::{Position, Selection, clamp_position, normalize_selections};
 
 /// 一次替换操作：字符位置范围 + 新文本。
@@ -642,7 +644,27 @@ impl TextModel {
         replacement: &str,
         options: FindOptions,
     ) -> Result<usize, String> {
-        let (replaced, count) = replace_all_matches(&self.document, query, replacement, options)?;
+        self.replace_all_with(query, replacement, options, false)
+    }
+
+    /// 用给定文本替换全文并作为一步可撤销编辑写回（保留撤销栈）。
+    pub fn replace_text_preserving_history(&mut self, text: &str) {
+        self.set_text_preserve_history(text);
+    }
+
+    /// 替换全部匹配，支持保留匹配文本的大小写。
+    ///
+    /// # Errors
+    /// 正则非法时返回错误文案。
+    pub fn replace_all_with(
+        &mut self,
+        query: &str,
+        replacement: &str,
+        options: FindOptions,
+        preserve_case: bool,
+    ) -> Result<usize, String> {
+        let (replaced, count) =
+            replace_all_matches_with(&self.document, query, replacement, options, preserve_case)?;
         if count > 0 {
             self.set_text_preserve_history(&replaced);
         }

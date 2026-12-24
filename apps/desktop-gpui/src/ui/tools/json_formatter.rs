@@ -51,7 +51,7 @@ use jsonpath_rust::JsonPath as _;
 use qraft_core::OutputMeta;
 use serde_json::json;
 
-use qraft_editor_gpui::CodeEditorState as EditorState;
+use qraft_editor_gpui::{CodeEditorState as EditorState, EditorTab as EditorTabView};
 use crate::i18n::{self, Lang};
 use crate::logic::json_entity::{self, EntityLanguage};
 use crate::logic::json_formats::{self, DataFormat};
@@ -3555,26 +3555,27 @@ where
     })
 }
 
-/// 文档 `Tab` 栏：固定项恒排最前；点击切换，× 一律走关闭确认，右键重命名/固定/关闭。
-///
-/// 视觉对齐 Tauri 的 `VSCode` 风格全高 `Tab`：28px 热区、右分隔线、激活态底部
-/// 3px 主色条，不再使用胶囊圆角背景。
+/// 文档 `Tab` 栏：统一使用 `qraft_editor_gpui::EditorTab`（与文本编辑器同款
+/// `RSCode` 标签样式与交互）；固定项恒排最前，点击切换，关闭走确认，右键重命名/固定/关闭。
 fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
     let theme = cx.theme();
     let bar = div()
         .flex_shrink_0()
         .flex()
-        .items_stretch()
-        .h(px(28.))
+        .items_center()
+        .h(px(32.))
         .border_b_1()
         .border_color(theme.border)
-        .bg(theme.title_bar);
+        .bg(theme.secondary);
     let mut scroll = div()
         .id("json-tab-scroll")
         .flex()
         .flex_1()
         .min_w_0()
-        .items_stretch()
+        .items_center()
+        .gap(px(1.))
+        .px(px(1.))
+        .h_full()
         .overflow_x_scroll()
         .track_scroll(&view.tabs_scroll);
     let order = view.display_order();
@@ -3584,120 +3585,66 @@ fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyE
         let entity = cx.entity();
         let rename_id = tab.id.clone();
         let pin_id = tab.id.clone();
-        let close_id = tab.id.clone();
+        let menu_close_id = tab.id.clone();
         let rename_label = i18n::t(lang, "tools.json_formatter.rename").to_string();
         let pin_label = i18n::t(lang, "tools.json_formatter.pin").to_string();
         let close_label = i18n::t(lang, "tools.json_formatter.close").to_string();
         let pinned = tab.pinned;
-        let hover_bg = theme.accent;
-        let text_color = if active {
-            theme.foreground
-        } else {
-            theme.muted_foreground
-        };
-        let bar_bg = if active {
-            theme.primary
-        } else {
-            gpui::transparent_black()
-        };
-        scroll = scroll.child(
-            div()
-                .id(gpui::SharedString::from(format!("json-tab-{index}")))
-                .flex_shrink_0()
-                .flex()
-                .flex_col()
-                .h_full()
-                .min_w(px(120.))
-                .max_w(px(208.))
-                .border_r_1()
-                .border_color(theme.border)
-                .cursor_pointer()
-                .bg(if active {
-                    theme.background
-                } else {
-                    theme.title_bar
-                })
-                .when(!active, |this| this.hover(move |style| style.bg(hover_bg)))
-                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        view.select_tab(index, window, cx);
-                    }
-                }))
-                .on_mouse_down(
-                    MouseButton::Middle,
-                    cx.listener(move |this: &mut ToolView, _, window, cx| {
-                        if let Some(view) = this.json_formatter_mut() {
-                            view.close_tab(index, lang, window, cx);
-                        }
-                    }),
-                )
-                .context_menu(crate::ui::gated_context_menu(
-                    move |mut menu, _window, _cx| {
-                    let rename_id = rename_id.clone();
-                    let pin_id = pin_id.clone();
-                    let close_id = close_id.clone();
-                    menu = menu
-                        .item(doc_menu_item(
-                            rename_label.clone(),
-                            entity.clone(),
-                            move |view, window, cx| view.open_rename(&rename_id, window, cx),
-                        ))
-                        .item(
-                            doc_menu_item(pin_label.clone(), entity.clone(), {
-                                move |view, _window, cx| view.toggle_pin_doc(&pin_id, cx)
-                            })
-                            .checked(pinned),
-                        )
-                        .separator()
-                        .item(doc_menu_item(close_label.clone(), entity.clone(), {
-                            move |view, window, cx| {
-                                if let Some(index) =
-                                    view.tabs.iter().position(|tab| tab.id == close_id)
-                                {
-                                    view.close_tab(index, i18n::current(), window, cx);
-                                }
+        let item = EditorTabView::new(
+            format!("json-tab-{index}"),
+            tab.title.clone(),
+        )
+        .close_id(format!("json-tab-close-{index}"))
+        .icon(crate::ui::icon_path("file-braces"))
+        .active(active)
+        .pinned(pinned)
+        .on_select(cx.listener(move |this: &mut ToolView, _, window, cx| {
+            if let Some(view) = this.json_formatter_mut() {
+                view.select_tab(index, window, cx);
+            }
+        }))
+        .on_middle_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+            if let Some(view) = this.json_formatter_mut() {
+                view.close_tab(index, lang, window, cx);
+            }
+        }))
+        .on_close(cx.listener(move |this: &mut ToolView, _, window, cx| {
+            if let Some(view) = this.json_formatter_mut() {
+                view.close_tab(index, lang, window, cx);
+            }
+        }))
+        .render(cx)
+        .context_menu(crate::ui::gated_context_menu(
+            move |mut menu, _window, _cx| {
+                let rename_id = rename_id.clone();
+                let pin_id = pin_id.clone();
+                let menu_close_id = menu_close_id.clone();
+                menu = menu
+                    .item(doc_menu_item(
+                        rename_label.clone(),
+                        entity.clone(),
+                        move |view, window, cx| view.open_rename(&rename_id, window, cx),
+                    ))
+                    .item(
+                        doc_menu_item(pin_label.clone(), entity.clone(), {
+                            move |view, _window, cx| view.toggle_pin_doc(&pin_id, cx)
+                        })
+                        .checked(pinned),
+                    )
+                    .separator()
+                    .item(doc_menu_item(close_label.clone(), entity.clone(), {
+                        move |view, window, cx| {
+                            if let Some(index) =
+                                view.tabs.iter().position(|tab| tab.id == menu_close_id)
+                            {
+                                view.close_tab(index, i18n::current(), window, cx);
                             }
-                        }));
-                    menu
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .items_center()
-                        .gap(px(6.))
-                        .px(px(12.))
-                        .children(pinned.then(|| menu_icon("pin", theme.primary)))
-                        .child(
-                            div()
-                                .min_w(px(0.))
-                                .flex_1()
-                                .truncate()
-                                .text_size(gpui::rems(12.0 / 15.0))
-                                .text_color(text_color)
-                                .child(tab.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .id(gpui::SharedString::from(format!("json-tab-close-{index}")))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(px(16.))
-                                .rounded(px(6.))
-                                .text_size(gpui::rems(12.0 / 15.0))
-                                .hover(move |style| style.bg(theme.accent))
-                                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
-                                    cx.stop_propagation();
-                                    if let Some(view) = this.json_formatter_mut() {
-                                        view.close_tab(index, lang, window, cx);
-                                    }
-                                }))
-                                .child("×"),
-                        ),
-                )
-                .child(div().h(px(3.)).w_full().flex_shrink_0().bg(bar_bg)),
-        );
+                        }
+                    }));
+                menu
+            },
+        ));
+        scroll = scroll.child(item);
     }
     bar.child(scroll).child(
         div()
@@ -3706,7 +3653,7 @@ fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyE
             .flex()
             .items_center()
             .justify_center()
-            .w(px(28.))
+            .w(px(30.))
             .h_full()
             .cursor_pointer()
             .hover(move |style| style.bg(theme.accent))

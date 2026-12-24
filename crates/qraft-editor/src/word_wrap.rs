@@ -163,7 +163,7 @@ pub fn expand_tabs(line: &str, tab_size: usize) -> String {
             column += spaces;
         } else {
             out.push(ch);
-            column += 1;
+            column += char_width(ch, column, tab_size);
         }
     }
     out
@@ -195,6 +195,10 @@ mod tests {
         assert_eq!(expand_tabs("a\tb", 4), "a   b");
         assert_eq!(visible_column("a\tb", 2, 4), 4);
         assert_eq!(column_at_visible("a\tb", 3, 4), 2);
+        // 全角字符占两列，后续 Tab 对齐到下一个制表位。
+        assert_eq!(expand_tabs("汉\tb", 4), "汉  b");
+        assert_eq!(visible_column("汉a", 2, 4), 3);
+        assert_eq!(column_at_visible("汉a", 2, 4), 1);
     }
 
     #[test]
