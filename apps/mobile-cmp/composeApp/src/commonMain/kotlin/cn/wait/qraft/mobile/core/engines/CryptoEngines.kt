@@ -348,11 +348,12 @@ object JwtEngine {
         val alg = algorithm.uppercase()
         val payloadElement = runCatching { json.parseToJsonElement(payloadJson) }.getOrElse { error("Payload 不是合法 JSON") }
         require(payloadElement is kotlinx.serialization.json.JsonObject) { "Payload 必须是 JSON 对象" }
-        require(alg in hmacAlgorithms || alg.startsWith("RS") || alg.startsWith("ES")) {
+        require(alg in hmacAlgorithms || alg.startsWith("RS") || alg.startsWith("ES") || alg == "EDDSA") {
             "不支持的 JWT 算法：$algorithm"
         }
+        val headerAlg = if (alg == "EDDSA") "EdDSA" else alg
         val header = Base64Codec.encode(
-            "{\"alg\":\"$alg\",\"typ\":\"JWT\"}".encodeToByteArray(),
+            "{\"alg\":\"$headerAlg\",\"typ\":\"JWT\"}".encodeToByteArray(),
             urlSafe = true,
             padding = false,
         )
@@ -388,7 +389,7 @@ object JwtEngine {
                     )
                     OtpEngine.verify(expected, parts[2])
                 }
-                alg.startsWith("RS") || alg.startsWith("ES") -> PlatformCrypto.verifyJwt(
+                alg == "EDDSA" || alg.startsWith("RS") || alg.startsWith("ES") -> PlatformCrypto.verifyJwt(
                     alg,
                     secret,
                     signingInput,

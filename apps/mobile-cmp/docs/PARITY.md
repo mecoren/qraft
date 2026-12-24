@@ -13,7 +13,7 @@
 | public_key_decoder | ✅ | X.509 SPKI、PKCS#8、PKCS#1 RSA、EC SEC1、口令加密 PKCS#8 与传统加密 PEM 私钥 | 不含 RSA 模数/指数展开与椭圆曲线点十六进制详情 |
 | gzip_codec | ✅ | 文本 ↔ GZip(Base64) | 不含文件压缩/保存流程 |
 | html_codec | ✅ | 命名/数字实体编解码；支持“非 ASCII 转十六进制实体”档位 | 实体表较桌面端精简 |
-| jwt_parser | ✅ | 解码、HS256/384/512 与 RS256/384/512、ES256/384/512 签名/校验（PEM 密钥、ECDSA DER↔R‖S）、alg 严格检查与 iat/nbf/exp 状态 | 不含 EdDSA（Ed25519/Ed448） |
+| jwt_parser | ✅ | 解码、HS256/384/512、RS256/384/512、ES256/384/512、EdDSA（Ed25519/Ed448）签名/校验（PEM 密钥、ECDSA DER↔R‖S），alg 严格检查与 iat/nbf/exp 状态 | — |
 | basic_auth_generator | ✅ | 生成/解码 Authorization，大小写不敏感前缀与原始 `user:pass` 兼容 | — |
 | aes_crypto | ✅ | AES-256-GCM + PBKDF2-HMAC-SHA256 / 原始密钥；与桌面 WebCrypto 信封互通 | — |
 
@@ -33,7 +33,7 @@
 
 | 工具 | 状态 | 移动端实现 | 差异 |
 | --- | --- | --- | --- |
-| hash_calculator | ✅ | MD5/SHA-1/256/384/512/CRC32，大小写一致 | 不含文件哈希与 BLAKE3 |
+| hash_calculator | ✅ | MD5/SHA-1/256/384/512/BLAKE3/CRC32，大小写一致 | 不含文件哈希 |
 | hmac_generator | ✅ | SHA-1/224/256/384/512，Hex（可选大写）/Base64/Base64URL 输出 | — |
 | lorem_ipsum | ✅ | 段落/句数/经典开头 | — |
 | password_generator | ✅ | 长度、字符集、排除易混淆、按实际字符集计算强度，选项变化自动刷新 | — |

@@ -133,6 +133,7 @@ private val errorTranslations = mapOf(
     "TOML 格式化失败" to "TOML formatting failed",
     "哈希计算失败" to "Hash calculation failed",
     "HMAC 计算失败" to "HMAC calculation failed",
+    "输出长度不能为负数" to "Output length must not be negative",
     "OTP 生成失败" to "OTP generation failed",
     "JWT 处理失败" to "JWT processing failed",
     "证书解析失败" to "Certificate parsing failed",

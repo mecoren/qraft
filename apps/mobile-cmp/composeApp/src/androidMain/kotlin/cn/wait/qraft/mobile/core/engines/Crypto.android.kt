@@ -166,7 +166,7 @@ actual object PlatformCrypto {
     actual fun signJwt(algorithm: String, keyPem: String, data: ByteArray): ByteArray {
         val alg = algorithm.uppercase()
         val privateKey = parsePrivateKeyObject(keyPem)
-        val signer = java.security.Signature.getInstance(jwtSignatureAlgorithm(alg), bcProvider)
+        val signer = java.security.Signature.getInstance(jwtSignatureAlgorithm(alg, privateKey.algorithm), bcProvider)
         signer.initSign(privateKey)
         signer.update(data)
         val signature = signer.sign()
@@ -176,7 +176,7 @@ actual object PlatformCrypto {
     actual fun verifyJwt(algorithm: String, keyPem: String, data: ByteArray, signature: ByteArray): Boolean {
         val alg = algorithm.uppercase()
         val publicKey = parsePublicKeyObject(keyPem)
-        val verifier = java.security.Signature.getInstance(jwtSignatureAlgorithm(alg), bcProvider)
+        val verifier = java.security.Signature.getInstance(jwtSignatureAlgorithm(alg, publicKey.algorithm), bcProvider)
         verifier.initVerify(publicKey)
         verifier.update(data)
         val bytes = if (alg.startsWith("ES")) {
@@ -187,13 +187,14 @@ actual object PlatformCrypto {
         return runCatching { verifier.verify(bytes) }.getOrDefault(false)
     }
 
-    private fun jwtSignatureAlgorithm(alg: String): String = when (alg) {
+    private fun jwtSignatureAlgorithm(alg: String, keyAlgorithm: String = ""): String = when (alg) {
         "RS256" -> "SHA256withRSA"
         "RS384" -> "SHA384withRSA"
         "RS512" -> "SHA512withRSA"
         "ES256" -> "SHA256withECDSA"
         "ES384" -> "SHA384withECDSA"
         "ES512" -> "SHA512withECDSA"
+        "EDDSA" -> if (keyAlgorithm.uppercase().contains("448")) "Ed448" else "Ed25519"
         else -> error("不支持的 JWT 算法：$alg")
     }
 
@@ -452,6 +453,10 @@ actual object PlatformCrypto {
         is java.security.interfaces.RSAPrivateKey -> key.modulus.bitLength()
         is java.security.interfaces.ECPublicKey -> key.params.order.bitLength()
         is java.security.interfaces.ECPrivateKey -> key.params.order.bitLength()
-        else -> key.encoded?.size?.times(8) ?: 0
+        else -> when (key.algorithm.uppercase()) {
+            "ED25519" -> 256
+            "ED448" -> 456
+            else -> key.encoded?.size?.times(8) ?: 0
+        }
     }
 }

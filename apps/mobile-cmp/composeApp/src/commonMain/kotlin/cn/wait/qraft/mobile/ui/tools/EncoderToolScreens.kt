@@ -173,7 +173,7 @@ fun JwtToolScreen() {
     var secret by remember { mutableStateOf("") }
     var verify by remember { mutableStateOf(true) }
     var algorithm by remember { mutableStateOf(0) }
-    val algorithms = listOf("HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "ES256", "ES384", "ES512")
+    val algorithms = listOf("HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "EdDSA")
     val output = remember(input, secret, direction, verify, algorithm) {
         runCatching {
             if (direction == 0) {

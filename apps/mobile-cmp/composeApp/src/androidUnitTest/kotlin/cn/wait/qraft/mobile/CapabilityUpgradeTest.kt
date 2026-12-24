@@ -8,6 +8,7 @@ import cn.wait.qraft.mobile.core.engines.JsonTools
 import cn.wait.qraft.mobile.core.engines.JwtEngine
 import cn.wait.qraft.mobile.core.engines.NumberBaseConverter
 import cn.wait.qraft.mobile.core.engines.OtpEngine
+import cn.wait.qraft.mobile.core.engines.PlatformCrypto
 import cn.wait.qraft.mobile.core.engines.PngOptimizer
 import cn.wait.qraft.mobile.core.engines.RegexCodegen
 import cn.wait.qraft.mobile.core.engines.RegexSupport
@@ -88,6 +89,37 @@ class CapabilityUpgradeTest {
         assertTrue(JwtEngine.verify(esToken, ecPublic))
         assertFalse(JwtEngine.verify(esToken, pem("PUBLIC KEY", rsa.public.encoded)))
         assertTrue(runCatching { JwtEngine.encode(payload, "not a pem", "RS256") }.isFailure)
+    }
+
+    @Test
+    fun jwtSupportsEddsaKeysAndRfc8037Vector() {
+        val payload = """{"sub":"qraft"}"""
+        if (java.security.Security.getProvider("BC") == null) {
+            java.security.Security.addProvider(org.bouncycastle.jce.provider.BouncyCastleProvider())
+        }
+        val ed = KeyPairGenerator.getInstance("Ed25519", "BC").generateKeyPair()
+        val edPrivate = pem("PRIVATE KEY", ed.private.encoded)
+        val edPublic = pem("PUBLIC KEY", ed.public.encoded)
+        val token = JwtEngine.encode(payload, edPrivate, "EdDSA")
+        val header = Base64Codec.decode(token.split('.')[0], urlSafe = true).decodeToString()
+        assertTrue(header.contains("\"alg\":\"EdDSA\""))
+        assertEquals(64, Base64Codec.decode(token.split('.')[2], urlSafe = true).size)
+        assertTrue(JwtEngine.verify(token, edPublic))
+        assertFalse(JwtEngine.verify(token, pem("PUBLIC KEY", generateEcKeyPair().public.encoded)))
+        val parts = token.split('.')
+        assertFalse(JwtEngine.verify(parts[0] + "." + parts[1] + ".AAAA", edPublic))
+
+        val rfcPublicDer = hex("302a300506032b6570032100") +
+            Base64Codec.decode("11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo", urlSafe = true)
+        val rfcPublic = pem("PUBLIC KEY", rfcPublicDer)
+        val rfcToken = "eyJhbGciOiJFZERTQSJ9.RXhhbXBsZSBvZiBFZDI1NTE5IHNpZ25pbmc." +
+            "hgyY0il_MGCjP0JzlnLWG1PPOt7-09PGcvMg3AIbQR6dWbhijcNR4ki4iylGjg5BhVsPt9g7sVvpAr_MuM0KAg"
+        assertTrue(JwtEngine.verify(rfcToken, rfcPublic))
+        val rfcParts = rfcToken.split('.')
+        assertFalse(JwtEngine.verify(rfcParts[0] + "." + rfcParts[1] + ".AAAA", rfcPublic))
+        val edKeyInfo = PlatformCrypto.parsePemKey(edPublic)
+        assertEquals("ED25519", edKeyInfo.algorithm)
+        assertEquals(256, edKeyInfo.keySize)
     }
 
     @Test
@@ -213,4 +245,7 @@ class CapabilityUpgradeTest {
         val body = Base64.getMimeEncoder(64, "\n".encodeToByteArray()).encodeToString(der)
         return "-----BEGIN $label-----\n$body\n-----END $label-----"
     }
+
+    private fun hex(text: String): ByteArray =
+        ByteArray(text.length / 2) { index -> text.substring(index * 2, index * 2 + 2).toInt(16).toByte() }
 }

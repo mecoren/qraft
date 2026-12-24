@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.wait.qraft.mobile.core.engines.Blake3
 import cn.wait.qraft.mobile.core.engines.IdEngine
 import cn.wait.qraft.mobile.core.engines.LoremEngine
 import cn.wait.qraft.mobile.core.engines.OtpAuthUri
@@ -47,7 +48,8 @@ fun HashToolScreen() {
             algorithms.map { algorithm ->
                 val hex = bytesToHex(PlatformCrypto.digest(algorithm, data))
                 algorithm to if (uppercase) hex.uppercase() else hex
-            } + ("CRC32" to crc32Hex(input).let { if (uppercase) it.uppercase() else it })
+            } + ("BLAKE3" to Blake3.hashHex(input, uppercase)) +
+                ("CRC32" to crc32Hex(input).let { if (uppercase) it.uppercase() else it })
         }
     }
     ToolConfig {
