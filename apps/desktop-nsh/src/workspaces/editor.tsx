@@ -960,31 +960,37 @@ async function reloadEditorDoc(id: number): Promise<void> {
   }
 }
 
-/** 检查当前激活文件是否被外部修改；有路径且 mtime 变化时提示。 */
+/** 检查所有已存盘标签是否被外部修改（当前标签优先；发现首个变更即提示）。 */
 export async function checkExternalChange(): Promise<void> {
   const state = editorState();
   if (state.conflict) return;
-  const doc = state.docs.find((item) => item.id === state.active);
-  if (!doc?.path || doc.mtimeMs <= 0 || doc.largeFile) return;
-  try {
-    const stat = await api.request<{ exists: boolean; mtimeMs: number; bytes: number }>(
-      "files.stat",
-      { path: doc.path },
-    );
-    if (!stat.exists) return;
-    if (stat.mtimeMs !== doc.mtimeMs) {
-      if (
-        state.externalDismissed?.id === doc.id &&
-        state.externalDismissed.mtimeMs === stat.mtimeMs
-      ) {
+  const ordered = [
+    ...state.docs.filter((item) => item.id === state.active),
+    ...state.docs.filter((item) => item.id !== state.active),
+  ];
+  for (const doc of ordered) {
+    if (!doc.path || doc.mtimeMs <= 0 || doc.largeFile) continue;
+    try {
+      const stat = await api.request<{ exists: boolean; mtimeMs: number; bytes: number }>(
+        "files.stat",
+        { path: doc.path },
+      );
+      if (!stat.exists) continue;
+      if (stat.mtimeMs !== doc.mtimeMs) {
+        if (
+          state.externalDismissed?.id === doc.id &&
+          state.externalDismissed.mtimeMs === stat.mtimeMs
+        ) {
+          continue;
+        }
+        patch({
+          conflict: { id: doc.id, mode: "external", diskMtimeMs: stat.mtimeMs },
+        });
         return;
       }
-      patch({
-        conflict: { id: doc.id, mode: "external", diskMtimeMs: stat.mtimeMs },
-      });
+    } catch {
+      /* 外部变更检查失败不阻塞编辑 */
     }
-  } catch {
-    /* 外部变更检查失败不阻塞编辑 */
   }
 }
 
@@ -2274,6 +2280,17 @@ export function shortcutEditorNavigateForward(): void {
   void revealEditLocation(target);
 }
 
+/** 标题栏 File 菜单可用状态（与 Tauri 一致：无文档/大文件只读时禁用保存与关闭）。 */
+export function editorMenuState(): { hasDoc: boolean; canSave: boolean; canSaveAll: boolean } {
+  const docs = editorState().docs;
+  const active = docs.find((doc) => doc.id === editorState().active);
+  return {
+    hasDoc: docs.length > 0,
+    canSave: Boolean(active && !active.largeFile && (isDirty(active) || !active.path)),
+    canSaveAll: docs.some((doc) => isDirty(doc) && !doc.largeFile),
+  };
+}
+
 /** 全局快捷键：保存全部脏标签（未命名标签逐个走另存为）。 */
 export function shortcutEditorSaveAll(): void {
   void saveAllEditorTabs();
@@ -3174,6 +3191,21 @@ function EditorSidebar() {
           icon="diff"
           onPress={openTabCompare}
           testID="editor-compare-run"
+          class="h-[22px] px-1"
+        />
+        <View class="flex-1" />
+        <ActionButton
+          icon="save"
+          accessibilityLabel={pick("全部保存", "Save all")}
+          onPress={shortcutEditorSaveAll}
+          testID="editor-save-all"
+          class="h-[22px] px-1"
+        />
+        <ActionButton
+          icon="x"
+          accessibilityLabel={pick("全部关闭", "Close all")}
+          onPress={shortcutEditorCloseAll}
+          testID="editor-close-all"
           class="h-[22px] px-1"
         />
       </View>
