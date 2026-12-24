@@ -4,6 +4,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 
+private val BlockScalarIndicatorPattern = Regex("[|>][+-]?([0-9])")
+private val BlockScalarHeaderPattern = Regex("^[|>](?:[+-]?[1-9]?|[1-9]?[+-])$")
+
 /**
  * 文档级 YAML 格式化器（YAML 1.2 常用子集）：
  * 保留注释、锚点/别名、标签、块标量（`|` / `>`）、流式集合与多文档（`---` / `...`）；
@@ -667,7 +670,7 @@ private object YamlCodec {
 
         private fun parseBlockScalar(header: String, parentIndent: Int, lineNumber: Int): YBlockScalar {
             var baseIndent: Int? = null
-            val digit = Regex("[|>][+-]?([0-9])").find(header)?.groupValues?.get(1)?.toIntOrNull()
+            val digit = BlockScalarIndicatorPattern.find(header)?.groupValues?.get(1)?.toIntOrNull()
             val collected = mutableListOf<SrcLine>()
             while (pos < lines.size) {
                 val line = lines[pos]
@@ -812,7 +815,7 @@ private object YamlCodec {
         }
 
         private fun isBlockScalarHeader(text: String): Boolean =
-            Regex("^[|>](?:[+-]?[1-9]?|[1-9]?[+-])$").matches(text.trim())
+            BlockScalarHeaderPattern.matches(text.trim())
 
         private fun validateScalar(text: String, lineNumber: Int) {
             val trimmed = text.trim()

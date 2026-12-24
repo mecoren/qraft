@@ -26,6 +26,10 @@ enum class JsonSortMode(val zh: String, val en: String) {
 object JsonTools {
     // 严格解析对齐桌面端 JSON.parse：裸键、单引号等语法错误交由显式「修复」处理。
     private val json = Json
+    private val hexValuePattern = Regex("0x[0-9a-fA-F]+|[0-9a-fA-F]{2,}")
+    private val naturalChunkPattern = Regex("\\d+|\\D+")
+    private val tomlAssignPattern = Regex("^[\\w.-]+\\s*=")
+    private val yamlEntryPattern = Regex("^[\\w.-]+\\s*:\\s")
 
     fun parse(text: String): JsonElement {
         require(text.isNotBlank()) { "JSON 不能为空" }
@@ -92,13 +96,13 @@ object JsonTools {
     }
 
     private fun hexValueOf(key: String): Long? {
-        val match = Regex("0x[0-9a-fA-F]+|[0-9a-fA-F]{2,}").find(key) ?: return null
+        val match = hexValuePattern.find(key) ?: return null
         return match.value.removePrefix("0x").removePrefix("0X").toLongOrNull(16)
     }
 
     private fun naturalCompare(a: String, b: String): Int {
-        val sa = Regex("\\d+|\\D+").findAll(a).map { it.value }.toList()
-        val sb = Regex("\\d+|\\D+").findAll(b).map { it.value }.toList()
+        val sa = naturalChunkPattern.findAll(a).map { it.value }.toList()
+        val sb = naturalChunkPattern.findAll(b).map { it.value }.toList()
         val len = minOf(sa.size, sb.size)
         for (i in 0 until len) {
             val x = sa[i]
@@ -155,7 +159,7 @@ object JsonTools {
         }
         if (looksJson) return "json"
         if (lines.any { it.startsWith("[") && it.endsWith("]") } &&
-            lines.any { Regex("^[\\w.-]+\\s*=").containsMatchIn(it) }
+            lines.any { tomlAssignPattern.containsMatchIn(it) }
         ) {
             return "toml"
         }
@@ -165,7 +169,7 @@ object JsonTools {
                 if (counts.distinct().size == 1) return if (delimiter == '\t') "tsv" else "csv"
             }
         }
-        if (lines.any { Regex("^[\\w.-]+\\s*:\\s").containsMatchIn(it) || it.startsWith("- ") }) return "yaml"
+        if (lines.any { yamlEntryPattern.containsMatchIn(it) || it.startsWith("- ") }) return "yaml"
         return "text"
     }
 

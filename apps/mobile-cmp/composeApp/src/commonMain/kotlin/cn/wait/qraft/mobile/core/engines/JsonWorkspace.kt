@@ -896,6 +896,9 @@ object JmespathEngine {
 
 /** JSON → YAML / XML / TOML / JSON5 / Properties / URL 参数（与桌面端 json-formats.ts 同口径）。 */
 object JsonFormatConverters {
+    private val invalidXmlTagCharPattern = Regex("[^A-Za-z0-9_.-]")
+    private val tomlBareKeyPattern = Regex("[A-Za-z0-9_-]+")
+    private val json5BareKeyPattern = Regex("[A-Za-z_$][A-Za-z0-9_$]*")
     private val pretty = Json {
         prettyPrint = true
         prettyPrintIndent = "  "
@@ -1032,7 +1035,7 @@ object JsonFormatConverters {
     }
 
     private fun xmlTagName(key: String): String {
-        val cleaned = key.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+        val cleaned = invalidXmlTagCharPattern.replace(key, "_")
         if (cleaned.isEmpty() || cleaned.first().let { it.isDigit() || it == '.' || it == '-' }) {
             val prefixed = "_$cleaned"
             val trimmed = prefixed.trimStart('_', '.', '-')
@@ -1057,7 +1060,7 @@ object JsonFormatConverters {
     }
 
     private fun tomlKey(key: String): String =
-        if (Regex("[A-Za-z0-9_-]+").matches(key)) key else quoteJson(key)
+        if (tomlBareKeyPattern.matches(key)) key else quoteJson(key)
 
     private fun tomlScalar(value: JsonElement): String = when (value) {
         JsonNull -> "\"\""
@@ -1122,7 +1125,7 @@ object JsonFormatConverters {
     fun toJson5(value: JsonElement): String = json5Value(value, 0)
 
     private fun json5Key(key: String): String =
-        if (Regex("[A-Za-z_$][A-Za-z0-9_$]*").matches(key)) key else quoteJson(key)
+        if (json5BareKeyPattern.matches(key)) key else quoteJson(key)
 
     private fun json5Value(value: JsonElement, indent: Int): String {
         val pad = "  ".repeat(indent)

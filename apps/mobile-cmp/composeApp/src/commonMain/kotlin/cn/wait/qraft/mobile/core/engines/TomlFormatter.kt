@@ -5,6 +5,9 @@ package cn.wait.qraft.mobile.core.engines
  * 保留注释/空行/多行字符串/数组换行与表头结构，支持 2/4 空格缩进、键对齐与键排序；
  * 语法错误携带行列位置。
  */
+
+private val TomlBareKeyPattern = Regex("[A-Za-z0-9_-]+")
+
 object TomlFormatter {
     fun format(
         input: String,
@@ -675,7 +678,7 @@ object TomlFormatter {
                     }
                     part
                 } else {
-                    if (!Regex("[A-Za-z0-9_-]+").matches(part)) {
+                    if (!TomlBareKeyPattern.matches(part)) {
                         throw TomlFormatException(lineNumber, 1, "非法键名：$part")
                     }
                     part

@@ -26,9 +26,8 @@ sealed interface MdBlock {
 }
 
 object MarkdownEngine {
-    private val headingPattern = Regex("^#{1,6}\\s+.*")
-    private val orderedPattern = Regex("^\\s*\\d+\\.\\s+.*")
     private val taskPattern = Regex("^\\[([ xX])](?:\\s+(.*))?$")
+    private val mathPlaceholderPattern = Regex("\u0001MATH(\\d+)\u0001")
     private val inlineBold = Regex("\\*\\*(.+?)\\*\\*")
     private val inlineCode = Regex("`([^`]+)`")
     private val inlineItalic = Regex("(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)")
@@ -99,7 +98,7 @@ object MarkdownEngine {
                     blocks.add(MdBlock.Table(headers, rows))
                     continue
                 }
-                line.matches(headingPattern) -> {
+                isHeadingLine(line) -> {
                     flushParagraph()
                     val level = line.takeWhile { it == '#' }.length
                     blocks.add(MdBlock.Heading(level, line.drop(level).trim()))
@@ -129,12 +128,13 @@ object MarkdownEngine {
                     )
                     continue
                 }
-                line.matches(orderedPattern) -> {
+                orderedMarkerLength(line) >= 0 -> {
                     flushParagraph()
                     val items = mutableListOf<String>()
                     val states = mutableListOf<Boolean?>()
-                    while (i < lines.size && lines[i].matches(orderedPattern)) {
-                        addItem(lines[i].trimStart().replaceFirst(Regex("^\\d+\\.\\s+"), ""), items, states)
+                    while (i < lines.size && orderedMarkerLength(lines[i]) >= 0) {
+                        val trimmed = lines[i].trimStart()
+                        addItem(trimmed.substring(orderedMarkerLength(trimmed)), items, states)
                         i++
                     }
                     blocks.add(
@@ -226,7 +226,7 @@ object MarkdownEngine {
         html = html.replace(inlineBold, "<strong>$1</strong>")
         html = html.replace(inlineItalic, "<em>$1</em>")
         html = html.replace(inlineCode, "<code>$1</code>")
-        html = Regex("\u0001MATH(\\d+)\u0001").replace(html) { match ->
+        html = mathPlaceholderPattern.replace(html) { match ->
             val tex = maths[match.groupValues[1].toInt()]
             "<span class=\"math\">${escape(LatexMath.render(tex))}</span>"
         }
@@ -277,8 +277,51 @@ object MarkdownEngine {
         return if (schemeEnd < 0 || (pathEnd in 0 until schemeEnd)) url else null
     }
 
-    private fun escape(text: String): String =
-        text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+    private fun escape(text: String): String {
+        if (text.none { it == '&' || it == '<' || it == '>' || it == '"' }) return text
+        return buildString(text.length + 16) {
+            for (c in text) {
+                when (c) {
+                    '&' -> append("&amp;")
+                    '<' -> append("&lt;")
+                    '>' -> append("&gt;")
+                    '"' -> append("&quot;")
+                    else -> append(c)
+                }
+            }
+        }
+    }
+
+    private fun isHeadingLine(line: String): Boolean {
+        var count = 0
+        while (count < line.length && line[count] == '#') count++
+        return count in 1..6 && count < line.length && line[count].isWhitespace()
+    }
+
+    /** 匹配 `^\s*\d+\.\s+`，返回前缀长度；不匹配返回 -1。 */
+    private fun orderedMarkerLength(line: String): Int {
+        var i = 0
+        while (i < line.length && line[i].isWhitespace()) i++
+        val digitsStart = i
+        while (i < line.length && line[i] in '0'..'9') i++
+        if (i == digitsStart || i >= line.length || line[i] != '.') return -1
+        val wsStart = i + 1
+        var end = wsStart
+        while (end < line.length && line[end].isWhitespace()) end++
+        return if (end > wsStart) end else -1
+    }
+
+    private fun isTableSeparatorCell(cell: String): Boolean {
+        var start = 0
+        var end = cell.length
+        if (start < end && cell[start] == ':') start++
+        if (end > start && cell[end - 1] == ':') end--
+        if (end - start < 3) return false
+        for (i in start until end) {
+            if (cell[i] != '-') return false
+        }
+        return true
+    }
 
     fun annotated(text: String): AnnotatedString = buildAnnotatedString {
         val prepared = transformInlineMath(text) { tex -> LatexMath.render(tex) }
@@ -329,7 +372,7 @@ object MarkdownEngine {
         val headers = splitTableRow(lines[index])
         val separator = splitTableRow(lines[index + 1])
         if (headers.size < 2 || separator.size != headers.size) return false
-        return separator.all { Regex("^:?-{3,}:?$").matches(it) }
+        return separator.all(::isTableSeparatorCell)
     }
 
     private fun splitTableRow(line: String): List<String> {

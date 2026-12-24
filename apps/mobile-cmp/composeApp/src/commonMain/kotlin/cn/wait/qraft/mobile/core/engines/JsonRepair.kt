@@ -24,6 +24,14 @@ object JsonRepair {
     private val strict = Json
     private val fenceRegex = Regex("^```[A-Za-z0-9_-]*\\s*\\r?\\n([\\s\\S]*?)\\r?\\n?```\\s*$")
     private val trailingCommaRegex = Regex(",(\\s*)([}\\]])")
+    private val lineBreakRegex = Regex("\\r?\\n")
+    private val blockCommentRegex = Regex("/\\*[\\s\\S]*?\\*/")
+    private val lineCommentRegex = Regex("//[^\\n]*")
+    private val noneRegex = Regex("\\b(?:None|undefined)\\b")
+    private val trueRegex = Regex("\\bTrue\\b")
+    private val falseRegex = Regex("\\bFalse\\b")
+    private val singleQuotedRegex = Regex("'(?:[^'\\\\\\n]|\\\\.)*'")
+    private val bareKeyRegex = Regex("(?<![A-Za-z0-9_$])([A-Za-z_$][A-Za-z0-9_$]*)(\\s*:)")
     private const val MAX_ROUNDS = 20
 
     private data class Segment(val text: String, val isString: Boolean)
@@ -65,7 +73,7 @@ object JsonRepair {
         }
 
         if (isNdjson(text)) {
-            val lines = text.trim().split(Regex("\\r?\\n")).map { it.trim() }.filter { it.isNotEmpty() }
+            val lines = text.trim().split(lineBreakRegex).map { it.trim() }.filter { it.isNotEmpty() }
             text = lines.joinToString(",", prefix = "[", postfix = "]")
             record("ndjson")
             return RepairResult(text, parses(text), mergeActions(actions))
@@ -148,7 +156,7 @@ object JsonRepair {
     }.isSuccess
 
     private fun isNdjson(text: String): Boolean {
-        val lines = text.trim().split(Regex("\\r?\\n")).map { it.trim() }.filter { it.isNotEmpty() }
+        val lines = text.trim().split(lineBreakRegex).map { it.trim() }.filter { it.isNotEmpty() }
         if (lines.size < 2) return false
         return lines.all { line -> runCatching { strict.parseToJsonElement(line) }.isSuccess }
     }
@@ -206,15 +214,15 @@ object JsonRepair {
         }
 
     private fun stripComments(text: String): String = mapCode(text) { code ->
-        var out = code.replace(Regex("/\\*[\\s\\S]*?\\*/"), " ")
-        out = out.replace(Regex("//[^\\n]*"), "")
+        var out = blockCommentRegex.replace(code, " ")
+        out = lineCommentRegex.replace(out, "")
         out
     }
 
     private fun replaceConstants(text: String): String = mapCode(text) { code ->
-        code.replace(Regex("\\b(?:None|undefined)\\b"), "null")
-            .replace(Regex("\\bTrue\\b"), "true")
-            .replace(Regex("\\bFalse\\b"), "false")
+        noneRegex.replace(code, "null")
+            .let { trueRegex.replace(it, "true") }
+            .let { falseRegex.replace(it, "false") }
     }
 
     private fun decodeSingleQuoted(inner: String): String = buildString {
@@ -256,7 +264,7 @@ object JsonRepair {
     }
 
     private fun requoteSingles(text: String): String = mapCode(text, singleAsString = false) { code ->
-        Regex("'(?:[^'\\\\\\n]|\\\\.)*'").replace(code) { match ->
+        singleQuotedRegex.replace(code) { match ->
             val raw = match.value
             val inner = raw.substring(1, raw.length - 1)
             JsonPrimitive(decodeSingleQuoted(inner)).toString()
@@ -264,7 +272,7 @@ object JsonRepair {
     }
 
     private fun quoteBareKeys(text: String): String = mapCode(text) { code ->
-        Regex("(?<![A-Za-z0-9_$])([A-Za-z_$][A-Za-z0-9_$]*)(\\s*:)").replace(code) { match ->
+        bareKeyRegex.replace(code) { match ->
             val (key, suffix) = match.destructured
             JsonPrimitive(key).toString() + suffix
         }

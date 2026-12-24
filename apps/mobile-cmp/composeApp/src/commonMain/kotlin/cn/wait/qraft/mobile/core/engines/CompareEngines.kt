@@ -17,6 +17,7 @@ data class DiffLine(
 
 object DiffEngine {
     private const val MAX_DP_CELLS = 2_500_000
+    private val whitespaceRun = Regex("\\s+")
 
     fun diffLines(
         oldText: String,
@@ -24,54 +25,74 @@ object DiffEngine {
         ignoreCase: Boolean = false,
         ignoreWhitespace: Boolean = false,
     ): List<DiffLine> {
+        val normalizeNeeded = ignoreCase || ignoreWhitespace
         fun normalize(line: String): String {
             var value = line
-            if (ignoreWhitespace) value = value.trim().replace(Regex("\\s+"), " ")
+            if (ignoreWhitespace) value = whitespaceRun.replace(value.trim(), " ")
             if (ignoreCase) value = value.lowercase()
             return value
         }
         val oldLines = oldText.lines()
         val newLines = newText.lines()
-        if (oldLines.size.toLong() * newLines.size > MAX_DP_CELLS) {
-            return annotateWordSpans(fallback(oldLines, newLines), ignoreCase, ignoreWhitespace)
-        }
-        val a = oldLines.map(::normalize)
-        val b = newLines.map(::normalize)
+        val a = if (normalizeNeeded) oldLines.map(::normalize) else oldLines
+        val b = if (normalizeNeeded) newLines.map(::normalize) else newLines
         val n = a.size
         val m = b.size
-        val dp = Array(n + 1) { IntArray(m + 1) }
-        for (i in n - 1 downTo 0) {
-            for (j in m - 1 downTo 0) {
-                dp[i][j] = if (a[i] == b[j]) dp[i + 1][j + 1] + 1 else maxOf(dp[i + 1][j], dp[i][j + 1])
+
+        // 先剥离公共前后缀，只对真正变化的中段做 LCS，常见小改动的 DP 规模大幅缩小。
+        var prefix = 0
+        while (prefix < n && prefix < m && a[prefix] == b[prefix]) prefix++
+        var suffix = 0
+        while (suffix < n - prefix && suffix < m - prefix && a[n - 1 - suffix] == b[m - 1 - suffix]) suffix++
+        val midN = n - prefix - suffix
+        val midM = m - prefix - suffix
+        if (midN.toLong() * midM > MAX_DP_CELLS) {
+            return annotateWordSpans(fallback(oldLines, newLines), ignoreCase, ignoreWhitespace)
+        }
+        val dp = Array(midN + 1) { IntArray(midM + 1) }
+        for (i in midN - 1 downTo 0) {
+            val left = a[prefix + i]
+            val row = dp[i]
+            val next = dp[i + 1]
+            for (j in midM - 1 downTo 0) {
+                row[j] = if (left == b[prefix + j]) next[j + 1] + 1 else maxOf(next[j], row[j + 1])
             }
         }
-        val result = mutableListOf<DiffLine>()
+        val result = ArrayList<DiffLine>(n + m)
+        for (k in 0 until prefix) {
+            result.add(DiffLine(DiffKind.Same, oldLines[k], k + 1, k + 1))
+        }
         var i = 0
         var j = 0
-        while (i < n && j < m) {
+        while (i < midN && j < midM) {
             when {
-                a[i] == b[j] -> {
-                    result.add(DiffLine(DiffKind.Same, oldLines[i], i + 1, j + 1))
+                a[prefix + i] == b[prefix + j] -> {
+                    result.add(DiffLine(DiffKind.Same, oldLines[prefix + i], prefix + i + 1, prefix + j + 1))
                     i++
                     j++
                 }
                 dp[i + 1][j] >= dp[i][j + 1] -> {
-                    result.add(DiffLine(DiffKind.Removed, oldLines[i], i + 1, null))
+                    result.add(DiffLine(DiffKind.Removed, oldLines[prefix + i], prefix + i + 1, null))
                     i++
                 }
                 else -> {
-                    result.add(DiffLine(DiffKind.Added, newLines[j], null, j + 1))
+                    result.add(DiffLine(DiffKind.Added, newLines[prefix + j], null, prefix + j + 1))
                     j++
                 }
             }
         }
-        while (i < n) {
-            result.add(DiffLine(DiffKind.Removed, oldLines[i], i + 1, null))
+        while (i < midN) {
+            result.add(DiffLine(DiffKind.Removed, oldLines[prefix + i], prefix + i + 1, null))
             i++
         }
-        while (j < m) {
-            result.add(DiffLine(DiffKind.Added, newLines[j], null, j + 1))
+        while (j < midM) {
+            result.add(DiffLine(DiffKind.Added, newLines[prefix + j], null, prefix + j + 1))
             j++
+        }
+        for (k in 0 until suffix) {
+            val oldIndex = n - suffix + k
+            val newIndex = m - suffix + k
+            result.add(DiffLine(DiffKind.Same, oldLines[oldIndex], oldIndex + 1, newIndex + 1))
         }
         return annotateWordSpans(result, ignoreCase, ignoreWhitespace)
     }
@@ -406,11 +427,19 @@ object ListComparer {
         trim: Boolean = true,
         keepEmpty: Boolean = false,
         sort: Boolean = false,
-    ): ListCompareResult = ListCompareResult(
-        onlyA = compareWithCounts(a, b, ListCompareMode.OnlyA, ignoreCase, trim, keepEmpty, sort).map { it.value },
-        onlyB = compareWithCounts(a, b, ListCompareMode.OnlyB, ignoreCase, trim, keepEmpty, sort).map { it.value },
-        common = compareWithCounts(a, b, ListCompareMode.Intersection, ignoreCase, trim, keepEmpty, sort).map { it.value },
-    )
+    ): ListCompareResult {
+        val left = parse(a, ignoreCase, trim, keepEmpty)
+        val right = parse(b, ignoreCase, trim, keepEmpty)
+        fun rows(keys: List<String>, source: ParsedList): List<String> {
+            val values = keys.map { source.items.getValue(it) }
+            return if (sort) values.sortedBy { it.lowercase() } else values
+        }
+        return ListCompareResult(
+            onlyA = rows(left.order.filter { it !in right.items }, left),
+            onlyB = rows(right.order.filter { it !in left.items }, right),
+            common = rows(left.order.filter { it in right.items }, left),
+        )
+    }
 }
 
 enum class DuplicateMatchMode(val zh: String, val en: String) {
@@ -535,17 +564,20 @@ object DuplicateDetector {
                 )
             }
 
-        val keep = mutableSetOf<Int>()
-        keep.addAll(orphan)
+        val keep = BooleanArray(lines.size)
+        orphan.forEach { keep[it] = true }
         grouped.values.forEach { indices ->
             when {
-                indices.size == 1 -> keep.add(indices.first())
-                uniqMode == UnduplicateMode.KeepFirst -> keep.add(indices.first())
-                uniqMode == UnduplicateMode.KeepLast -> keep.add(indices.last())
+                indices.size == 1 -> keep[indices.first()] = true
+                uniqMode == UnduplicateMode.KeepFirst -> keep[indices.first()] = true
+                uniqMode == UnduplicateMode.KeepLast -> keep[indices.last()] = true
                 else -> Unit
             }
         }
-        val deduped = lines.indices.filter { it in keep }.map { lines[it] }
+        val deduped = ArrayList<String>(lines.size)
+        for (index in lines.indices) {
+            if (keep[index]) deduped.add(lines[index])
+        }
         val counted = grouped.values.sumOf { it.size }
         return DuplicateResult(
             totalLines = lines.size,

@@ -66,25 +66,40 @@ data class MermaidRelationGraph(
 }
 
 object MermaidEngine {
+    private val whitespacePattern = Regex("\\s+")
+    private val pieSlicePattern = Regex("^\"?(.+?)\"?\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)\$")
+    private val stateArrowPattern = Regex(
+        "^(\\[\\*\\]|[A-Za-z0-9_]+)\\s*-->\\s*(\\[\\*\\]|[A-Za-z0-9_]+)(?:\\s*:\\s*(.+))?\$",
+    )
+    private val classArrowPattern = Regex(
+        "^([A-Za-z0-9_]+)\\s*(?:<\\|--|--\\|>|\\*--|--\\*|o--|--o|<--|-->|\\.\\.>|<\\.\\.|\\.\\.\\|>|<\\|\\.\\.|--)\\s*([A-Za-z0-9_]+)(?:\\s*:\\s*(.+))?\$",
+    )
+    private val erArrowPattern = Regex("^([A-Za-z0-9_-]+)\\s+(\\S*--\\S*)\\s+([A-Za-z0-9_-]+)\\s*:\\s*(.+)\$")
+    private val stateAliasPattern = Regex("^state\\s+\"(.+?)\"\\s+as\\s+([A-Za-z0-9_]+)\$")
+    private val classBlockPattern = Regex("^class\\s+([A-Za-z0-9_]+)(?:\\s*\\{\\s*)?\$")
+    private val classMemberPattern = Regex("^([A-Za-z0-9_]+)\\s*:\\s*(.+)\$")
+    private val erEntityPattern = Regex("^([A-Za-z0-9_-]+)\\s*\\{\\s*\$")
+    private val simpleLinkPattern = Regex("^(<-->|<==>|-->|---|==>|===|-\\.->|-\\.-|~~~|--x|--o)(\\|[^|\\n]*\\|)?")
+    private val labeledLinkPattern = Regex("^(--|==|-\\.)\\s+(.+?)\\s+(-->|---|==>|===|\\.->|\\.-)(\\|[^|\\n]*\\|)?")
+    private val participantPattern = Regex("^(?:participant|actor)\\s+([A-Za-z0-9_]+)(?:\\s+as\\s+(.+))?$")
+    private val messagePattern = Regex(
+        "^([A-Za-z0-9_]+)\\s*(-->>|->>|-->|->|--x|-x|--\\)|-\\))\\s*[+-]?\\s*([A-Za-z0-9_]+)\\s*:\\s*(.*)$",
+    )
+    private val notePattern = Regex("^Note\\s+(left of|right of|over)\\s+([^:]+):\\s*(.*)$", RegexOption.IGNORE_CASE)
+
     fun parse(source: String): MermaidDiagram {
         val lines = source.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("%%") }
         if (lines.isEmpty()) return MermaidDiagram.Unsupported("", "图表内容为空")
-        val header = lines.first().split(Regex("\\s+"))
+        val header = lines.first().split(whitespacePattern)
         return when (header.first().lowercase()) {
             "graph", "flowchart" -> MermaidDiagram.Flowchart(
                 parseFlowchart(lines.drop(1), normalizeDirection(header.getOrNull(1))),
             )
             "sequencediagram" -> parseSequence(lines.drop(1))
             "pie" -> parsePie(lines)
-            "statediagram", "statediagram-v2" -> parseRelation("stateDiagram", lines.drop(1), relationArrowRegex = Regex(
-                "^(\\[\\*\\]|[A-Za-z0-9_]+)\\s*-->\\s*(\\[\\*\\]|[A-Za-z0-9_]+)(?:\\s*:\\s*(.+))?\$",
-            ))
-            "classdiagram" -> parseRelation("classDiagram", lines.drop(1), relationArrowRegex = Regex(
-                "^([A-Za-z0-9_]+)\\s*(?:<\\|--|--\\|>|\\*--|--\\*|o--|--o|<--|-->|\\.\\.>|<\\.\\.|\\.\\.\\|>|<\\|\\.\\.|--)\\s*([A-Za-z0-9_]+)(?:\\s*:\\s*(.+))?\$",
-            ))
-            "erdiagram" -> parseRelation("erDiagram", lines.drop(1), relationArrowRegex = Regex(
-                "^([A-Za-z0-9_-]+)\\s+(\\S*--\\S*)\\s+([A-Za-z0-9_-]+)\\s*:\\s*(.+)\$",
-            ))
+            "statediagram", "statediagram-v2" -> parseRelation("stateDiagram", lines.drop(1), relationArrowRegex = stateArrowPattern)
+            "classdiagram" -> parseRelation("classDiagram", lines.drop(1), relationArrowRegex = classArrowPattern)
+            "erdiagram" -> parseRelation("erDiagram", lines.drop(1), relationArrowRegex = erArrowPattern)
             else -> MermaidDiagram.Unsupported(header.first(), "暂不支持 ${header.first()} 图表预览")
         }
     }
@@ -92,7 +107,7 @@ object MermaidEngine {
     private fun parsePie(lines: List<String>): MermaidDiagram {
         var title: String? = null
         val slices = mutableListOf<MermaidPieSlice>()
-        val sliceRegex = Regex("^\"?(.+?)\"?\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)\$")
+        val sliceRegex = pieSlicePattern
         for (line in lines) {
             val lower = line.lowercase()
             when {
@@ -131,9 +146,9 @@ object MermaidEngine {
                 label != null && existing.label == id -> nodes[id] = existing.copy(label = label)
             }
         }
-        val stateAliasRegex = Regex("^state\\s+\"(.+?)\"\\s+as\\s+([A-Za-z0-9_]+)\$")
-        val classBlockRegex = Regex("^class\\s+([A-Za-z0-9_]+)(?:\\s*\\{\\s*)?\$")
-        val erEntityRegex = Regex("^([A-Za-z0-9_-]+)\\s*\\{\\s*\$")
+        val stateAliasRegex = stateAliasPattern
+        val classBlockRegex = classBlockPattern
+        val erEntityRegex = erEntityPattern
         for (line in lines) {
             if (kind == "stateDiagram") {
                 val alias = stateAliasRegex.matchEntire(line)
@@ -148,7 +163,7 @@ object MermaidEngine {
                     ensure(cls.groupValues[1])
                     continue
                 }
-                val member = Regex("^([A-Za-z0-9_]+)\\s*:\\s*(.+)\$").matchEntire(line)
+                val member = classMemberPattern.matchEntire(line)
                 if (member != null && !relationArrowRegex.containsMatchIn(line)) {
                     ensure(member.groupValues[1])
                     continue
@@ -300,15 +315,14 @@ object MermaidEngine {
 
     private fun matchLink(line: String, start: Int): LinkMatch? {
         val rest = line.substring(start)
-        val simple = Regex("^(<-->|<==>|-->|---|==>|===|-\\.->|-\\.-|~~~|--x|--o)(\\|[^|\\n]*\\|)?").find(rest)
+        val simple = simpleLinkPattern.find(rest)
         if (simple != null) {
             val base = simple.groupValues[1]
             val pipeLabel = simple.groupValues[2].takeIf { it.isNotEmpty() }
                 ?.removeSurrounding("|")?.trim()?.takeIf { it.isNotEmpty() }
             return LinkMatch(start, start + simple.value.length, pipeLabel, base.startsWith("-."))
         }
-        val labeled = Regex("^(--|==|-\\.)\\s+(.+?)\\s+(-->|---|==>|===|\\.->|\\.-)(\\|[^|\\n]*\\|)?")
-            .find(rest)
+        val labeled = labeledLinkPattern.find(rest)
         if (labeled != null) {
             val textLabel = labeled.groupValues[2].trim().takeIf { it.isNotEmpty() }
             val pipeLabel = labeled.groupValues[4].takeIf { it.isNotEmpty() }
@@ -386,11 +400,9 @@ object MermaidEngine {
             }
         }
 
-        val participantRegex = Regex("^(?:participant|actor)\\s+([A-Za-z0-9_]+)(?:\\s+as\\s+(.+))?$")
-        val messageRegex = Regex(
-            "^([A-Za-z0-9_]+)\\s*(-->>|->>|-->|->|--x|-x|--\\)|-\\))\\s*[+-]?\\s*([A-Za-z0-9_]+)\\s*:\\s*(.*)$",
-        )
-        val noteRegex = Regex("^Note\\s+(left of|right of|over)\\s+([^:]+):\\s*(.*)$", RegexOption.IGNORE_CASE)
+        val participantRegex = participantPattern
+        val messageRegex = messagePattern
+        val noteRegex = notePattern
         for (line in lines) {
             participantRegex.matchEntire(line)?.let { match ->
                 ensure(match.groupValues[1], match.groupValues[2].trim().removeSurrounding("\""))

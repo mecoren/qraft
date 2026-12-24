@@ -22,6 +22,13 @@ enum class HighlightKind {
 
 data class HighlightToken(val start: Int, val end: Int, val kind: HighlightKind)
 
+private val SqlDetectPattern = Regex("(?m)^\\s*(SELECT|INSERT|UPDATE|DELETE|CREATE)\\b")
+private val KotlinDetectPattern = Regex("(?m)^\\s*(fun|val|var|class|object)\\b")
+private val JsDetectPattern = Regex("(?m)^\\s*(function|const|let|import)\\b")
+private val YamlDetectPattern = Regex("(?m)^[\\w.-]+\\s*:")
+private val JsonLiterals = setOf("true", "false", "null")
+private val YamlLiterals = arrayOf("true", "false", "null", "yes", "no")
+
 object SyntaxHighlighter {
     private val kotlinKeywords = setOf(
         "package", "import", "class", "interface", "object", "fun", "val", "var", "if", "else",
@@ -46,6 +53,9 @@ object SyntaxHighlighter {
         "DEFAULT", "CONSTRAINT", "ASC", "DESC", "TRUE", "FALSE",
     )
 
+    private val sqlKeywordsByIgnoreCaseHash: Map<Int, List<String>> =
+        sqlKeywords.groupBy(::caseInsensitiveHash)
+
     fun detectLanguage(fileName: String, content: String = ""): CodeLanguage {
         val ext = fileName.substringAfterLast('.', "").lowercase()
         val byExt = when (ext) {
@@ -65,10 +75,10 @@ object SyntaxHighlighter {
             trimmed.startsWith("{") || trimmed.startsWith("[") -> CodeLanguage.Json
             trimmed.startsWith("<?xml") || trimmed.startsWith("<") && trimmed.contains(">") -> CodeLanguage.Xml
             trimmed.startsWith("# ") || trimmed.startsWith("## ") -> CodeLanguage.Markdown
-            Regex("(?m)^\\s*(SELECT|INSERT|UPDATE|DELETE|CREATE)\\b").containsMatchIn(content) -> CodeLanguage.Sql
-            Regex("(?m)^\\s*(fun|val|var|class|object)\\b").containsMatchIn(content) -> CodeLanguage.Kotlin
-            Regex("(?m)^\\s*(function|const|let|import)\\b").containsMatchIn(content) -> CodeLanguage.JavaScript
-            Regex("(?m)^[\\w.-]+\\s*:").containsMatchIn(content) -> CodeLanguage.Yaml
+            SqlDetectPattern.containsMatchIn(content) -> CodeLanguage.Sql
+            KotlinDetectPattern.containsMatchIn(content) -> CodeLanguage.Kotlin
+            JsDetectPattern.containsMatchIn(content) -> CodeLanguage.JavaScript
+            YamlDetectPattern.containsMatchIn(content) -> CodeLanguage.Yaml
             else -> CodeLanguage.Plain
         }
     }
@@ -86,7 +96,11 @@ object SyntaxHighlighter {
             CodeLanguage.Sql -> scanCode(text, sqlKeywords, caseInsensitive = true, slashComments = false, sqlComments = true)
             CodeLanguage.Plain -> emptyList()
         }
-        return tokens.sortedBy { it.start }
+        if (tokens.size < 2) return tokens
+        for (i in 1 until tokens.size) {
+            if (tokens[i].start < tokens[i - 1].start) return tokens.sortedBy { it.start }
+        }
+        return tokens
     }
 
     /** 字面量查找（不解释正则），返回出现次数。 */
@@ -106,8 +120,22 @@ object SyntaxHighlighter {
     /** 字面量全部替换，替换串中的 `$` 与反斜杠按普通字符处理。 */
     fun replaceAll(text: String, query: String, replacement: String, ignoreCase: Boolean = false): String {
         if (query.isEmpty()) return text
-        val regex = Regex(Regex.escape(query), if (ignoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet())
-        return regex.replace(text) { replacement }
+        if (ignoreCase) {
+            val regex = Regex(Regex.escape(query), setOf(RegexOption.IGNORE_CASE))
+            return regex.replace(text) { replacement }
+        }
+        val first = text.indexOf(query)
+        if (first < 0) return text
+        val out = StringBuilder(text.length - query.length + replacement.length)
+        var cursor = 0
+        var index = first
+        while (index >= 0) {
+            out.append(text, cursor, index).append(replacement)
+            cursor = index + query.length
+            index = text.indexOf(query, cursor)
+        }
+        out.append(text, cursor, text.length)
+        return out.toString()
     }
 
     private fun scanJson(text: String): List<HighlightToken> {
@@ -146,7 +174,7 @@ object SyntaxHighlighter {
                 c.isLetter() -> {
                     var end = i + 1
                     while (end < text.length && (text[end].isLetterOrDigit() || text[end] == '_')) end++
-                    if (text.substring(i, end) in setOf("true", "false", "null")) {
+                    if (text.substring(i, end) in JsonLiterals) {
                         tokens += HighlightToken(i, end, HighlightKind.Keyword)
                     }
                     i = end
@@ -241,24 +269,47 @@ object SyntaxHighlighter {
                 inFence = !inFence
             } else if (inFence) {
                 if (lineEnd > lineStart) tokens += HighlightToken(lineStart, lineEnd, HighlightKind.CodeBlock)
-            } else if (Regex("^#{1,6}\\s").containsMatchIn(trimmed)) {
+            } else if (isMarkdownHeading(trimmed)) {
                 tokens += HighlightToken(lineStart + indent, lineEnd, HighlightKind.Heading)
             } else if (trimmed.startsWith(">")) {
                 tokens += HighlightToken(lineStart + indent, lineEnd, HighlightKind.Comment)
             } else {
-                val marker = Regex("^(?:[-*+]\\s|\\d+\\.\\s)").find(trimmed)
-                if (marker != null) {
+                val markerEnd = markdownListMarkerEnd(trimmed)
+                if (markerEnd > 0) {
                     val start = lineStart + indent
-                    tokens += HighlightToken(start, start + marker.value.length, HighlightKind.Punctuation)
+                    tokens += HighlightToken(start, start + markerEnd, HighlightKind.Punctuation)
                 }
-                Regex("`[^`]+`").findAll(line).forEach { match ->
-                    tokens += HighlightToken(lineStart + match.range.first, lineStart + match.range.last + 1, HighlightKind.StringLiteral)
+                var search = 0
+                while (search < line.length) {
+                    val open = line.indexOf('`', search)
+                    if (open < 0) break
+                    val close = line.indexOf('`', open + 1)
+                    if (close < 0) break
+                    if (close > open + 1) {
+                        tokens += HighlightToken(lineStart + open, lineStart + close + 1, HighlightKind.StringLiteral)
+                    }
+                    search = close + 1
                 }
             }
             if (lineEnd >= text.length) break
             lineStart = lineEnd + 1
         }
         return tokens
+    }
+
+    private fun isMarkdownHeading(trimmed: String): Boolean {
+        var count = 0
+        while (count < trimmed.length && trimmed[count] == '#') count++
+        return count in 1..6 && count < trimmed.length && trimmed[count].isWhitespace()
+    }
+
+    /** 匹配 `- `/`* `/`+ `/`1. ` 列表标记，返回到标记末尾的长度。 */
+    private fun markdownListMarkerEnd(trimmed: String): Int {
+        if (trimmed.length >= 2 && trimmed[0] in "-*+" && trimmed[1].isWhitespace()) return 2
+        var i = 0
+        while (i < trimmed.length && trimmed[i] in '0'..'9') i++
+        if (i == 0 || i + 1 >= trimmed.length || trimmed[i] != '.' || !trimmed[i + 1].isWhitespace()) return -1
+        return i + 2
     }
 
     private fun scanYamlToml(text: String, toml: Boolean): List<HighlightToken> {
@@ -326,7 +377,7 @@ object SyntaxHighlighter {
                 c.isLetter() -> {
                     var wordEnd = i + 1
                     while (wordEnd < end && (text[wordEnd].isLetterOrDigit() || text[wordEnd] == '_')) wordEnd++
-                    if (text.substring(i, wordEnd).lowercase() in setOf("true", "false", "null", "yes", "no", "~")) {
+                    if (isYamlLiteralAt(text, i, wordEnd)) {
                         tokens += HighlightToken(i, wordEnd, HighlightKind.Keyword)
                     }
                     i = wordEnd
@@ -382,7 +433,7 @@ object SyntaxHighlighter {
                     var end = i + 1
                     while (end < text.length && (text[end].isLetterOrDigit() || text[end] == '_' || text[end] == '$')) end++
                     val word = text.substring(i, end)
-                    val keyword = if (caseInsensitive) word.uppercase() in keywords else word in keywords
+                    val keyword = if (caseInsensitive) isSqlKeyword(word) else word in keywords
                     if (keyword) tokens += HighlightToken(i, end, HighlightKind.Keyword)
                     i = end
                 }
@@ -394,6 +445,40 @@ object SyntaxHighlighter {
             }
         }
         return tokens
+    }
+
+    private fun isYamlLiteralAt(text: String, start: Int, end: Int): Boolean {
+        val length = end - start
+        for (candidate in YamlLiterals) {
+            if (candidate.length != length) continue
+            var matches = true
+            for (offset in 0 until length) {
+                if (!text[start + offset].equals(candidate[offset], ignoreCase = true)) {
+                    matches = false
+                    break
+                }
+            }
+            if (matches) return true
+        }
+        return false
+    }
+
+    private fun isSqlKeyword(word: String): Boolean {
+        val bucket = sqlKeywordsByIgnoreCaseHash[caseInsensitiveHash(word)] ?: return false
+        for (candidate in bucket) {
+            if (candidate.equals(word, ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    /** ASCII 大小写无关的 FNV-1a 哈希，避免为每个单词创建大写副本。 */
+    private fun caseInsensitiveHash(word: String): Int {
+        var hash = -2128831035
+        for (c in word) {
+            val upper = if (c in 'a'..'z') c - 32 else c
+            hash = (hash xor upper.code) * 16777619
+        }
+        return hash
     }
 
     private fun scanQuoted(text: String, start: Int, quote: Char, limit: Int = text.length): Int {

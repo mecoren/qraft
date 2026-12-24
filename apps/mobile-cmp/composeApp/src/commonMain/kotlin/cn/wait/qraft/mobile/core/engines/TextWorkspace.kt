@@ -18,6 +18,9 @@ enum class ExtractPreset(
 data class WordFrequencyRow(val value: String, val count: Int)
 
 object TextWorkspace {
+    private val wordPattern = Regex("\\S+")
+    private val presetPatterns: Map<ExtractPreset, Regex> = ExtractPreset.entries.associateWith { Regex(it.source) }
+
     /**
      * 查找替换：regex 模式支持 `$1` 捕获组模板；非 regex 模式按字面量匹配。
      * 空 pattern 原样返回；非法正则返回 failure 并带可读错误。
@@ -39,7 +42,7 @@ object TextWorkspace {
     fun extract(input: String, preset: ExtractPreset): String {
         if (input.isEmpty()) return ""
         val seen = LinkedHashSet<String>()
-        Regex(preset.source).findAll(input).forEach { match ->
+        presetPatterns.getValue(preset).findAll(input).forEach { match ->
             val raw = match.groupValues.getOrNull(preset.group).orEmpty()
             val value = if (preset == ExtractPreset.Url) {
                 raw.trimEnd('.', ',', ';', ':', '!', '?', ')', ']')
@@ -53,22 +56,15 @@ object TextWorkspace {
 
     /** 词频统计：按空白切分，按次数降序、首次出现顺序升序排列。 */
     fun wordFrequency(input: String): List<WordFrequencyRow> {
-        val order = mutableListOf<String>()
         val counts = LinkedHashMap<String, Int>()
-        Regex("\\S+").findAll(input).forEach { match ->
+        wordPattern.findAll(input).forEach { match ->
             val value = match.value
             if (value.isEmpty()) return@forEach
-            if (value !in counts) {
-                order.add(value)
-                counts[value] = 1
-            } else {
-                counts[value] = (counts.getValue(value)) + 1
-            }
+            counts[value] = (counts[value] ?: 0) + 1
         }
-        return order
-            .mapIndexed { index, value -> Triple(value, counts.getValue(value), index) }
-            .sortedWith(compareByDescending<Triple<String, Int, Int>> { it.second }.thenBy { it.third })
-            .map { WordFrequencyRow(it.first, it.second) }
+        return counts.entries
+            .sortedByDescending { it.value }
+            .map { WordFrequencyRow(it.key, it.value) }
     }
 
     /** 删除包含关键字的行（大小写不敏感），保留行尾换行形态。 */

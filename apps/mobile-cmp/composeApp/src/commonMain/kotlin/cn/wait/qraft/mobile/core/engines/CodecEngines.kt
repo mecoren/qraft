@@ -5,9 +5,39 @@ package cn.wait.qraft.mobile.core.engines
  * 不使用平台 API，保证相同输入得到相同输出。
  */
 
+private val UnicodeEscapePattern = Regex("\\\\u([0-9a-fA-F]{4})")
+private val NamingSeparatorPattern = Regex("[\\s_-]+")
+private val LowerUpperBoundaryPattern = Regex("([a-z0-9])([A-Z])")
+private val UpperWordBoundaryPattern = Regex("([A-Z]+)([A-Z][a-z0-9]+)")
+private val HorizontalSpaceRunPattern = Regex("[ \\t]+")
+private val SpaceAroundNewlinePattern = Regex(" *\\n *")
+private val NewlineRunPattern = Regex("\\n+")
+private val TitleWordPattern = Regex("\\b([a-z\\u00DF-\\u00FF]+)\\b")
+private val SentenceStartPattern = Regex("(^|[.!?。！？\\n]\\s*)([a-z\\u00DF-\\u00FF])")
+private val DigitRunPattern = Regex("\\d+")
+
+private const val HexUpper = "0123456789ABCDEF"
+
+private fun hexValue(c: Char): Int = when (c) {
+    in '0'..'9' -> c - '0'
+    in 'a'..'f' -> c - 'a' + 10
+    in 'A'..'F' -> c - 'A' + 10
+    else -> -1
+}
+
+private fun StringBuilder.appendPercentHex(value: Int) {
+    append('%').append(HexUpper[value shr 4]).append(HexUpper[value and 0x0F])
+}
+
 object Base64Codec {
     private const val STD = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     private const val URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    private val stdLookup = IntArray(128) { -1 }.also { table ->
+        for (i in STD.indices) table[STD[i].code] = i
+    }
+    private val urlLookup = IntArray(128) { -1 }.also { table ->
+        for (i in URL.indices) table[URL[i].code] = i
+    }
 
     fun encode(data: ByteArray, urlSafe: Boolean = false, padding: Boolean = true): String {
         val alphabet = if (urlSafe) URL else STD
@@ -37,13 +67,13 @@ object Base64Codec {
     fun decode(text: String, urlSafe: Boolean = false): ByteArray {
         val cleaned = text.filterNot { it.isWhitespace() }.trimEnd('=')
         require(cleaned.length % 4 != 1) { "Base64 长度非法" }
-        val alphabet = if (urlSafe || '-' in cleaned || '_' in cleaned) URL else STD
+        val table = if (urlSafe || '-' in cleaned || '_' in cleaned) urlLookup else stdLookup
         val out = ByteArray(cleaned.length * 6 / 8)
         var buffer = 0
         var bits = 0
         var index = 0
         for (c in cleaned) {
-            val value = alphabet.indexOf(c)
+            val value = if (c.code < 128) table[c.code] else -1
             require(value >= 0) { "非法 Base64 字符：$c" }
             buffer = (buffer shl 6) or value
             bits += 6
@@ -63,6 +93,7 @@ object Base64Codec {
 }
 
 object HtmlCodec {
+    private val entityPattern = Regex("&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);")
     private val named = mapOf(
         "amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'",
         "nbsp" to "\u00A0", "copy" to "©", "reg" to "®", "hellip" to "…",
@@ -85,17 +116,14 @@ object HtmlCodec {
         }
     }
 
-    fun decode(text: String): String {
-        val regex = Regex("&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);")
-        return regex.replace(text) { match ->
-            val body = match.groupValues[1]
-            when {
-                body.startsWith("#x", ignoreCase = true) ->
-                    body.drop(2).toIntOrNull(16)?.let { code -> codePointToString(code) } ?: match.value
-                body.startsWith("#") ->
-                    body.drop(1).toIntOrNull()?.let { code -> codePointToString(code) } ?: match.value
-                else -> named[body] ?: match.value
-            }
+    fun decode(text: String): String = entityPattern.replace(text) { match ->
+        val body = match.groupValues[1]
+        when {
+            body.startsWith("#x", ignoreCase = true) ->
+                body.drop(2).toIntOrNull(16)?.let { code -> codePointToString(code) } ?: match.value
+            body.startsWith("#") ->
+                body.drop(1).toIntOrNull()?.let { code -> codePointToString(code) } ?: match.value
+            else -> named[body] ?: match.value
         }
     }
 
@@ -175,7 +203,7 @@ object TextCodec {
     }
 
     fun unicodeDecode(text: String): String =
-        Regex("\\\\u([0-9a-fA-F]{4})").replace(text) { match ->
+        UnicodeEscapePattern.replace(text) { match ->
             match.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: match.value
         }
 
@@ -188,7 +216,7 @@ object TextCodec {
             } else if (c == ' ' && spaceAsPlus) {
                 append('+')
             } else {
-                append('%').append(value.toString(16).uppercase().padStart(2, '0'))
+                appendPercentHex(value)
             }
         }
     }
@@ -202,10 +230,10 @@ object TextCodec {
             } else {
                 val value = ch.code
                 if (value < 0x80) {
-                    append('%').append(value.toString(16).uppercase().padStart(2, '0'))
+                    appendPercentHex(value)
                 } else {
-                    ch.toString().encodeToByteArray().forEach { byte ->
-                        append('%').append((byte.toInt() and 0xFF).toString(16).uppercase().padStart(2, '0'))
+                    for (byte in ch.toString().encodeToByteArray()) {
+                        appendPercentHex(byte.toInt() and 0xFF)
                     }
                 }
             }
@@ -213,44 +241,59 @@ object TextCodec {
     }
 
     fun urlDecode(text: String): String {
-        val bytes = ArrayList<Byte>(text.length)
+        if ('%' !in text && '+' !in text) return text
+        var bytes = ByteArray(text.length)
+        var size = 0
+        fun add(byte: Byte) {
+            if (size == bytes.size) bytes = bytes.copyOf(maxOf(8, bytes.size * 2))
+            bytes[size++] = byte
+        }
         var i = 0
         while (i < text.length) {
             val c = text[i]
             when {
                 c == '%' && i + 2 < text.length -> {
-                    val value = text.substring(i + 1, i + 3).toIntOrNull(16)
-                    if (value == null) {
-                        bytes.add(c.code.toByte())
+                    val high = hexValue(text[i + 1])
+                    val low = hexValue(text[i + 2])
+                    if (high < 0 || low < 0) {
+                        add('%'.code.toByte())
                         i++
                     } else {
-                        bytes.add(value.toByte())
+                        add(((high shl 4) or low).toByte())
                         i += 3
                     }
                 }
                 c == '+' -> {
-                    bytes.add(' '.code.toByte())
+                    add(' '.code.toByte())
+                    i++
+                }
+                c.code < 0x80 -> {
+                    add(c.code.toByte())
                     i++
                 }
                 else -> {
-                    c.toString().encodeToByteArray().forEach { bytes.add(it) }
+                    val encoded = c.toString().encodeToByteArray()
+                    for (byte in encoded) add(byte)
                     i++
                 }
             }
         }
-        val arr = bytes.toByteArray()
-        return arr.decodeToString(throwOnInvalidSequence = false)
+        return bytes.decodeToString(0, size, throwOnInvalidSequence = false)
     }
 
-    fun chinesePunctuationToEnglish(text: String): String {
-        val map = mapOf(
-            '，' to ",", '。' to ".", '、' to ",", '；' to ";", '：' to ":", '！' to "!", '？' to "?",
-            '（' to "(", '）' to ")", '【' to "[", '】' to "]", '「' to "[", '」' to "]",
-            '『' to "[", '』' to "]", '《' to "<", '》' to ">", '〈' to "<", '〉' to ">",
-            '“' to "\"", '”' to "\"", '‘' to "'", '’' to "'", '…' to "...", '—' to "-",
-            '·' to ".", '～' to "~", '\u3000' to " ",
-        )
-        return buildString { for (c in text) append(map[c] ?: c.toString()) }
+    private val punctuationMap = mapOf(
+        '，' to ",", '。' to ".", '、' to ",", '；' to ";", '：' to ":", '！' to "!", '？' to "?",
+        '（' to "(", '）' to ")", '【' to "[", '】' to "]", '「' to "[", '」' to "]",
+        '『' to "[", '』' to "]", '《' to "<", '》' to ">", '〈' to "<", '〉' to ">",
+        '“' to "\"", '”' to "\"", '‘' to "'", '’' to "'", '…' to "...", '—' to "-",
+        '·' to ".", '～' to "~", '\u3000' to " ",
+    )
+
+    fun chinesePunctuationToEnglish(text: String): String = buildString(text.length) {
+        for (c in text) {
+            val replacement = punctuationMap[c]
+            if (replacement == null) append(c) else append(replacement)
+        }
     }
 }
 
@@ -307,8 +350,8 @@ private fun joinLinesKeepShape(lines: List<String>, endsWithNewline: Boolean): S
     if (endsWithNewline) lines.joinToString("\n") + "\n" else lines.joinToString("\n")
 
 private fun naturalTextCompare(a: String, b: String): Int {
-    val ca = Regex("\\d+").replace(a) { "\u0000${it.value}\u0000" }.split('\u0000')
-    val cb = Regex("\\d+").replace(b) { "\u0000${it.value}\u0000" }.split('\u0000')
+    val ca = DigitRunPattern.replace(a) { "\u0000${it.value}\u0000" }.split('\u0000')
+    val cb = DigitRunPattern.replace(b) { "\u0000${it.value}\u0000" }.split('\u0000')
     val n = minOf(ca.size, cb.size)
     for (i in 0 until n) {
         val x = ca[i]
@@ -333,11 +376,11 @@ private fun capitalizeWord(word: String): String =
     if (word.isEmpty()) word else word.first().uppercaseChar() + word.drop(1).lowercase()
 
 private fun splitNamingWords(text: String): List<String> = text
-    .split(Regex("[\\s_-]+"))
+    .split(NamingSeparatorPattern)
     .flatMap { segment ->
         segment
-            .replace(Regex("([a-z0-9])([A-Z])"), "$1 $2")
-            .replace(Regex("([A-Z]+)([A-Z][a-z0-9]+)"), "$1 $2")
+            .replace(LowerUpperBoundaryPattern, "$1 $2")
+            .replace(UpperWordBoundaryPattern, "$1 $2")
             .split(' ')
     }
     .filter { it.isNotEmpty() }
@@ -390,20 +433,20 @@ fun applyTextOp(input: String, op: TextOp, spaceAsPlus: Boolean = false): String
         TextOp.UrlDecode -> TextCodec.urlDecode(input)
         TextOp.UnicodeEncode -> TextCodec.unicodeEncode(input)
         TextOp.UnicodeDecode -> TextCodec.unicodeDecode(input)
-        TextOp.CollapseSpaces -> input.replace(Regex("[ \\t]+"), " ").replace(Regex(" *\\n *"), "\n").trim()
+        TextOp.CollapseSpaces -> HorizontalSpaceRunPattern.replace(input, " ").let { SpaceAroundNewlinePattern.replace(it, "\n") }.trim()
         TextOp.StripWhitespace -> input.filterNot { it.isWhitespace() }
         TextOp.TrimLines -> joinLinesKeepShape(shape.lines.map { it.trim() }, shape.endsWithNewline)
         TextOp.RemoveEmptyLines -> joinLinesKeepShape(shape.lines.filter { it.isNotBlank() }, shape.endsWithNewline)
-        TextOp.RemoveLineBreaks -> input.replace("\r\n", "\n").replace(Regex("\n+"), " ").trim()
+        TextOp.RemoveLineBreaks -> NewlineRunPattern.replace(input.replace("\r\n", "\n"), " ").trim()
         TextOp.ToCrlf -> input.replace("\r\n", "\n").replace("\n", "\r\n")
         TextOp.ToLf -> input.replace("\r\n", "\n")
         TextOp.PunctuationToEnglish -> TextCodec.chinesePunctuationToEnglish(input)
         TextOp.LowerCase -> input.lowercase()
         TextOp.UpperCase -> input.uppercase()
-        TextOp.TitleCase -> Regex("\\b([a-z\\u00DF-\\u00FF]+)\\b").replace(input) { match ->
+        TextOp.TitleCase -> TitleWordPattern.replace(input) { match ->
             match.value.replaceFirstChar { it.uppercaseChar() }
         }
-        TextOp.SentenceCase -> Regex("(^|[.!?。！？\\n]\\s*)([a-z\\u00DF-\\u00FF])").replace(input) { match ->
+        TextOp.SentenceCase -> SentenceStartPattern.replace(input) { match ->
             match.groupValues[1] + match.groupValues[2].uppercase()
         }
         TextOp.SwapCase -> buildString {

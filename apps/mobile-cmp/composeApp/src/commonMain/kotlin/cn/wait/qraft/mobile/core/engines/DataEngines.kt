@@ -12,6 +12,9 @@ import kotlinx.serialization.json.contentOrNull
 
 /** JSON 数组 ↔ CSV / 表格，遵循 RFC 4180，支持表头、类型推断与深展平。 */
 object JsonCsvEngine {
+    private val integerPattern = Regex("^-?\\d{1,15}$")
+    private val decimalPattern = Regex("^-?(\\d+\\.\\d*|\\.\\d+)([eE][+-]?\\d+)?$")
+
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     private val pretty = Json {
         prettyPrint = true
@@ -123,8 +126,8 @@ object JsonCsvEngine {
             value.equals("null", true) -> JsonNull
             value.equals("true", true) -> JsonPrimitive(true)
             value.equals("false", true) -> JsonPrimitive(false)
-            Regex("^-?\\d{1,15}$").matches(value) -> JsonPrimitive(value.toLong())
-            Regex("^-?(\\d+\\.\\d*|\\.\\d+)([eE][+-]?\\d+)?$").matches(value) -> JsonPrimitive(value.toDouble())
+            integerPattern.matches(value) -> JsonPrimitive(value.toLong())
+            decimalPattern.matches(value) -> JsonPrimitive(value.toDouble())
             else -> JsonPrimitive(raw)
         }
     }

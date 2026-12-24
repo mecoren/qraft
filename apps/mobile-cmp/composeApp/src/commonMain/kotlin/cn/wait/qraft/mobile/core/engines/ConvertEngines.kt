@@ -16,6 +16,8 @@ import kotlin.math.pow
  * 并附带可直接展示给用户的中文/英文原因。
  */
 
+private val WhitespaceSplitPattern = Regex("\\s+")
+
 object NumberBaseConverter {
     private const val DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
@@ -177,7 +179,7 @@ object ColorConverter {
         val body = text.substringAfter('(', "").substringBefore(')')
             .replace('/', ' ')
             .replace(',', ' ')
-        return body.split(Regex("\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
+        return body.split(WhitespaceSplitPattern).map { it.trim() }.filter { it.isNotEmpty() }
     }
 
     private fun parseAlpha(raw: String): Double = if (raw.endsWith("%")) {
@@ -448,7 +450,7 @@ object Ipv4Calculator {
             return address to prefix
         }
         if (slashParts.size == 1) {
-            val spaceParts = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val spaceParts = text.split(WhitespaceSplitPattern).filter { it.isNotEmpty() }
             if (spaceParts.size == 2) {
                 val address = spaceParts[0]
                 val suffix = spaceParts[1]
@@ -755,7 +757,7 @@ object CronParser {
             withSeconds -> "0 $macro"
             else -> macro
         }
-        val fields = normalized.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val fields = normalized.split(WhitespaceSplitPattern).filter { it.isNotEmpty() }
         val expected = if (withSeconds) 6 else 5
         require(fields.size == expected) {
             if (withSeconds) "Cron 表达式需要 6 个字段（秒 分 时 日 月 周）"
