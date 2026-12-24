@@ -81,6 +81,7 @@ interface MdDoc {
   savedContent: string | null;
   path: string | null;
   mtimeMs: number | null;
+  encoding: string;
 }
 
 interface MdState {
@@ -110,6 +111,14 @@ export function shortcutMarkdownToggleFind(): void {
   const next = !mdFindOpen();
   mdFindOpen.set(next);
   if (!next) mdFindQuery.set("");
+}
+
+/** 标题栏 File 菜单可用状态。 */
+export function markdownMenuState(): { hasDoc: boolean } {
+  const state = markdownState();
+  return {
+    hasDoc: state.active !== null && state.docs.some((doc) => doc.id === state.active),
+  };
 }
 
 function markdownEditor(): EditorRef | undefined {
@@ -190,6 +199,7 @@ function sampleDoc(id: number): MdDoc {
     savedContent: content,
     path: null,
     mtimeMs: null,
+    encoding: "utf-8",
   };
 }
 
@@ -250,7 +260,7 @@ async function persistDocsNow(): Promise<void> {
       pinned: doc.pinned,
       content: doc.content,
       path: doc.path,
-      encoding: "utf-8",
+      encoding: doc.encoding || "utf-8",
       mtimeMs: doc.mtimeMs,
       savedContent: doc.savedContent,
     })),
@@ -303,6 +313,7 @@ async function ensureHydrated(): Promise<void> {
           path?: string | null;
           mtimeMs?: number | null;
           savedContent?: string | null;
+          encoding?: string;
         }>;
         activeDocId?: string | null;
       } | null>("prefs.load_tool", { key: DOCS_PREF_KEY }),
@@ -321,6 +332,7 @@ async function ensureHydrated(): Promise<void> {
         savedContent: doc.savedContent ?? null,
         path: doc.path ?? null,
         mtimeMs: doc.mtimeMs ?? null,
+        encoding: doc.encoding ?? "utf-8",
       };
     });
     const current = markdownState();
@@ -585,9 +597,15 @@ function previewIsDark(theme: PreviewTheme): boolean {
 
 export async function openMarkdownPath(path: string): Promise<void> {
   try {
-    const file = await api.request<api.TextFilePayload>("files.read_text", {
+    const file = await api.request<{
+      content: string;
+      bytes: number;
+      mtimeMs: number;
+      encoding: string;
+    }>("files.read_text_encoded", {
       path,
       maxBytes: MAX_MARKDOWN_BYTES,
+      encoding: "",
     });
     const state = markdownState();
     const existing = state.docs.find((doc) => doc.path === path);
@@ -604,6 +622,7 @@ export async function openMarkdownPath(path: string): Promise<void> {
       savedContent: file.content,
       path,
       mtimeMs: file.mtimeMs,
+      encoding: file.encoding || "utf-8",
     };
     patch({
       docs: [...state.docs, doc],
@@ -643,6 +662,7 @@ export function newMarkdownTab(): void {
     savedContent: "",
     path: null,
     mtimeMs: null,
+    encoding: "utf-8",
   };
   const state = markdownState();
   patch({
@@ -819,7 +839,7 @@ async function writeMarkdownFile(
     saved = await api.request<{ bytes: number; mtimeMs: number }>("files.write_text_encoded", {
       path,
       content: snapshot,
-      encoding: "utf-8",
+      encoding: doc.encoding || "utf-8",
       expectedMtimeMs,
       force,
     });
@@ -862,7 +882,7 @@ async function reloadMarkdownDoc(id: number): Promise<void> {
   const doc = markdownState().docs.find((item) => item.id === id);
   if (!doc?.path) return;
   try {
-    const file = await api.request<{ content: string; mtimeMs: number }>(
+    const file = await api.request<{ content: string; mtimeMs: number; encoding: string }>(
       "files.read_text_encoded",
       { path: doc.path, maxBytes: 20 * 1024 * 1024, encoding: "" },
     );
@@ -874,6 +894,7 @@ async function reloadMarkdownDoc(id: number): Promise<void> {
               content: file.content,
               savedContent: file.content,
               mtimeMs: file.mtimeMs,
+              encoding: file.encoding || item.encoding || "utf-8",
             }
           : item,
       ),

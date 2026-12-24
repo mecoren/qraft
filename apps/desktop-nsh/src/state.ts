@@ -862,6 +862,13 @@ type UpdateResponse =
   | { status: "latest" }
   | { status: "error"; message: string };
 
+/** 更新检查 / 安装进行中（用于禁用重复触发按钮）。 */
+export function updateBusy(): boolean {
+  const status = shell().updateStatus;
+  if (status.status === "checking") return true;
+  return status.status === "available" && Boolean((status as { installing?: boolean }).installing);
+}
+
 export async function checkUpdate(): Promise<void> {
   openOverlay("update");
   update({ updateStatus: { status: "checking" } });

@@ -32,6 +32,7 @@ import {
   toggleSearchCase,
   toggleSearchRegex,
   toggleSearchWord,
+  updateBusy,
   version,
 } from "./state";
 import { PALETTE_WIDTH, SEARCH_WIDTH, UPDATE_WIDTH } from "./tokens";
@@ -709,7 +710,12 @@ function UpdateModal() {
           </View>
         </If>
         <View class="flex-row items-center gap-2">
-          <Btn variant="primary" onPress={() => void checkUpdate()}>
+          <Btn
+            variant="primary"
+            onPress={() => void checkUpdate()}
+            disabled={updateBusy()}
+            testID="update-recheck"
+          >
             <Text class="text-[12px] text-primary-foreground">{t("重新检查")}</Text>
           </Btn>
           <Btn onPress={closeOverlay} disabled={installing()}>
@@ -737,9 +743,14 @@ function UpdateAvailable() {
   const canInstall = () => state().online?.canInstall === true;
   return (
     <>
-      <View class="flex-row items-center gap-2">
+      <View class="w-full flex-row items-center gap-2">
         <Icon name="download" size={16} />
-        <Text class="text-[15px] font-medium text-foreground">{state().message}</Text>
+        <Text class="flex-1 text-[15px] font-medium text-foreground">{state().message}</Text>
+        <Text class="text-[11px] text-muted-foreground" testID="update-install-mode">
+          {canInstall()
+            ? pick("应用内更新（nsh/updater）", "In-app update (nsh/updater)")
+            : pick("手动下载（GitHub Releases）", "Manual download (GitHub Releases)")}
+        </Text>
       </View>
       <If when={state().notes.trim() !== ""}>
         <View class="w-full max-h-[180px] p-2 rounded-[14px] border border-border bg-muted">
@@ -779,6 +790,17 @@ function UpdateAvailable() {
               {`${state().progress ?? 0}%`}
             </Text>
           </If>
+        </View>
+      </If>
+      <If when={state().progress !== null}>
+        <View
+          class="w-full h-1.5 rounded-full bg-muted overflow-hidden"
+          testID="update-progress-bar"
+        >
+          <View
+            class="h-full bg-primary"
+            style={{ width: `${Math.max(0, Math.min(100, state().progress ?? 0))}%` }}
+          />
         </View>
       </If>
       <If when={state().installError !== null}>

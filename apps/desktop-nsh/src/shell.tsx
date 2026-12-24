@@ -41,6 +41,7 @@ import { Btn, Icon, motionMs } from "./ui";
 import { WelcomePage } from "./welcome";
 import {
   newEditorTab,
+  editorMenuState,
   flushEditorWorkspace,
   openEditorDialog,
   openEditorFolderDialog,
@@ -63,6 +64,7 @@ import {
 import {
   closeMarkdownActive,
   flushMarkdownWorkspace,
+  markdownMenuState,
   newMarkdownTab,
   openMarkdownDialog,
   saveMarkdownActive,
@@ -577,15 +579,38 @@ function TitlebarToolMenus() {
       <Text class="text-[12px] text-sidebar-foreground">{label}</Text>
     </View>
   );
-  const entry = (testID: string, label: string, onSelect: () => void) => (
+  const entry = (
+    testID: string,
+    label: string,
+    onSelect: () => void,
+    options?: { shortcutKey?: string; disabled?: boolean },
+  ) => (
     <MenuItem
       onSelect={onSelect}
-      class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent transition-colors"
+      disabled={options?.disabled ?? false}
+      class="h-7 px-2 flex-row items-center gap-3 rounded-[6px] hover:bg-accent focus:bg-accent transition-colors disabled:opacity-40"
       testID={testID}
     >
-      <Text class="text-[12px] text-popover-foreground">{label}</Text>
+      <Text class="flex-1 text-[12px] text-popover-foreground">{label}</Text>
+      <If when={Boolean(options?.shortcutKey)}>
+        <Text class="text-[11px] font-mono text-muted-foreground">
+          {options?.shortcutKey ? (shortcutsSignal()[options.shortcutKey] ?? "") : ""}
+        </Text>
+      </If>
     </MenuItem>
   );
+  const menuState = () => ({
+    editor: editorMenuState(),
+    markdown: markdownMenuState(),
+  });
+  const fileCanSave = () =>
+    tool() === "markdown_editor"
+      ? menuState().markdown.hasDoc
+      : menuState().editor.canSave;
+  const fileCanClose = () =>
+    tool() === "markdown_editor"
+      ? menuState().markdown.hasDoc
+      : menuState().editor.hasDoc;
   return (
     <View
       class="h-full shrink-0 flex-row items-center gap-0.5"
@@ -606,23 +631,44 @@ function TitlebarToolMenus() {
           offset={4}
         >
           <View class="flex-col">
-            {entry("titlebar-file-new", pick("新建", "New"), () => {
-              if (shell().currentTool === "markdown_editor") newMarkdownTab();
-              else newEditorTab();
-            })}
-            {entry("titlebar-file-open", t("打开"), () => {
-              if (shell().currentTool === "markdown_editor") void openMarkdownDialog();
-              else void openEditorDialog();
-            })}
-            {entry("titlebar-file-save", t("保存"), () => {
-              if (shell().currentTool === "markdown_editor") saveMarkdownActive();
-              else saveEditorActive();
-            })}
+            {entry(
+              "titlebar-file-new",
+              pick("新建", "New"),
+              () => {
+                if (shell().currentTool === "markdown_editor") newMarkdownTab();
+                else newEditorTab();
+              },
+              { shortcutKey: "new_file" },
+            )}
+            {entry(
+              "titlebar-file-open",
+              t("打开"),
+              () => {
+                if (shell().currentTool === "markdown_editor") void openMarkdownDialog();
+                else void openEditorDialog();
+              },
+              { shortcutKey: "open_file" },
+            )}
+            {entry(
+              "titlebar-file-save",
+              t("保存"),
+              () => {
+                if (shell().currentTool === "markdown_editor") saveMarkdownActive();
+                else saveEditorActive();
+              },
+              { shortcutKey: "save_file", disabled: !fileCanSave() },
+            )}
             <If when={tool() === "markdown_editor"}>
-              {entry("titlebar-file-save-as", t("另存为"), saveMarkdownAsActive)}
+              {entry("titlebar-file-save-as", t("另存为"), saveMarkdownAsActive, {
+                shortcutKey: "save_file",
+                disabled: !fileCanSave(),
+              })}
             </If>
             <If when={tool() === "text_editor"}>
-              {entry("titlebar-file-save-all", pick("全部保存", "Save all"), shortcutEditorSaveAll)}
+              {entry("titlebar-file-save-all", pick("全部保存", "Save all"), shortcutEditorSaveAll, {
+                shortcutKey: "save_all",
+                disabled: !menuState().editor.canSaveAll,
+              })}
             </If>
             <If when={tool() === "text_editor"}>
               {entry("titlebar-file-open-folder", pick("打开文件夹", "Open folder"), () =>
@@ -630,12 +676,20 @@ function TitlebarToolMenus() {
               )}
             </If>
             <MenuSeparator class="my-1 h-px w-full bg-border" />
-            {entry("titlebar-file-close", t("关闭"), () => {
-              if (shell().currentTool === "markdown_editor") closeMarkdownActive();
-              else shortcutEditorCloseActive();
-            })}
+            {entry(
+              "titlebar-file-close",
+              t("关闭"),
+              () => {
+                if (shell().currentTool === "markdown_editor") closeMarkdownActive();
+                else shortcutEditorCloseActive();
+              },
+              { shortcutKey: "close_editor", disabled: !fileCanClose() },
+            )}
             <If when={tool() === "text_editor"}>
-              {entry("titlebar-file-close-all", pick("全部关闭", "Close all"), shortcutEditorCloseAll)}
+              {entry("titlebar-file-close-all", pick("全部关闭", "Close all"), shortcutEditorCloseAll, {
+                shortcutKey: "close_all_editors",
+                disabled: !menuState().editor.hasDoc,
+              })}
             </If>
           </View>
         </Menu>
@@ -654,7 +708,9 @@ function TitlebarToolMenus() {
           offset={4}
         >
           <View class="flex-col">
-            {entry("titlebar-view-sidebar", pick("切换侧栏", "Toggle sidebar"), shortcutEditorToggleSidebar)}
+            {entry("titlebar-view-sidebar", pick("切换侧栏", "Toggle sidebar"), shortcutEditorToggleSidebar, {
+              shortcutKey: "toggle_editor_sidebar",
+            })}
           </View>
         </Menu>
       </If>

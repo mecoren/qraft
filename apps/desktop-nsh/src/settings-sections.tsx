@@ -45,6 +45,7 @@ import {
   setSmartDetection,
   setThemeMode,
   shell,
+  updateBusy,
   version,
 } from "./state";
 import { parseHex, swatchList } from "./theme";
@@ -1266,7 +1267,12 @@ function AboutInfoSection() {
           </Text>
         </View>
         <View class="flex-1" />
-        <Btn variant="primary" onPress={() => void checkUpdate()} testID="about-check-update">
+        <Btn
+          variant="primary"
+          onPress={() => void checkUpdate()}
+          disabled={updateBusy()}
+          testID="about-check-update"
+        >
           <Icon name="refresh" size={14} color="primary-foreground" />
           <Text class="text-[12px] text-primary-foreground">{t("检查更新")}</Text>
         </Btn>

@@ -67,6 +67,7 @@ interface PdfState {
   overlayH: string;
   closeConfirm: number | null;
   placeMode: boolean;
+  selectedOverlay: string | null;
 }
 
 export const pdfState = signal<PdfState>({
@@ -81,6 +82,7 @@ export const pdfState = signal<PdfState>({
   overlayH: "0.03",
   closeConfirm: null,
   placeMode: false,
+  selectedOverlay: null,
 });
 
 interface RenderEntry {
@@ -378,6 +380,8 @@ function removeOverlay(overlayId: string): void {
     overlays: tab.overlays.filter((item) => item.id !== overlayId),
     modified: true,
   }));
+  if (state.selectedOverlay === overlayId) patch({ selectedOverlay: null });
+  if (overlayEditing() === overlayId) overlayEditing.set(null);
 }
 
 function updateOverlayText(tabId: number, overlayId: string, text: string): void {
@@ -1100,9 +1104,12 @@ function PdfViewer(props: { tabId: number }) {
                                 : overlay.kind === "text"
                                   ? "text-primary-foreground"
                                   : "text-foreground";
+                          const selected = () => pdfState().selectedOverlay === overlay.id;
                           return (
                             <View
-                              class={`absolute rounded-[3px] items-center px-1 ${tone}`}
+                              class={`absolute rounded-[3px] items-center flex-row gap-1 px-1 ${tone} ${
+                                selected() ? "ring-2 ring-ring" : ""
+                              }`}
                               style={{
                                 left: layout.width * overlay.x,
                                 top: layout.height * overlay.y,
@@ -1110,8 +1117,24 @@ function PdfViewer(props: { tabId: number }) {
                                 height: Math.max(16, layout.height * (overlay.height ?? 0.06)),
                               }}
                               testID={`pdf-overlay-${index + 1}-${itemIndex()}`}
+                              onPress={() => {
+                                if (pdfState().placeMode) return;
+                                patch({ selectedOverlay: overlay.id });
+                                overlayEditing.set(overlay.id);
+                              }}
                             >
-                              <Text class={`text-[10px] truncate ${textTone}`}>{label}</Text>
+                              <Text class={`flex-1 min-w-0 text-[10px] truncate ${textTone}`}>{label}</Text>
+                              <If when={selected()}>
+                                <Btn
+                                  variant="action"
+                                  onPress={() => removeOverlay(overlay.id)}
+                                  class="h-4 w-4 rounded-[3px]"
+                                  accessibilityLabel={t("删除")}
+                                  testID={`pdf-overlay-remove-${index + 1}-${itemIndex()}`}
+                                >
+                                  <Icon name="x" size={9} color={textTone === "text-foreground" ? "foreground" : "background"} />
+                                </Btn>
+                              </If>
                             </View>
                           );
                         }}
