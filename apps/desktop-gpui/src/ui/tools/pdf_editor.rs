@@ -729,6 +729,19 @@ impl PdfEditorView {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_focus_tab_close(
+        &self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if let Some(id) = self.tabs.get(index).map(|tab| tab.id) {
+            let focus = self.tab_focus_handle(id, true, cx);
+            window.focus(&focus, cx);
+        }
+    }
+
     fn pick_file(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let picked = rfd::FileDialog::new()
             .add_filter(i18n::t(self.lang, "tools.pdf_editor.open"), &["pdf"])
@@ -2117,7 +2130,7 @@ impl PdfEditorView {
         }));
     }
 
-    /// 多文档标签栏（28px）：文件图标、标题、dirty 圆点/关闭、合并全部、打开。
+    /// 多文档标签栏（32px）：文件图标、标题、dirty 圆点/关闭、合并全部、打开。
     #[allow(clippy::too_many_lines)] // 单一标签栏视图树
     fn tab_bar(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
@@ -2154,6 +2167,9 @@ impl PdfEditorView {
             let close_label =
                 i18n::t_with(lang, "tools.pdf_editor.close_tab_aria", &[("title", &title)]);
             let focus = self.tab_focus_handle(tab.id, false, cx);
+            let close_focus = self.tab_focus_handle(tab.id, true, cx);
+            let close_focused = close_focus.is_focused(window);
+            let close_entity = cx.entity();
             let click_focus = focus.clone();
             let tooltip_title = title.clone();
             let item = qraft_editor_gpui::EditorTab::new(
@@ -2182,6 +2198,13 @@ impl PdfEditorView {
                     view.request_close_tab(tab_id, window, cx);
                 }
             }))
+            .close_focus(close_focus, close_focused, move |window, cx| {
+                close_entity.update(cx, |this, cx| {
+                    if let Some(view) = this.pdf_mut() {
+                        view.request_close_tab(tab_id, window, cx);
+                    }
+                });
+            })
             .render(cx)
             .test_support()
             .role(gpui::Role::Tab)

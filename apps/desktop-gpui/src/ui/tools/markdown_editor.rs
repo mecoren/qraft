@@ -3051,6 +3051,7 @@ impl MarkdownEditorView {
                 title,
             )
             .close_id(format!("md-tab-close-{tab_id}"))
+            .pin_label(menu_pin_label.clone())
             .icon(crate::ui::icon_path("file-text"))
             .active(active)
             .dirty(tab.dirty)
