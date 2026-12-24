@@ -1590,7 +1590,7 @@ function MarkdownFormatBar() {
   );
   return (
     <View
-      class="h-8 shrink-0 w-full flex-row items-center gap-0.5 px-2 border-b border-border bg-card overflow-hidden"
+      class="min-h-8 shrink-0 w-full flex-row flex-wrap items-center gap-0.5 px-2 py-0.5 border-b border-border bg-card"
       testID="md-format-bar"
     >
       {button(

@@ -1,7 +1,7 @@
 //! 全局浮层：命令面板、全局搜索、更新弹窗；设置 / 关于弹窗在 settings-sections.tsx。
 
 import { Scroll, Text, View, colorScheme, keymap, openUrl, signal, type JSX } from "nsh";
-import { Button } from "nsh/base";
+import { Button, Dialog } from "nsh/base";
 
 import { displayDescription, displayName } from "./catalog";
 import { pick, t, tFmt } from "./i18n";
@@ -52,16 +52,39 @@ import {
 export function OverlayLayer() {
   return (
     <If when={shell().overlay !== null}>
-      <View
-        class="absolute inset-0 items-center justify-center"
-        style={{
-          backgroundColor:
-            colorScheme() === "dark" ? "rgba(0,0,0,0.45)" : "rgba(0,0,0,0.28)",
-        }}
-        testID="overlay-scrim"
-      >
-        <OverlayCard />
-      </View>
+      {() => {
+        const overlay = () => shell().overlay;
+        const label = () => {
+          const current = overlay();
+          if (current === "palette") return t("命令面板");
+          if (current === "search") return t("搜索工具、设置与页面");
+          if (current === "settings") return t("设置");
+          if (current === "about") return t("关于");
+          return t("检查更新");
+        };
+        // 更新下载/安装中不允许 Esc / 点背景关闭（与 Tauri 一致）。
+        const locked = () => overlay() === "update" && updateBusy();
+        return (
+          <Dialog
+            open={overlay() !== null}
+            testID={`overlay-dialog-${overlay() ?? "none"}`}
+            accessibilityLabel={label()}
+            animation="fade"
+            closeOnEscape={!locked()}
+            closeOnBackdropPress={!locked()}
+            onOpenChange={({ open }) => {
+              if (!open) closeOverlay();
+            }}
+            backdropTestID="overlay-scrim"
+            backdropStyle={{
+              backgroundColor:
+                colorScheme() === "dark" ? "rgba(0,0,0,0.45)" : "rgba(0,0,0,0.28)",
+            }}
+          >
+            <OverlayCard />
+          </Dialog>
+        );
+      }}
     </If>
   );
 }
@@ -136,7 +159,7 @@ function PaletteModal() {
       </View>
       <Divider />
       <Scroll class="max-h-[420px]" smoothWheel>
-        <View class="flex-col gap-[2px] py-1">
+        <View class="flex-col gap-[2px] py-1" role="listbox" accessibilityLabel={t("命令面板")}>
           <If
             when={items().length > 0}
             else={
@@ -163,6 +186,8 @@ function PaletteModal() {
                         cursor() === rowIndex ? "bg-accent" : ""
                       }`}
                       style={{ minHeight: current.description ? 48 : 36, transitionDuration: motionMs(120) }}
+                      role="option"
+                      accessibilityState={{ selected: cursor() === rowIndex }}
                       onPress={() => {
                         closeOverlay();
                         current.run();
@@ -528,6 +553,8 @@ function SearchModal() {
                         shell().searchCursor === rowIndex ? "bg-accent" : ""
                       }`}
                       style={{ transitionDuration: motionMs(120) }}
+                      role="option"
+                      accessibilityState={{ selected: shell().searchCursor === rowIndex }}
                       onPress={() => runHit(current)}
                       accessibilityLabel={current.label}
                       testID={`search-hit-${current.key}`}
@@ -614,6 +641,8 @@ function SearchModal() {
                                 shell().searchCursor === flatIndex() ? "bg-accent" : ""
                               }`}
                               style={{ transitionDuration: motionMs(120) }}
+                              role="option"
+                              accessibilityState={{ selected: shell().searchCursor === flatIndex() }}
                               onPress={() => jumpToHit(current)}
                               accessibilityLabel={`${current.title} ${current.line}`}
                               testID="search-text-hit"
