@@ -67,7 +67,7 @@ pub fn config_section(
     let mut title = div().flex().min_w_0().items_center().gap(px(8.)).child(
         div()
             .flex_shrink_0()
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme.foreground)
             .child(i18n::t(i18n::current(), "chrome.config_card.title")),
@@ -77,7 +77,7 @@ pub fn config_section(
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(header_hint),
         );
@@ -155,7 +155,7 @@ fn config_row_inner(
         div()
             .min_w_0()
             .truncate()
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(theme.muted_foreground)
             .child(caption),
@@ -200,7 +200,7 @@ pub fn error_banner(message: &str, cx: &App) -> AnyElement {
         .rounded(px(6.))
         .border_1()
         .border_color(theme.danger)
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.danger)
         .child(message.to_string())
         .into_any_element()
@@ -381,7 +381,7 @@ pub fn editor_status(
         .px(px(8.))
         .border_t_1()
         .border_color(theme.input)
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.muted_foreground)
         .child(i18n::t_with(
             lang,
@@ -596,7 +596,7 @@ pub fn empty_hint(text: &'static str, cx: &App) -> AnyElement {
         .min_h_0()
         .items_center()
         .justify_center()
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.muted_foreground)
         // 长提示限定宽度并换行，避免溢出面板边界。
         .child(
@@ -632,7 +632,7 @@ pub fn empty_state(icon: &'static str, text: &'static str, cx: &App) -> AnyEleme
                 .max_w(px(520.))
                 .px(px(24.))
                 .text_center()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(text),
         )
@@ -664,7 +664,7 @@ pub fn header_action(
         .h(px(26.))
         .rounded(px(6.))
         .px(px(6.))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(muted)
         .cursor_pointer()
         // 仅底色变化：hover 原地填充，不重绘整个 ToolView（工具栏有多处动作）。
@@ -708,7 +708,7 @@ pub fn header_action_disabled(
         .h(px(26.))
         .rounded(px(6.))
         .px(px(6.))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(muted)
         .children(icon.map(|name| {
             Icon::empty()
@@ -760,7 +760,7 @@ pub fn send_to_menu(
     let trigger = Button::new(id)
         .small()
         .ghost()
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .icon(
             Icon::empty()
                 .path(crate::ui::icon_path("forward"))
@@ -832,21 +832,23 @@ pub fn pane_header(
     div()
         .flex_shrink_0()
         .flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
         .gap(px(8.))
-        .h(px(26.))
+        // 标准字号下保持 26px 单行；字号档位放大 + 窄窗口时动作换行，不把标题挤没。
+        .min_h(px(26.))
         .px(px(8.))
         .border_b_1()
         .border_color(border)
         .bg(background)
         .child(
             div()
-                .min_w_0()
+                .min_w(px(32.))
                 .flex_1()
                 .truncate()
                 .pl(px(4.))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .child(title),
         )

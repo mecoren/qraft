@@ -992,7 +992,7 @@ impl PngCompressorView {
             .py(px(8.))
             .child(
                 div()
-                    .text_size(px(15.))
+                    .text_size(gpui::rems(1.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.foreground)
                     .child(i18n::t(lang, "tools.png_compressor.section_image")),
@@ -1057,7 +1057,7 @@ impl PngCompressorView {
                 .max_w(px(560.))
                 .items_center()
                 .gap(px(6.))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(
                     Icon::empty()
@@ -1083,7 +1083,7 @@ impl PngCompressorView {
                 .rounded(px(6.))
                 .border_1()
                 .border_color(theme.border)
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .child(
                     div()
                         .min_w_0()
@@ -1624,7 +1624,7 @@ fn info_bar(text: String, cx: &App) -> AnyElement {
         .px(px(8.))
         .py(px(4.))
         .truncate()
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.muted_foreground)
         .child(text)
         .into_any_element()

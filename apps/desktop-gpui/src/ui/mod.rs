@@ -138,7 +138,7 @@ pub fn kbd_chip(label: &'static str, theme: &gpui::component::Theme) -> gpui::An
         .border_1()
         .border_color(theme.border)
         .bg(theme.secondary)
-        .text_size(px(11.))
+        .text_size(gpui::rems(11.0 / 15.0))
         .child(label)
         .into_any_element()
 }

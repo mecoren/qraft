@@ -268,7 +268,7 @@ impl BasicAuthView {
                         .max_w(px(288.))
                         .truncate()
                         .font_family(theme.mono_font_family.clone())
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .child(value.cloned().unwrap_or_else(|| "-".to_string()))
                         .into_any_element()
                 };

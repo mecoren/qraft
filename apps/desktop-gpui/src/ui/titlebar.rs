@@ -90,7 +90,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(13.0 / 15.0))
                     .text_color(muted)
                     .hover(move |style| style.text_color(foreground))
                     .child(crate::catalog::name(entry, lang)),
@@ -209,7 +209,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(foreground)
                     .child("Qraft"),
@@ -313,7 +313,7 @@ fn menu_button_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
                     .child(div().flex_1())
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(gpui::rems(11.0 / 15.0))
                             .text_color(muted)
                             .child(combo.clone()),
                     )
@@ -349,7 +349,7 @@ fn menu_button_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
         .ghost()
         .compact()
         .h(px(24.))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .label(i18n::t(lang, "tools.text_editor.menu_file"))
         .dropdown_menu(move |menu: PopupMenu, _window, _cx| {
             menu.item(make(
@@ -438,7 +438,7 @@ fn menu_button_markdown_file(shell: &QraftShell, cx: &Context<QraftShell>) -> im
                         .child(div().flex_1())
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(gpui::rems(11.0 / 15.0))
                                 .text_color(muted)
                                 .child(combo.clone()),
                         )
@@ -469,7 +469,7 @@ fn menu_button_markdown_file(shell: &QraftShell, cx: &Context<QraftShell>) -> im
         .ghost()
         .compact()
         .h(px(24.))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .label(i18n::t(lang, "tools.markdown_editor.menu_file"))
         .dropdown_menu(move |menu: PopupMenu, _window, _cx| {
             menu.item(make(
@@ -563,7 +563,7 @@ fn menu_button_view(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
                     .child(div().flex_1())
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(gpui::rems(11.0 / 15.0))
                             .text_color(muted)
                             .child(combo.clone()),
                     )
@@ -576,7 +576,7 @@ fn menu_button_view(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
         .ghost()
         .compact()
         .h(px(24.))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .label(i18n::t(lang, "tools.text_editor.menu_view"))
         .dropdown_menu(move |menu: PopupMenu, _window, _cx| {
             menu.item(make(

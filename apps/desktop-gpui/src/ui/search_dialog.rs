@@ -82,7 +82,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                 .px(px(24.))
                 .py(px(48.))
                 .text_center()
-                .text_size(px(14.))
+                .text_size(gpui::rems(14.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(if regex_invalid {
                     i18n::t(lang, "chrome.search_dialog.invalid_regex").to_string()
@@ -140,7 +140,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                         .px(px(12.))
                         .pt(px(8.))
                         .pb(px(4.))
-                        .text_size(px(11.))
+                        .text_size(gpui::rems(11.0 / 15.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, result.kind.group_key())),
@@ -368,7 +368,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                 .py(px(8.))
                 .border_t_1()
                 .border_color(theme.border)
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(
                     div()
@@ -453,7 +453,7 @@ fn mode_button(
         .h(px(28.))
         .px(px(8.))
         .rounded(px(6.))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(if selected {
             theme.foreground
         } else {
@@ -562,7 +562,7 @@ fn text_group_header(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.muted_foreground)
                 .child(title),
@@ -600,7 +600,7 @@ fn text_group_header(
                 .py(px(2.))
                 .rounded(px(6.))
                 .bg(theme.muted)
-                .text_size(px(11.))
+                .text_size(gpui::rems(11.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(count_label),
         )
@@ -648,7 +648,7 @@ fn text_match_row(
                 .flex_shrink_0()
                 .text_right()
                 .font_family(theme.mono_font_family.clone())
-                .text_size(px(11.))
+                .text_size(gpui::rems(11.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(hit.line.to_string()),
         )
@@ -698,7 +698,7 @@ fn highlighted_content(
     let plain = |text: String| {
         div()
             .flex_shrink_0()
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .font_family(theme.mono_font_family.clone())
             .text_color(theme.foreground)
             .child(text)
@@ -726,7 +726,7 @@ fn highlighted_content(
                 .flex_shrink_0()
                 .rounded(px(6.))
                 .bg(gpui::hsla(24., 1., 0.5, 0.38))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .font_family(theme.mono_font_family.clone())
                 .text_color(theme.foreground)
                 .child(content[start..end].to_string())
@@ -772,7 +772,7 @@ fn load_more_row(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .px(px(24.))
         .py(px(8.))
         .cursor_pointer()
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.muted_foreground)
         .hover(move |style| style.text_color(theme.foreground))
         .on_click(cx.listener(|this, _, _, cx| this.load_more_text(cx)))
@@ -825,7 +825,7 @@ fn result_row(
                 .gap(px(1.))
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(gpui::rems(14.0 / 15.0))
                         .text_color(theme.foreground)
                         .whitespace_nowrap()
                         .truncate()
@@ -833,7 +833,7 @@ fn result_row(
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .whitespace_nowrap()
                         .truncate()
@@ -848,7 +848,7 @@ fn result_row(
                     .py(px(2.))
                     .rounded(px(6.))
                     .bg(theme.muted)
-                    .text_size(px(11.))
+                    .text_size(gpui::rems(11.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(result.group.clone()),
             )

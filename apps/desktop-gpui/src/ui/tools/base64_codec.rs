@@ -255,7 +255,7 @@ fn alert_chips(alerts: &[String], cx: &gpui::App) -> Vec<gpui::AnyElement> {
         .iter()
         .map(|message| {
             div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(warning)
                 .child(message.clone())
                 .into_any_element()
@@ -895,13 +895,13 @@ impl Base64View {
             }))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.danger)
                     .child(message),
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t_with(
                         i18n::current(),
@@ -1133,7 +1133,7 @@ impl Base64View {
             if !hint.is_empty() {
                 empty = empty.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(hint),
                 );
@@ -1141,7 +1141,7 @@ impl Base64View {
             if !info.is_empty() {
                 empty = empty.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(info),
                 );
@@ -1179,7 +1179,7 @@ impl Base64View {
             if let Some(status) = self.status.as_ref() {
                 preview_actions.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(status.clone())
                         .into_any_element(),
@@ -1224,7 +1224,7 @@ impl Base64View {
             if let Some(status) = self.status.as_ref() {
                 output_actions.push(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(status.clone())
                         .into_any_element(),
@@ -1351,7 +1351,7 @@ fn binary_preview(binary: &BinaryResult, cx: &Context<ToolView>) -> gpui::AnyEle
                 )
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(gpui::rems(14.0 / 15.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(format!("decoded.{ext}")),
                 )
@@ -1360,7 +1360,7 @@ fn binary_preview(binary: &BinaryResult, cx: &Context<ToolView>) -> gpui::AnyEle
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(
                             div()
@@ -1409,7 +1409,7 @@ fn labeled_switch(
         .gap(px(6.))
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.foreground)
                 .child(label),
         )

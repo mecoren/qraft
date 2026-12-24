@@ -315,7 +315,7 @@ impl GzipCodecView {
                     i18n::t(lang, "tools.gzip_codec.caption_ratio"),
                     None,
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(text)
                         .into_any_element(),
@@ -354,7 +354,7 @@ impl GzipCodecView {
         if let Some(status) = self.file_status.as_ref() {
             file_controls = file_controls.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(status.clone()),
             );

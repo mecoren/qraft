@@ -428,12 +428,12 @@ impl TimestampConverterView {
                     .items_baseline()
                     .gap(px(4.))
                     .font_family(theme.mono_font_family.clone())
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.foreground)
                     .child(seconds)
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .child(i18n::t(
                                 lang,
@@ -447,19 +447,19 @@ impl TimestampConverterView {
                     .items_baseline()
                     .gap(px(4.))
                     .font_family(theme.mono_font_family.clone())
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(millis)
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .child(i18n::t(lang, "tools.timestamp_converter.unix_millis_short")),
                     ),
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(local_text),
             )
@@ -510,7 +510,7 @@ impl TimestampConverterView {
                     )
                     .children(self.loading.then(|| {
                         div()
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .child(i18n::t(lang, "tools.timestamp_converter.converting"))
                             .into_any_element()
@@ -524,7 +524,7 @@ impl TimestampConverterView {
         if let Some((input_bytes, duration_ms)) = self.meta {
             actions.push(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t_with(
                         lang,
@@ -594,7 +594,7 @@ impl TimestampConverterView {
                                     div()
                                         .w(px(132.))
                                         .flex_shrink_0()
-                                        .text_size(px(12.))
+                                        .text_size(gpui::rems(12.0 / 15.0))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(theme.muted_foreground)
                                         .child(label.clone()),
@@ -604,7 +604,7 @@ impl TimestampConverterView {
                                         .flex_1()
                                         .min_w_0()
                                         .font_family(theme.mono_font_family.clone())
-                                        .text_size(px(15.))
+                                        .text_size(gpui::rems(1.0))
                                         .text_color(theme.foreground)
                                         .child(value.clone()),
                                 )

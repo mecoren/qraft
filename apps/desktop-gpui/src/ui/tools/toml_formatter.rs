@@ -379,7 +379,7 @@ impl TomlFormatterView {
         if let Some(stats) = &self.stats {
             actions.push(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(stats.clone())
                     .into_any_element(),

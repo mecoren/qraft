@@ -1065,7 +1065,7 @@ impl ImageConverterView {
             .py(px(8.))
             .child(
                 div()
-                    .text_size(px(15.))
+                    .text_size(gpui::rems(1.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.foreground)
                     .child(i18n::t(lang, "tools.image_converter.section_image")),
@@ -1120,7 +1120,7 @@ impl ImageConverterView {
                 content = content
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .child(i18n::t(lang, "tools.image_converter.output_preview")),
                     )
@@ -1135,7 +1135,7 @@ impl ImageConverterView {
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .child(format!(
                                 "{} · {}×{} · ~{}",
@@ -1152,7 +1152,7 @@ impl ImageConverterView {
                 .map_or_else(|| "?".to_string(), str::to_uppercase);
             content = content.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(format!(
                         "{} · {}×{} · {} · {}",
@@ -1174,7 +1174,7 @@ impl ImageConverterView {
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "tools.image_converter.dropzone_hint")),
                 );
@@ -1239,7 +1239,7 @@ impl ImageConverterView {
                 .rounded(px(6.))
                 .border_1()
                 .border_color(theme.border)
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .child(
                     div()
                         .min_w_0()
@@ -1311,7 +1311,7 @@ impl ImageConverterView {
                     .max_w(px(560.))
                     .items_center()
                     .gap(px(6.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(
                         Icon::empty()
@@ -1358,7 +1358,7 @@ impl ImageConverterView {
                     .child(
                         div()
                             .w(px(28.))
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.foreground)
                             .child(self.quality_value(cx).to_string()),
                     )
@@ -1385,7 +1385,7 @@ impl ImageConverterView {
                 .child(
                     div()
                         .w(px(40.))
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.foreground)
                         .child(format!("{}%", self.scale_percent(cx))),
                 )
@@ -1410,7 +1410,7 @@ impl ImageConverterView {
         if let Some(label) = target_label {
             width_controls = width_controls.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(label),
             );
@@ -1491,7 +1491,7 @@ impl ImageConverterView {
                     .flex_shrink_0()
                     .px(px(12.))
                     .py(px(4.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(status.clone()),
             );

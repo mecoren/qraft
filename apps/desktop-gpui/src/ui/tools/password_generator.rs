@@ -244,7 +244,7 @@ impl PasswordGeneratorView {
             .border_color(theme.border)
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "tools.password_generator.strength_title")),
             )
@@ -255,7 +255,7 @@ impl PasswordGeneratorView {
                     .h(px(6.))
                     .color(theme.primary),
             )
-            .child(div().text_size(px(12.)).child(strength))
+            .child(div().text_size(gpui::rems(12.0 / 15.0)).child(strength))
             .child(div().flex_1())
             .child(
                 Button::new("pwd-generate")
@@ -383,7 +383,7 @@ fn labeled_switch(
                 cx.notify();
             },
         )))
-        .child(div().text_size(px(12.)).child(label))
+        .child(div().text_size(gpui::rems(12.0 / 15.0)).child(label))
         .into_any_element()
 }
 

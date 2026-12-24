@@ -273,7 +273,7 @@ impl ColorBlindnessView {
                     .max_w(px(420.))
                     .px(px(24.))
                     .text_center()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(text),
             );

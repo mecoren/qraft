@@ -205,7 +205,7 @@ impl XsdTesterView {
             .bg(theme.danger.opacity(0.15))
             .px(px(5.))
             .py(px(1.))
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .text_color(theme.danger)
             .child(format!("L{line}"))
             .into_any_element()
@@ -221,7 +221,7 @@ impl XsdTesterView {
             div()
                 .min_w_0()
                 .flex_1()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.foreground)
                 .child(issue.message.clone()),
         )
@@ -238,7 +238,7 @@ impl XsdTesterView {
             div()
                 .min_w_0()
                 .flex_1()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.danger)
                 .child(format!("{prefix} {}", issue.message)),
         )
@@ -249,12 +249,12 @@ impl XsdTesterView {
         let theme = cx.theme();
         let content = match &self.verdict {
             Verdict::Idle => div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "tools.xml_xsd_tester.idle_hint").to_string())
                 .into_any_element(),
             Verdict::Running => div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "tools.xml_xsd_tester.validating").to_string())
                 .into_any_element(),
@@ -265,14 +265,14 @@ impl XsdTesterView {
                 Self::syntax_error(i18n::t(lang, "tools.xml_xsd_tester.xsd_invalid"), issue, cx)
             }
             Verdict::Valid => div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.success)
                 .child(i18n::t(lang, "tools.xml_xsd_tester.structure_ok").to_string())
                 .into_any_element(),
             Verdict::Invalid(issues) => {
                 let mut list = div().flex().flex_col().gap(px(2.)).child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.danger)
                         .child(i18n::t(lang, "tools.xml_xsd_tester.validation_failed").to_string()),
@@ -283,7 +283,7 @@ impl XsdTesterView {
                 list.into_any_element()
             }
             Verdict::TooLarge(side) => div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.danger)
                 .child(i18n::t_with(
                     lang,

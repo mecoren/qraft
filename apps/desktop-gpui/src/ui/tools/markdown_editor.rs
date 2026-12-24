@@ -2184,7 +2184,7 @@ impl MarkdownEditorView {
                     .items_center()
                     .gap(px(4.))
                     .px(px(4.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child("●")
                     .child(i18n::t(lang, "tools.markdown_editor.dirty_tooltip"))
@@ -2243,7 +2243,7 @@ impl MarkdownEditorView {
                     .border_1()
                     .border_color(style.border)
                     .bg(style.accent)
-                    .text_size(px(12.));
+                    .text_size(gpui::rems(12.0 / 15.0));
                 for entry in &self.front_matter {
                     card = card.child(
                         div()
@@ -2359,7 +2359,7 @@ impl MarkdownEditorView {
                             .flex_1()
                             .truncate()
                             .pl(px(4.))
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.foreground)
                             .child(path_label),
@@ -2403,7 +2403,7 @@ impl MarkdownEditorView {
                     .flex_shrink_0()
                     .px(px(12.))
                     .py(px(4.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(status.to_string()),
             );
@@ -2680,7 +2680,7 @@ impl MarkdownEditorView {
             .border_t_1()
             .border_color(theme.input)
             .px(px(8.))
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .text_color(theme.muted_foreground)
             .child(
                 div()
@@ -2810,7 +2810,7 @@ impl MarkdownEditorView {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.foreground)
                                 .child(heading),
@@ -2818,7 +2818,7 @@ impl MarkdownEditorView {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .text_color(theme.muted_foreground)
                                 .child(desc),
                         ),
@@ -2877,14 +2877,14 @@ impl MarkdownEditorView {
                         .gap(px(2.))
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.foreground)
                                 .child(i18n::t(lang, "tools.text_editor.modified_title")),
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(gpui::rems(11.0 / 15.0))
                                 .text_color(theme.muted_foreground)
                                 .child(desc),
                         ),
@@ -2955,7 +2955,7 @@ impl MarkdownEditorView {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "tools.markdown_editor.rename_dialog_title")),
                 )
@@ -3057,7 +3057,7 @@ impl MarkdownEditorView {
                 .items_center()
                 .gap(px(5.))
                 .px(px(8.))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(if active {
                     theme.foreground
                 } else {
@@ -3351,7 +3351,7 @@ impl MarkdownEditorView {
                         .min_w_0()
                         .flex_1()
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "tools.markdown_editor.outline_title")),
@@ -3362,7 +3362,7 @@ impl MarkdownEditorView {
                         .rounded(px(6.))
                         .bg(theme.sidebar_primary.opacity(0.15))
                         .px(px(5.))
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.sidebar_primary)
                         .child(items.len().to_string()),
                 ),
@@ -3375,7 +3375,7 @@ impl MarkdownEditorView {
                     .test_support()
                     .px(px(12.))
                     .py(px(8.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "tools.markdown_editor.outline_empty"))
                     .into_any_element()
@@ -3396,7 +3396,7 @@ impl MarkdownEditorView {
                             .rounded(px(6.))
                             .pl(px(6. + indent))
                             .pr(px(6.))
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(if active {
                                 theme.sidebar_primary
                             } else {
@@ -3821,7 +3821,7 @@ fn render_block(
                     .flex()
                     .items_start()
                     .gap(px(6.))
-                    .text_size(px(15.))
+                    .text_size(gpui::rems(1.0))
                     .text_color(foreground);
                 if let Some(number) = number {
                     row = row.child(
@@ -3947,7 +3947,7 @@ fn render_block(
                 .bg(style.accent)
                 .p(px(8.))
                 .font_family(mono)
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(muted);
             if editing {
                 block_el
@@ -4191,7 +4191,7 @@ fn render_math(
                 .bg(style.accent)
                 .p(px(8.))
                 .font_family(style.mono.clone())
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(style.muted)
                 .child(format!("$$\n{latex}\n$$"))
                 .into_any_element()
@@ -4232,7 +4232,7 @@ fn code_block(
         .gap(px(8.))
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(style.muted)
                 .child(language.to_uppercase()),
         )
@@ -4249,7 +4249,7 @@ fn code_block(
                 .px(px(4.))
                 .py(px(1.))
                 .cursor_pointer()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(style.muted)
                 .hover(move |this| this.bg(chip_hover_bg).text_color(chip_text))
                 .on_click(cx.listener(move |_: &mut ToolView, _, _, cx| {
@@ -4271,7 +4271,7 @@ fn code_block(
         .bg(style.accent)
         .p(px(10.))
         .font_family(style.mono.clone())
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(style.foreground)
         .child(header)
         .child(StyledText::new(text.to_string()))
@@ -4337,7 +4337,7 @@ fn table_cell(
         .min_w(px(72.))
         .px(px(8.))
         .py(px(4.))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .font_weight(if header {
             FontWeight::SEMIBOLD
         } else {

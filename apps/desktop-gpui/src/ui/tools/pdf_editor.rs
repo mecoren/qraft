@@ -2176,7 +2176,7 @@ impl PdfEditorView {
                 .px(px(12.))
                 .border_r_1()
                 .border_color(theme.border)
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(if active {
                     theme.foreground
                 } else {
@@ -2430,14 +2430,14 @@ impl PdfEditorView {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme.foreground)
                                 .child(title),
                         )
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .text_color(theme.muted_foreground)
                                 .child(i18n::t(lang, "tools.pdf_editor.close_confirm_desc")),
                         )
@@ -2459,7 +2459,7 @@ impl PdfEditorView {
                                         .border_1()
                                         .border_color(theme.border)
                                         .px(px(10.))
-                                        .text_size(px(12.))
+                                        .text_size(gpui::rems(12.0 / 15.0))
                                         .text_color(theme.foreground)
                                         .cursor_pointer()
                                         .hover(move |style| style.bg(hover_bg))
@@ -2482,7 +2482,7 @@ impl PdfEditorView {
                                         .items_center()
                                         .rounded(px(6.))
                                         .px(px(10.))
-                                        .text_size(px(12.))
+                                        .text_size(gpui::rems(12.0 / 15.0))
                                         .text_color(ink_del)
                                         .when(!saving, |this| {
                                             this.cursor_pointer().hover(move |style| {
@@ -2515,7 +2515,7 @@ impl PdfEditorView {
                                         .rounded(px(6.))
                                         .bg(fill_ok)
                                         .px(px(10.))
-                                        .text_size(px(12.))
+                                        .text_size(gpui::rems(12.0 / 15.0))
                                         .text_color(ink_ok)
                                         .when(!saving, |this| {
                                             this.cursor_pointer().hover(move |style| {
@@ -2585,7 +2585,7 @@ impl PdfEditorView {
                     .flex_shrink_0()
                     .px(px(12.))
                     .py(px(4.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(status.to_string()),
             );
@@ -2625,7 +2625,7 @@ impl PdfEditorView {
                     .gap(px(4.))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(gpui::rems(14.0 / 15.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(theme.foreground)
                             .child(i18n::t(lang, "tools.pdf_editor.empty_title")),
@@ -2634,7 +2634,7 @@ impl PdfEditorView {
                         div()
                             .max_w(px(420.))
                             .text_center()
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .child(i18n::t(lang, "tools.pdf_editor.empty_desc")),
                     ),
@@ -2822,7 +2822,7 @@ impl PdfEditorView {
                     .gap(px(4.))
                     .px(px(8.))
                     .py(px(2.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .cursor_pointer()
                     .text_color(if selected {
                         theme.foreground
@@ -2926,7 +2926,7 @@ impl PdfEditorView {
                             .id("pdf-page-indicator")
                             .test_support()
                             .whitespace_nowrap()
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .tooltip(move |window, cx| {
                                 crate::ui::tooltip(indicator_tip.clone()).build(window, cx)
@@ -2967,7 +2967,7 @@ impl PdfEditorView {
                     .w(px(44.))
                     .items_center()
                     .justify_center()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(format!("{:.0}%", (self.zoom * 100.0).round())),
             )
@@ -3024,7 +3024,7 @@ impl PdfEditorView {
             .flex()
             .items_center()
             .gap(px(4.))
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme.muted_foreground)
             .child(
@@ -3123,7 +3123,7 @@ impl PdfEditorView {
                             .items_center()
                             .gap(px(4.))
                             .pt(px(4.))
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .child(
                                 Icon::empty()
@@ -3328,7 +3328,7 @@ impl PdfEditorView {
             return section
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "tools.pdf_editor.no_overlays")),
                 )
@@ -3363,7 +3363,7 @@ impl PdfEditorView {
                     })
                     .when(selected, |this| this.bg(theme.accent))
                     .px(px(8.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(if selected {
                         theme.accent_foreground
                     } else {
@@ -3444,7 +3444,7 @@ impl PdfEditorView {
             return section
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "tools.pdf_editor.no_form")),
                 )
@@ -3458,7 +3458,7 @@ impl PdfEditorView {
                     .min_w_0()
                     .truncate()
                     .px(px(6.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(if field.value.is_empty() {
                         i18n::t(lang, "tools.pdf_editor.form_edit_hint").to_string()
@@ -3469,7 +3469,7 @@ impl PdfEditorView {
             } else {
                 match field.kind {
                     FieldKind::Button | FieldKind::Signature => div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child("—")
                         .into_any_element(),
@@ -3517,7 +3517,7 @@ impl PdfEditorView {
                             .w(px(84.))
                             .flex_shrink_0()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .child(field.label.clone()),
                     )
@@ -3611,7 +3611,7 @@ fn tab_icon_button(
         button = button
             .gap(px(4.))
             .px(px(8.))
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .child(
                 Icon::empty()
                     .path(crate::ui::icon_path(icon))

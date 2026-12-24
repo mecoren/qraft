@@ -93,7 +93,7 @@ pub fn render(
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(26.))
+                            .text_size(gpui::rems(26.0 / 15.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(foreground)
                             .child(shell::label(shell, "chrome.welcome.greeting")),
@@ -101,14 +101,14 @@ pub fn render(
                     .child(
                         div()
                             .font_family(theme.mono_font_family.clone())
-                            .text_size(px(11.))
+                            .text_size(gpui::rems(11.0 / 15.0))
                             .text_color(ink_3)
                             .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
                     ),
             )
             .child(
                 div()
-                    .text_size(px(15.))
+                    .text_size(gpui::rems(1.0))
                     .line_height(px(20.))
                     .text_color(ink_2)
                     .child(shell::label(shell, "chrome.welcome.tagline")),
@@ -235,7 +235,7 @@ pub fn render(
                     )
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(gpui::rems(13.0 / 15.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(ink_2)
                             .child(shell::label(shell, "chrome.welcome.feedback")),
@@ -268,7 +268,7 @@ pub fn render(
                     .rounded(px(6.))
                     .border_1()
                     .border_color(border)
-                    .text_size(px(13.))
+                    .text_size(gpui::rems(13.0 / 15.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(foreground)
                     .hover(move |style| style.bg(theme.accent))
@@ -298,14 +298,14 @@ fn inline_stat(value: String, label: &'static str, ink: Hsla, muted: Hsla) -> im
         .gap(px(4.))
         .child(
             div()
-                .text_size(px(15.))
+                .text_size(gpui::rems(1.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(ink)
                 .child(value),
         )
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(gpui::rems(13.0 / 15.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(muted)
                 .child(label),
@@ -336,7 +336,7 @@ fn group_heading(
         )
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(gpui::rems(13.0 / 15.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(ink_2)
                 .child(title.to_string()),
@@ -344,7 +344,7 @@ fn group_heading(
         .child(
             div()
                 .ml(px(2.))
-                .text_size(px(13.))
+                .text_size(gpui::rems(13.0 / 15.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(ink_3)
                 .child(count.to_string()),

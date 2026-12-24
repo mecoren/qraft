@@ -366,7 +366,7 @@ impl OtpGeneratorView {
             .p(px(16.))
             .child(
                 div()
-                    .text_size(px(40.))
+                    .text_size(gpui::rems(40.0 / 15.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .font_family(theme.mono_font_family.clone())
                     .text_color(theme.foreground)
@@ -379,7 +379,7 @@ impl OtpGeneratorView {
         if self.totp && !code.is_empty() {
             right_body = right_body.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t_with(
                         lang,
@@ -411,7 +411,7 @@ impl OtpGeneratorView {
                         .rounded(px(6.))
                         .px(px(10.))
                         .py(px(4.))
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(color)
                         .child(i18n::t(
                             lang,
@@ -465,13 +465,13 @@ fn param_block(label: &'static str, value: String, cx: &App) -> AnyElement {
         .gap(px(2.))
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(label),
         )
         .child(
             div()
-                .text_size(px(15.))
+                .text_size(gpui::rems(1.0))
                 .text_color(theme.foreground)
                 .child(value),
         )

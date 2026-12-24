@@ -97,7 +97,7 @@ fn title(text: impl Into<SharedString>, cx: &Context<ToolView>) -> AnyElement {
     let theme = cx.theme();
     let text: SharedString = text.into();
     div()
-        .text_size(px(14.))
+        .text_size(gpui::rems(14.0 / 15.0))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.foreground)
         .child(text)
@@ -108,7 +108,7 @@ fn caption(text: impl Into<SharedString>, cx: &Context<ToolView>) -> AnyElement 
     let theme = cx.theme();
     let text: SharedString = text.into();
     div()
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.muted_foreground)
         .child(text)
         .into_any_element()
@@ -134,7 +134,7 @@ fn row(
         .gap(px(6.))
         .rounded(px(6.))
         .px(px(8.))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .when(focused, |this| this.bg(theme.accent))
         .when(disabled, |this| this.opacity(0.4))
         .when(!disabled, |this| {
@@ -162,7 +162,7 @@ fn row(
     if let Some(trailing) = trailing {
         row = row.child(
             div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(trailing),
         );
@@ -1023,7 +1023,7 @@ fn history_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> 
                 .items_center()
                 .justify_center()
                 .py(px(24.))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "tools.text_editor.history_empty")),
         );
@@ -1049,7 +1049,7 @@ fn history_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> 
                         .min_w_0()
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .child(i18n::t_with(
                                     lang,
                                     "tools.text_editor.history_version_nth",
@@ -1058,7 +1058,7 @@ fn history_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> 
                         )
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .text_color(theme.muted_foreground)
                                 .child(format!(
                                     "{} · {}",

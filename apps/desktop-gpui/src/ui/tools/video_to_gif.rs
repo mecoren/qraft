@@ -440,7 +440,7 @@ impl VideoToGifView {
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child("→"),
             )
@@ -452,7 +452,7 @@ impl VideoToGifView {
             )
             .children(duration_suffix.map(|suffix| {
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(suffix)
             }));
@@ -551,7 +551,7 @@ impl VideoToGifView {
                 .border_color(theme.border)
                 .px(px(8.))
                 .py(px(2.))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(status.clone())
         });

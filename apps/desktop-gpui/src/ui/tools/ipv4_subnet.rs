@@ -340,7 +340,7 @@ impl Ipv4SubnetView {
                         .items_center()
                         .gap(px(6.))
                         .font_family(theme.mono_font_family.clone())
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(if highlight {
                             theme.foreground
                         } else {

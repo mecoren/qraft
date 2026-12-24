@@ -44,7 +44,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(26.))
+                .text_size(gpui::rems(26.0 / 15.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .child(i18n::t(lang, "chrome.history.title")),
         )
@@ -72,7 +72,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .text_color(theme.muted_foreground)
             .child("…")
             .into_any_element()
@@ -83,7 +83,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(13.))
+            .text_size(gpui::rems(13.0 / 15.0))
             .text_color(theme.muted_foreground)
             .child(i18n::t(lang, "chrome.history.empty"))
             .into_any_element()
@@ -236,7 +236,7 @@ fn history_row(
                 .gap(px(1.))
                 .child(
                     div()
-                        .text_size(px(15.))
+                        .text_size(gpui::rems(1.0))
                         .line_height(px(20.))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(foreground)
@@ -247,7 +247,7 @@ fn history_row(
                 .child(
                     div()
                         .min_w(px(0.))
-                        .text_size(px(14.))
+                        .text_size(gpui::rems(14.0 / 15.0))
                         .line_height(px(19.))
                         .text_color(muted)
                         .whitespace_nowrap()
@@ -262,7 +262,7 @@ fn history_row(
         .child(
             div()
                 .flex_shrink_0()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(ink_3)
                 .child(relative),
         )

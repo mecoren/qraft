@@ -650,7 +650,7 @@ impl QrcodeToolView {
         if let Some(status) = &self.status {
             scan_actions.push(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.success)
                     .child(status.clone())
                     .into_any_element(),
@@ -674,7 +674,7 @@ impl QrcodeToolView {
                     .child(self.scan_preview.as_ref().map_or_else(
                         || {
                             div()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .text_color(theme.muted_foreground)
                                 .child(i18n::t(lang, "tools.qrcode_tool.dropzone_hint"))
                                 .into_any_element()

@@ -253,7 +253,7 @@ impl IpParserView {
                 .child(summary_card(analysis, lang, cx))
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.foreground)
                         .child(i18n::t(lang, "tools.ip_parser.info_section_aria")),
@@ -266,7 +266,7 @@ impl IpParserView {
                 .child(
                     div()
                         .pt(px(4.))
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "tools.ip_parser.offline_note")),
                 );
@@ -322,14 +322,14 @@ impl IpParserView {
                             .gap(px(2.))
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(gpui::rems(12.0 / 15.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(theme.foreground)
                                     .child(i18n::t(lang, "tools.ip_parser.geo_heading")),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(gpui::rems(12.0 / 15.0))
                                     .text_color(theme.muted_foreground)
                                     .child(i18n::t(lang, "tools.ip_parser.geo_hint")),
                             ),
@@ -412,7 +412,7 @@ fn country_badge_value(data: &IpGeoData, country: String, cx: &App) -> AnyElemen
                 .px(px(4.))
                 .py(px(1.))
                 .font_family(theme.mono_font_family.clone())
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(code.to_uppercase()),
         );
@@ -424,7 +424,7 @@ fn country_badge_value(data: &IpGeoData, country: String, cx: &App) -> AnyElemen
 fn plain_value(value: &str, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
-        .text_size(px(15.))
+        .text_size(gpui::rems(1.0))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.foreground)
         .child(value.to_string())
@@ -462,7 +462,7 @@ fn geo_card(
                 .gap(px(6.))
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.primary)
                         .child(label),
@@ -505,7 +505,7 @@ fn summary_card(analysis: &IpAnalysis, lang: Lang, cx: &App) -> AnyElement {
         .p(px(12.))
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "tools.ip_parser.summary_heading")),
         )
@@ -518,7 +518,7 @@ fn summary_card(analysis: &IpAnalysis, lang: Lang, cx: &App) -> AnyElement {
                 .child(
                     div()
                         .font_family(theme.mono_font_family.clone())
-                        .text_size(px(15.))
+                        .text_size(gpui::rems(1.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(analysis.display_ip().to_string()),
                 )
@@ -552,7 +552,7 @@ fn badge(
         .bg(background)
         .px(px(8.))
         .py(px(2.))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(color)
         .child(text)
         .into_any_element()
@@ -571,7 +571,7 @@ fn field_row(label: &str, value: &str, cx: &App) -> AnyElement {
             div()
                 .w(px(96.))
                 .flex_shrink_0()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(label.to_string()),
         )
@@ -579,7 +579,7 @@ fn field_row(label: &str, value: &str, cx: &App) -> AnyElement {
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .font_family(theme.mono_font_family.clone())
                 .child(value.to_string()),
         )

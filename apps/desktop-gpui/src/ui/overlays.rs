@@ -276,7 +276,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             div()
                 .px(px(8.))
                 .py(px(6.))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "chrome.palette.detect_clipboard")),
@@ -338,7 +338,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(14.))
+                            .text_size(gpui::rems(14.0 / 15.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(name_color)
                             .child(name),
@@ -346,7 +346,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .child(reason),
                     ),
@@ -362,7 +362,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         .px(px(6.))
                         .rounded(px(6.))
                         .bg(theme.muted)
-                        .text_size(px(11.))
+                        .text_size(gpui::rems(11.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, &category_key)),
                 );
@@ -379,7 +379,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .px(px(24.))
                 .py(px(48.))
                 .text_center()
-                .text_size(px(14.))
+                .text_size(gpui::rems(14.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "chrome.palette.no_match")),
         );
@@ -388,7 +388,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             div()
                 .px(px(8.))
                 .py(px(6.))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "chrome.palette.group_tools")),
@@ -443,14 +443,14 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                             .gap(px(1.))
                             .child(
                                 div()
-                                    .text_size(px(14.))
+                                    .text_size(gpui::rems(14.0 / 15.0))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(name_color)
                                     .child(crate::catalog::name(entry, lang)),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(gpui::rems(12.0 / 15.0))
                                     .text_color(theme.muted_foreground)
                                     .child(crate::catalog::description(entry, lang)),
                             ),
@@ -464,7 +464,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                             .px(px(6.))
                             .rounded(px(6.))
                             .bg(theme.muted)
-                            .text_size(px(11.))
+                            .text_size(gpui::rems(11.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .child(i18n::t(lang, &category_key)),
                     ),
@@ -478,7 +478,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         div()
             .px(px(8.))
             .py(px(6.))
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(theme.muted_foreground)
             .child(i18n::t(lang, "chrome.palette.group_actions")),
@@ -519,7 +519,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                     div()
                         .flex_1()
                         .truncate()
-                        .text_size(px(14.))
+                        .text_size(gpui::rems(14.0 / 15.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.foreground)
                         .child(i18n::t(lang, key)),
@@ -538,7 +538,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .py(px(8.))
         .border_t_1()
         .border_color(theme.border)
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.muted_foreground)
         .child(
             div()

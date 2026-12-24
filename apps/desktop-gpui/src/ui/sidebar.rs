@@ -222,7 +222,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                     .px(px(8.))
                     .py(px(24.))
                     .text_center()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(muted)
                     .child(i18n::t_with(
                         lang,
@@ -685,7 +685,7 @@ fn nav_row(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(15.))
+                .text_size(gpui::rems(1.0))
                 .font_weight(if active {
                     gpui::FontWeight::MEDIUM
                 } else {
@@ -773,7 +773,7 @@ fn category_header(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(15.))
+                .text_size(gpui::rems(1.0))
                 .child(catalog::category_label(category, lang)),
         )
         .child(
@@ -863,7 +863,7 @@ fn tool_row(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(15.))
+                .text_size(gpui::rems(1.0))
                 .child(name)
                 .tooltip(move |window, cx| crate::ui::tooltip(name).build(window, cx)),
         );
@@ -1075,7 +1075,13 @@ fn footer_row(
                 .size(px(16.))
                 .text_color(if active { item_foreground } else { foreground }),
         )
-        .child(div().flex_1().min_w_0().text_size(px(15.)).child(label))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(gpui::rems(1.0))
+                .child(label),
+        )
 }
 
 /// 行键盘激活：Enter / Space（Tauri button 语义）。
