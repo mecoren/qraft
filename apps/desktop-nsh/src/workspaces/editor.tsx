@@ -150,6 +150,9 @@ interface EditorState {
   fontSize: number;
   findOpen: boolean;
   findQuery: string;
+  findCaseSensitive: boolean;
+  findWholeWord: boolean;
+  findRegex: boolean;
   replaceQuery: string;
   matchCount: number;
   closeConfirm: number | null;
@@ -219,6 +222,9 @@ export const editorState = signal<EditorState>({
   fontSize: Math.min(FONT_MAX, Math.max(FONT_MIN, shell().editorDisplay.fontSize || FONT_DEFAULT)),
   findOpen: false,
   findQuery: "",
+  findCaseSensitive: false,
+  findWholeWord: false,
+  findRegex: false,
   replaceQuery: "",
   matchCount: 0,
   closeConfirm: null,
@@ -371,6 +377,11 @@ export async function persistNow(): Promise<void> {
   } catch {
     /* 工作区持久化失败不阻塞编辑 */
   }
+}
+
+/** 退出 / 关窗前冲刷未落盘的工作区状态（跳过 800ms 防抖）。 */
+export function flushEditorWorkspace(): Promise<void> {
+  return persistNow();
 }
 
 let hydrateStarted = false;
@@ -1006,13 +1017,102 @@ export async function saveEditorAs(id: number): Promise<void> {
   }
 }
 
+/** 按内容嗅探语言（未命名标签自动语言，对齐 Tauri `resolveAutoLanguage`）。 */
+function sniffContentLanguage(text: string): string | null {
+  const trimmed = text.trimStart();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      JSON.parse(trimmed);
+      return "json";
+    } catch {
+      /* 不是合法 JSON */
+    }
+  }
+  if (/^<\?xml/i.test(trimmed) || /^<[a-zA-Z][^>]*>/.test(trimmed)) return "xml";
+  if (/^#{1,6}\s/m.test(trimmed) || trimmed.startsWith("---\n")) return "markdown";
+  return null;
+}
+
+/** 按内容生成未命名标签标题（JSON 取 name/title/id，其余取首行前 24 字）。 */
+function deriveUntitledTitle(text: string, language: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  let stem = "";
+  if (language === "json" && (trimmed.startsWith("{") || trimmed.startsWith("["))) {
+    try {
+      const value = JSON.parse(trimmed) as Record<string, unknown> | unknown[];
+      if (Array.isArray(value)) {
+        stem = `array-${value.length}`;
+      } else {
+        const candidate = [value.name, value.title, value.id].find(
+          (item) => typeof item === "string" && item.trim() !== "",
+        );
+        if (typeof candidate === "string") stem = candidate.trim();
+      }
+    } catch {
+      /* 保留首行兜底 */
+    }
+  }
+  if (!stem) {
+    const first =
+      trimmed
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line !== "") ?? "";
+    stem = first.replace(/^[#>*\-+\s]+/, "").trim();
+  }
+  if (!stem) return null;
+  const ext =
+    language === "json" ? "json" : language === "markdown" ? "md" : language === "xml" ? "xml" : "txt";
+  return `${Array.from(stem).slice(0, 24).join("")}.${ext}`;
+}
+
 export function setEditorContent(text: string): void {
   const state = editorState();
   const doc = state.docs.find((item) => item.id === state.active);
   if (!doc || doc.content === text) return;
   editorHover.set(null);
-  updateActiveDoc(() => ({ content: text }));
+  const update: Partial<EditorDoc> = { content: text };
+  if (!doc.path && doc.languageAuto) {
+    const language = sniffContentLanguage(text) ?? doc.language;
+    if (language !== doc.language) update.language = language;
+    const title = deriveUntitledTitle(text, language);
+    if (title && title !== doc.title) update.title = title;
+  }
+  updateActiveDoc(() => update);
   schedulePersist();
+}
+
+/** 按指定编码重新从磁盘载入（显式放弃当前未保存修改）。 */
+async function reopenEditorWithEncoding(id: number, encoding: string): Promise<void> {
+  const doc = editorState().docs.find((item) => item.id === id);
+  if (!doc?.path) return;
+  try {
+    const file = await api.request<{
+      content: string;
+      bytes: number;
+      mtimeMs: number;
+      encoding: string;
+    }>("files.read_text_encoded", {
+      path: doc.path,
+      maxBytes: MAX_EDITOR_BYTES,
+      encoding,
+    });
+    const normalized = normalizeEol(file.content);
+    updateDoc(id, () => ({
+      content: normalized.content,
+      savedContent: normalized.content,
+      eol: normalized.eol,
+      encoding: file.encoding || encoding,
+      indent: detectIndent(normalized.content),
+      mtimeMs: file.mtimeMs,
+    }));
+    void persistNow();
+    toast("success", pick("已按所选编码重新载入", "Reloaded with the selected encoding"));
+  } catch (error) {
+    toastError(error);
+  }
 }
 
 async function setEditorEncoding(id: number, encoding: string): Promise<void> {
@@ -1347,6 +1447,50 @@ export function searchEditorTabs(
   return { hits, error };
 }
 
+/**
+ * 按行替换（`^`/`$` 逐行匹配；正则模式保留 `$1`/`${name}` 反向引用；普通模式原样插入替换文本）。
+ * 口径对齐 Tauri `replaceInContent`。
+ */
+function replaceInContent(
+  content: string,
+  query: string,
+  replacement: string,
+  opts: EditorSearchOptions,
+): { content: string; replacements: number } {
+  const matcher = buildEditorSearch(query, opts);
+  if (!matcher) return { content, replacements: 0 };
+  let replacements = 0;
+  const next = content
+    .split("\n")
+    .map((line) => {
+      matcher.lastIndex = 0;
+      const hits: Array<{ start: number; end: number }> = [];
+      let match: RegExpExecArray | null;
+      while ((match = matcher.exec(line)) !== null) {
+        hits.push({ start: match.index, end: match.index + match[0].length });
+        if (match[0].length === 0) matcher.lastIndex += 1;
+      }
+      if (hits.length === 0) return line;
+      replacements += hits.length;
+      if (opts.regex) {
+        let pattern = query;
+        if (opts.wholeWord) pattern = `\\b(?:${pattern})\\b`;
+        try {
+          return line.replace(new RegExp(pattern, opts.caseSensitive ? "g" : "gi"), replacement);
+        } catch {
+          return line;
+        }
+      }
+      let out = line;
+      for (let index = hits.length - 1; index >= 0; index -= 1) {
+        out = out.slice(0, hits[index].start) + replacement + out.slice(hits[index].end);
+      }
+      return out;
+    })
+    .join("\n");
+  return { content: next, replacements };
+}
+
 /** 在单个打开标签内替换全部匹配（逐文件替换；大文件只读标签不参与）。 */
 export function replaceInEditorDoc(
   docId: number,
@@ -1359,21 +1503,20 @@ export function replaceInEditorDoc(
   const state = editorState();
   const doc = state.docs.find((item) => item.id === docId);
   if (!doc || doc.largeFile) return { replaced: 0, error: false };
-  let replaced = 0;
-  matcher.lastIndex = 0;
-  const next = doc.content.replace(matcher, () => {
-    replaced += 1;
-    return replacement;
-  });
-  if (replaced === 0 || next === doc.content) return { replaced: 0, error: false };
+  const outcome = replaceInContent(doc.content, query, replacement, opts);
+  if (outcome.replacements === 0 || outcome.content === doc.content) {
+    return { replaced: 0, error: false };
+  }
   patch({
-    docs: state.docs.map((item) => (item.id === docId ? { ...item, content: next } : item)),
+    docs: state.docs.map((item) =>
+      item.id === docId ? { ...item, content: outcome.content } : item,
+    ),
   });
   void persistNow();
-  return { replaced, error: false };
+  return { replaced: outcome.replacements, error: false };
 }
 
-/** 在所有打开标签中替换全部匹配（返回替换次数；正则非法时 error=true）。 */
+/** 在所有打开标签中替换全部匹配（返回替换次数；正则非法时 error=true；大文件只读标签跳过）。 */
 export function replaceInEditorTabs(
   query: string,
   replacement: string,
@@ -1383,12 +1526,10 @@ export function replaceInEditorTabs(
   if (!matcher) return { replaced: 0, error: query !== "" };
   let replaced = 0;
   const docs = editorState().docs.map((doc) => {
-    matcher.lastIndex = 0;
-    const next = doc.content.replace(matcher, () => {
-      replaced += 1;
-      return replacement;
-    });
-    return next === doc.content ? doc : { ...doc, content: next };
+    if (doc.largeFile) return doc;
+    const outcome = replaceInContent(doc.content, query, replacement, opts);
+    replaced += outcome.replacements;
+    return outcome.content === doc.content ? doc : { ...doc, content: outcome.content };
   });
   if (replaced > 0) {
     patch({ docs });
@@ -1451,11 +1592,17 @@ function setEditorCursor(line: number, col: number, selectionChars: number): voi
 }
 
 /** 全局搜索命中跳转：切到目标标签并把光标定位到 1 基行列（等待编辑器就绪）。 */
-export async function revealEditorPosition(docId: number, line: number, column: number): Promise<void> {
+export async function revealEditorPosition(
+  docId: number,
+  line: number,
+  column: number,
+  length = 0,
+): Promise<void> {
   if (!editorState().docs.some((doc) => doc.id === docId)) return;
   if (editorState().active !== docId) selectEditorTab(docId);
   const targetLine = Math.max(0, line - 1);
   const targetCol = Math.max(0, column - 1);
+  const selectionEnd = targetCol + Math.max(0, length);
   for (let attempt = 0; attempt < 25; attempt += 1) {
     const view = editorApi();
     if (view) {
@@ -1464,12 +1611,12 @@ export async function revealEditorPosition(docId: number, line: number, column: 
         view.setSelections([
           {
             anchor: { line: targetLine, column: targetCol },
-            head: { line: targetLine, column: targetCol },
+            head: { line: targetLine, column: selectionEnd },
           },
         ]);
         view.revealPosition({ line: targetLine, column: targetCol }, false);
         view.focus();
-        setEditorCursor(targetLine, targetCol, 0);
+        setEditorCursor(targetLine, targetCol, Math.max(0, length));
         return;
       } catch {
         /* 编辑器尚未就绪 */
@@ -1670,6 +1817,9 @@ const historyPanel = signal<HistoryPanelState | null>(null);
 const historyCompare = signal<HistoryCompareState | null>(null);
 const comparePick = signal<number[]>([]);
 const tabCompare = signal<TabCompareState | null>(null);
+const tabCompareIgnoreWs = signal(false);
+const tabCompareLayout = signal<"split" | "unified">("split");
+const tabCompareFold = signal(false);
 
 function formatSnapshotTime(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "-";
@@ -2574,7 +2724,12 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                             }}
                             search={
                               state().findOpen && state().findQuery.trim() !== ""
-                                ? { query: state().findQuery }
+                                ? {
+                                    query: state().findQuery,
+                                    caseSensitive: state().findCaseSensitive,
+                                    wholeWord: state().findWholeWord,
+                                    regex: state().findRegex,
+                                  }
                                 : undefined
                             }
                             onSearchChange={(event: { result: EditorSearchResult }) => {
@@ -2703,6 +2858,18 @@ function EditorRenameBar() {
 
 function EditorFindBar() {
   const state = () => editorState();
+  const flag = (label: string, active: boolean, testID: string, onPress: () => void) => (
+    <Btn
+      variant="action"
+      onPress={onPress}
+      classList={{ "bg-sidebar-accent border-primary": active }}
+      class="h-6 px-1.5 rounded-[5px] border border-border"
+      accessibilityLabel={label}
+      testID={testID}
+    >
+      <Text class="text-[11px] font-mono text-foreground">{label}</Text>
+    </Btn>
+  );
   return (
     <View class="h-[38px] shrink-0 w-full flex-row items-center gap-1.5 px-3 border-b border-border bg-muted">
       <SmallField
@@ -2719,6 +2886,21 @@ function EditorFindBar() {
         class="w-[180px]"
         testID="editor-find-replace"
       />
+      {flag(
+        "Aa",
+        state().findCaseSensitive,
+        "editor-find-case",
+        () => patch({ findCaseSensitive: !state().findCaseSensitive }),
+      )}
+      {flag(
+        "ab",
+        state().findWholeWord,
+        "editor-find-word",
+        () => patch({ findWholeWord: !state().findWholeWord }),
+      )}
+      {flag(".*", state().findRegex, "editor-find-regex", () =>
+        patch({ findRegex: !state().findRegex }),
+      )}
       <ActionButton
         label={t("上一个")}
         onPress={() => editorApi()?.run("findPrevious")}
@@ -2908,6 +3090,26 @@ function TabComparePanel() {
           {`${docs().left?.title ?? ""} ↔ ${docs().right?.title ?? ""}`}
         </Text>
         <ActionButton
+          label={pick("忽略空白", "Ignore whitespace")}
+          active={tabCompareIgnoreWs()}
+          onPress={() => tabCompareIgnoreWs.set(!tabCompareIgnoreWs())}
+          testID="editor-compare-ignore-ws"
+        />
+        <ActionButton
+          label={tabCompareLayout() === "split" ? pick("统一视图", "Unified") : pick("并排", "Split")}
+          active={tabCompareLayout() === "unified"}
+          onPress={() =>
+            tabCompareLayout.set(tabCompareLayout() === "split" ? "unified" : "split")
+          }
+          testID="editor-compare-layout"
+        />
+        <ActionButton
+          label={pick("折叠未变更", "Fold unchanged")}
+          active={tabCompareFold()}
+          onPress={() => tabCompareFold.set(!tabCompareFold())}
+          testID="editor-compare-fold"
+        />
+        <ActionButton
           label={pick("交换", "Swap")}
           icon="arrow-left-right"
           onPress={swapTabCompare}
@@ -2937,11 +3139,13 @@ function TabComparePanel() {
           ref={diffRef}
           oldValue={docs().left?.content ?? ""}
           newValue={docs().right?.content ?? ""}
-          layout="split"
+          layout={tabCompareLayout()}
+          ignoreWhitespace={tabCompareIgnoreWs()}
           language={docs().left?.language ?? "plaintext"}
           fontSize={editorState().fontSize}
           lineHeight={Math.max(18, editorState().fontSize + 7)}
-          expandAll
+          expandAll={!tabCompareFold()}
+          contextLines={tabCompareFold() ? 3 : undefined}
           class="flex-1 min-h-0 w-full"
         />
       </View>
@@ -3205,6 +3409,18 @@ function EditorStatusBar(props: { doc: () => EditorDoc }) {
                 setEditorEol(docId(), value === "crlf" ? "crlf" : "lf"),
               )}
             </View>
+            <If when={hasPath() && isDirty(props.doc())}>
+              <Btn
+                variant="ghost"
+                onPress={() => void reopenEditorWithEncoding(docId(), currentEncoding())}
+                class="h-6 px-1.5"
+                testID="editor-encoding-reload"
+              >
+                <Text class="text-[11px] text-muted-foreground">
+                  {pick("按所选编码重新载入（放弃修改）", "Reload with encoding (discard edits)")}
+                </Text>
+              </Btn>
+            </If>
             <View class="w-full flex-row items-center gap-2">
               <Text class="w-[64px] text-[12px] text-muted-foreground">
                 {pick("缩进", "Indent")}

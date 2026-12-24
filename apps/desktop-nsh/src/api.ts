@@ -120,6 +120,8 @@ export interface MarkdownUiPrefs {
   outlineWidth: number;
   outlineOpen: boolean;
   outlineListOpen: boolean;
+  mode?: "split" | "source" | "preview" | "wysiwyg";
+  theme?: "qraft" | "github" | "newsprint" | "pixyll" | "night";
 }
 
 export interface BootstrapData {

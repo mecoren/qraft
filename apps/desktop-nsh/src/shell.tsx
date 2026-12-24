@@ -1,6 +1,6 @@
 //! 壳层：32 px 标题栏 + 侧栏 + 主区 + 浮层 / Toast + 快捷键 + 窗口与文件事件。
 
-import { Text, View, effect, keymap, signal } from "nsh";
+import { Clipboard, ErrorBoundary, Text, View, effect, keymap, signal } from "nsh";
 import { Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { Application, Window, currentWindow } from "nsh/desktop";
 
@@ -37,10 +37,11 @@ import {
   type Toast,
 } from "./state";
 import { ToolView } from "./tool-view";
-import { Icon, motionMs } from "./ui";
+import { Btn, Icon, motionMs } from "./ui";
 import { WelcomePage } from "./welcome";
 import {
   newEditorTab,
+  flushEditorWorkspace,
   openEditorDialog,
   openEditorFolderDialog,
   reopenClosedEditorTab,
@@ -61,10 +62,12 @@ import {
 } from "./workspaces/editor";
 import {
   closeMarkdownActive,
+  flushMarkdownWorkspace,
   newMarkdownTab,
   openMarkdownDialog,
   saveMarkdownActive,
   saveMarkdownAsActive,
+  shortcutMarkdownToggleFind,
 } from "./workspaces/markdown";
 
 /** 把配置里的 "Ctrl+Shift+K" 形式绑定转为 nsh keymap 的 keystroke 名称。 */
@@ -128,6 +131,7 @@ function shortcutHandlers(): Record<string, () => void> {
     global_search: () => toggleOverlay("search"),
     search: () => {
       if (inEditor()) shortcutEditorToggleFind();
+      else if (inMarkdown()) shortcutMarkdownToggleFind();
     },
     new_file: () => {
       if (inEditor()) newEditorTab();
@@ -264,16 +268,50 @@ function openPopoutWindow(toolId: string): void {
   }
 }
 
+/** 视图渲染异常兜底：显示错误并可重试 / 复制，避免单个工具渲染错误拖垮整窗。 */
+function ErrorFallback(props: { error: unknown; reset: () => void }) {
+  const message = () => (props.error instanceof Error ? props.error.message : String(props.error));
+  return (
+    <View
+      class="flex-1 w-full h-full items-center justify-center gap-3 p-6 bg-background"
+      role="alert"
+      testID="app-error-boundary"
+    >
+      <Icon name="alert" size={28} color="destructive" />
+      <Text class="text-[15px] font-medium text-foreground">
+        {pick("界面发生异常", "Something went wrong")}
+      </Text>
+      <Text class="max-w-[520px] text-[12px] font-mono text-muted-foreground" testID="app-error-message">
+        {message()}
+      </Text>
+      <View class="flex-row items-center gap-2">
+        <Btn variant="primary" onPress={props.reset} testID="app-error-retry">
+          <Text class="text-[12px] text-primary-foreground">{pick("重试", "Retry")}</Text>
+        </Btn>
+        <Btn
+          variant="ghost"
+          onPress={() => void Clipboard.writeText(message())}
+          testID="app-error-copy"
+        >
+          <Text class="text-[12px] text-foreground">{pick("复制错误", "Copy error")}</Text>
+        </Btn>
+      </View>
+    </View>
+  );
+}
+
 function PopoutRoot(props: { toolId: string }) {
   registerShortcuts();
   setupCrossWindowSync();
   return (
-    <View
-      class="flex-1 w-full h-full flex-col overflow-hidden bg-background text-foreground font-sans"
-      style={{ paddingLeft: 12, paddingTop: 8, paddingRight: 12, paddingBottom: 12 }}
-    >
-      <ToolView toolId={props.toolId} />
-    </View>
+    <ErrorBoundary fallback={(error, reset) => <ErrorFallback error={error} reset={reset} />}>
+      <View
+        class="flex-1 w-full h-full flex-col overflow-hidden bg-background text-foreground font-sans"
+        style={{ paddingLeft: 12, paddingTop: 8, paddingRight: 12, paddingBottom: 12 }}
+      >
+        <ToolView toolId={props.toolId} />
+      </View>
+    </ErrorBoundary>
   );
 }
 
@@ -296,26 +334,28 @@ export function App() {
   setupClipboardDetection();
 
   return (
-    <View
-      class={`flex-1 w-full h-full relative overflow-hidden flex-col bg-background text-foreground font-sans ${
-        FONT_WEIGHT_CLASS[shell().fontWeight] ?? "font-[400]"
-      }`}
-      onFileDrop={({ uris }) => {
-        void handleDrop(uris ?? []);
-      }}
-      testID="app-root"
-    >
-      <Titlebar />
-      <View class="flex-1 min-h-0 min-w-0 w-full flex-row overflow-hidden">
-        <Sidebar />
-        <View class="flex-1 min-w-0 min-h-0 flex-col bg-background">
-          <ClipboardDetectBar />
-          <MainContent />
+    <ErrorBoundary fallback={(error, reset) => <ErrorFallback error={error} reset={reset} />}>
+      <View
+        class={`flex-1 w-full h-full relative overflow-hidden flex-col bg-background text-foreground font-sans ${
+          FONT_WEIGHT_CLASS[shell().fontWeight] ?? "font-[400]"
+        }`}
+        onFileDrop={({ uris }) => {
+          void handleDrop(uris ?? []);
+        }}
+        testID="app-root"
+      >
+        <Titlebar />
+        <View class="flex-1 min-h-0 min-w-0 w-full flex-row overflow-hidden">
+          <Sidebar />
+          <View class="flex-1 min-w-0 min-h-0 flex-col bg-background">
+            <ClipboardDetectBar />
+            <MainContent />
+          </View>
         </View>
+        <OverlayLayer />
+        <ToastLayer />
       </View>
-      <OverlayLayer />
-      <ToastLayer />
-    </View>
+    </ErrorBoundary>
   );
 }
 
@@ -345,7 +385,16 @@ let launchHandled = false;
 
 function setupLaunchHandling(): void {
   Application.on("secondInstance", (launch) => {
+    // 第二实例 / 再次打开：把主窗口带到前台，再载入参数中的文件。
+    const win = currentWindow();
+    win.show();
+    win.focus();
     void handleLaunch(launch);
+  });
+  Application.on("reopen", () => {
+    const win = currentWindow();
+    win.show();
+    win.focus();
   });
   effect(() => {
     if (launchHandled) return;
@@ -368,11 +417,19 @@ function setupWindowState(): void {
   let restored = false;
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const saveNow = (): void => {
+  const flushWorkspaces = async (): Promise<void> => {
+    await Promise.all([
+      flushEditorWorkspace().catch(() => {}),
+      flushMarkdownWorkspace().catch(() => {}),
+    ]);
+  };
+  let closing = false;
+
+  const saveNow = (): Promise<void> => {
     const state = win.state();
-    if (!state) return;
+    if (!state) return Promise.resolve();
     const scale = state.scaleFactor || 1;
-    void api
+    return api
       .request("platform.save_window_state", {
         width: state.contentBounds.size.width * scale,
         height: state.contentBounds.size.height * scale,
@@ -381,13 +438,14 @@ function setupWindowState(): void {
         maximized: state.mode === "maximized",
         fullscreen: state.mode === "fullScreen",
       })
+      .then(() => {})
       .catch(() => {});
   };
   const scheduleSave = (): void => {
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       saveTimer = null;
-      saveNow();
+      void saveNow();
     }, 250);
   };
 
@@ -407,8 +465,8 @@ function setupWindowState(): void {
     const saved = api.boot().windowState;
     if (!saved) return;
     const scale = state.scaleFactor || 1;
-    const width = Math.min(2400, Math.max(720, saved.width / scale));
-    const height = Math.min(1600, Math.max(480, saved.height / scale));
+    const width = Math.max(720, saved.width / scale);
+    const height = Math.max(480, saved.height / scale);
     const rawX = saved.prev_x ?? saved.x;
     const rawY = saved.prev_y ?? saved.y;
     const frame: {
@@ -417,21 +475,36 @@ function setupWindowState(): void {
       animated: boolean;
     } = { size: { width, height }, animated: false };
     if (rawX !== null || rawY !== null) {
+      // 保留负坐标（多显示器在主屏左/上方）；仅过滤明显离屏的极大值。
+      const x = (rawX ?? 0) / scale;
+      const y = (rawY ?? 0) / scale;
       frame.origin = {
-        x: Math.max(0, (rawX ?? 0) / scale),
-        y: Math.max(0, (rawY ?? 0) / scale),
+        x: Math.max(-100_000, Math.min(100_000, x)),
+        y: Math.max(-100_000, Math.min(100_000, y)),
       };
     }
     setTimeout(() => {
       win.setBounds(frame);
-      if (saved.maximized) win.setMode("maximized");
+      if (saved.fullscreen) win.setMode("fullScreen");
+      else if (saved.maximized) win.setMode("maximized");
     }, 0);
   });
 
   win.on("boundsChange", scheduleSave);
   win.on("modeChange", scheduleSave);
-  win.on("closePress", saveNow);
-  Application.on("quit", saveNow);
+  win.on("closePress", () => {
+    if (closing) return;
+    closing = true;
+    void (async () => {
+      await flushWorkspaces();
+      await saveNow();
+      win.close();
+    })();
+  });
+  Application.on("quit", async () => {
+    await flushWorkspaces();
+    await saveNow();
+  });
 }
 
 /* ------------------------------- 标题栏 ------------------------------- */

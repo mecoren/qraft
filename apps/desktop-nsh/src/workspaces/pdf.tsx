@@ -181,7 +181,37 @@ export async function openPdfPath(path: string): Promise<void> {
   const state = pdfState();
   const existing = state.tabs.find((tab) => tab.path === path);
   if (existing) {
-    patch({ active: existing.id });
+    // 重新打开同一路径：从磁盘重读并按新会话替换旧标签，保留视图偏好。
+    try {
+      const payload = await api.request<PdfTabPayload>("pdf.open", { path });
+      const next: PdfTab = {
+        id: payload.id,
+        path: payload.path,
+        title: payload.title,
+        bytesLen: payload.bytesLen,
+        info: payload.info,
+        pageCount: payload.pageCount,
+        pageSizes: payload.pageSizes,
+        fields: payload.fields,
+        values: payload.values,
+        overlays: [],
+        currentPage: Math.min(existing.currentPage, Math.max(0, payload.pageCount - 1)),
+        zoom: existing.zoom,
+        viewMode: existing.viewMode,
+        modified: false,
+      };
+      const current = pdfState();
+      patch({
+        tabs: current.tabs.map((tab) => (tab.id === existing.id ? next : tab)),
+        active: next.id,
+      });
+      renderRequests.clear();
+      renderCache.set({});
+      renderTick.set(renderTick() + 1);
+      void api.request("pdf.close", { tabId: existing.id }).catch(() => {});
+    } catch (error) {
+      toastError(error);
+    }
     return;
   }
   try {

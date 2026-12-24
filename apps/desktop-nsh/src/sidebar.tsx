@@ -237,7 +237,7 @@ function FavoritesRows() {
   const favorites = () =>
     shell()
       .favorites.map((id) => find(id))
-      .filter((entry): entry is CatalogEntry => !!entry);
+      .filter((entry): entry is CatalogEntry => !!entry && !entry.special);
   return (
     <Each of={favorites()} key={(entry) => entry.id}>
       {(entry) => {
@@ -359,7 +359,7 @@ function ToolRow(props: {
           {displayName(entry)}
         </Text>
       </View>
-      <If when={entry.id !== defaultToolId()}>
+      <If when={!entry.special && entry.id !== defaultToolId()}>
         <Btn
           variant="icon"
           onPress={() => toggleFavorite(entry.id)}
@@ -372,6 +372,7 @@ function ToolRow(props: {
       </If>
     </View>
   );
+  if (entry.special) return row;
   return (
     <ContextMenu
       trigger={row}

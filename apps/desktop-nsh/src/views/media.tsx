@@ -511,22 +511,44 @@ function MetaRows(props: { rows: Array<{ label: string; value: string }>; testID
 function ImageMetaView(props: { entry: api.CatalogEntry; session: () => ToolSession }) {
   const id = "image_metadata";
   const extra = () => (props.session().extra as Record<string, unknown> | null) ?? {};
-  const baseRows = () => [
-    { label: pick("格式", "Format"), value: String(extra().formatLabel ?? extra().format ?? "") },
-    {
-      label: pick("尺寸", "Dimensions"),
-      value: `${extra().width ?? 0} × ${extra().height ?? 0}`,
-    },
-    { label: pick("位深", "Bit depth"), value: String(extra().bitDepth ?? "") },
-    { label: pick("颜色", "Color"), value: String(extra().colorInfo ?? "") },
-    { label: pick("DPI", "DPI"), value: String(extra().dpi ?? "") },
-    { label: pick("帧数", "Frames"), value: String(extra().frameCount ?? "") },
-    {
-      label: pick("透明", "Transparency"),
-      value: extra().transparency === true ? pick("是", "Yes") : pick("否", "No"),
-    },
-    { label: pick("文件大小", "File size"), value: api.formatBytes(Number(extra().fileSize ?? 0)) },
-  ];
+  const inputFileName = () => {
+    const input = props.session().input.trim();
+    if (input === "" || input.startsWith("data:") || !api.pathIsFile(input)) return "";
+    return api.fileTitle(input);
+  };
+  const baseRows = () => {
+    const data = extra();
+    return [
+      ...(inputFileName()
+        ? [{ label: pick("文件名", "File name"), value: inputFileName() }]
+        : []),
+      { label: pick("格式", "Format"), value: String(data.formatLabel ?? data.format ?? "") },
+      {
+        label: pick("尺寸", "Dimensions"),
+        value: `${data.width ?? 0} × ${data.height ?? 0}`,
+      },
+      { label: pick("位深", "Bit depth"), value: String(data.bitDepth ?? "") },
+      { label: pick("颜色", "Color"), value: String(data.colorInfo ?? "") },
+      { label: pick("DPI", "DPI"), value: String(data.dpi ?? "") },
+      {
+        label: pick("交错", "Interlaced"),
+        value: data.interlaced === true ? pick("是", "Yes") : pick("否", "No"),
+      },
+      {
+        label: pick("动画", "Animated"),
+        value: data.animate === true ? pick("是", "Yes") : pick("否", "No"),
+      },
+      { label: pick("帧数", "Frames"), value: String(data.frameCount ?? "") },
+      {
+        label: pick("透明", "Transparency"),
+        value: data.transparency === true ? pick("是", "Yes") : pick("否", "No"),
+      },
+      ...(data.backgroundColor
+        ? [{ label: pick("背景色", "Background"), value: String(data.backgroundColor) }]
+        : []),
+      { label: pick("文件大小", "File size"), value: api.formatBytes(Number(data.fileSize ?? 0)) },
+    ];
+  };
   const exif = () =>
     (extra().exif as Array<{ tag: string; name: string; value: string }> | undefined) ?? [];
   const texts = () =>

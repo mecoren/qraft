@@ -107,7 +107,33 @@ export async function openOfficePath(path: string): Promise<void> {
   const state = officeState();
   const existing = state.tabs.find((tab) => tab.path === path);
   if (existing) {
-    patch({ active: existing.id });
+    // 重新打开同一路径：从磁盘重读并按新会话替换旧标签，保留视图模式。
+    try {
+      const payload = await api.request<OfficeTabPayload>("office.open", { path });
+      const next: OfficeTab = {
+        id: payload.id,
+        path: payload.path,
+        title: payload.title,
+        extension: payload.extension,
+        format: payload.format,
+        bytesLen: payload.bytesLen,
+        data: payload.data,
+        layout: payload.layout ?? null,
+        viewMode: existing.viewMode,
+        sheetIndex: payload.sheetIndex,
+        selectedCell: payload.selectedCell,
+        modified: payload.modified,
+        editable: payload.editable,
+      };
+      const current = officeState();
+      patch({
+        tabs: current.tabs.map((tab) => (tab.id === existing.id ? next : tab)),
+        active: next.id,
+      });
+      void api.request("office.close", { tabId: existing.id }).catch(() => {});
+    } catch (error) {
+      toastError(error);
+    }
     return;
   }
   try {

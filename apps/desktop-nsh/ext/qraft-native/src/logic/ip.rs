@@ -136,7 +136,7 @@ fn analyze_v4(input: &str) -> Result<Value, String> {
         row("tools.ip_parser.field_ip", ipv4::to_ip(info.ip)),
         row(
             "tools.ip_parser.field_cidr",
-            format!("{}/{}", ipv4::to_ip(info.ip), info.prefix),
+            format!("{}/{}", ipv4::to_ip(info.network), info.prefix),
         ),
         row("tools.ip_parser.field_netmask", ipv4::to_ip(info.netmask)),
         row("tools.ip_parser.field_wildcard", ipv4::to_ip(info.wildcard)),
@@ -187,7 +187,7 @@ fn analyze_v4(input: &str) -> Result<Value, String> {
 }
 
 fn analyze_v6(input: &str) -> Result<Value, String> {
-    let (addr, prefix, had_prefix) = parse_ipv6_cidr(input)?;
+    let (addr, prefix, _) = parse_ipv6_cidr(input)?;
     let raw = u128::from(addr);
     let mask = ipv6_mask(prefix);
     let network = raw & mask;
@@ -196,22 +196,20 @@ fn analyze_v6(input: &str) -> Result<Value, String> {
     let mut rows = vec![
         row("tools.ip_parser.field_ip", addr.to_string()),
         row("tools.ip_parser.field_full_form", ipv6_full(raw)),
-    ];
-    if had_prefix {
-        rows.push(row(
+        row(
             "tools.ip_parser.field_cidr",
-            format!("{addr}/{prefix}"),
-        ));
-        rows.push(row("tools.ip_parser.field_prefix_len", prefix.to_string()));
-        rows.push(row(
+            format!("{}/{prefix}", Ipv6Addr::from(network)),
+        ),
+        row("tools.ip_parser.field_prefix_len", prefix.to_string()),
+        row(
             "tools.ip_parser.field_network",
             Ipv6Addr::from(network).to_string(),
-        ));
-        rows.push(row(
+        ),
+        row(
             "tools.ip_parser.field_last_address",
             Ipv6Addr::from(last).to_string(),
-        ));
-    }
+        ),
+    ];
     rows.push(row(
         "tools.ip_parser.field_total_addresses",
         total.to_string(),

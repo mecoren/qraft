@@ -1364,10 +1364,137 @@ fn cron_describe(expr: &str, include_seconds: bool) -> String {
     if let (Ok(min), Ok(hr)) = (minute.parse::<u32>(), hour.parse::<u32>())
         && simple
     {
+        let sec = second
+            .and_then(|value| value.parse::<u32>().ok())
+            .map_or(String::new(), |value| format!(":{value:02}"));
         return if english {
-            format!("Daily at {hr:02}:{min:02}")
+            format!("Daily at {hr:02}:{min:02}{sec}")
         } else {
-            format!("每天 {hr:02}:{min:02}")
+            format!("每天 {hr:02}:{min:02}{sec}")
+        };
+    }
+    let weekday_names_en = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ];
+    let weekday_names_zh = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+    let weekday_label = |field: &str| -> Option<String> {
+        if field == "1-5" {
+            return Some(if english {
+                "Monday through Friday".to_owned()
+            } else {
+                "工作日".to_owned()
+            });
+        }
+        let items: Vec<String> = field
+            .split(',')
+            .filter_map(|part| {
+                let index = part.parse::<u32>().ok()? % 7;
+                Some(if english {
+                    weekday_names_en[index as usize].to_owned()
+                } else {
+                    weekday_names_zh[index as usize].to_owned()
+                })
+            })
+            .collect();
+        if items.is_empty() {
+            None
+        } else if english {
+            Some(items.join(", "))
+        } else {
+            Some(items.join("、"))
+        }
+    };
+    let month_names_en = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let month_label = |field: &str| -> Option<String> {
+        let items: Vec<String> = field
+            .split(',')
+            .filter_map(|part| {
+                let month = part.parse::<u32>().ok()?;
+                if !(1..=12).contains(&month) {
+                    return None;
+                }
+                Some(if english {
+                    month_names_en[(month - 1) as usize].to_owned()
+                } else {
+                    format!("{} 月", month)
+                })
+            })
+            .collect();
+        if items.is_empty() {
+            None
+        } else {
+            Some(items.join(if english { ", " } else { "、" }))
+        }
+    };
+    let time_label = match (minute.parse::<u32>(), hour.parse::<u32>()) {
+        (Ok(min), Ok(hr)) if min < 60 && hr < 24 => {
+            let sec = second
+                .and_then(|value| value.parse::<u32>().ok())
+                .map_or(String::new(), |value| format!(":{value:02}"));
+            Some(format!("{hr:02}:{min:02}{sec}"))
+        }
+        _ => None,
+    };
+    if let Some(time) = time_label.as_deref() {
+        if day == "*"
+            && month == "*"
+            && weekday != "*"
+            && let Some(label) = weekday_label(weekday)
+        {
+            return if english {
+                format!("At {time}, on {label}")
+            } else {
+                format!("{label} {time}")
+            };
+        }
+        if weekday == "*"
+            && month == "*"
+            && let Ok(dom) = day.parse::<u32>()
+        {
+            return if english {
+                format!("At {time}, on day {dom} of every month")
+            } else {
+                format!("每月 {dom} 日 {time}")
+            };
+        }
+        if weekday == "*"
+            && let Ok(dom) = day.parse::<u32>()
+            && let Some(label) = month_label(month)
+        {
+            return if english {
+                format!("At {time}, on day {dom} of {label}")
+            } else {
+                format!("每年 {label} {dom} 日 {time}")
+            };
+        }
+    }
+    if let Some(step) = hour.strip_prefix("*/")
+        && minute == "0"
+        && simple
+    {
+        return if english {
+            format!("Every {step} hours")
+        } else {
+            format!("每 {step} 小时")
         };
     }
     if english {
@@ -1792,15 +1919,19 @@ fn kv_rows(output: &str) -> Vec<(String, String)> {
 }
 
 fn certificate_extra(output: &str) -> Value {
-    let rows: Vec<Value> = kv_rows(output)
+    let (summary, asn1) = match output.split_once("ASN.1 Dump:") {
+        Some((head, tail)) => (head, tail.trim().to_string()),
+        None => (output, String::new()),
+    };
+    let rows: Vec<Value> = kv_rows(summary)
         .into_iter()
         .map(|(label, value)| json!({ "label": label, "value": value }))
         .collect::<Vec<_>>();
-    let not_before = kv_rows(output)
+    let not_before = kv_rows(summary)
         .into_iter()
         .find(|(key, _)| key == "Not Before")
         .map(|(_, value)| value);
-    let not_after = kv_rows(output)
+    let not_after = kv_rows(summary)
         .into_iter()
         .find(|(key, _)| key == "Not After")
         .map(|(_, value)| value);
@@ -1827,12 +1958,13 @@ fn certificate_extra(output: &str) -> Value {
         }
         _ => ("unknown", None),
     };
-    let self_signed = kv_rows(output)
+    let self_signed = kv_rows(summary)
         .into_iter()
         .find(|(key, _)| key == "Self Signed")
         .is_some_and(|(_, value)| value == "true");
     json!({
         "rows": rows,
+        "asn1": asn1,
         "validity": validity,
         "daysRemaining": days_remaining,
         "selfSigned": self_signed,
@@ -2509,5 +2641,63 @@ mod tests {
 
         let not_json = json_repair("<root><a>1</a></root>");
         assert_eq!(not_json["jsonLike"], false);
+    }
+
+    #[test]
+    fn ip_parser_uses_network_cidr_and_full_ipv6_fields() {
+        let v4 = ip::analyze("192.168.1.130/26").expect("v4");
+        let rows = v4["rows"].as_array().expect("rows");
+        let cidr = rows
+            .iter()
+            .find(|row| row["key"] == "tools.ip_parser.field_cidr")
+            .expect("cidr");
+        assert_eq!(cidr["value"], "192.168.1.128/26");
+
+        let v6 = ip::analyze("2001:db8::1").expect("v6");
+        let rows = v6["rows"].as_array().expect("rows");
+        let keys: Vec<&str> = rows.iter().filter_map(|row| row["key"].as_str()).collect();
+        for key in [
+            "tools.ip_parser.field_cidr",
+            "tools.ip_parser.field_network",
+            "tools.ip_parser.field_last_address",
+            "tools.ip_parser.field_prefix_len",
+        ] {
+            assert!(keys.contains(&key), "missing {key}: {keys:?}");
+        }
+        let cidr = rows
+            .iter()
+            .find(|row| row["key"] == "tools.ip_parser.field_cidr")
+            .expect("cidr6");
+        assert_eq!(cidr["value"], "2001:db8::1/128");
+        let v6_prefix = ip::analyze("2001:db8::1/64").expect("v6 prefix");
+        let rows = v6_prefix["rows"].as_array().expect("rows");
+        let cidr = rows
+            .iter()
+            .find(|row| row["key"] == "tools.ip_parser.field_cidr")
+            .expect("cidr6 prefix");
+        assert_eq!(cidr["value"], "2001:db8::/64");
+    }
+
+    #[test]
+    fn cron_describe_covers_weekly_monthly_yearly_and_seconds_mode() {
+        let params = BTreeMap::new();
+        let weekday = cron_data("0 9 * * 1-5", &params).expect("weekday");
+        let text = weekday["description"].as_str().unwrap_or("");
+        assert!(text.contains("工作日") && text.contains("09:00"), "{text}");
+        let monthly = cron_data("0 0 1 * *", &params).expect("monthly");
+        let text = monthly["description"].as_str().unwrap_or("");
+        assert!(text.contains("每月 1 日 00:00"), "{text}");
+        let yearly = cron_data("0 0 1 1 *", &params).expect("yearly");
+        let text = yearly["description"].as_str().unwrap_or("");
+        assert!(text.contains("每年 1 月 1 日 00:00"), "{text}");
+        let single = cron_data("0 0 * * 0", &params).expect("weekly");
+        let text = single["description"].as_str().unwrap_or("");
+        assert!(text.contains("周日 00:00"), "{text}");
+
+        let mut seconds = BTreeMap::new();
+        seconds.insert("include_seconds".into(), "true".into());
+        let timed = cron_data("0 0 9 * * 1-5", &seconds).expect("6-field");
+        let text = timed["description"].as_str().unwrap_or("");
+        assert!(text.contains("09:00:00"), "{text}");
     }
 }

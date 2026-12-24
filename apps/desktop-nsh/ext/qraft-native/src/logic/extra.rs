@@ -779,7 +779,7 @@ fn fill_rsa_params(modulus: &[u8], exponent: &[u8], params: &mut Vec<(&'static s
     if let Some(exp) = integer_value(exponent) {
         params.push(("RSA Exponent", exp.to_string()));
     }
-    params.push(("RSA Modulus", truncated_hex(modulus, 64)));
+    params.push(("RSA Modulus", hex_plain(modulus)));
 }
 
 fn fill_key_params(algorithm: &str, curve_oid: &str, key_bytes: &[u8], details: &mut KeyDetails) {
@@ -802,20 +802,18 @@ fn fill_key_params(algorithm: &str, curve_oid: &str, key_bytes: &[u8], details: 
                     .push(("EC Point Format", "uncompressed (0x04)".into()));
                 details
                     .params
-                    .push(("EC Public X", truncated_hex(&key_bytes[1..1 + half], 32)));
+                    .push(("EC Public X", hex_plain(&key_bytes[1..1 + half])));
                 details
                     .params
-                    .push(("EC Public Y", truncated_hex(&key_bytes[1 + half..], 32)));
+                    .push(("EC Public Y", hex_plain(&key_bytes[1 + half..])));
             } else if !key_bytes.is_empty() {
                 details
                     .params
-                    .push(("EC Public Point", truncated_hex(key_bytes, 32)));
+                    .push(("EC Public Point", hex_plain(key_bytes)));
             }
         }
         "1.3.101.112" | "1.3.101.113" => {
-            details
-                .params
-                .push(("Raw Key Bytes", truncated_hex(key_bytes, 64)));
+            details.params.push(("Raw Key Bytes", hex_plain(key_bytes)));
             details
                 .params
                 .push(("Raw Key Size", format!("{} bits", key_bytes.len() * 8)));
@@ -852,7 +850,7 @@ fn parse_private_key_details(
             details.bit_len = der[vs..ve].len() * 8;
             details
                 .params
-                .push(("Private Key", truncated_hex(&der[vs..ve], 48)));
+                .push(("Private Key", hex_plain(&der[vs..ve])));
         }
         while c < end {
             match tlv(&der[..end], &mut c) {
@@ -864,9 +862,7 @@ fn parse_private_key_details(
                 Ok((0xa1, ps, pe)) => {
                     if let Ok((0x03, bs, be)) = first_tlv(&der[ps..pe]) {
                         let point = der[bs..be].get(1..).unwrap_or_default();
-                        details
-                            .params
-                            .push(("EC Public Point", truncated_hex(point, 48)));
+                        details.params.push(("EC Public Point", hex_plain(point)));
                     }
                 }
                 Ok(_) => {}
@@ -916,18 +912,16 @@ fn parse_private_key_details(
                 if let Ok((0x04, ps, pe)) = tlv(&inner[..ie], &mut pc) {
                     details
                         .params
-                        .push(("Private Key", truncated_hex(&inner[ps..pe], 48)));
+                        .push(("Private Key", hex_plain(&inner[ps..pe])));
                 }
             }
         } else if details.algorithm == "1.3.101.112" || details.algorithm == "1.3.101.113" {
             if let Ok((0x04, ks, ke)) = first_tlv(inner) {
                 details
                     .params
-                    .push(("Private Key", truncated_hex(&inner[ks..ke], 48)));
+                    .push(("Private Key", hex_plain(&inner[ks..ke])));
             } else {
-                details
-                    .params
-                    .push(("Private Key", truncated_hex(inner, 48)));
+                details.params.push(("Private Key", hex_plain(inner)));
             }
         }
     }
