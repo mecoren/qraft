@@ -2014,7 +2014,7 @@ fn render_tab(
                         .min_w(px(0.))
                         .flex_1()
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(text_color)
                         .child(title),
                 )
@@ -2186,7 +2186,7 @@ fn render_inline(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) -> 
                                 .h(px(18.))
                                 .w_full()
                                 .bg(theme.accent.opacity(0.4))
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .text_color(theme.muted_foreground)
                                 .child(label)
                                 .into_any_element(),
@@ -2213,7 +2213,7 @@ fn render_inline(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) -> 
                                     .text_right()
                                     .pr(px(4.))
                                     .font_family(theme.mono_font_family.clone())
-                                    .text_size(px(12.))
+                                    .text_size(gpui::rems(12.0 / 15.0))
                                     .text_color(theme.muted_foreground)
                                     .child(line.left_no.map_or_else(String::new, |n| n.to_string())),
                             )
@@ -2224,7 +2224,7 @@ fn render_inline(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) -> 
                                     .text_right()
                                     .pr(px(4.))
                                     .font_family(theme.mono_font_family.clone())
-                                    .text_size(px(12.))
+                                    .text_size(gpui::rems(12.0 / 15.0))
                                     .text_color(theme.muted_foreground)
                                     .child(line.right_no.map_or_else(String::new, |n| n.to_string())),
                             )
@@ -2234,7 +2234,7 @@ fn render_inline(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) -> 
                                     .w(px(12.))
                                     .text_center()
                                     .font_family(theme.mono_font_family.clone())
-                                    .text_size(px(12.))
+                                    .text_size(gpui::rems(12.0 / 15.0))
                                     .text_color(prefix_color)
                                     .child(line.prefix.to_string()),
                             )
@@ -2244,7 +2244,7 @@ fn render_inline(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) -> 
                                     .min_w_0()
                                     .truncate()
                                     .font_family(theme.mono_font_family.clone())
-                                    .text_size(px(12.))
+                                    .text_size(gpui::rems(12.0 / 15.0))
                                     .text_color(theme.foreground)
                                     .child(line.text.clone()),
                             )
@@ -2264,7 +2264,7 @@ fn render_inline(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) -> 
         .border_color(theme.border)
         .px(px(8.))
         .py(px(2.))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.muted_foreground)
         .child(format!(
             "+{} −{} ={}",
@@ -2376,7 +2376,7 @@ fn render_editors(
         right_actions.push(
             div()
                 .flex_shrink_0()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(stats_text)
                 .into_any_element(),
@@ -2580,7 +2580,7 @@ fn render_result_pane(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>
             .rounded(px(6.))
             .border_1()
             .border_color(theme.warning)
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .text_color(theme.warning)
             .child(i18n::t(lang, "tools.text_compare.degraded_title"))
             .into_any_element()
@@ -2638,7 +2638,7 @@ fn render_result_pane(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>
         .py(px(2.))
         .border_t_1()
         .border_color(theme.input)
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.muted_foreground)
         .child(format!("{visible_count} · {stats}"))
         .child(block_index);
@@ -2697,7 +2697,7 @@ fn render_close_bar(doc: &CompareDoc, lang: Lang, cx: &Context<ToolView>) -> Any
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.foreground)
                         .child(title),
@@ -2705,7 +2705,7 @@ fn render_close_bar(doc: &CompareDoc, lang: Lang, cx: &Context<ToolView>) -> Any
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, desc_key)),
                 ),
@@ -2756,7 +2756,7 @@ fn render_rename_bar(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>)
         .child(
             div()
                 .flex_shrink_0()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "tools.text_compare.rename_dialog_title")),
         )
@@ -2804,7 +2804,7 @@ fn notice_bar(message: &str, cx: &App) -> AnyElement {
         .px(px(8.))
         .py(px(4.))
         .rounded(px(6.))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.muted_foreground)
         .child(message.to_string())
         .into_any_element()
@@ -2836,7 +2836,7 @@ fn option_toggle(
         .px(px(4.))
         .rounded(px(6.))
         .cursor_pointer()
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(if active {
             colors.active_text
         } else {

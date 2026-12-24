@@ -615,14 +615,14 @@ impl HashCalculatorView {
                 .child(
                     div()
                         .w_full()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(muted)
                         .text_center()
                         .child(path.display().to_string()),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(muted)
                         .child(human_bytes(self.file_size)),
                 );
@@ -644,7 +644,7 @@ impl HashCalculatorView {
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .text_color(muted)
                                 .child(format!("{}%", self.file_percent)),
                         )
@@ -669,7 +669,7 @@ impl HashCalculatorView {
                 .flex_col()
                 .items_center()
                 .gap(px(8.))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(muted)
                 .child(
                     gpui::component::Icon::empty()
@@ -729,7 +729,7 @@ fn meta_badge(lang: Lang, bytes: usize, ms: u64, cx: &gpui::App) -> AnyElement {
     let ms_text = ms.to_string();
     div()
         .flex_shrink_0()
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.muted_foreground)
         .child(i18n::t_with(
             lang,

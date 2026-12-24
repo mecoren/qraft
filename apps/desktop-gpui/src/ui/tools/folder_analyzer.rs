@@ -688,7 +688,7 @@ impl FolderAnalyzerView {
             .min_w_0()
             .flex_1()
             .truncate()
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .text_color(muted)
             .child(target_text);
         let target_label = match target_path.as_ref() {
@@ -828,7 +828,7 @@ impl FolderAnalyzerView {
                     .border_color(theme.border)
                     .px(px(16.))
                     .py(px(10.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(muted)
                     .child(i18n::t(lang, "tools.folder_analyzer.readonly_notice")),
             )
@@ -870,7 +870,7 @@ impl FolderAnalyzerView {
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(message),
             );
@@ -881,7 +881,7 @@ impl FolderAnalyzerView {
                     .min_w_0()
                     .flex_1()
                     .truncate()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(compact_path(&target, TARGET_PATH_CHARS))
                     .tooltip(move |window, cx| {
@@ -954,10 +954,10 @@ impl FolderAnalyzerView {
                 .border_color(border)
                 .px(px(10.))
                 .py(px(6.))
-                .child(div().text_size(px(12.)).text_color(muted).child(caption))
+                .child(div().text_size(gpui::rems(12.0 / 15.0)).text_color(muted).child(caption))
                 .child(
                     div()
-                        .text_size(px(15.))
+                        .text_size(gpui::rems(1.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(value),
                 )
@@ -1007,7 +1007,7 @@ impl FolderAnalyzerView {
                     .flex_shrink_0()
                     .px(px(12.))
                     .pb(px(6.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(muted)
                     .child(warning),
             );
@@ -1050,7 +1050,7 @@ impl FolderAnalyzerView {
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.muted)
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .text_color(theme.muted_foreground)
             .children(cells)
             .into_any_element()
@@ -1127,7 +1127,7 @@ impl FolderAnalyzerView {
                             .w_full()
                             .border_b_1()
                             .border_color(border)
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .child(div().flex_1().min_w_0().px(px(8.)).truncate().child(ext))
                             .child(Self::number_cell(row.files.to_string(), 72.))
                             .child(Self::number_cell(human_bytes(row.bytes), 88.))
@@ -1179,7 +1179,7 @@ impl FolderAnalyzerView {
                                 .w_full()
                                 .border_b_1()
                                 .border_color(border)
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .child(
                                     div()
                                         .flex_1()
@@ -1239,7 +1239,7 @@ impl FolderAnalyzerView {
                             .w_full()
                             .border_b_1()
                             .border_color(border)
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .child(div().flex_1().min_w_0().px(px(8.)).truncate().child(ext))
                             .child(Self::number_cell(row.files.to_string(), 72.))
                             .child(Self::number_cell(row.lines.to_string(), 72.))
@@ -1290,7 +1290,7 @@ impl FolderAnalyzerView {
             .border_color(border)
             .px(px(8.))
             .py(px(4.))
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .text_color(muted)
             .child(summary);
 
@@ -1333,7 +1333,7 @@ impl FolderAnalyzerView {
                                 .w_full()
                                 .border_b_1()
                                 .border_color(border)
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .child(
                                     div()
                                         .id(("folder-largest-path", index))
@@ -1396,7 +1396,7 @@ impl FolderAnalyzerView {
             .flex_shrink_0()
             .px(px(12.))
             .py(px(8.))
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .text_color(theme.muted_foreground)
             .child(summary);
         let pane = config::text_pane(
@@ -1443,7 +1443,7 @@ impl FolderAnalyzerView {
                     div()
                         .flex_shrink_0()
                         .w(px(96.))
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(muted)
                         .child(label),
                 )
@@ -1464,7 +1464,7 @@ impl FolderAnalyzerView {
                 .min_w_0()
                 .truncate()
                 .font_family(mono.clone())
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .child(value)
                 .into_any_element()
         };
@@ -1476,7 +1476,7 @@ impl FolderAnalyzerView {
             .min_w_0()
             .truncate()
             .font_family(mono.clone())
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .child(compact_path(&report.path, RESULT_PATH_CHARS))
             .tooltip(move |window, cx| {
                 crate::ui::tooltip(full_path.clone())

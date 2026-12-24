@@ -5545,7 +5545,7 @@ fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::A
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.background)
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .hover(move |style| style.bg(hover))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     // 与 Tauri 一致：先写 handoff 原文再切工具，目标工具激活时预填。
@@ -5587,7 +5587,7 @@ fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::A
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "chrome.detect.bar_label")),
             )
@@ -5682,14 +5682,14 @@ fn toast_layer(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement
                     .gap(px(4.))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(gpui::rems(14.0 / 15.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .line_height(px(14.))
                             .child(toast.text.clone()),
                     )
                     .children(toast.detail.clone().map(|detail| {
                         div()
-                            .text_size(px(14.))
+                            .text_size(gpui::rems(14.0 / 15.0))
                             .line_height(px(18.))
                             .text_color(theme.muted_foreground)
                             .child(detail)
@@ -5808,6 +5808,8 @@ pub fn font_scale_factor(prefs: &PrefsStore) -> f32 {
 
 /// 应用字体族/字号档位/字重（`prefs.json` 的字体设置；行高跟随固定类型尺度）。
 pub fn apply_typography(prefs: &PrefsStore, cx: &mut gpui::App) {
+    static DEFAULT_FAMILIES: std::sync::OnceLock<(gpui::SharedString, gpui::SharedString)> =
+        std::sync::OnceLock::new();
     let data = prefs.data();
     let weight = match data.font_weight.as_str() {
         "light" => gpui::FontWeight::LIGHT,
@@ -5817,15 +5819,26 @@ pub fn apply_typography(prefs: &PrefsStore, cx: &mut gpui::App) {
         _ => gpui::FontWeight::NORMAL,
     };
     let rem = 15.0 * font_scale_factor(prefs);
+    // 首次调用记录主题默认字体族；用户选「默认」时恢复，而不是保留上一次选择。
+    let (default_ui, default_mono) = DEFAULT_FAMILIES
+        .get_or_init(|| {
+            let theme = Theme::global(cx);
+            (theme.font_family.clone(), theme.mono_font_family.clone())
+        })
+        .clone();
 
     let theme = Theme::global_mut(cx);
     theme.font_size = px(rem);
-    if !data.font_ui.is_empty() {
-        theme.font_family = data.font_ui.clone().into();
-    }
-    if !data.font_mono.is_empty() {
-        theme.mono_font_family = data.font_mono.clone().into();
-    }
+    theme.font_family = if data.font_ui.is_empty() {
+        default_ui
+    } else {
+        data.font_ui.clone().into()
+    };
+    theme.mono_font_family = if data.font_mono.is_empty() {
+        default_mono
+    } else {
+        data.font_mono.clone().into()
+    };
     crate::ui::root_plugin::set_ui_font_weight(weight);
     crate::ui::root_plugin::set_ui_rem_size(rem);
     Theme::sync_base(cx);
@@ -6483,6 +6496,30 @@ mod tests {
         let _ = cx.update_window(any, |_, window, cx| {
             window.draw(cx).clear(cx);
             assert_eq!(window.rem_size(), px(15.), "恢复 standard 为 15px 基准");
+        });
+    }
+
+    #[gpui::test]
+    fn ui_font_family_applies_to_theme_and_resets_to_default(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_handle, shell) = open_shell(cx, dir.path());
+        cx.update(|cx| {
+            let default_ui = cx.theme().font_family.clone();
+            let default_mono = cx.theme().mono_font_family.clone();
+            shell.update(cx, |this, cx| {
+                this.set_fonts(
+                    Some("Consolas".to_string()),
+                    Some("Cascadia Mono".to_string()),
+                    None,
+                    None,
+                    cx,
+                );
+                assert_eq!(cx.theme().font_family, "Consolas");
+                assert_eq!(cx.theme().mono_font_family, "Cascadia Mono");
+                this.set_fonts(Some(String::new()), Some(String::new()), None, None, cx);
+                assert_eq!(cx.theme().font_family, default_ui);
+                assert_eq!(cx.theme().mono_font_family, default_mono);
+            });
         });
     }
 

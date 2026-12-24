@@ -83,14 +83,14 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
                     .gap(px(2.))
                     .child(
                         div()
-                            .text_size(px(26.))
+                            .text_size(gpui::rems(26.0 / 15.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(foreground)
                             .child(i18n::t(lang, "extensions.title")),
                     )
                     .child(
                         div()
-                            .text_size(px(15.))
+                            .text_size(gpui::rems(1.0))
                             .text_color(muted)
                             .child(i18n::t(lang, "extensions.subtitle")),
                     ),
@@ -110,7 +110,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
         .bg(card)
         .child(
             div()
-                .text_size(px(15.))
+                .text_size(gpui::rems(1.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(foreground)
                 .child(i18n::t(lang, "extensions.builtin_title")),
@@ -118,7 +118,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
         .child(
             div()
                 .mt(px(4.))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(ink_3)
                 .child(summary),
         );
@@ -167,11 +167,16 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(15.))
+                        .text_size(gpui::rems(1.0))
                         .text_color(foreground)
                         .child(catalog::category_label(*category, lang)),
                 )
-                .child(div().text_size(px(12.)).text_color(ink_3).child(group)),
+                .child(
+                    div()
+                        .text_size(gpui::rems(12.0 / 15.0))
+                        .text_color(ink_3)
+                        .child(group),
+                ),
         );
     }
     inner = inner.child(builtin.child(rows));
@@ -189,7 +194,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
             .bg(card)
             .child(
                 div()
-                    .text_size(px(15.))
+                    .text_size(gpui::rems(1.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(foreground)
                     .child(i18n::t(lang, "extensions.thirdparty_title")),
@@ -197,7 +202,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
             .child(
                 div()
                     .mt(px(4.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .line_height(px(18.))
                     .text_color(muted)
                     .child(i18n::t(lang, "extensions.thirdparty_desc")),

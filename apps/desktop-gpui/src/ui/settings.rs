@@ -201,14 +201,14 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                                 .gap(px(1.))
                                 .child(
                                     div()
-                                        .text_size(px(14.))
+                                        .text_size(gpui::rems(14.0 / 15.0))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(theme.foreground)
                                         .child(i18n::t(lang, "settings.title")),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(gpui::rems(11.0 / 15.0))
                                         .text_color(theme.muted_foreground)
                                         .child(if matches!(lang, Lang::EnUs) {
                                             "Changes apply instantly and persist automatically"
@@ -233,7 +233,7 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                                     .py(px(2.))
                                     .rounded(px(6.))
                                     .bg(theme.primary.opacity(0.12))
-                                    .text_size(px(11.))
+                                    .text_size(gpui::rems(11.0 / 15.0))
                                     .text_color(theme.primary)
                                     .child(title),
                             )
@@ -416,7 +416,7 @@ fn menu_item(
         .h(px(34.))
         .px(px(10.))
         .rounded(px(6.))
-        .text_size(px(15.))
+        .text_size(gpui::rems(1.0))
         .when(active, |this| {
             this.bg(theme.secondary)
                 .border_l_2()
@@ -483,7 +483,7 @@ fn section(
                 .child(
                     heading.child(
                         div()
-                            .text_size(px(15.))
+                            .text_size(gpui::rems(1.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.foreground)
                             .child(title),
@@ -491,7 +491,7 @@ fn section(
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(gpui::rems(13.0 / 15.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.muted_foreground)
                         .child(desc),
@@ -573,7 +573,7 @@ fn theme_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) 
                 .h(px(26.))
                 .px(px(12.))
                 .rounded(px(6.))
-                .text_size(px(13.))
+                .text_size(gpui::rems(13.0 / 15.0))
                 .font_weight(if active {
                     gpui::FontWeight::MEDIUM
                 } else {
@@ -638,14 +638,14 @@ fn theme_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) 
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(name),
                 )
                 .child(
                     div()
                         .font_family(theme.mono_font_family.clone())
-                        .text_size(px(11.))
+                        .text_size(gpui::rems(11.0 / 15.0))
                         .text_color(ink_3)
                         .child(hex_label(color)),
                 ),
@@ -724,7 +724,7 @@ fn theme_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) 
                 .border_1()
                 .border_color(if active { theme.primary } else { theme.border })
                 .when(active, |this| this.bg(theme.popover))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(if active {
                     theme.foreground
                 } else {
@@ -761,7 +761,7 @@ fn theme_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) 
         .gap(px(8.))
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(gpui::rems(13.0 / 15.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.muted_foreground)
                 .child(if is_en {
@@ -777,13 +777,13 @@ fn theme_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) 
             div()
                 .id("theme-accent-invalid")
                 .role(gpui::Role::Alert)
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.danger)
                 .child(i18n::t(lang, "settings.accent_invalid"))
                 .into_any_element()
         } else {
             div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "settings.accent_hint"))
                 .into_any_element()
@@ -801,7 +801,7 @@ fn theme_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) 
             .bg(theme.secondary)
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "settings.theme_custom")),
@@ -841,7 +841,7 @@ fn theme_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) 
                 .child(
                     div()
                         .min_w(px(0.))
-                        .text_size(px(13.))
+                        .text_size(gpui::rems(13.0 / 15.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.muted_foreground)
                         .child(if is_en { "Appearance" } else { "外观模式" }),
@@ -850,7 +850,7 @@ fn theme_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) 
         )
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(gpui::rems(13.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(hint),
         )
@@ -915,7 +915,7 @@ fn font_segmented(
                 .px(px(12.))
                 .rounded(px(6.))
                 .when(active, |this| this.bg(theme.popover))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .font_weight(if active {
                     gpui::FontWeight::MEDIUM
                 } else {
@@ -945,7 +945,7 @@ fn font_segmented(
         .gap(px(8.))
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(gpui::rems(13.0 / 15.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, title)),
@@ -978,14 +978,14 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(gpui::rems(13.0 / 15.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "settings.font_ui_label")),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(ink_3)
                         .child(count_text),
                 ),
@@ -999,14 +999,14 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(gpui::rems(13.0 / 15.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "settings.font_mono_label")),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(ink_3)
                         .child(i18n::t(lang, "settings.font_mono_note")),
                 ),
@@ -1014,7 +1014,7 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .child(Select::new(shell.font_mono_select()).small().w_full().accessibility_label(i18n::t(lang, "settings.font_mono_label")).accessibility_id("settings-font-mono"))
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "settings.font_mono_hint")),
         )
@@ -1061,14 +1061,14 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .bg(theme.popover)
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(ink_3)
                         .child(if is_en { "Preview" } else { "预览" }),
                 )
                 .child(
                     div()
-                        .text_size(px(26.))
+                        .text_size(gpui::rems(26.0 / 15.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.foreground)
                         .child(if is_en {
@@ -1079,7 +1079,7 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 )
                 .child(
                     div()
-                        .text_size(px(15.))
+                        .text_size(gpui::rems(1.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.foreground)
                         .child(if is_en {
@@ -1090,7 +1090,7 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 )
                 .child(
                     div()
-                        .text_size(px(15.))
+                        .text_size(gpui::rems(1.0))
                         .line_height(px(20.))
                         .text_color(theme.muted_foreground)
                         .child(if is_en {
@@ -1101,7 +1101,7 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(gpui::rems(13.0 / 15.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(ink_3)
                         .child(if is_en {
@@ -1113,7 +1113,7 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .child(
                     div()
                         .font_family(theme.mono_font_family.clone())
-                        .text_size(px(11.))
+                        .text_size(gpui::rems(11.0 / 15.0))
                         .text_color(ink_3)
                         .child("QRAFT-05"),
                 ),
@@ -1152,7 +1152,7 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         )
         .children(shell.settings_error().map(|error| {
             div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.danger)
                 .child(error.to_string())
         }))
@@ -1193,13 +1193,13 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         .gap(px(2.))
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .text_color(theme.foreground)
                                 .child(i18n::t(lang, "settings.smart_detect")),
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(gpui::rems(11.0 / 15.0))
                                 .text_color(theme.muted_foreground)
                                 .child(i18n::t(lang, "settings.smart_detect_hint")),
                         ),
@@ -1231,7 +1231,7 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         .gap(px(2.))
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .text_color(theme.foreground)
                                 .child(if is_en {
                                     "Import from Rune"
@@ -1241,7 +1241,7 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(gpui::rems(11.0 / 15.0))
                                 .text_color(theme.muted_foreground)
                                 .child(if is_en {
                                     "Reads Rune's prefs.json once (theme, language, fonts, favorites, recents, shortcuts, editor display) without modifying it."
@@ -1355,7 +1355,7 @@ fn tools_tab_button(
         .h(px(30.))
         .px(px(12.))
         .rounded(px(7.))
-        .text_size(px(14.))
+        .text_size(gpui::rems(14.0 / 15.0))
         .text_color(if selected {
             theme.foreground
         } else {
@@ -1543,7 +1543,7 @@ fn naming_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 })
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(gpui::rems(14.0 / 15.0))
                         .text_color(theme.foreground)
                         .child(label),
                 )
@@ -1593,7 +1593,7 @@ fn naming_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .child(order_rows)
         .child(
             div()
-                .text_size(px(11.))
+                .text_size(gpui::rems(11.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "settings.editor_cycle_hint")),
         )
@@ -1626,7 +1626,7 @@ fn json_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         )
         .children(shell.settings_error().map(|error| {
             div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.danger)
                 .child(error.to_string())
         }))
@@ -1690,7 +1690,7 @@ fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
         let capturing = shell.capturing_shortcut() == Some(key);
         let mut label_row = div().flex().items_center().gap(px(4.)).child(
             div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.foreground)
                 .child(i18n::t(lang, label_key)),
         );
@@ -1702,7 +1702,7 @@ fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
                     .py(px(1.))
                     .rounded(px(6.))
                     .bg(theme.muted)
-                    .text_size(px(11.))
+                    .text_size(gpui::rems(11.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "settings.pending_badge")),
             );
@@ -1740,7 +1740,7 @@ fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
                                 ])
                             })
                             .bg(theme.background)
-                            .text_size(px(14.))
+                            .text_size(gpui::rems(14.0 / 15.0))
                             .text_color(if capturing {
                                 theme.muted_foreground
                             } else if has_value {
@@ -1828,7 +1828,7 @@ fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
 
 fn field_label(label: &'static str, theme: &gpui::component::Theme) -> AnyElement {
     div()
-        .text_size(px(13.))
+        .text_size(gpui::rems(13.0 / 15.0))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(theme.muted_foreground)
         .child(label)
@@ -1848,14 +1848,14 @@ fn switch_row(
     let hint: gpui::SharedString = hint.into();
     let mut text = div().flex().flex_col().gap(px(2.)).child(
         div()
-            .text_size(px(14.))
+            .text_size(gpui::rems(14.0 / 15.0))
             .text_color(theme.foreground)
             .child(label),
     );
     if !hint.is_empty() {
         text = text.child(
             div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(hint),
         );
@@ -1923,13 +1923,13 @@ fn select_row(
                 .min_w_0()
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(gpui::rems(14.0 / 15.0))
                         .text_color(theme.foreground)
                         .child(label),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(hint),
                 ),

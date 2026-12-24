@@ -64,7 +64,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                             .border_1()
                             .border_color(warning)
                             .p(px(12.))
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(muted)
                             .child(i18n::t(shell.lang(), "chrome.gpui.preview_notice")),
                     )
@@ -117,7 +117,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                         .border_1()
                         .border_color(warning)
                         .p(px(12.))
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(muted)
                         .child(i18n::t(shell.lang(), notice)),
                 )

@@ -105,7 +105,7 @@ pub fn render(
                 .gap(px(1.))
                 .child(
                     div()
-                        .text_size(px(15.))
+                        .text_size(gpui::rems(1.0))
                         .line_height(px(20.))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(foreground)
@@ -115,7 +115,7 @@ pub fn render(
                 )
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(gpui::rems(14.0 / 15.0))
                         .line_height(px(19.))
                         .text_color(ink_2)
                         .whitespace_nowrap()

@@ -257,7 +257,7 @@ impl NumberBaseView {
         if let Some(error) = self.error.as_ref() {
             input_section = input_section.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.danger)
                     .child(error.clone()),
             );
@@ -314,7 +314,7 @@ impl NumberBaseView {
                         div()
                             .w(px(64.))
                             .flex_shrink_0()
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .child(label.clone()),
                     )
@@ -323,7 +323,7 @@ impl NumberBaseView {
                             .flex_1()
                             .min_w_0()
                             .font_family(theme.mono_font_family.clone())
-                            .text_size(px(15.))
+                            .text_size(gpui::rems(1.0))
                             .text_color(theme.foreground)
                             .child(value.clone()),
                     )
@@ -353,7 +353,7 @@ impl NumberBaseView {
         if let Some(note) = self.note.as_ref() {
             result_section = result_section.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.warning)
                     .child(note.clone()),
             );
@@ -390,7 +390,7 @@ impl NumberBaseView {
 /// 区块标题：13px semibold（对应 Tauri `text-body-sm font-semibold` 的 h2）。
 fn section_heading(text: &'static str, cx: &gpui::App) -> gpui::AnyElement {
     div()
-        .text_size(px(15.))
+        .text_size(gpui::rems(1.0))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(cx.theme().foreground)
         .child(text)

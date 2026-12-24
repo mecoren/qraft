@@ -531,7 +531,7 @@ impl JsonArrayTableView {
             .px(px(8.))
             .py(px(2.))
             .truncate()
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .text_color(theme.muted_foreground)
             .child(status);
 
@@ -646,7 +646,7 @@ fn header_cell(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(color)
                 .child(text.to_string()),
@@ -682,7 +682,7 @@ fn row_cell(
         .border_r_1()
         .border_color(border)
         .truncate()
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(color)
         .when(truncated, |this| {
             this.tooltip(move |window, cx| {

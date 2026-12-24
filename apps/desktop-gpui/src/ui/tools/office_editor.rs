@@ -926,7 +926,7 @@ impl OfficeEditorView {
                 .px(px(12.))
                 .border_r_1()
                 .border_color(theme.border)
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(if active {
                     theme.foreground
                 } else {
@@ -1131,7 +1131,7 @@ impl OfficeEditorView {
                     .flex_shrink_0()
                     .px(px(12.))
                     .py(px(4.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(status.to_string()),
             );
@@ -1144,7 +1144,7 @@ impl OfficeEditorView {
                     .border_color(theme.border)
                     .px(px(12.))
                     .py(px(4.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "tools.office_editor.readonly_title")),
             )
@@ -1258,7 +1258,7 @@ impl OfficeEditorView {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(format)
                         .child(human_bytes(u64::try_from(size).unwrap_or(u64::MAX))),
@@ -1302,7 +1302,7 @@ impl OfficeEditorView {
                         .px(px(8.))
                         .py(px(2.))
                         .rounded(px(6.))
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(if i == index {
                             theme.accent_foreground
                         } else {
@@ -1366,7 +1366,7 @@ impl OfficeEditorView {
             .gap(px(10.))
             .px(px(8.))
             .py(px(4.))
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .text_color(theme.muted_foreground)
             .child(stats);
         if let Some(truncated) = truncated {
@@ -1395,7 +1395,7 @@ impl OfficeEditorView {
                     .flex_shrink_0()
                     .px(px(8.))
                     .py(px(4.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t_with(
                         lang,
@@ -1448,7 +1448,7 @@ impl OfficeEditorView {
                             .h(px(28.))
                             .w_full()
                             .px(px(10.))
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(if active { accent_foreground } else { muted })
                             .when(active, |this| this.bg(accent))
                             .hover(move |style| style.bg(accent))
@@ -1485,12 +1485,12 @@ impl OfficeEditorView {
             .flex_col()
             .gap(px(8.))
             .p(px(18.))
-            .text_size(px(15.))
+            .text_size(gpui::rems(1.0))
             .text_color(theme.foreground);
         if !slide.title.is_empty() {
             right_body = right_body.child(
                 div()
-                    .text_size(px(18.))
+                    .text_size(gpui::rems(18.0 / 15.0))
                     .font_weight(gpui::FontWeight::BOLD)
                     .child(slide.title.clone()),
             );
@@ -1568,7 +1568,7 @@ impl OfficeEditorView {
                     .flex_shrink_0()
                     .px(px(8.))
                     .py(px(4.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t_with(
                         lang,
@@ -1737,7 +1737,7 @@ fn sheet_table(
                 .w(px(48.))
                 .flex_shrink_0()
                 .px(px(6.))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(muted),
         )
         .children((0..cols).map(|col| {
@@ -1745,7 +1745,7 @@ fn sheet_table(
                 .w(px(widths[col]))
                 .flex_shrink_0()
                 .px(px(6.))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(muted)
                 .child(column_letter(col))
                 .into_any_element()
@@ -1761,7 +1761,7 @@ fn sheet_table(
                     .flex()
                     .h(px(24.))
                     .w_full()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .child(
                         div()
                             .w(px(48.))
@@ -1917,7 +1917,7 @@ fn word_body(
                 );
             }
             WordBlock::Paragraph(text) => {
-                body = body.child(div().text_size(px(15.)).child(text.clone()));
+                body = body.child(div().text_size(gpui::rems(1.0)).child(text.clone()));
             }
             WordBlock::ListItem(text) => {
                 body = body.child(
@@ -1925,7 +1925,7 @@ fn word_body(
                         .flex()
                         .items_start()
                         .gap(px(6.))
-                        .text_size(px(15.))
+                        .text_size(gpui::rems(1.0))
                         .child("•")
                         .child(text.clone()),
                 );
@@ -1951,7 +1951,7 @@ fn word_body(
                                 .min_w(px(64.))
                                 .px(px(8.))
                                 .py(px(4.))
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .child(cell.clone()),
                         );
                     }
@@ -1964,7 +1964,7 @@ fn word_body(
     if word.truncated {
         body = body.child(
             div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t_with(
                     lang,
@@ -2048,7 +2048,7 @@ fn word_layout_body(
     if layout.truncated {
         page = page.child(
             div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t_with(
                     lang,
@@ -2372,35 +2372,35 @@ fn legacy_body(extension: &str, lang: Lang, cx: &Context<ToolView>) -> AnyElemen
                 .p(px(20.))
                 .child(
                     div()
-                        .text_size(px(15.))
+                        .text_size(gpui::rems(1.0))
                         .font_weight(gpui::FontWeight::BOLD)
                         .child(i18n::t(lang, "tools.office_editor.legacy_title")),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "tools.office_editor.legacy_desc")),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(format!(".{extension}")),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .child(i18n::t(lang, "tools.office_editor.legacy_step1")),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .child(i18n::t(lang, "tools.office_editor.legacy_step2")),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .child(i18n::t(lang, "tools.office_editor.legacy_step3")),
                 ),
         )

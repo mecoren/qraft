@@ -350,13 +350,13 @@ impl CronParserView {
                     .child(
                         div()
                             .font_family(theme.mono_font_family.clone())
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.foreground)
                             .child(part.clone()),
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .child(i18n::t(lang, label)),
                     )
@@ -380,7 +380,7 @@ impl CronParserView {
                     .bg(theme.popover)
                     .px(px(10.))
                     .py(px(2.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .cursor_pointer()
                     .hover(move |style| style.bg(theme.accent).text_color(theme.foreground))
@@ -427,7 +427,7 @@ impl CronParserView {
                     .gap(px(6.))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.foreground)
                             .child(i18n::t(lang, "tools.cron_parser.expression_label")),
@@ -443,7 +443,7 @@ impl CronParserView {
                             .gap(px(6.))
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(gpui::rems(12.0 / 15.0))
                                     .text_color(theme.muted_foreground)
                                     .child(i18n::t(lang, "tools.cron_parser.presets_label")),
                             )
@@ -469,7 +469,7 @@ impl CronParserView {
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(description_color)
                             .child(description),
                     ),

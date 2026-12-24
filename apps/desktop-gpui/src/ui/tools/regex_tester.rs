@@ -980,7 +980,7 @@ impl RegexTesterView {
                             .gap(px(2.))
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(gpui::rems(12.0 / 15.0))
                                     .font_family(theme.mono_font_family.clone())
                                     .text_color(theme.muted_foreground)
                                     .child("/"),
@@ -988,7 +988,7 @@ impl RegexTesterView {
                             .child(Input::new(&self.pattern).small().flex_1())
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(gpui::rems(12.0 / 15.0))
                                     .font_family(theme.mono_font_family.clone())
                                     .text_color(theme.muted_foreground)
                                     .child("/"),
@@ -999,7 +999,7 @@ impl RegexTesterView {
                         div()
                             .flex_shrink_0()
                             .min_w(px(140.))
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .child(status),
                     ),
@@ -1013,7 +1013,7 @@ impl RegexTesterView {
                 div()
                     .px(px(12.))
                     .py(px(3.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.warning)
                     .bg(theme.warning.opacity(0.1))
                     .child(i18n::t(lang, "tools.regex_tester.truncated_hint"))
@@ -1027,7 +1027,7 @@ impl RegexTesterView {
                         div()
                             .px(px(12.))
                             .py(px(3.))
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .child(i18n::t(lang, "tools.regex_tester.text_truncated"))
                             .into_any_element()
@@ -1137,7 +1137,7 @@ impl RegexTesterView {
                 .items_center()
                 .h_full()
                 .px(px(10.))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .when(selected, |this| {
                     this.border_b_2()
                         .border_color(theme.primary)
@@ -1210,7 +1210,7 @@ impl RegexTesterView {
                                 .child(
                                     div()
                                         .font_family(theme.mono_font_family.clone())
-                                        .text_size(px(12.))
+                                        .text_size(gpui::rems(12.0 / 15.0))
                                         .text_color(theme.primary)
                                         .child(syntax),
                                 )
@@ -1218,7 +1218,7 @@ impl RegexTesterView {
                                     div()
                                         .w_full()
                                         .min_w_0()
-                                        .text_size(px(11.))
+                                        .text_size(gpui::rems(11.0 / 15.0))
                                         .text_color(theme.muted_foreground)
                                         .child(desc),
                                 )
@@ -1244,7 +1244,7 @@ impl RegexTesterView {
                             .cursor_pointer()
                             .px(px(4.))
                             .py(px(2.))
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.muted_foreground)
                             .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
@@ -1315,7 +1315,7 @@ impl RegexTesterView {
                                 ))
                                 .child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(gpui::rems(12.0 / 15.0))
                                         .text_color(theme.primary)
                                         .child(desc),
                                 )
@@ -1323,7 +1323,7 @@ impl RegexTesterView {
                                     div()
                                         .truncate()
                                         .font_family(theme.mono_font_family.clone())
-                                        .text_size(px(12.))
+                                        .text_size(gpui::rems(12.0 / 15.0))
                                         .text_color(theme.muted_foreground)
                                         .child(pattern),
                                 )
@@ -1349,7 +1349,7 @@ impl RegexTesterView {
                             .cursor_pointer()
                             .px(px(4.))
                             .py(px(2.))
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.muted_foreground)
                             .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
@@ -1519,7 +1519,7 @@ impl RegexTesterView {
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "tools.regex_tester.substitution_label")),
             )
@@ -1538,7 +1538,7 @@ impl RegexTesterView {
                 .overflow_y_scroll()
                 .p(px(10.))
                 .font_family(theme.mono_font_family.clone())
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .whitespace_normal()
                 .child(text)
                 .into_any_element(),
@@ -1601,7 +1601,7 @@ impl RegexTesterView {
                     .justify_center()
                     .h(px(24.))
                     .rounded(px(6.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .cursor_pointer()
                     .hover(move |style| style.bg(theme.accent))
@@ -1678,7 +1678,7 @@ impl RegexTesterView {
                 if let Some(error) = output.compile_error.as_ref() {
                     return div()
                         .ml(px(6.))
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.danger)
                         .child(format!(
                             "{}: {}: {}",
@@ -1690,7 +1690,7 @@ impl RegexTesterView {
                 }
                 div()
                     .ml(px(6.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(if self.tests_running {
                         theme.muted_foreground
                     } else if output.failed > 0 {
@@ -1749,7 +1749,7 @@ impl RegexTesterView {
                             .flex()
                             .items_center()
                             .gap(px(4.))
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .child(i18n::t(lang, "tools.regex_tester.case_should_match"))
                             .child(
@@ -1765,7 +1765,7 @@ impl RegexTesterView {
                     .children(row.result.as_ref().map(|result| {
                         div()
                             .flex_shrink_0()
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(if result.passed {
                                 theme.success
                             } else {
@@ -1840,7 +1840,7 @@ impl RegexTesterView {
                         .flex_col()
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(theme.foreground)
                                 .child(title),
@@ -1848,7 +1848,7 @@ impl RegexTesterView {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .text_color(theme.muted_foreground)
                                 .child(desc),
                         ),
@@ -1967,7 +1967,7 @@ impl RegexTesterView {
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.danger)
                     .child(error.clone())
                     .into_any_element()
@@ -1998,7 +1998,7 @@ impl RegexTesterView {
                             .px(px(6.))
                             .py(px(3.))
                             .font_family(theme.mono_font_family.clone())
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .child(match step.outcome.as_str() {
                                 "match" => format!(
                                     "@{} match → {} (→ @{})",
@@ -2064,7 +2064,7 @@ impl RegexTesterView {
                     .px(px(6.))
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .when(active, |this| {
                         this.bg(theme.primary.opacity(0.15))
                             .text_color(theme.primary)
@@ -2114,7 +2114,7 @@ impl RegexTesterView {
                 .overflow_y_scroll()
                 .p(px(10.))
                 .font_family(theme.mono_font_family.clone())
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .whitespace_normal()
                 .child(self.codegen_code.clone())
                 .into_any_element()
@@ -2259,7 +2259,7 @@ fn compile_error_bar(error: &str, column: Option<usize>, cx: &Context<ToolView>)
         .bg(theme.danger.opacity(0.12))
         .border_t_1()
         .border_color(theme.danger.opacity(0.35))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.danger)
         .cursor_pointer()
         .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
@@ -2305,7 +2305,7 @@ fn flag_toggle(kind: FlagKind, lang: Lang, flags: FlagSet, cx: &Context<ToolView
         .h(px(24.))
         .rounded(px(6.))
         .cursor_pointer()
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .font_family(theme.mono_font_family.clone())
         .tooltip(move |window, cx| crate::ui::tooltip(i18n::t(lang, kind.label_key())).build(window, cx))
         .when(active, |this| {
@@ -2376,7 +2376,7 @@ fn render_match_row(
                         .bg(theme.primary.opacity(0.12))
                         .px(px(6.))
                         .py(px(1.))
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.primary)
                         .child(format!("#{}", row.index)),
                 )
@@ -2389,7 +2389,7 @@ fn render_match_row(
                         .bg(theme.primary.opacity(0.16))
                         .px(px(4.))
                         .font_family(theme.mono_font_family.clone())
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.foreground)
                         .child(match_text),
                 )
@@ -2397,7 +2397,7 @@ fn render_match_row(
                     div()
                         .flex_shrink_0()
                         .font_family(theme.mono_font_family.clone())
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(range),
                 ),
@@ -2418,7 +2418,7 @@ fn render_match_row(
                     .px(px(4.))
                     .py(px(1.))
                     .font_family(theme.mono_font_family.clone())
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(format!(
                         "{} = {}",
@@ -2439,7 +2439,7 @@ fn render_match_row(
                 .gap(px(4.))
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "tools.regex_tester.groups_label")),
                 )
@@ -2473,7 +2473,7 @@ fn render_match_row(
                     .px(px(4.))
                     .py(px(1.))
                     .font_family(theme.mono_font_family.clone())
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.primary)
                     .tooltip(move |window, cx| {
                         crate::ui::tooltip(span_title.clone()).build(window, cx)
@@ -2490,7 +2490,7 @@ fn render_match_row(
                 .gap(px(4.))
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "tools.regex_tester.named_groups_label")),
                 )
@@ -2528,7 +2528,7 @@ fn render_explain_nodes(
                 div()
                     .flex_shrink_0()
                     .font_family(theme.mono_font_family.clone())
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.foreground)
                     .child(node.token.clone()),
             )
@@ -2536,7 +2536,7 @@ fn render_explain_nodes(
                 div()
                     .min_w_0()
                     .whitespace_normal()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.primary)
                     .child(node.title.clone()),
             );
@@ -2600,7 +2600,7 @@ fn render_explain_nodes(
                         .w_full()
                         .min_w_0()
                         .whitespace_normal()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(node.description.clone()),
                 )
@@ -2633,7 +2633,7 @@ fn mode_tab(mode: RegexMode, lang: Lang, active: RegexMode, cx: &Context<ToolVie
         .px(px(6.))
         .rounded(px(6.))
         .cursor_pointer()
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .when(selected, |this| {
             this.bg(theme.background)
                 .text_color(theme.foreground)
@@ -2674,7 +2674,7 @@ fn tool_tab(
         .px(px(10.))
         .rounded(px(6.))
         .cursor_pointer()
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .when(selected, |this| {
             this.bg(theme.background)
                 .text_color(theme.foreground)
@@ -2712,7 +2712,7 @@ fn text_button(
         .rounded(px(6.))
         .border_1()
         .border_color(theme.border)
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.foreground)
         .cursor_pointer()
         .hover(move |style| style.bg(theme.accent))
@@ -2739,7 +2739,7 @@ fn button_disabled(
         .rounded(px(6.))
         .border_1()
         .border_color(theme.border)
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .when(disabled, |this| this.text_color(theme.muted_foreground))
         .when(!disabled, |this| {
             this.text_color(theme.foreground)

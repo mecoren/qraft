@@ -307,7 +307,7 @@ impl ColorConverterView {
             .p(px(12.))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "tools.color_converter.preview")),
@@ -475,7 +475,7 @@ fn value_row(
             div()
                 .w(px(60.))
                 .flex_shrink_0()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.foreground)
                 .child(label.to_string()),
@@ -485,7 +485,7 @@ fn value_row(
                 .flex_1()
                 .min_w_0()
                 .font_family(theme.mono_font_family.clone())
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.foreground)
                 .child(value.clone().unwrap_or_else(|| "—".to_string())),
         );

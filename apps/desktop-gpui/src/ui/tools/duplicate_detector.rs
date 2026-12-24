@@ -528,7 +528,7 @@ impl DuplicateDetectorView {
                         .child(Input::new(&self.offset).small().w(px(72.)))
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .text_color(theme.muted_foreground)
                                 .child(i18n::t(lang, "tools.duplicate_detector.offset_label")),
                         ),
@@ -541,7 +541,7 @@ impl DuplicateDetectorView {
                         .child(Input::new(&self.length).small().w(px(72.)))
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .text_color(theme.muted_foreground)
                                 .child(i18n::t(lang, "tools.duplicate_detector.length_label")),
                         ),
@@ -609,7 +609,7 @@ impl DuplicateDetectorView {
             .flex()
             .items_center()
             .gap(px(12.))
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .text_color(theme.muted_foreground)
             .child(i18n::t_with(
                 lang,
@@ -672,7 +672,7 @@ impl DuplicateDetectorView {
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.muted)
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .text_color(theme.muted_foreground)
             .child(
                 div()
@@ -733,7 +733,7 @@ impl DuplicateDetectorView {
                             .w_full()
                             .border_b_1()
                             .border_color(border)
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .hover(move |style| style.bg(hover_bg))
                             .child(div().flex_1().min_w_0().px(px(8.)).child(value))
                             .child(
@@ -762,7 +762,7 @@ impl DuplicateDetectorView {
                 .border_color(theme.border)
                 .px(px(8.))
                 .py(px(2.))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(status.clone())
                 .into_any_element()

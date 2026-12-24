@@ -1962,7 +1962,7 @@ impl JsonFormatterView {
             .compact()
             .h(px(26.))
             .px(px(6.))
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .disabled(disabled)
             .label(i18n::t(lang, "tools.json_formatter.more"))
             .dropdown_menu(move |mut menu, _window, _cx| {
@@ -2180,7 +2180,7 @@ impl JsonFormatterView {
                 .min_w_0()
                 .max_w(px(360.))
                 .overflow_hidden()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(div().truncate().child(line))
                 .tooltip(move |window, cx| {
@@ -2292,7 +2292,7 @@ impl JsonFormatterView {
             toggle = toggle.child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(format!(
                         "{} {}",
@@ -2317,7 +2317,7 @@ impl JsonFormatterView {
             .h(px(26.))
             .rounded(px(6.))
             .px(px(6.))
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .text_color(theme.muted_foreground)
             .cursor_pointer()
             .hover(move |style| style.bg(theme.accent).text_color(foreground))
@@ -2337,7 +2337,7 @@ impl JsonFormatterView {
                     .rounded(px(6.))
                     .bg(theme.muted)
                     .px(px(4.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(foreground)
                     .child(count.to_string()),
             );
@@ -2365,7 +2365,7 @@ impl JsonFormatterView {
                     .min_w_0()
                     .flex_1()
                     .truncate()
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(i18n::t(lang, "tools.json_formatter.history_title")),
             )
@@ -2440,7 +2440,7 @@ impl JsonFormatterView {
                     .py(px(6.))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(i18n::t(
                                 lang,
@@ -2449,7 +2449,7 @@ impl JsonFormatterView {
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .child(i18n::t_with(
                                 lang,
@@ -2496,7 +2496,7 @@ impl JsonFormatterView {
                     .justify_center()
                     .px(px(16.))
                     .text_align(gpui::TextAlign::Center)
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "tools.json_formatter.history_empty")),
             );
@@ -2565,12 +2565,12 @@ impl JsonFormatterView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(12.))
+                                    .text_size(gpui::rems(12.0 / 15.0))
                                     .child(entry.title.clone()),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(gpui::rems(12.0 / 15.0))
                                     .text_color(theme.muted_foreground)
                                     .child(detail),
                             ),
@@ -2632,7 +2632,7 @@ impl JsonFormatterView {
                             .py(px(6.))
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(gpui::rems(12.0 / 15.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child(i18n::t(
                                         lang,
@@ -2641,7 +2641,7 @@ impl JsonFormatterView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(gpui::rems(12.0 / 15.0))
                                     .text_color(theme.muted_foreground)
                                     .child(i18n::t(
                                         lang,
@@ -2737,7 +2737,7 @@ impl JsonFormatterView {
                 .bg(theme.warning.opacity(0.12))
                 .px(px(8.))
                 .py(px(3.))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.warning)
                 .child(menu_icon("triangle-alert", theme.warning))
                 .child(div().flex_1().min_w(px(0.)).truncate().child(i18n::t_with(
@@ -2795,7 +2795,7 @@ impl JsonFormatterView {
                     .px(px(6.))
                     .rounded(px(6.))
                     .bg(cx.theme().muted)
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(cx.theme().muted_foreground)
                     .child(format)
                     .into_any_element(),
@@ -2977,7 +2977,7 @@ impl JsonFormatterView {
                         .border_color(theme.border)
                         .px(px(8.))
                         .py(px(2.))
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .cursor_pointer()
                         .hover(|style| style.text_color(theme.primary))
@@ -3066,7 +3066,7 @@ impl JsonFormatterView {
                             .h(px(26.))
                             .px(px(6.))
                             .rounded(px(6.))
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .text_color(theme.muted_foreground)
                             .cursor_pointer()
                             .hover(move |style| style.bg(theme.accent))
@@ -3222,7 +3222,7 @@ where
         .gap(px(4.))
         .h(px(22.))
         .px(px(8.))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(foreground)
         .cursor_pointer()
         .when_some(background, gpui::Styled::bg)
@@ -3253,7 +3253,7 @@ fn repair_report_bar(text: &str, cx: &Context<ToolView>) -> AnyElement {
         .bg(theme.muted)
         .px(px(8.))
         .py(px(4.))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.muted_foreground)
         .child(menu_icon("wrench", theme.muted_foreground))
         .child(
@@ -3296,7 +3296,7 @@ fn clipboard_fill_bar(cx: &Context<ToolView>) -> AnyElement {
         .bg(theme.primary.opacity(0.05))
         .px(px(8.))
         .py(px(3.))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.muted_foreground)
         .child(menu_icon("clipboard-check", theme.primary))
         .child(div().flex_1().min_w(px(0.)).truncate().child(i18n::t(
@@ -3362,7 +3362,7 @@ fn panel_button(
         .border_1()
         .border_color(theme.border)
         .px(px(8.))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.foreground)
         .cursor_pointer()
         .hover(move |style| style.bg(theme.accent))
@@ -3380,7 +3380,7 @@ fn notice_bar(text: &str, cx: &App) -> AnyElement {
         .px(px(8.))
         .py(px(4.))
         .rounded(px(6.))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.muted_foreground)
         .child(text.to_string())
         .into_any_element()
@@ -3672,7 +3672,7 @@ fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyE
                                 .min_w(px(0.))
                                 .flex_1()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .text_color(text_color)
                                 .child(tab.title.clone()),
                         )
@@ -3684,7 +3684,7 @@ fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyE
                                 .justify_center()
                                 .size(px(16.))
                                 .rounded(px(6.))
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .hover(move |style| style.bg(theme.accent))
                                 .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
                                     cx.stop_propagation();
@@ -3741,7 +3741,7 @@ fn dialog_button(
         .h(px(26.))
         .px(px(12.))
         .rounded(px(6.))
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(if primary {
             theme.primary_foreground
         } else {
@@ -3810,12 +3810,12 @@ fn modal_overlay(
                 )
                 .child(
                     div()
-                        .text_size(px(15.))
+                        .text_size(gpui::rems(1.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.foreground)
                         .child(title),
                 )
-                .child(div().mt(px(8.)).text_size(px(12.)).text_color(theme.muted_foreground).child(body))
+                .child(div().mt(px(8.)).text_size(gpui::rems(12.0 / 15.0)).text_color(theme.muted_foreground).child(body))
                 .child(
                     div()
                         .mt(px(14.))
@@ -4192,7 +4192,7 @@ fn tree_body(
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .text_color(theme.muted_foreground)
             .child(i18n::t(lang, key))
             .into_any_element();
@@ -4219,7 +4219,7 @@ fn tree_body(
         .overflow_y_scroll()
         .py(px(4.))
         .font_family(theme.mono_font_family.clone())
-        .text_size(px(12.));
+        .text_size(gpui::rems(12.0 / 15.0));
     for (index, row) in rows.iter().enumerate() {
         if row.hidden > 0 {
             list = list.child(
@@ -4326,7 +4326,7 @@ fn tree_body(
                 .border_color(theme.border)
                 .bg(theme.accent.opacity(0.35))
                 .cursor_pointer()
-                .text_size(px(10.))
+                .text_size(gpui::rems(10.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .hover(move |style| style.text_color(theme.foreground))
                 .on_click(cx.listener(move |_: &mut ToolView, _, _, cx| {
@@ -4429,7 +4429,7 @@ fn tree_body(
                     Button::new("tree-expand-all")
                         .ghost()
                         .small()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .icon(
                             Icon::empty()
                                 .path(crate::ui::icon_path("chevrons-up-down"))
@@ -4449,7 +4449,7 @@ fn tree_body(
                     Button::new("tree-collapse-all")
                         .ghost()
                         .small()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .icon(
                             Icon::empty()
                                 .path(crate::ui::icon_path("chevrons-down-up"))
@@ -4468,7 +4468,7 @@ fn tree_body(
                 .child(div().flex_1())
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(count_label),
                 ),
@@ -4497,7 +4497,7 @@ fn query_body(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> A
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .text_color(theme.muted_foreground)
             .child(i18n::t(
                 lang,
@@ -4559,7 +4559,7 @@ fn jsonpath_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) ->
         .child(
             div()
                 .flex_shrink_0()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(count),
         )

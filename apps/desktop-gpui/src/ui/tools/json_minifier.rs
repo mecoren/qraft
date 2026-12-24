@@ -1276,7 +1276,7 @@ fn transform_group(
             .items_center()
             .h_full()
             .px(px(8.))
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .when(index > 0, |this| {
                 this.border_l_1().border_color(theme.border)
             })
@@ -1353,7 +1353,7 @@ fn editor_stats_status(
         .px(px(8.))
         .border_t_1()
         .border_color(theme.input)
-        .text_size(px(12.))
+        .text_size(gpui::rems(12.0 / 15.0))
         .text_color(theme.muted_foreground)
         .child(i18n::t_with(
             lang,
@@ -1437,7 +1437,7 @@ fn config_section_with_more(
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme.foreground)
                                 .child(i18n::t(lang, "chrome.config_card.title")),
@@ -1446,7 +1446,7 @@ fn config_section_with_more(
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(gpui::rems(12.0 / 15.0))
                                 .text_color(theme.muted_foreground)
                                 .child(i18n::t(lang, "tools.json_minifier.section_hint")),
                         ),
@@ -2192,7 +2192,7 @@ impl TextProcessorView {
                     .border_color(theme.border)
                     .px(px(8.))
                     .py(px(2.))
-                    .text_size(px(12.))
+                    .text_size(gpui::rems(12.0 / 15.0))
                     .text_color(theme.muted_foreground)
                     .child(status.clone()),
             );

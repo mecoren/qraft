@@ -33,7 +33,11 @@ fn update_status_line(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) 
     use crate::ui::shell::UpdateStatus;
 
     let theme = cx.theme();
-    let mut row = div().flex().items_center().gap(px(8.)).text_size(px(11.));
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .text_size(gpui::rems(11.0 / 15.0));
     match shell.update_status() {
         None if shell.update_checking() => {
             row = row
@@ -132,7 +136,7 @@ pub fn update_dialog(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             div()
-                .text_size(px(15.))
+                .text_size(gpui::rems(1.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.foreground)
                 .child(i18n::t_with(
@@ -143,7 +147,7 @@ pub fn update_dialog(
         )
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t_with(
                     lang,
@@ -161,7 +165,7 @@ pub fn update_dialog(
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "settings.install_mode_label"))
                 .child(
@@ -180,53 +184,62 @@ pub fn update_dialog(
                 .border_1()
                 .border_color(theme.border)
                 .p(px(8.))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(notes),
         );
     }
     if installing {
         if let Some(percent) = progress {
-            card =
-                card.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .child(
-                            div()
-                                .h(px(6.))
-                                .w_full()
-                                .overflow_hidden()
-                                .rounded_full()
-                                .bg(theme.muted)
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .rounded_full()
-                                        .bg(theme.primary)
-                                        .w(gpui::relative(f32::from(percent) / 100.0)),
-                                ),
-                        )
-                        .child(div().text_size(px(12.)).text_color(theme.primary).child(
-                            i18n::t_with(
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .h(px(6.))
+                            .w_full()
+                            .overflow_hidden()
+                            .rounded_full()
+                            .bg(theme.muted)
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded_full()
+                                    .bg(theme.primary)
+                                    .w(gpui::relative(f32::from(percent) / 100.0)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(gpui::rems(12.0 / 15.0))
+                            .text_color(theme.primary)
+                            .child(i18n::t_with(
                                 lang,
                                 "settings.downloading",
                                 &[("progress", &format!(" {percent}%"))],
-                            ),
-                        )),
-                );
+                            )),
+                    ),
+            );
         } else {
             // 服务器未提供长度：不确定态只给文案（与 Tauri 不渲染 Progress 一致）。
-            card = card.child(div().text_size(px(12.)).text_color(theme.primary).child(
-                i18n::t_with(lang, "settings.downloading", &[("progress", "…")]),
-            ));
+            card = card.child(
+                div()
+                    .text_size(gpui::rems(12.0 / 15.0))
+                    .text_color(theme.primary)
+                    .child(i18n::t_with(
+                        lang,
+                        "settings.downloading",
+                        &[("progress", "…")],
+                    )),
+            );
         }
     }
     if let Some(error) = install_error {
         card = card.child(
             div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.danger)
                 .child(i18n::t_with(
                     lang,
@@ -393,7 +406,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                         )
                         .child(
                             div()
-                                .text_size(px(14.))
+                                .text_size(gpui::rems(14.0 / 15.0))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(theme.foreground)
                                 .child(i18n::t(lang, "chrome.about.title")),
@@ -574,7 +587,7 @@ fn menu_item(
         .h(px(36.))
         .px(px(12.))
         .rounded(px(6.))
-        .text_size(px(14.))
+        .text_size(gpui::rems(14.0 / 15.0))
         .when(active, |this| {
             this.bg(theme.secondary)
                 .text_color(theme.foreground)
@@ -636,7 +649,7 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .items_center()
                 .child(
                     div()
-                        .text_size(px(26.))
+                        .text_size(gpui::rems(26.0 / 15.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.foreground)
                         .child("Qraft"),
@@ -644,7 +657,7 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .child(
                     div()
                         .mt(px(4.))
-                        .text_size(px(15.))
+                        .text_size(gpui::rems(1.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "chrome.welcome.hero_title")),
                 ),
@@ -665,7 +678,7 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         .border_1()
                         .border_color(theme.border)
                         .font_family(theme.mono_font_family.clone())
-                        .text_size(px(11.))
+                        .text_size(gpui::rems(11.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
                 )
@@ -727,13 +740,13 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 })
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(gpui::rems(14.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, key)),
                 )
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(gpui::rems(14.0 / 15.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.foreground)
                         .child(value),
@@ -753,14 +766,14 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .gap(px(4.))
                 .child(
                     div()
-                        .text_size(px(15.))
+                        .text_size(gpui::rems(1.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.foreground)
                         .child(i18n::t(lang, "chrome.about.info_heading")),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "chrome.about.info_desc")),
                 ),
@@ -815,14 +828,14 @@ fn capabilities_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElem
                 .py(px(10.))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(gpui::rems(13.0 / 15.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.foreground)
                         .child(i18n::t(lang, title_key)),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, body_key)),
                 ),
@@ -840,14 +853,14 @@ fn capabilities_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElem
                 .gap(px(4.))
                 .child(
                     div()
-                        .text_size(px(15.))
+                        .text_size(gpui::rems(1.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.foreground)
                         .child(i18n::t(lang, "chrome.about.capabilities_heading")),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "chrome.about.capabilities_desc")),
                 ),
@@ -861,7 +874,7 @@ fn capabilities_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElem
                 .bg(theme.muted.opacity(0.4))
                 .px(px(16.))
                 .py(px(10.))
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "chrome.about.cap_tauri_note")),
         )
@@ -900,13 +913,13 @@ fn file_assoc_row(lang: Lang, cx: &Context<QraftShell>) -> AnyElement {
                 .gap(px(2.))
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "chrome.about.item_file_assoc")),
                 )
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(gpui::rems(11.0 / 15.0))
                         .text_color(if registered {
                             theme.success
                         } else {
@@ -956,14 +969,14 @@ fn changelog_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShel
                 .gap(px(4.))
                 .child(
                     div()
-                        .text_size(px(15.))
+                        .text_size(gpui::rems(1.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.foreground)
                         .child(i18n::t(lang, "chrome.about.changelog_heading")),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t_with(
                             lang,
@@ -1031,7 +1044,7 @@ fn version_card(
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_about_version(index, cx)))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(gpui::rems(13.0 / 15.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.foreground)
                         .child(title),
@@ -1046,7 +1059,7 @@ fn version_card(
                         .rounded(px(6.))
                         .border_1()
                         .border_color(theme.border)
-                        .text_size(px(11.))
+                        .text_size(gpui::rems(11.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(version.date),
                 )
@@ -1064,7 +1077,7 @@ fn version_card(
         )
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(summary),
         );
@@ -1114,7 +1127,7 @@ fn version_card(
                             .rounded(px(6.))
                             .bg(bg)
                             .when(outline, |this| this.border_1().border_color(theme.border))
-                            .text_size(px(11.))
+                            .text_size(gpui::rems(11.0 / 15.0))
                             .text_color(fg)
                             .child(i18n::t(lang, key)),
                     )
@@ -1122,7 +1135,7 @@ fn version_card(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(12.))
+                            .text_size(gpui::rems(12.0 / 15.0))
                             .line_height(px(18.))
                             .text_color(theme.foreground)
                             .child(description),
@@ -1161,14 +1174,14 @@ fn licenses_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement 
                 .gap(px(4.))
                 .child(
                     div()
-                        .text_size(px(15.))
+                        .text_size(gpui::rems(1.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.foreground)
                         .child(i18n::t(lang, "chrome.about.licenses_heading")),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "chrome.about.licenses_desc")),
                 ),
@@ -1197,13 +1210,13 @@ fn license_row(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(12.))
+                .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.foreground)
                 .child(license.name),
         )
         .child(
             div()
-                .text_size(px(11.))
+                .text_size(gpui::rems(11.0 / 15.0))
                 .text_color(theme.muted_foreground)
                 .child(license.license),
         )
@@ -1211,7 +1224,7 @@ fn license_row(
             this.child(
                 div()
                     .id(gpui::SharedString::from(format!("license-link-{index}")))
-                    .text_size(px(11.))
+                    .text_size(gpui::rems(11.0 / 15.0))
                     .text_color(theme.primary)
                     .hover(move |style| style.text_color(theme.primary.opacity(0.8)))
                     .on_click(move |_, _, _| {
@@ -1275,14 +1288,14 @@ fn components_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShe
                 .gap(px(4.))
                 .child(
                     div()
-                        .text_size(px(15.))
+                        .text_size(gpui::rems(1.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.foreground)
                         .child(i18n::t(lang, "chrome.about.components_heading")),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(gpui::rems(12.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(desc),
                 ),
@@ -1358,7 +1371,7 @@ fn components_tab(
         .h(px(30.))
         .px(px(12.))
         .rounded(px(7.))
-        .text_size(px(14.))
+        .text_size(gpui::rems(14.0 / 15.0))
         .text_color(if active {
             theme.foreground
         } else {
@@ -1453,14 +1466,14 @@ fn component_row(
                 .min_w_0()
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(gpui::rems(14.0 / 15.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.foreground)
                         .child(component.name),
                 )
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(gpui::rems(11.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(description),
                 ),
@@ -1480,7 +1493,7 @@ fn component_row(
                         .rounded(px(6.))
                         .border_1()
                         .border_color(theme.border)
-                        .text_size(px(11.))
+                        .text_size(gpui::rems(11.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(version),
                 )
@@ -1492,7 +1505,7 @@ fn component_row(
                         .px(px(6.))
                         .rounded(px(6.))
                         .bg(theme.muted)
-                        .text_size(px(11.))
+                        .text_size(gpui::rems(11.0 / 15.0))
                         .text_color(theme.muted_foreground)
                         .child(component.license),
                 )
@@ -1515,7 +1528,7 @@ fn component_row(
             .gap(px(6.))
             .px(px(14.))
             .pb(px(10.))
-            .text_size(px(12.))
+            .text_size(gpui::rems(12.0 / 15.0))
             .text_color(theme.muted_foreground);
         if let Some(repository) = component.repository {
             body = body.child(detail_link(

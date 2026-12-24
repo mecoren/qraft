@@ -69,8 +69,11 @@ impl RootPlugin for ProductSurface {
         }
     }
 
-    fn style(&self, surface: &mut Stateful<Div>, _: &mut Window, _: &mut App) {
+    fn style(&self, surface: &mut Stateful<Div>, _: &mut Window, cx: &mut App) {
+        let font_family = gpui::component::Theme::global(cx).font_family.clone();
         let text_style = surface.text_style();
+        // 界面字族来自设置（「默认」恢复启动默认族），代码/等宽元素另行覆盖。
+        text_style.font_family = Some(font_family);
         // 界面族缺字时优先落到中文系统字体，避免 DirectWrite 选到日文字形。
         text_style.font_fallbacks = Some(FontFallbacks::from_fonts(vec![
             "Microsoft YaHei UI".into(),
