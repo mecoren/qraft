@@ -153,8 +153,7 @@ pub(crate) fn render_editor(
         let document = inner.text.document();
         qraft_editor::matching_bracket(document, head, &document.language.bracket_pairs)
     };
-    let selection_highlights = state_entity.read(cx).selection_highlights();
-    let (range_decorations, match_highlights) = prepare_overlays(&state_entity, cx, &row_specs);
+    let overlays = prepare_overlays(&state_entity, cx, &row_specs, theme.primary);
     let no_prepared: &[PreparedRange] = &[];
 
     let focused = focus_handle.is_focused(window);
@@ -174,13 +173,28 @@ pub(crate) fn render_editor(
             &theme,
             indent_guides,
             bracket_pair,
-            selection_highlights.as_slice(),
-            range_decorations
-                .get(&row.model_line)
-                .map_or(no_prepared, Vec::as_slice),
-            match_highlights
-                .get(&row.model_line)
-                .map_or(no_prepared, Vec::as_slice),
+            RowOverlaysRef {
+                decorations: overlays
+                    .decorations
+                    .get(&row.model_line)
+                    .map_or(no_prepared, Vec::as_slice),
+                highlights: overlays
+                    .highlights
+                    .get(&row.model_line)
+                    .map_or(no_prepared, Vec::as_slice),
+                selection: overlays
+                    .selection_highlights
+                    .get(&row.model_line)
+                    .map_or(no_prepared, Vec::as_slice),
+                find: overlays
+                    .find_matches
+                    .get(&row.model_line)
+                    .map_or(no_prepared, Vec::as_slice),
+                text_decorations: overlays
+                    .text_decorations
+                    .get(&row.model_line)
+                    .map_or(&[], Vec::as_slice),
+            },
             focused,
         ));
     }
@@ -369,23 +383,76 @@ pub(crate) fn render_editor(
     root.refine_style(&style)
 }
 
-/// 把范围装饰与工具注入的匹配高亮预先换算成行位置，并按可视模型行分桶。
+/// 每帧按可视模型行分桶的覆盖层数据。
+#[derive(Default)]
+struct RowOverlays {
+    decorations: HashMap<usize, Vec<PreparedRange>>,
+    highlights: HashMap<usize, Vec<PreparedRange>>,
+    selection_highlights: HashMap<usize, Vec<PreparedRange>>,
+    find_matches: HashMap<usize, Vec<PreparedRange>>,
+    text_decorations: HashMap<usize, Vec<PreparedTextDecoration>>,
+}
+
+/// 单行渲染所需的覆盖层切片。
+#[derive(Clone, Copy)]
+struct RowOverlaysRef<'a> {
+    decorations: &'a [PreparedRange],
+    highlights: &'a [PreparedRange],
+    selection: &'a [PreparedRange],
+    find: &'a [PreparedRange],
+    text_decorations: &'a [PreparedTextDecoration],
+}
+
+/// 预处理后的文本装饰区间（已是文档位置）。
+#[derive(Clone, Copy)]
+struct PreparedTextDecoration {
+    start: ModelPosition,
+    end: ModelPosition,
+    style: HighlightStyle,
+}
+
+/// 对与可视模型行相交的每一行调用 `visit`（多行区间按可视行展开）。
+fn for_each_visible_line(
+    visible_lines: &[usize],
+    start: ModelPosition,
+    end: ModelPosition,
+    mut visit: impl FnMut(usize),
+) {
+    if start.line > end.line || (start.line == end.line && start.column > end.column) {
+        return;
+    }
+    if start.line == end.line {
+        if visible_lines.binary_search(&start.line).is_ok() {
+            visit(start.line);
+        }
+        return;
+    }
+    let first = visible_lines.partition_point(|&line| line < start.line);
+    for &line in &visible_lines[first..] {
+        if line > end.line {
+            break;
+        }
+        visit(line);
+    }
+}
+
+/// 把范围装饰、工具注入的匹配高亮、选区同词高亮与内置查找命中预先换算成
+/// 文档位置并按可视模型行分桶。
 ///
-/// 渲染每帧只扫描一次全部装饰（此前每行都会遍历全部装饰并重新换算字节偏移），
-/// 对长 diff / 大量正则命中时的滚动帧耗时显著降低。
+/// 渲染每帧只扫描一次覆盖层（此前每行都会遍历全部装饰并重复换算字节偏移）；
+/// 选区同词高亮与查找命中不再在行内借用模型、重复做字节↔位置换算。
 fn prepare_overlays(
     state_entity: &Entity<CodeEditorState>,
     cx: &App,
     row_specs: &[WrapRow],
-) -> (
-    HashMap<usize, Vec<PreparedRange>>,
-    HashMap<usize, Vec<PreparedRange>>,
-) {
+    primary: Hsla,
+) -> RowOverlays {
+    let mut overlays = RowOverlays::default();
     let mut visible_lines: Vec<usize> = row_specs.iter().map(|row| row.model_line).collect();
     visible_lines.sort_unstable();
     visible_lines.dedup();
     if visible_lines.is_empty() {
-        return (HashMap::new(), HashMap::new());
+        return overlays;
     }
 
     let state = state_entity.read(cx);
@@ -393,55 +460,117 @@ fn prepare_overlays(
     let document = inner.text.document();
     let eol = inner.text.eol();
 
-    let mut decorations: HashMap<usize, Vec<PreparedRange>> = HashMap::new();
-    let mut highlights: HashMap<usize, Vec<PreparedRange>> = HashMap::new();
-    let insert = |map: &mut HashMap<usize, Vec<PreparedRange>>,
-                  range: &Range<usize>,
-                  color: Hsla,
-                  frame: bool| {
-        if range.start > range.end {
-            return;
-        }
-        let start = document.byte_offset_to_position_with_eol(range.start, eol);
-        let end = document.byte_offset_to_position_with_eol(range.end, eol);
-        if start.line == end.line {
-            if visible_lines.binary_search(&start.line).is_ok() {
-                map.entry(start.line).or_default().push(PreparedRange {
-                    start,
-                    end,
-                    color,
-                    frame,
-                });
-            }
-            return;
-        }
-        for &line in &visible_lines {
-            if line >= start.line && line <= end.line {
-                map.entry(line).or_default().push(PreparedRange {
-                    start,
-                    end,
-                    color,
-                    frame,
-                });
-            }
-        }
+    let push_range = |map: &mut HashMap<usize, Vec<PreparedRange>>,
+                      start: ModelPosition,
+                      end: ModelPosition,
+                      color: Hsla,
+                      frame: bool,
+                      border: Option<Hsla>| {
+        for_each_visible_line(&visible_lines, start, end, |line| {
+            map.entry(line).or_default().push(PreparedRange {
+                start,
+                end,
+                color,
+                frame,
+                border,
+            });
+        });
     };
 
     for decoration in state.range_decorations.values().flatten() {
         let Some(color) = decoration.color() else {
             continue;
         };
-        insert(
-            &mut decorations,
-            decoration.range(),
+        let range = decoration.range();
+        if range.start > range.end {
+            continue;
+        }
+        let start = document.byte_offset_to_position_with_eol(range.start, eol);
+        let end = document.byte_offset_to_position_with_eol(range.end, eol);
+        push_range(
+            &mut overlays.decorations,
+            start,
+            end,
             color,
             matches!(decoration.style(), RangeDecorationStyle::Frame),
+            None,
         );
     }
     for (range, color) in &state.match_highlights {
-        insert(&mut highlights, range, *color, false);
+        if range.start > range.end {
+            continue;
+        }
+        let start = document.byte_offset_to_position_with_eol(range.start, eol);
+        let end = document.byte_offset_to_position_with_eol(range.end, eol);
+        push_range(&mut overlays.highlights, start, end, *color, false, None);
     }
-    (decorations, highlights)
+    for decoration in state.text_decorations.values().flatten() {
+        let range = decoration.range();
+        if range.start > range.end {
+            continue;
+        }
+        let start = document.byte_offset_to_position_with_eol(range.start, eol);
+        let end = document.byte_offset_to_position_with_eol(range.end, eol);
+        for_each_visible_line(&visible_lines, start, end, |line| {
+            overlays
+                .text_decorations
+                .entry(line)
+                .or_default()
+                .push(PreparedTextDecoration {
+                    start,
+                    end,
+                    style: *decoration.style(),
+                });
+        });
+    }
+
+    // 选区同词高亮的字节偏移按 LF 行尾计算。
+    let selection_highlights = state.selection_highlights();
+    let lf = qraft_editor::Eol::Lf;
+    for range in selection_highlights.iter() {
+        if range.start > range.end {
+            continue;
+        }
+        let start = document.byte_offset_to_position_with_eol(range.start, lf);
+        let end = document.byte_offset_to_position_with_eol(range.end, lf);
+        push_range(
+            &mut overlays.selection_highlights,
+            start,
+            end,
+            primary.opacity(0.16),
+            false,
+            None,
+        );
+    }
+
+    if state.find.open && !state.find.matches.is_empty() {
+        for &line in &visible_lines {
+            let first = state
+                .find
+                .matches
+                .partition_point(|matched| matched.end.line < line);
+            for (offset, matched) in state.find.matches[first..].iter().enumerate() {
+                if matched.start.line > line {
+                    break;
+                }
+                let current = state.find.current == Some(first + offset);
+                let color = primary.opacity(if current { 0.32 } else { 0.16 });
+                let border = primary.opacity(if current { 0.85 } else { 0.35 });
+                overlays
+                    .find_matches
+                    .entry(line)
+                    .or_default()
+                    .push(PreparedRange {
+                        start: matched.start,
+                        end: matched.end,
+                        color,
+                        frame: false,
+                        border: Some(border),
+                    });
+            }
+        }
+    }
+    overlays
 }
 
 /// 每帧预处理的装饰/高亮：已是文档位置，绘制行内矩形时无需再次借模型换算。
@@ -451,6 +580,7 @@ struct PreparedRange {
     end: ModelPosition,
     color: Hsla,
     frame: bool,
+    border: Option<Hsla>,
 }
 
 fn measure_char_width(
@@ -514,27 +644,28 @@ fn render_gutter(
         } else {
             String::new()
         };
-        let mut marker = div()
-            .id(SharedString::from(format!(
-                "editor-fold-{:?}-{view_line}",
-                state_entity.entity_id()
-            )))
-            .w(px(12.))
-            .text_center()
-            .child(fold_marker.to_string());
-        if fold_index.is_some() {
+        let marker: AnyElement = if fold_index.is_some() {
             let entity = state_entity.clone();
             let model_line = row.model_line;
-            marker =
-                marker
-                    .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, move |_, _window, cx| {
-                        cx.stop_propagation();
-                        entity.update(cx, |state, cx| {
-                            state.set_folded(model_line, !collapsed, cx);
-                        });
+            div()
+                .id(SharedString::from(format!(
+                    "editor-fold-{:?}-{view_line}",
+                    state_entity.entity_id()
+                )))
+                .w(px(12.))
+                .text_center()
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_, _window, cx| {
+                    cx.stop_propagation();
+                    entity.update(cx, |state, cx| {
+                        state.set_folded(model_line, !collapsed, cx);
                     });
-        }
+                })
+                .child(fold_marker)
+                .into_any_element()
+        } else {
+            div().w(px(12.)).text_center().into_any_element()
+        };
         rows.push(
             div()
                 .absolute()
@@ -568,42 +699,63 @@ fn render_gutter(
 }
 
 struct RowGeometry {
-    raw_line: String,
+    raw_line: SharedString,
     seg_start: usize,
     seg_end: usize,
     base_col: usize,
     seg_start_byte: usize,
     seg_end_byte: usize,
-    expanded: String,
+    expanded: SharedString,
     tab_size: usize,
 }
 
 impl RowGeometry {
     fn x(&self, column: usize, char_width: Pixels, scroll_left: Pixels) -> Pixels {
-        let visible = visible_column(&self.raw_line, column, self.tab_size);
+        let visible = visible_column(self.raw_line.as_ref(), column, self.tab_size);
         char_width * visible.saturating_sub(self.base_col) as f32 - scroll_left
     }
 
     fn width(&self, start: usize, end: usize, char_width: Pixels) -> Pixels {
-        let start_vis = visible_column(&self.raw_line, start, self.tab_size);
-        let end_vis = visible_column(&self.raw_line, end, self.tab_size);
+        let start_vis = visible_column(self.raw_line.as_ref(), start, self.tab_size);
+        let end_vis = visible_column(self.raw_line.as_ref(), end, self.tab_size);
         char_width * (end_vis.saturating_sub(start_vis)).max(1) as f32
     }
 }
 
 fn row_geometry(row: &WrapRow, raw_line: String, tab_size: usize) -> RowGeometry {
+    let raw_line = SharedString::from(raw_line);
     let line_len = raw_line.chars().count();
     let seg_start = row.start_col.min(line_len);
     let seg_end = row.end_col.min(line_len).max(seg_start);
-    let full_expanded = expand_tabs(&raw_line, tab_size);
-    let seg_start_byte = char_to_expanded_byte(&raw_line, seg_start, tab_size);
-    let seg_end_byte = char_to_expanded_byte(&raw_line, seg_end, tab_size);
-    let expanded = full_expanded[seg_start_byte..seg_end_byte].to_string();
+    let base_col = visible_column(raw_line.as_ref(), seg_start, tab_size);
+    if !raw_line.contains('\t') {
+        let seg_start_byte = byte_of_char(raw_line.as_ref(), seg_start);
+        let seg_end_byte = byte_of_char(raw_line.as_ref(), seg_end);
+        let expanded = if seg_start == 0 && seg_end == line_len {
+            raw_line.clone()
+        } else {
+            SharedString::from(raw_line[seg_start_byte..seg_end_byte].to_string())
+        };
+        return RowGeometry {
+            raw_line,
+            seg_start,
+            seg_end,
+            base_col,
+            seg_start_byte,
+            seg_end_byte,
+            expanded,
+            tab_size,
+        };
+    }
+    let full_expanded = expand_tabs(raw_line.as_ref(), tab_size);
+    let seg_start_byte = char_to_expanded_byte(raw_line.as_ref(), seg_start, tab_size);
+    let seg_end_byte = char_to_expanded_byte(raw_line.as_ref(), seg_end, tab_size);
+    let expanded = SharedString::from(full_expanded[seg_start_byte..seg_end_byte].to_string());
     RowGeometry {
-        base_col: visible_column(&raw_line, seg_start, tab_size),
         raw_line,
         seg_start,
         seg_end,
+        base_col,
         seg_start_byte,
         seg_end_byte,
         expanded,
@@ -624,9 +776,7 @@ fn render_row(
     theme: &gpui::component::Theme,
     indent_guides: bool,
     bracket_pair: Option<qraft_editor::BracketMatch>,
-    selection_highlights: &[Range<usize>],
-    range_decorations: &[PreparedRange],
-    match_highlights: &[PreparedRange],
+    overlays: RowOverlaysRef<'_>,
     focused: bool,
 ) -> AnyElement {
     let state = state_entity.read(cx);
@@ -646,19 +796,19 @@ fn render_row(
         let display_len = display.chars().count();
         let geometry = RowGeometry {
             base_col: 0,
-            raw_line: display,
+            raw_line: SharedString::from(display),
             seg_start: 0,
             seg_end: display_len,
             seg_start_byte: 0,
             seg_end_byte: expanded.len(),
-            expanded,
+            expanded: SharedString::from(expanded),
             tab_size,
         };
         (geometry, Some(set))
     } else {
         (row_geometry(row, raw_model_line, tab_size), None)
     };
-    let raw_line = &geometry.raw_line;
+    let raw_line = geometry.raw_line.as_ref();
     let raw_seg_start = row.start_col.min(raw_len);
     let raw_seg_end = row.end_col.min(raw_len).max(raw_seg_start);
     let map_col = |column: usize| -> usize {
@@ -685,7 +835,6 @@ fn render_row(
     };
     let mut children: Vec<AnyElement> = Vec::new();
 
-    let state = state_entity.read(cx);
     let all_empty = state.selections.iter().all(Selection::is_empty);
     let primary_line = state.primary_selection().head.line;
     if all_empty && primary_line == model_line {
@@ -742,7 +891,7 @@ fn render_row(
     }
 
     // 范围装饰与匹配高亮。
-    for decoration in range_decorations {
+    for decoration in overlays.decorations {
         let (start, end) = (decoration.start, decoration.end);
         if model_line < start.line || model_line > end.line {
             continue;
@@ -775,7 +924,7 @@ fn render_row(
             block.bg(decoration.color).into_any_element()
         });
     }
-    for highlight in match_highlights {
+    for highlight in overlays.highlights {
         let (start, end) = (highlight.start, highlight.end);
         if model_line < start.line || model_line > end.line {
             continue;
@@ -809,125 +958,81 @@ fn render_row(
     }
 
     // 当前选区相同文本的其余命中（Monaco selectionHighlight 语义）。
-    if !selection_highlights.is_empty() {
-        let (first, line_end) = {
-            let inner = model.borrow();
-            let document = inner.text.document();
-            let eol = qraft_editor::Eol::Lf;
-            let line_start =
-                document.position_to_byte_with_eol(ModelPosition::new(model_line, 0), eol);
-            let line_end =
-                document.position_to_byte_with_eol(ModelPosition::new(model_line, raw_len), eol);
-            (
-                selection_highlights.partition_point(|range| range.end <= line_start),
-                line_end,
-            )
-        };
-        for range in &selection_highlights[first..] {
-            if range.start >= line_end {
-                break;
-            }
-            let (start, end) = {
-                let inner = model.borrow();
-                let document = inner.text.document();
-                let eol = qraft_editor::Eol::Lf;
-                (
-                    document.byte_offset_to_position_with_eol(range.start, eol),
-                    document.byte_offset_to_position_with_eol(range.end, eol),
-                )
-            };
-            if model_line < start.line || model_line > end.line {
-                continue;
-            }
-            let start_col = if model_line == start.line {
-                start.column
-            } else {
-                0
-            };
-            let end_col = if model_line == end.line {
-                end.column
-            } else {
-                raw_len
-            };
-            let clipped_start = start_col.max(raw_seg_start);
-            let clipped_end = end_col.min(raw_seg_end);
-            if clipped_start >= clipped_end {
-                continue;
-            }
-            let (display_start, display_end) = (map_col(clipped_start), map_col(clipped_end));
-            children.push(
-                div()
-                    .absolute()
-                    .left(geometry.x(display_start, char_width, scroll_left))
-                    .top_0()
-                    .w(geometry.width(display_start, display_end, char_width))
-                    .h(line_height)
-                    .bg(theme.primary.opacity(0.16))
-                    .into_any_element(),
-            );
+    for highlight in overlays.selection {
+        let (start, end) = (highlight.start, highlight.end);
+        if model_line < start.line || model_line > end.line {
+            continue;
         }
+        let start_col = if model_line == start.line {
+            start.column
+        } else {
+            0
+        };
+        let end_col = if model_line == end.line {
+            end.column
+        } else {
+            raw_len
+        };
+        let clipped_start = start_col.max(raw_seg_start);
+        let clipped_end = end_col.min(raw_seg_end);
+        if clipped_start >= clipped_end {
+            continue;
+        }
+        let (display_start, display_end) = (map_col(clipped_start), map_col(clipped_end));
+        children.push(
+            div()
+                .absolute()
+                .left(geometry.x(display_start, char_width, scroll_left))
+                .top_0()
+                .w(geometry.width(display_start, display_end, char_width))
+                .h(line_height)
+                .bg(highlight.color)
+                .into_any_element(),
+        );
     }
 
     // 内置查找/替换的高亮（当前项用主色，其余用弱高亮）。
-    if state.find.open && !state.find.matches.is_empty() {
-        let first = state
-            .find
-            .matches
-            .partition_point(|matched| matched.end.line < model_line);
-        for (offset, matched) in state.find.matches[first..].iter().enumerate() {
-            if matched.start.line > model_line {
-                break;
-            }
-            let index = first + offset;
-            let start_col = if model_line == matched.start.line {
-                matched.start.column
-            } else {
-                0
-            };
-            let end_col = if model_line == matched.end.line {
-                matched.end.column
-            } else {
-                raw_len
-            };
-            let clipped_start = start_col.max(raw_seg_start);
-            let clipped_end = end_col.min(raw_seg_end).max(clipped_start);
-            if clipped_start > clipped_end
-                || (clipped_start == clipped_end && clipped_start < raw_seg_start)
-            {
-                continue;
-            }
-            let (display_start, display_end) = (map_col(clipped_start), map_col(clipped_end));
-            let left = geometry.x(clipped_start, char_width, scroll_left);
-            let width = if clipped_end == clipped_start {
-                char_width
-            } else {
-                geometry.width(clipped_start, clipped_end, char_width)
-            };
-            let _ = (display_start, display_end);
-            let current = state.find.current == Some(index);
-            let color = if current {
-                theme.primary.opacity(0.32)
-            } else {
-                theme.primary.opacity(0.16)
-            };
-            let border = if current {
-                theme.primary.opacity(0.85)
-            } else {
-                theme.primary.opacity(0.35)
-            };
-            children.push(
-                div()
-                    .absolute()
-                    .left(left)
-                    .top_0()
-                    .w(width)
-                    .h(line_height)
-                    .bg(color)
-                    .border_1()
-                    .border_color(border)
-                    .into_any_element(),
-            );
+    for matched in overlays.find {
+        let (start, end) = (matched.start, matched.end);
+        if model_line < start.line || model_line > end.line {
+            continue;
         }
+        let start_col = if model_line == start.line {
+            start.column
+        } else {
+            0
+        };
+        let end_col = if model_line == end.line {
+            end.column
+        } else {
+            raw_len
+        };
+        let clipped_start = start_col.max(raw_seg_start);
+        let clipped_end = end_col.min(raw_seg_end).max(clipped_start);
+        if clipped_start > clipped_end
+            || (clipped_start == clipped_end && clipped_start < raw_seg_start)
+        {
+            continue;
+        }
+        let left = geometry.x(clipped_start, char_width, scroll_left);
+        let width = if clipped_end == clipped_start {
+            char_width
+        } else {
+            geometry.width(clipped_start, clipped_end, char_width)
+        };
+        let border = matched.border.unwrap_or(matched.color);
+        children.push(
+            div()
+                .absolute()
+                .left(left)
+                .top_0()
+                .w(width)
+                .h(line_height)
+                .bg(matched.color)
+                .border_1()
+                .border_color(border)
+                .into_any_element(),
+        );
     }
 
     // 空白字符可视化。
@@ -1060,17 +1165,8 @@ fn render_row(
     if injected.is_some() {
         runs.sort_by_key(|(range, _)| range.start);
     } else {
-        for decoration in state.text_decorations.values().flatten() {
-            let range = decoration.range();
-            let (start_pos, end_pos) = {
-                let inner = model.borrow();
-                let document = inner.text.document();
-                let eol = inner.text.eol();
-                (
-                    document.byte_offset_to_position_with_eol(range.start, eol),
-                    document.byte_offset_to_position_with_eol(range.end, eol),
-                )
-            };
+        for decoration in overlays.text_decorations {
+            let (start_pos, end_pos) = (decoration.start, decoration.end);
             if model_line < start_pos.line || model_line > end_pos.line {
                 continue;
             }
@@ -1094,7 +1190,7 @@ fn render_row(
             let start = start_byte.saturating_sub(geometry.seg_start_byte);
             let end = end_byte.saturating_sub(geometry.seg_start_byte);
             if start < end {
-                runs.push((start..end, *decoration.style()));
+                runs.push((start..end, decoration.style));
             }
         }
         runs.sort_by_key(|(range, _)| range.start);
@@ -1352,4 +1448,59 @@ fn token_highlight(kind: TokenKind, theme: &gpui::component::Theme) -> Highlight
         style.font_style = Some(gpui::FontStyle::Italic);
     }
     style
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn full_row() -> WrapRow {
+        WrapRow {
+            model_line: 0,
+            start_col: 0,
+            end_col: usize::MAX,
+            first: true,
+        }
+    }
+
+    #[test]
+    fn row_geometry_without_tabs_reuses_raw_line() {
+        let row = full_row();
+        let geometry = row_geometry(&row, "let x = 1;".to_string(), 4);
+        assert_eq!(geometry.seg_start, 0);
+        assert_eq!(geometry.seg_end, 10);
+        assert_eq!(geometry.base_col, 0);
+        assert_eq!(geometry.seg_start_byte, 0);
+        assert_eq!(geometry.seg_end_byte, 10);
+        assert_eq!(geometry.raw_line, geometry.expanded);
+        assert_eq!(geometry.x(3, px(8.), px(0.)), px(24.));
+        assert_eq!(geometry.width(0, 3, px(8.)), px(24.));
+    }
+
+    #[test]
+    fn row_geometry_with_fullwidth_and_wrapped_segment() {
+        let row = WrapRow {
+            model_line: 0,
+            start_col: 1,
+            end_col: 2,
+            first: false,
+        };
+        let geometry = row_geometry(&row, "汉a汉".to_string(), 4);
+        assert_eq!(geometry.base_col, 2);
+        assert_eq!(geometry.seg_start_byte, 3);
+        assert_eq!(geometry.seg_end_byte, 4);
+        assert_eq!(geometry.expanded.as_ref(), "a");
+        assert_eq!(geometry.x(1, px(8.), px(0.)), px(0.));
+        assert_eq!(geometry.x(2, px(8.), px(0.)), px(8.));
+    }
+
+    #[test]
+    fn row_geometry_with_tabs_expands_for_layout() {
+        let row = full_row();
+        let geometry = row_geometry(&row, "a\tb".to_string(), 4);
+        assert_eq!(geometry.expanded.as_ref(), "a   b");
+        assert_eq!(geometry.seg_start_byte, 0);
+        assert_eq!(geometry.seg_end_byte, 5);
+        assert_eq!(geometry.x(2, px(8.), px(0.)), px(32.));
+    }
 }
