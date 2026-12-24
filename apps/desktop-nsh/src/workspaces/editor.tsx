@@ -960,37 +960,36 @@ async function reloadEditorDoc(id: number): Promise<void> {
   }
 }
 
-/** 检查所有已存盘标签是否被外部修改（当前标签优先；发现首个变更即提示）。 */
+/** 检查所有已存盘标签是否被外部修改（当前标签优先；单次批量 stat，减少空转 IPC）。 */
 export async function checkExternalChange(): Promise<void> {
   const state = editorState();
   if (state.conflict) return;
   const ordered = [
     ...state.docs.filter((item) => item.id === state.active),
     ...state.docs.filter((item) => item.id !== state.active),
-  ];
-  for (const doc of ordered) {
-    if (!doc.path || doc.mtimeMs <= 0 || doc.largeFile) continue;
-    try {
-      const stat = await api.request<{ exists: boolean; mtimeMs: number; bytes: number }>(
-        "files.stat",
-        { path: doc.path },
-      );
-      if (!stat.exists) continue;
-      if (stat.mtimeMs !== doc.mtimeMs) {
-        if (
-          state.externalDismissed?.id === doc.id &&
-          state.externalDismissed.mtimeMs === stat.mtimeMs
-        ) {
-          continue;
-        }
-        patch({
-          conflict: { id: doc.id, mode: "external", diskMtimeMs: stat.mtimeMs },
-        });
-        return;
+  ].filter((doc) => Boolean(doc.path) && doc.mtimeMs > 0 && !doc.largeFile);
+  if (ordered.length === 0) return;
+  try {
+    const stats = await api.request<
+      Array<{ exists: boolean; mtimeMs: number; bytes: number }>
+    >("files.stat_many", { paths: ordered.map((doc) => doc.path ?? "") });
+    for (let index = 0; index < ordered.length; index += 1) {
+      const doc = ordered[index];
+      const stat = stats[index];
+      if (!stat?.exists || stat.mtimeMs === doc.mtimeMs) continue;
+      if (
+        state.externalDismissed?.id === doc.id &&
+        state.externalDismissed.mtimeMs === stat.mtimeMs
+      ) {
+        continue;
       }
-    } catch {
-      /* 外部变更检查失败不阻塞编辑 */
+      patch({
+        conflict: { id: doc.id, mode: "external", diskMtimeMs: stat.mtimeMs },
+      });
+      return;
     }
+  } catch {
+    /* 外部变更检查失败不阻塞编辑 */
   }
 }
 
