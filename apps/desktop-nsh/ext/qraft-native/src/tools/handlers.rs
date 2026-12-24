@@ -1938,8 +1938,9 @@ fn color_blindness_extra(input: &str, output: &str, params: Params<'_>) -> Optio
 /// JSON 解析失败、目标格式未知或序列化失败时返回可读错误。
 pub fn json_process(input: &str, params: Params<'_>) -> Result<(String, Value), String> {
     use logic::json_formats::DataFormat;
+    let detected = logic::json_ops::detected_format_label(input);
     let value: Value =
-        serde_json::from_str(input).map_err(|error| format!("JSON 解析失败: {error}"))?;
+        logic::json_ops::parse_smart(input).map_err(|error| format!("JSON 解析失败: {error}"))?;
     let convert_to = param(params, "convert_to", "").trim();
     if !convert_to.is_empty() {
         use logic::json_entity::EntityLanguage;
@@ -1970,14 +1971,92 @@ pub fn json_process(input: &str, params: Params<'_>) -> Result<(String, Value), 
         let text = logic::json_formats::convert(&value, format)?;
         return Ok((text, json!({ "convertedTo": convert_to })));
     }
-    let sort_mode = param(params, "sort_mode", "alpha_asc");
-    let sorted = sort_json_value(value, sort_mode);
-    let indent = number_param::<usize>(params, "indent", 2).min(8);
+    let sorted = if bool_param(params, "sort_keys", false) {
+        sort_json_value(value, param(params, "sort_mode", "alpha_asc"))
+    } else {
+        value
+    };
+    // 与 qraft-core `normalize_indent` 同口径：0 或超过 8 都回落默认 2。
+    let raw_indent = number_param::<usize>(params, "indent", 2);
+    let indent = if raw_indent == 0 || raw_indent > 8 {
+        2
+    } else {
+        raw_indent
+    };
     let use_tabs = bool_param(params, "use_tabs", false);
     let minify = bool_param(params, "minify", false);
     let text = serialize_json(&sorted, indent, use_tabs, minify)?;
-    let stats = json_stats(&sorted);
-    Ok((text, json!({ "stats": stats })))
+    let mut extra = json!({ "stats": json_stats(&sorted) });
+    if let Some(label) = detected {
+        extra["detectedFormat"] = json!(label);
+    }
+    Ok((text, extra))
+}
+
+/// JSON 修复结果（与 Tauri `json-repair` / GPUI `json_repair` 同语义）：
+/// `{ fixed, text, actions:[{kind,count}], error:{line,column,kind,detail}?, jsonLike }`。
+pub fn json_repair(input: &str) -> Value {
+    use logic::json_repair::{RepairActionKind as Kind, locate_json_error, repair_json};
+    fn action_key(kind: Kind) -> &'static str {
+        match kind {
+            Kind::StripFence => "strip-fence",
+            Kind::StripComment => "strip-comment",
+            Kind::SingleQuotes => "single-quotes",
+            Kind::UnquotedKey => "unquoted-key",
+            Kind::Constants => "constants",
+            Kind::TrailingComma => "trailing-comma",
+            Kind::MissingComma => "missing-comma",
+            Kind::MissingColon => "missing-colon",
+            Kind::UnclosedBrackets => "unclosed-brackets",
+            Kind::UnbalancedBrackets => "unbalanced-brackets",
+            Kind::Ndjson => "ndjson",
+            Kind::WrapBare => "wrap-bare",
+        }
+    }
+    let json_like = logic::json_ops::is_json_like(input);
+    let error = locate_json_error(input).map(|location| {
+        json!({
+            "line": location.line,
+            "column": location.column,
+            "kind": location.kind.key(),
+            "detail": location.detail,
+        })
+    });
+    if input.trim().is_empty() {
+        return json!({
+            "fixed": false,
+            "text": input,
+            "actions": [],
+            "error": Value::Null,
+            "jsonLike": json_like,
+        });
+    }
+    let result = repair_json(input);
+    let actions: Vec<Value> = result
+        .actions
+        .iter()
+        .map(|action| json!({ "kind": action_key(action.kind), "count": action.count }))
+        .collect();
+    json!({
+        "fixed": result.fixed,
+        "text": result.text,
+        "actions": actions,
+        "error": error,
+        "jsonLike": json_like,
+    })
+}
+
+/// JSON 语法错误定位（行列 1-based 与类别）；合法 JSON 返回 `null`。
+pub fn json_diagnose(input: &str) -> Value {
+    match logic::json_repair::locate_json_error(input) {
+        Some(location) => json!({
+            "line": location.line,
+            "column": location.column,
+            "kind": location.kind.key(),
+            "detail": location.detail,
+        }),
+        None => Value::Null,
+    }
 }
 
 fn serialize_json(
@@ -2378,5 +2457,57 @@ mod tests {
         let valid_params = spec::default_params("xml_xsd_tester");
         let extra = extra_for("xml_xsd_tester", "<root>hello</root>", &valid_params, "").unwrap();
         assert_eq!(extra["kind"], "valid");
+    }
+
+    #[test]
+    fn json_process_smart_parses_multi_format_and_respects_sort_flag() {
+        let mut params = BTreeMap::new();
+        params.insert("indent".into(), "2".into());
+        let (yaml_out, extra) = json_process("a: 1\nb:\n  - x\n", &params).expect("yaml");
+        assert!(yaml_out.contains("\"a\": 1"), "{yaml_out}");
+        assert!(yaml_out.contains("\"b\""), "{yaml_out}");
+        assert_eq!(extra["detectedFormat"], "YAML");
+
+        let (json5_out, _) = json_process("{a: 1,}", &params).expect("json5");
+        assert!(json5_out.contains("\"a\": 1"), "{json5_out}");
+
+        let (url_out, _) = json_process("a=1&b=hello", &params).expect("url params");
+        assert!(url_out.contains("\"a\""), "{url_out}");
+        assert!(url_out.contains("\"b\""), "{url_out}");
+
+        let (xml_out, _) = json_process("<root><n>1</n></root>", &params).expect("xml");
+        assert!(xml_out.contains("\"root\""), "{xml_out}");
+
+        let (unsorted, _) = json_process(r#"{"b":1,"a":2}"#, &params).expect("unsorted");
+        assert!(unsorted.find("\"b\"").unwrap() < unsorted.find("\"a\"").unwrap());
+        params.insert("sort_keys".into(), "true".into());
+        params.insert("sort_mode".into(), "alpha_asc".into());
+        let (sorted, _) = json_process(r#"{"b":1,"a":2}"#, &params).expect("sorted");
+        assert!(sorted.find("\"a\"").unwrap() < sorted.find("\"b\"").unwrap());
+    }
+
+    #[test]
+    fn json_repair_and_diagnose_follow_shared_pipeline() {
+        let repaired = json_repair("{a: 1, b: 'x',}");
+        assert_eq!(repaired["fixed"], true);
+        assert_eq!(repaired["jsonLike"], true);
+        assert!(!repaired["actions"].as_array().expect("actions").is_empty());
+        let parsed: Value =
+            serde_json::from_str(repaired["text"].as_str().expect("text")).expect("json");
+        assert_eq!(parsed, json!({"a": 1, "b": "x"}));
+
+        let repair = json_repair("{\"a\":1\n\"b\":2}");
+        assert_eq!(repair["fixed"], true);
+        let parsed: Value =
+            serde_json::from_str(repair["text"].as_str().expect("text")).expect("json");
+        assert_eq!(parsed, json!({"a": 1, "b": 2}));
+
+        let diag = json_diagnose("{\"a\":1,}");
+        assert_eq!(diag["kind"], "trailing-comma");
+        assert_eq!(diag["line"], 1);
+        assert!(json_diagnose("{\"a\":1}").is_null());
+
+        let not_json = json_repair("<root><a>1</a></root>");
+        assert_eq!(not_json["jsonLike"], false);
     }
 }

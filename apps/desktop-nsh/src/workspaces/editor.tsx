@@ -338,22 +338,26 @@ export async function persistNow(): Promise<void> {
     state.docs.findIndex((doc) => doc.id === state.active),
   );
   const body = {
-    tabs: state.docs.map((doc) => ({
-      path: doc.path,
-      draft: Array.from(doc.content).slice(0, WORKSPACE_MAX_CHARS).join(""),
-      dirty: isDirty(doc),
-      title: doc.title,
-      pinned: doc.pinned,
-      language: doc.language,
-      wordWrap: doc.wordWrap,
-      indent: doc.indent,
-      encoding: doc.encoding,
-      eol: doc.eol,
-      largeFile: doc.largeFile,
-      languageAuto: doc.languageAuto,
-      mtimeMs: doc.mtimeMs,
-      savedContent: doc.savedContent,
-    })),
+    tabs: state.docs.map((doc) => {
+      // 超过 200k 字符的标签整份剥离（与 Tauri 一致），避免重启后只恢复截断前缀。
+      const oversized = doc.content.length > WORKSPACE_MAX_CHARS;
+      return {
+        path: doc.path,
+        draft: oversized ? "" : doc.content,
+        dirty: isDirty(doc),
+        title: doc.title,
+        pinned: doc.pinned,
+        language: doc.language,
+        wordWrap: doc.wordWrap,
+        indent: doc.indent,
+        encoding: doc.encoding,
+        eol: doc.eol,
+        largeFile: doc.largeFile,
+        languageAuto: doc.languageAuto,
+        mtimeMs: doc.mtimeMs,
+        savedContent: oversized ? "" : doc.savedContent,
+      };
+    }),
     active,
     sidebarVisible: state.sidebarOpen,
     sidebarWidth: state.sidebarWidth,
@@ -827,14 +831,16 @@ async function writeEditorFile(
     toast("info", pick("大文件只读模式，不能保存", "Large files are read-only"));
     return;
   }
+  const snapshot = doc.content;
+  const encoding = doc.encoding || "utf-8";
   try {
-    const payload = applyEol(doc.content, doc.eol);
+    const payload = applyEol(snapshot, doc.eol);
     const result = await api.request<{ bytes: number; mtimeMs: number }>(
       "files.write_text_encoded",
       {
         path,
         content: payload,
-        encoding: doc.encoding || "utf-8",
+        encoding,
         expectedMtimeMs: force ? 0 : doc.mtimeMs,
         force,
       },
@@ -848,10 +854,10 @@ async function writeEditorFile(
               path,
               title: api.fileTitle(path),
               language: item.languageAuto ? api.languageForPath(path) : item.language,
-              savedContent: item.content,
+              savedContent: snapshot,
               savedAtMs: Date.now(),
               mtimeMs: result.mtimeMs,
-              encoding: item.encoding || "utf-8",
+              encoding,
             }
           : item,
       ),

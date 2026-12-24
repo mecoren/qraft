@@ -27,6 +27,14 @@ import {
 import * as api from "../api";
 import type { CatalogEntry } from "../api";
 import { pick, t } from "../i18n";
+import {
+  markdownAssetVersion,
+  resolveMarkdownAssets,
+  resolveMarkdownAssetsSync,
+  restoreMarkdownAssets,
+  saveMarkdownImageBytes,
+  saveMarkdownImageFile,
+} from "../markdown-assets";
 import { toast, toastError } from "../state";
 import { Btn, Icon, SmallField, Segmented } from "../ui";
 import {
@@ -761,11 +769,12 @@ async function writeMarkdownFile(
   let path = rawPath;
   if (api.extensionOf(path) === "") path = `${path}.md`;
   const expectedMtimeMs = doc.path === path && !force ? (doc.mtimeMs ?? 0) : 0;
+  const snapshot = doc.content;
   let saved: { bytes: number; mtimeMs: number };
   try {
     saved = await api.request<{ bytes: number; mtimeMs: number }>("files.write_text_encoded", {
       path,
-      content: doc.content,
+      content: snapshot,
       encoding: "utf-8",
       expectedMtimeMs,
       force,
@@ -791,11 +800,11 @@ async function writeMarkdownFile(
   patch({
     docs: state.docs.map((item) =>
       item.id === id
-        ? {
+          ? {
             ...item,
             path,
             title: api.fileTitle(path),
-            savedContent: item.content,
+            savedContent: snapshot,
             mtimeMs: saved.mtimeMs,
           }
         : item,
@@ -916,7 +925,7 @@ async function copyHtml(): Promise<void> {
   try {
     const html = await api.request<string>("markdown.html", {
       title: doc.title,
-      source: doc.content,
+      source: await resolveMarkdownAssets(doc.content),
     });
     await Clipboard.writeText(html);
     toast("success", t("已复制 HTML"));
@@ -932,7 +941,7 @@ async function exportHtml(): Promise<void> {
   try {
     const html = await api.request<string>("markdown.html", {
       title: doc.title,
-      source: doc.content,
+      source: await resolveMarkdownAssets(doc.content),
     });
     const picked = await api.request<string | null>("files.pick_save", {
       title: t("另存为"),
@@ -1109,13 +1118,31 @@ async function copyRich(): Promise<void> {
   try {
     const html = await api.request<string>("markdown.html", {
       title: doc.title,
-      source: doc.content,
+      source: await resolveMarkdownAssets(doc.content),
     });
     await Clipboard.write({ text: doc.content, html });
     toast("success", pick("已复制富文本", "Copied rich text"));
   } catch (error) {
     toastError(error);
   }
+}
+
+/** 把粘贴进源码编辑器的图片落盘为本地资产并在光标处插入 `mdasset:` 引用。 */
+async function insertPastedMarkdownImages(files: File[]): Promise<void> {
+  const images = files.filter((file) => file.type.startsWith("image/"));
+  if (images.length === 0) return;
+  const docId = markdownState().active;
+  const refs: string[] = [];
+  for (const file of images) {
+    const ref = await saveMarkdownImageFile(file);
+    if (ref) refs.push(ref);
+  }
+  if (refs.length === 0 || docId === null || markdownState().active !== docId) return;
+  markdownEditor()?.insert(refs.join("\n"));
+  toast(
+    "success",
+    pick(`已保存 ${refs.length} 张图片到本地资产`, `Saved ${refs.length} image(s) to local assets`),
+  );
 }
 
 async function exportMarkdown(): Promise<void> {
@@ -1374,6 +1401,11 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
                     softWrap
                     readOnly={false}
                     onChange={({ value }) => updateActiveContent(value)}
+                    onPaste={(event) => {
+                      if (event.files.some((file) => file.type.startsWith("image/"))) {
+                        void insertPastedMarkdownImages(event.files);
+                      }
+                    }}
                     onSelectionChange={({ selections }) => {
                       const primary = selections[selections.length - 1];
                       if (!primary) return;
@@ -1732,7 +1764,7 @@ function WysiwygPane(props: { doc: () => MdDoc }) {
   let richRef!: RichEditorRef;
   const session = createRichEditor({
     extensions: [StarterKit, TableKit],
-    content: encodeHtmlBlocks(front.body),
+    content: resolveMarkdownAssetsSync(encodeHtmlBlocks(front.body)),
     format: "markdown",
     plugins: [markdownPlugin(), richSearch()],
   });
@@ -1741,7 +1773,7 @@ function WysiwygPane(props: { doc: () => MdDoc }) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const apply = () => {
     try {
-      const body = decodeHtmlBlocks(session.getMarkdown());
+      const body = restoreMarkdownAssets(decodeHtmlBlocks(session.getMarkdown()));
       const next = front.raw ? `${front.raw}${body}` : body;
       updateDocContent(docId, next);
     } catch {
@@ -1775,6 +1807,17 @@ function WysiwygPane(props: { doc: () => MdDoc }) {
       editor={session}
       placeholder={pick("开始写作…", "Start writing…")}
       onChange={() => schedule()}
+      onPasteFiles={(event) => {
+        const images = event.paste.files.filter((file) => file.mime.startsWith("image/"));
+        if (images.length === 0) return;
+        void (async () => {
+          for (const file of images) {
+            const ref = await saveMarkdownImageBytes(file.data, file.mime);
+            if (ref) session.insertContent(ref, "markdown");
+          }
+          flush();
+        })();
+      }}
       class="flex-1 min-h-0 w-full h-full"
       classes={{
         root: "flex-1 min-h-0 w-full",
@@ -1813,7 +1856,12 @@ function PreviewPanel(props: { doc: () => MdDoc }) {
   const state = () => markdownState();
   const palette = () => previewPalette(state().theme);
   const dark = () => previewIsDark(state().theme);
-  const markdown = () => preprocessMermaid(parseFrontMatter(props.doc().content).body, dark());
+  const markdown = () => {
+    markdownAssetVersion();
+    return resolveMarkdownAssetsSync(
+      preprocessMermaid(parseFrontMatter(props.doc().content).body, dark()),
+    );
+  };
   const classes = () => {
     const p = palette();
     return {

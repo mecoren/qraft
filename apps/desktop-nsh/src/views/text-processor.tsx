@@ -7,6 +7,7 @@ import * as api from "../api";
 import { consumeHandoff, handoff } from "../handoff";
 import { pick, t } from "../i18n";
 import { copyText, registerToolActions } from "../tool-session";
+import { SendToMenu } from "../send-to-menu";
 import { Btn, Icon, SmallField } from "../ui";
 import { ToolHeader } from "../workspace-chrome";
 import { utf8Bytes } from "./shared";
@@ -438,6 +439,7 @@ export function TextProcessorView(props: { entry: api.CatalogEntry }) {
                 {pick("作为输入", "Use as input")}
               </Text>
             </Btn>
+            <SendToMenu id="json_minifier" text={() => outputSig()} />
             <Btn
               variant="action"
               onPress={() => void copyText(outputSig())}

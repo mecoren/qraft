@@ -393,6 +393,7 @@ async function saveOfficeAs(tabId: number): Promise<void> {
 async function writeOfficeTo(tabId: number, path: string, closeAfter = false): Promise<void> {
   const tab = officeState().tabs.find((item) => item.id === tabId);
   if (!tab) return;
+  const snapshot = tab.data;
   try {
     const result = await api.request<{
       bytesLen: number;
@@ -401,13 +402,13 @@ async function writeOfficeTo(tabId: number, path: string, closeAfter = false): P
       layout?: OfficeLayoutDto | null;
     }>(
       "office.save",
-      { tabId, path, data: tab.data },
+      { tabId, path, data: snapshot },
     );
-    patchTab(tabId, () => ({
+    patchTab(tabId, (current) => ({
       path,
       title: result.title,
       bytesLen: result.bytesLen,
-      modified: false,
+      modified: current.data === snapshot ? false : current.modified,
       ...(result.extension ? { extension: result.extension } : {}),
       ...(result.layout !== undefined ? { layout: result.layout } : {}),
     }));

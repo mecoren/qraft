@@ -7,6 +7,7 @@ import * as api from "../api";
 import { consumeHandoff, handoff } from "../handoff";
 import { pick, t, tFmt } from "../i18n";
 import { copyText, registerToolActions } from "../tool-session";
+import { SendToMenu } from "../send-to-menu";
 import { shell, toast } from "../state";
 import { Btn, Icon, SmallField } from "../ui";
 import { TabStrip, ToolHeader } from "../workspace-chrome";
@@ -64,11 +65,29 @@ interface JsonStats {
 interface HistoryItem {
   text: string;
   ts: number;
+  pinned?: boolean;
+}
+
+interface JsonDiagnostic {
+  line: number;
+  column: number;
+  kind: string;
+  detail: string;
+}
+
+interface JsonRepairResult {
+  fixed: boolean;
+  text: string;
+  actions: Array<{ kind: string; count: number }>;
+  error: JsonDiagnostic | null;
+  jsonLike: boolean;
 }
 
 const inputSig = signal('{"name":"Qraft","ok":true,"items":[1,2,3]}');
 const outputSig = signal("");
 const errorSig = signal<string | null>(null);
+const diagSig = signal<JsonDiagnostic | null>(null);
+const repairReportSig = signal<string | null>(null);
 const statsSig = signal<JsonStats | null>(null);
 const indentSig = signal(String(shell().jsonIndent.size || 2));
 const useTabsSig = signal(shell().jsonIndent.useTabs);
@@ -380,16 +399,43 @@ function reorderJsonDoc(id: number, targetIndex: number): void {
   schedulePersist();
 }
 
-function simpleRepair(raw: string): string {
-  let text = raw
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/(^|[^:])\/\/[^\n]*/g, "$1");
-  text = text.replace(/,\s*([}\]])/g, "$1");
-  text = text.replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, (_match, inner: string) => {
-    return `"${inner.replace(/"/g, '\\"')}"`;
-  });
-  text = text.replace(/([{,]\s*)([A-Za-z_$][A-Za-z0-9_$]*)\s*:/g, '$1"$2":');
-  return text;
+const HISTORY_MAX_ITEMS = 50;
+const HISTORY_MAX_CHARS = 200_000;
+const HISTORY_SESSION_MS = 30_000;
+
+/** 持久化历史列表（预加载/自动记录共用）。 */
+function persistHistory(list: HistoryItem[]): void {
+  void api
+    .request("prefs.save_tool", { key: "json_formatter_history_v1", value: list })
+    .catch(() => {});
+}
+
+/**
+ * 自动记录格式化成功的内容：与 Tauri 同口径——完全相同内容提升到最前；
+ * 同一编辑会话（30s 内）且最新条目未固定时原位覆盖，避免边输入边刷条目。
+ */
+function recordHistory(content: string): void {
+  const trimmed = content.trim();
+  if (!trimmed || trimmed.length > HISTORY_MAX_CHARS) return;
+  const list = historySig();
+  const now = Date.now();
+  const existing = list.findIndex((item) => item.text === content);
+  if (existing >= 0) {
+    const promoted = { ...list[existing], ts: now };
+    const next = [promoted, ...list.filter((_, index) => index !== existing)];
+    historySig.set(next);
+    persistHistory(next);
+    return;
+  }
+  const newest = list[0];
+  const entry: HistoryItem = { text: content, ts: now };
+  const next =
+    newest && !newest.pinned && now - newest.ts < HISTORY_SESSION_MS
+      ? [entry, ...list.slice(1)]
+      : [entry, ...list];
+  const trimmedList = next.slice(0, HISTORY_MAX_ITEMS);
+  historySig.set(trimmedList);
+  persistHistory(trimmedList);
 }
 
 async function runFormat(): Promise<void> {
@@ -399,6 +445,7 @@ async function runFormat(): Promise<void> {
     outputSig.set("");
     statsSig.set(null);
     errorSig.set(null);
+    diagSig.set(null);
     return;
   }
   try {
@@ -420,13 +467,20 @@ async function runFormat(): Promise<void> {
       const extra = result.extra as { stats?: JsonStats } | null;
       statsSig.set(extra?.stats ?? null);
       errorSig.set(null);
-    } else {
-      errorSig.set(result.error ?? t("运行失败"));
-      outputSig.set("");
+      diagSig.set(null);
+      recordHistory(input);
+      return;
     }
+    errorSig.set(result.error ?? t("运行失败"));
+    outputSig.set("");
+    const diagnosis = await api
+      .request<JsonDiagnostic | null>("json.diagnose", { input })
+      .catch(() => null);
+    if (seq === seqRef.value) diagSig.set(diagnosis);
   } catch (error) {
     if (seq !== seqRef.value) return;
     errorSig.set(error instanceof Error ? error.message : String(error));
+    diagSig.set(null);
   }
 }
 
@@ -480,6 +534,26 @@ async function runJsonQuery(
   }
 }
 
+/** 单个容器最多渲染的子节点数（超出截断并提示，与 Tauri 一致）。 */
+const MAX_TREE_CHILDREN = 1000;
+const INFER_URL_RE = /^https?:\/\/\S+$/i;
+const INFER_HEX_COLOR_RE = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const INFER_ISO_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})?$/;
+
+/** 字符串叶子推断：URL / 十六进制颜色 / ISO 日期时间（只对确凿形态命中）。 */
+function inferJsonString(
+  value: unknown,
+): { kind: "url" | "color" | "date"; cssColor: string | null } | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (!text) return null;
+  if (INFER_URL_RE.test(text)) return { kind: "url", cssColor: null };
+  if (INFER_HEX_COLOR_RE.test(text)) return { kind: "color", cssColor: text.toLowerCase() };
+  if (INFER_ISO_RE.test(text)) return { kind: "date", cssColor: null };
+  return null;
+}
+
 function JsonNode(props: { value: unknown; label?: string; path: string; depth: number }) {
   const isObject = () =>
     props.value !== null && typeof props.value === "object" && !Array.isArray(props.value);
@@ -501,6 +575,11 @@ function JsonNode(props: { value: unknown; label?: string; path: string; depth: 
     if (isObject()) return Object.entries(props.value as Record<string, unknown>);
     return [];
   };
+  const visibleEntries = () => entries().slice(0, MAX_TREE_CHILDREN);
+  const hiddenCount = () => Math.max(0, entries().length - MAX_TREE_CHILDREN);
+  const childPath = (key: string) =>
+    isArray() ? `${props.path}[${key}]` : `${props.path}.${key}`;
+  const inferred = () => inferJsonString(props.value);
   const valueColor = () =>
     typeof props.value === "string"
       ? "text-success"
@@ -534,18 +613,55 @@ function JsonNode(props: { value: unknown; label?: string; path: string; depth: 
               : `{${Object.keys(props.value as object).length}}`}
           </Text>
         </If>
+        <If when={inferred() !== null}>
+          <Btn
+            variant="action"
+            onPress={() => void copyText(String(props.value))}
+            class="h-5 px-1 rounded-[4px] border border-border/60 bg-muted/50 gap-1"
+            accessibilityLabel={t(`chrome.json_tree.inferred_${inferred()?.kind ?? "url"}`)}
+            testID={`json-tree-inferred-${props.path}`}
+          >
+            <If when={inferred()?.kind === "color"}>
+              <View
+                class="size-2.5 rounded-[2px] border border-border"
+                style={{ backgroundColor: inferred()?.cssColor ?? "transparent" }}
+              />
+            </If>
+            <Text class="text-[10px] text-muted-foreground">
+              {t(`chrome.json_tree.inferred_${inferred()?.kind ?? "url"}`)}
+            </Text>
+          </Btn>
+        </If>
+        <View class="flex-1" />
+        <Btn
+          variant="action"
+          onPress={() => void copyText(props.path)}
+          class="h-5 px-1"
+          accessibilityLabel={t("chrome.json_tree.copy_path_aria").replace("{{path}}", props.path)}
+          testID={`json-tree-copy-${props.path}`}
+        >
+          <Icon name="copy" size={10} color="muted-foreground" />
+        </Btn>
       </View>
       <If when={expandable() && expanded()}>
-        <Each of={entries()} key={(entry) => `${props.path}.${entry[0]}`}>
+        <Each of={visibleEntries()} key={(entry) => childPath(entry[0])}>
           {(entry) => (
             <JsonNode
               value={entry()[1]}
               label={entry()[0]}
-              path={`${props.path}.${entry()[0]}`}
+              path={childPath(entry()[0])}
               depth={props.depth + 1}
             />
           )}
         </Each>
+        <If when={hiddenCount() > 0}>
+          <Text
+            class="text-[11px] text-muted-foreground pl-8 py-[2px]"
+            testID={`json-tree-hidden-${props.path}`}
+          >
+            {t("chrome.json_tree.hidden_children").replace("{{count}}", String(hiddenCount()))}
+          </Text>
+        </If>
       </If>
     </View>
   );
@@ -612,21 +728,31 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
     const timer = setTimeout(() => void runJsonQuery(doc, expression, engine, seq), 160);
     return () => clearTimeout(timer);
   });
-  const runRepair = () => {
+  const runRepair = async () => {
     const raw = inputSig();
+    if (raw.trim() === "") return;
     try {
-      JSON.parse(raw);
-      void runFormat();
-      return;
-    } catch {
-      /* try repair */
-    }
-    const repaired = simpleRepair(raw);
-    try {
-      const parsed = JSON.parse(repaired);
-      setActiveContent(JSON.stringify(parsed, null, 2));
-    } catch {
-      errorSig.set(pick("无法自动修复该 JSON", "Unable to repair this JSON"));
+      const result = await api.request<JsonRepairResult>("json.repair", { input: raw });
+      if (!result.jsonLike) {
+        repairReportSig.set(t("tools.json_formatter.repair_not_json"));
+        return;
+      }
+      if (!result.fixed) {
+        repairReportSig.set(t("tools.json_formatter.repair_failed"));
+        errorSig.set(null);
+        diagSig.set(result.error);
+        return;
+      }
+      if (result.text !== raw) setActiveContent(result.text);
+      const count = result.actions.reduce((sum, action) => sum + action.count, 0);
+      repairReportSig.set(
+        count > 0
+          ? t("tools.json_formatter.repair_applied").replace("{{count}}", String(count))
+          : null,
+      );
+      await runFormat();
+    } catch (error) {
+      errorSig.set(error instanceof Error ? error.message : String(error));
     }
   };
   const tabs = () =>
@@ -638,13 +764,30 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
   const saveHistory = () => {
     const text = inputSig().trim();
     if (!text) return;
-    const list = [{ text, ts: Date.now() }, ...historySig().filter((item) => item.text !== text)].slice(0, 50);
+    const list = [
+      { text, ts: Date.now() },
+      ...historySig().filter((item) => item.text !== text),
+    ].slice(0, HISTORY_MAX_ITEMS);
     historySig.set(list);
-    void api.request("prefs.save_tool", { key: "json_formatter_history_v1", value: list }).catch(() => {});
+    persistHistory(list);
+  };
+  const toggleHistoryPin = (ts: number) => {
+    const list = historySig().map((item) =>
+      item.ts === ts ? { ...item, pinned: !item.pinned } : item,
+    );
+    historySig.set(list);
+    persistHistory(list);
+  };
+  const removeHistoryEntry = (ts: number) => {
+    const list = historySig().filter((entry) => entry.ts !== ts);
+    historySig.set(list);
+    persistHistory(list);
   };
   const clearHistory = () => {
-    historySig.set([]);
-    void api.request("prefs.save_tool", { key: "json_formatter_history_v1", value: [] }).catch(() => {});
+    // 固定条目受保护：清空只丢弃未固定历史。
+    const list = historySig().filter((item) => item.pinned);
+    historySig.set(list);
+    persistHistory(list);
   };
   const selectTrigger = (value: string, title: string, testID: string) => (
     <View
@@ -820,7 +963,7 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
           <Text class="text-[12px] text-primary-foreground">{pick("格式化", "Format")}</Text>
         </Btn>
         <Btn
-          onPress={runRepair}
+          onPress={() => void runRepair()}
           class="h-7 px-2 rounded-[6px] border border-border hover:bg-accent"
           testID="json-repair"
         >
@@ -937,9 +1080,40 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
         </Btn>
       </View>
       <If when={errorSig() !== null}>
-        <Text class="shrink-0 text-[12px] text-destructive px-3 py-1 border-b border-border" testID="json-error">
-          {errorSig() ?? ""}
-        </Text>
+        <View class="shrink-0 w-full flex-row flex-wrap items-center gap-2 px-3 py-1 border-b border-border">
+          <Text class="text-[12px] text-destructive" testID="json-error">
+            {errorSig() ?? ""}
+          </Text>
+          <If when={diagSig() !== null}>
+            <Text
+              class="text-[11px] font-mono text-muted-foreground"
+              testID="json-error-loc"
+            >
+              {(() => {
+                const diag = diagSig();
+                if (!diag) return "";
+                const label = t(`tools.json_formatter.diag_${diag.kind}`);
+                return `L${diag.line}:C${diag.column} · ${label.replace("{{detail}}", diag.detail)}`;
+              })()}
+            </Text>
+          </If>
+        </View>
+      </If>
+      <If when={repairReportSig() !== null}>
+        <View class="shrink-0 w-full flex-row items-center gap-2 px-3 py-1 border-b border-border bg-muted">
+          <Text class="flex-1 min-w-0 text-[12px] text-foreground" testID="json-repair-report">
+            {repairReportSig() ?? ""}
+          </Text>
+          <Btn
+            variant="action"
+            onPress={() => repairReportSig.set(null)}
+            class="h-[20px] px-1"
+            accessibilityLabel={t("tools.json_formatter.repair_report_close_aria")}
+            testID="json-repair-close"
+          >
+            <Icon name="x" size={11} />
+          </Btn>
+        </View>
       </If>
       <If when={precisionIssues().length > 0}>
         <Text class="shrink-0 text-[12px] text-warning px-3 py-1 border-b border-border" testID="json-precision-warning">
@@ -978,9 +1152,21 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
                     </Text>
                     <Btn
                       variant="action"
-                      onPress={() => {
-                        historySig.set(historySig().filter((entry) => entry.ts !== item().ts));
-                      }}
+                      onPress={() => toggleHistoryPin(item().ts)}
+                      classList={{ "bg-sidebar-accent": Boolean(item().pinned) }}
+                      class="h-[20px] px-1"
+                      accessibilityLabel={pick("固定历史", "Pin history entry")}
+                      testID={`json-history-pin-${item().ts}`}
+                    >
+                      <Icon
+                        name="star"
+                        size={11}
+                        color={item().pinned ? "primary" : "muted-foreground"}
+                      />
+                    </Btn>
+                    <Btn
+                      variant="action"
+                      onPress={() => removeHistoryEntry(item().ts)}
                       class="h-[20px] px-1"
                     >
                       <Icon name="x" size={11} />
@@ -1067,6 +1253,7 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
                 {`{${statsSig()?.objects ?? 0}} [${statsSig()?.arrays ?? 0}] k${statsSig()?.keys ?? 0} d${statsSig()?.depth ?? 0}`}
               </Text>
             </If>
+            <SendToMenu id="json_formatter" text={() => output()} />
             <Btn variant="action" onPress={() => void copyText(output())} class="h-[22px] px-1.5" testID="json-copy">
               <Icon name="copy" size={12} />
             </Btn>
