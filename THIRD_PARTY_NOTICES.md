@@ -3,8 +3,9 @@
 ## rscode / Visual Studio Code editor model
 
 `crates/qraft-editor` 与 `apps/desktop-gpui/crates/qraft-editor-gpui` 中的编辑器模型、
-Grapheme 集群算法、缩进检测、折叠区间、查找规则、按显示宽度折行、Smart Select 选区层级、
-行列编辑操作、视口/滚动条计算、minimap 采样与吸顶作用域布局移植或改写自 rscode：
+Grapheme 集群算法、缩进检测、折叠区间、查找/替换与替换模式（replacePattern）、选区同词高亮、
+自动闭合/autoSurround、按显示宽度折行、Smart Select 选区层级、行列编辑操作、视口/滚动条计算、
+minimap 采样、吸顶作用域布局以及标签页（EditorTab）样式与交互移植或改写自 rscode：
 
 - RSCode — Copyright (c) 2026 - present Artur Rok — Apache License 2.0
   <https://github.com/rokartur/rscode>

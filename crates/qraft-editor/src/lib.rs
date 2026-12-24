@@ -33,6 +33,8 @@ pub mod graphemes;
 pub mod indentation;
 pub mod injected;
 pub mod minimap;
+pub mod replace;
+pub mod sanitize;
 pub mod search;
 pub mod selection;
 pub mod smart_select;
@@ -57,8 +59,14 @@ pub use indentation::{
     trim_trailing_whitespace,
 };
 pub use injected::{CursorStops, InjectedText, InjectedTextSet};
+pub use replace::{ReplacePattern, replace_with_case_preserved};
+pub use sanitize::{
+    count_unusual_line_terminators, has_unusual_line_terminators, is_unusual_line_terminator,
+    strip_unusual_line_terminators,
+};
 pub use search::{
-    FindMatch, FindOptions, find_byte_ranges, find_matches, replace_all, replace_range,
+    FindMatch, FindOptions, find_byte_ranges, find_matches, find_matches_limited, replace_all,
+    replace_all_with, replace_range,
 };
 pub use selection::{Position, Selection, normalize_selections};
 pub use smart_select::selection_ranges as smart_selection_ranges;

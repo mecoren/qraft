@@ -50,6 +50,7 @@ pub enum EditorCommand {
     FindNext,
     FindPrevious,
     CloseFind,
+    RemoveUnusualLineTerminators,
 }
 
 /// 根据按键解析命令；不认识的按键返回 `None`，交给文本输入处理。
@@ -218,6 +219,7 @@ impl CodeEditorState {
                 self.close_find(cx);
                 true
             }
+            EditorCommand::RemoveUnusualLineTerminators => self.remove_unusual_line_terminators(cx),
         }
     }
 

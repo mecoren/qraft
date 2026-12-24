@@ -453,7 +453,7 @@ check('PDF 缩放与 xlsx 编辑契约', () => {
   return 'PDF 50–300% 步进/滚轮 + xlsx 内联编辑/导出';
 });
 
-check('GPUI Kit 1.1 锁版契约', () => {
+check('GPUI Kit 1.1 / GPUI Fast 锁版契约', () => {
   const manifest = read('apps/desktop-gpui/Cargo.toml');
   const lock = read('apps/desktop-gpui/Cargo.lock');
   const ratex = read('vendor/ratex-gpui/Cargo.toml');
@@ -463,38 +463,41 @@ check('GPUI Kit 1.1 锁版契约', () => {
   const capability = read('prd/gpui-migration/04-capability-decision-table.md');
   const comparison = read('docs/three-shell-comparison.md');
   const portable = read('prd/gpui-migration/PORTABLE-README.md');
-  const platformWindow = read('vendor/gpui_platform_windows/src/window.rs');
-  const platformMain = read('vendor/gpui_platform_windows/src/platform.rs');
 
   for (const marker of [
     'package = "gpui-kit", version = "=1.1.0"',
+    'default-features = false',
+    'features = ["gpui-fast"',
     'ratex-gpui = { path = "../../vendor/ratex-gpui" }',
-    'gpui_platform_windows = { path = "../../vendor/gpui_platform_windows" }',
   ]) {
     if (!manifest.includes(marker)) throw new Error(`desktop-gpui/Cargo.toml 缺少：${marker}`);
   }
   if (manifest.includes('gpui-pre = { path')) {
     throw new Error('desktop-gpui/Cargo.toml 仍把 gpui-pre 本地补丁接回依赖图');
   }
+  if (manifest.includes('gpui_platform_windows = { path')) {
+    throw new Error(
+      'desktop-gpui/Cargo.toml 仍接回官方 gpui 的 Windows 平台补丁（GPUI Fast 后端不需要）',
+    );
+  }
   if (!/name = "gpui-kit"\r?\nversion = "1\.1\.0"/.test(lock)) {
     throw new Error('Cargo.lock 未锁定 gpui-kit 1.1.0');
   }
   if (!/name = "gpui"\r?\nversion = "0\.3\.0"/.test(lock)) {
-    throw new Error('Cargo.lock 未使用官方 gpui 0.3.0');
+    throw new Error('Cargo.lock 未锁定官方 gpui 0.3.0');
+  }
+  if (!/name = "gpui-fast"\r?\nversion = "0\.1\.24"/.test(lock)) {
+    throw new Error('Cargo.lock 未锁定 GPUI Fast 0.1.24');
   }
   if (/name = "gpui-pre"\r?\n/.test(lock)) {
     throw new Error('Cargo.lock 仍链接 gpui-pre');
   }
-  if (!ratex.includes('version = "=0.3.0"')) {
-    throw new Error('vendor/ratex-gpui 未改接官方 gpui 0.3.0');
-  }
-  for (const marker of ['frame_requested', 'fn frame_waker', 'fn schedule_frame']) {
-    if (!platformWindow.includes(marker)) {
-      throw new Error(`vendor/gpui_platform_windows/src/window.rs 缺少：${marker}`);
-    }
-  }
-  if (!platformMain.includes('frame_requested.swap(false')) {
-    throw new Error('vendor/gpui_platform_windows 未按需求标志驱动 vsync 失效');
+  if (
+    !ratex.includes('package = "gpui-fast"') ||
+    !ratex.includes('version = "=0.1.24"') ||
+    ratex.includes('package = "gpui-pre"')
+  ) {
+    throw new Error('vendor/ratex-gpui 未改接 GPUI Fast 0.1.24');
   }
   for (const marker of ['set_ui_rem_size', 'UI_REM_SIZE', 'ui_rem_size()']) {
     if (!rootPlugin.includes(marker)) throw new Error(`root_plugin.rs 缺少：${marker}`);
@@ -507,14 +510,18 @@ check('GPUI Kit 1.1 锁版契约', () => {
       throw new Error('文档缺少 CAP-UPSTREAM-01 登记');
     }
   }
-  return 'gpui-kit 1.1.0 / 官方 gpui 0.3.0 / Windows 按需帧补丁 / ratex-gpui 本体补丁 / 字号与字重档位 / CAP-UPSTREAM-01';
+  return 'gpui-kit 1.1.0 / GPUI Fast 0.1.24 / 官方 gpui 0.3.0 / ratex-gpui 本体补丁 / 字号与字重档位 / CAP-UPSTREAM-01';
 });
 
 check('PDF / Office 多文档契约', () => {
   const pdf = read('apps/desktop-gpui/src/ui/tools/pdf_editor.rs');
   const office = read('apps/desktop-gpui/src/ui/tools/office_editor.rs');
   const shell = read('apps/desktop-gpui/src/ui/shell.rs');
+  const sharedTab = read('apps/desktop-gpui/crates/qraft-editor-gpui/src/tabs.rs');
 
+  if (!sharedTab.includes('MouseButton::Middle')) {
+    throw new Error('共享 EditorTab 缺少：MouseButton::Middle');
+  }
   for (const marker of [
     'struct PdfTab',
     'struct PdfWorkspaceState',
@@ -531,7 +538,7 @@ check('PDF / Office 多文档契约', () => {
     '"pdf-doc-close-dialog-discard"',
     '"pdf-doc-close-dialog-save"',
     'fn tab_focus_handle(',
-    'MouseButton::Middle',
+    '.on_middle_click(',
     'test_focus_tab',
     'scroll_to_item(index)',
     'Role::TabList',

@@ -865,7 +865,7 @@ impl OfficeEditorView {
         cx.notify();
     }
 
-    /// 多文档标签栏（28px）：kind 图标、标题、关闭、打开。
+    /// 多文档标签栏（32px）：kind 图标、标题、关闭、打开。
     #[allow(clippy::too_many_lines)] // 单一标签栏视图树
     fn tab_bar(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
@@ -878,7 +878,9 @@ impl OfficeEditorView {
             .flex_1()
             .min_w_0()
             .h_full()
-            .items_stretch()
+            .items_center()
+            .gap(px(1.))
+            .px(px(1.))
             .overflow_x_scroll();
         if let Some(index) = self
             .tabs
@@ -895,158 +897,73 @@ impl OfficeEditorView {
         for (index, tab) in self.tabs.iter().enumerate() {
             let active = self.active_tab == Some(tab.id);
             let tab_id = tab.id;
-            let close_id = tab.id;
             let title = tab.title.clone();
             let close_label =
                 i18n::t_with(lang, "tools.office_editor.close_tab_aria", &[("title", &title)]);
             let focus = self.tab_focus_handle(tab.id, false, cx);
             let close_focus = self.tab_focus_handle(tab.id, true, cx);
+            let close_focused = close_focus.is_focused(window);
+            let close_entity = cx.entity();
             let click_focus = focus.clone();
             let tooltip_title = format!(
                 "{} · {}",
                 title,
                 human_bytes(u64::try_from(tab.size).unwrap_or(u64::MAX))
             );
-            let group = gpui::SharedString::from(format!("office-tab-{}", tab.id));
-            let close_group = group.clone();
-            let mut item = div()
-                .id(gpui::SharedString::from(format!("office-doc-tab-{index}")))
-                .test_support()
-                .role(gpui::Role::Tab)
-                .aria_selected(active)
-                .aria_label(title.clone())
-                .group(group)
-                .relative()
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap(px(6.))
-                .min_w(px(120.))
-                .max_w(px(208.))
-                .h_full()
-                .px(px(12.))
-                .border_r_1()
-                .border_color(theme.border)
-                .text_size(gpui::rems(12.0 / 15.0))
-                .text_color(if active {
-                    theme.foreground
-                } else {
-                    theme.muted_foreground
-                })
-                .when(active, |this| this.bg(theme.popover))
-                .when(!active, |this| {
-                    this.bg(theme.background)
-                        .hover(move |style| style.bg(theme.accent))
-                })
-                .cursor_pointer()
-                .track_focus(&focus)
-                .on_key_down(cx.listener(
-                    move |this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
-                        if crate::ui::interaction::handle_tab(event, window, cx) {
-                            return;
-                        }
-                        if crate::ui::interaction::is_activate_key(event) {
-                            cx.stop_propagation();
-                            if let Some(view) = this.office_mut() {
-                                view.activate_tab(tab_id, cx);
-                            }
-                        }
-                    },
-                ))
-                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
-                    window.focus(&click_focus, cx);
+            let item = qraft_editor_gpui::EditorTab::new(
+                format!("office-doc-tab-{index}"),
+                title.clone(),
+            )
+            .close_id(format!("office-doc-tab-close-{index}"))
+            .close_label(close_label)
+            .icon(crate::ui::icon_path(tab.icon))
+            .active(active)
+            .on_select(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                window.focus(&click_focus, cx);
+                if let Some(view) = this.office_mut() {
+                    view.activate_tab(tab_id, cx);
+                }
+            }))
+            .on_middle_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.office_mut() {
+                    view.close_tab(tab_id, cx);
+                }
+            }))
+            .on_close(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.office_mut() {
+                    view.close_tab(tab_id, cx);
+                }
+            }))
+            .close_focus(close_focus, close_focused, move |_window, cx| {
+                close_entity.update(cx, |this, cx| {
                     if let Some(view) = this.office_mut() {
-                        view.activate_tab(tab_id, cx);
+                        view.close_tab(tab_id, cx);
                     }
-                }))
-                .tooltip(move |window, cx| {
-                    crate::ui::tooltip(tooltip_title.clone()).build(window, cx)
-                })
-                .child(
-                    Icon::empty()
-                        .path(crate::ui::icon_path(tab.icon))
-                        .size(px(14.))
-                        .text_color(if active {
-                            theme.primary
-                        } else {
-                            theme.muted_foreground.opacity(0.7)
-                        }),
-                )
-                .child(div().min_w_0().flex_1().truncate().child(title))
-                .child(
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .justify_center()
-                        .size(px(16.))
-                        .child(
-                            div()
-                                .id(gpui::SharedString::from(format!(
-                                    "office-doc-tab-close-{index}"
-                                )))
-                                .test_support()
-                                .role(gpui::Role::Button)
-                                .aria_label(close_label)
-                                .size(px(16.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(6.))
-                                .text_color(theme.muted_foreground)
-                                .opacity(0.0)
-                                .group_hover(close_group, |style| style.opacity(1.0))
-                                .track_focus(&close_focus)
-                                .when(close_focus.is_focused(window), |this| {
-                                    this.opacity(1.0).border_1().border_color(theme.primary)
-                                })
-                                .on_key_down(cx.listener(
-                                    move |this: &mut ToolView,
-                                          event: &gpui::KeyDownEvent,
-                                          window,
-                                          cx| {
-                                        if crate::ui::interaction::handle_tab(event, window, cx) {
-                                            return;
-                                        }
-                                        if crate::ui::interaction::is_activate_key(event) {
-                                            cx.stop_propagation();
-                                            if let Some(view) = this.office_mut() {
-                                                view.close_tab(close_id, cx);
-                                            }
-                                        }
-                                    },
-                                ))
-                                .hover(move |style| {
-                                    style.bg(theme.danger).text_color(theme.danger_foreground)
-                                })
-                                .on_click(cx.listener(
-                                    move |this: &mut ToolView, _, _, cx| {
-                                        cx.stop_propagation();
-                                        if let Some(view) = this.office_mut() {
-                                            view.close_tab(close_id, cx);
-                                        }
-                                    },
-                                ))
-                                .child(
-                                    Icon::empty()
-                                        .path(crate::ui::icon_path("x"))
-                                        .size(px(12.)),
-                                ),
-                        ),
-                );
-            if active {
-                item = item.child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .left_0()
-                        .right_0()
-                        .h(px(3.))
-                        .bg(theme.primary),
-                );
-            }
-            item = item.when(focus.is_focused(window), |this| {
+                });
+            })
+            .render(cx)
+            .test_support()
+            .role(gpui::Role::Tab)
+            .aria_selected(active)
+            .aria_label(title)
+            .track_focus(&focus)
+            .on_key_down(cx.listener(
+                move |this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
+                    if crate::ui::interaction::handle_tab(event, window, cx) {
+                        return;
+                    }
+                    if crate::ui::interaction::is_activate_key(event) {
+                        cx.stop_propagation();
+                        if let Some(view) = this.office_mut() {
+                            view.activate_tab(tab_id, cx);
+                        }
+                    }
+                },
+            ))
+            .tooltip(move |window, cx| {
+                crate::ui::tooltip(tooltip_title.clone()).build(window, cx)
+            });
+            let item = item.when(focus.is_focused(window), |this| {
                 this.child(crate::ui::interaction::focus_ring_inside(
                     theme.primary.opacity(0.6),
                     0.0,
@@ -1060,11 +977,11 @@ impl OfficeEditorView {
             .test_support()
             .flex()
             .flex_shrink_0()
-            .h(px(28.))
-            .items_stretch()
+            .h(px(32.))
+            .items_center()
             .border_b_1()
             .border_color(theme.border)
-            .bg(theme.background)
+            .bg(theme.secondary)
             .child(scroll)
             .child(open_button)
             .into_any_element()

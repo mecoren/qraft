@@ -14,10 +14,10 @@ use gpui::{
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::catalog;
-use crate::i18n;
+use crate::i18n::{self, Lang};
 use crate::state::actions::SendToTool;
 use crate::ui::tools::ToolView;
-use qraft_editor_gpui::{CodeEditor, CodeEditorState, CodeEditorState as EditorState};
+use qraft_editor_gpui::{CodeEditor, CodeEditorState, CodeEditorState as EditorState, FindLabels};
 
 /// 工具内代码编辑器的全局字号（由设置页 `editor.display.fontSize` 同步）。
 ///
@@ -41,9 +41,38 @@ pub fn editor_font_size() -> f32 {
     f32::from(u16::try_from(size).unwrap_or(13))
 }
 
+/// 内置查找/替换浮层的本地化文案（跟随界面语言）。
+#[must_use]
+pub fn editor_find_labels(lang: Lang) -> FindLabels {
+    FindLabels {
+        search: i18n::t(lang, "tools.text_editor.find_title")
+            .to_string()
+            .into(),
+        replace: i18n::t(lang, "tools.text_editor.replace")
+            .to_string()
+            .into(),
+        no_results: i18n::t(lang, "tools.text_editor.large_search_empty")
+            .to_string()
+            .into(),
+        match_count: if lang == Lang::ZhCn {
+            "{current} / {total}"
+        } else {
+            "{current} of {total}"
+        }
+        .into(),
+    }
+}
+
+/// 当前界面语言下的内置查找/替换浮层文案。
+#[must_use]
+pub fn current_editor_find_labels() -> FindLabels {
+    editor_find_labels(i18n::current())
+}
+
 /// 统一的代码编辑器元素：跟随设置页字号，可选只读。
 pub fn editor(state: &gpui::Entity<EditorState>, readonly: bool) -> AnyElement {
     let editor = CodeEditor::new(state)
+        .find_labels(current_editor_find_labels())
         .h_full()
         .w_full()
         .text_size(px(editor_font_size()));
@@ -301,7 +330,10 @@ pub fn text_editor(
     } else {
         "LF"
     };
-    let textarea = CodeEditor::new(state).h_full().w_full();
+    let textarea = CodeEditor::new(state)
+        .find_labels(current_editor_find_labels())
+        .h_full()
+        .w_full();
     let textarea = if readonly {
         textarea.readonly(true).into_any_element()
     } else {
@@ -901,7 +933,8 @@ pub fn viewport_size(window: &gpui::Window) -> (f32, f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::clamp_editor_font_size;
+    use super::{clamp_editor_font_size, editor_find_labels};
+    use crate::i18n::Lang;
 
     #[test]
     fn editor_font_size_clamps_corrupt_config_values() {
@@ -910,5 +943,20 @@ mod tests {
         assert_eq!(clamp_editor_font_size(13), 13);
         assert_eq!(clamp_editor_font_size(48), 48);
         assert_eq!(clamp_editor_font_size(100), 48);
+    }
+
+    #[test]
+    fn editor_find_labels_follow_language() {
+        let zh = editor_find_labels(Lang::ZhCn);
+        assert_eq!(zh.search.as_ref(), "查找");
+        assert_eq!(zh.replace.as_ref(), "替换");
+        assert_eq!(zh.no_results.as_ref(), "无匹配");
+        assert_eq!(zh.match_count.as_ref(), "{current} / {total}");
+
+        let en = editor_find_labels(Lang::EnUs);
+        assert_eq!(en.search.as_ref(), "Find");
+        assert_eq!(en.replace.as_ref(), "Replace");
+        assert_eq!(en.no_results.as_ref(), "No matches");
+        assert_eq!(en.match_count.as_ref(), "{current} of {total}");
     }
 }

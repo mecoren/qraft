@@ -29,8 +29,12 @@ pub(crate) fn handle_key_down(
     let shift = modifiers.shift;
     let alt = modifiers.alt;
 
-    if state.find.open {
+    if state.find.open && state.find.input_focused {
         state.handle_find_key(event, _window, cx);
+        return;
+    }
+    if state.find.open && key == "escape" {
+        state.close_find(cx);
         return;
     }
 
@@ -240,7 +244,7 @@ pub(crate) fn handle_key_down(
             if state.editable() {
                 if cmd {
                     delete_word(state, cx, false);
-                } else {
+                } else if !try_delete_pair(state, cx) {
                     state.backspace(cx);
                 }
                 reveal_caret(state, cx);
@@ -427,8 +431,55 @@ pub(crate) fn edit_with(
     state.after_model_changed(cx, true);
 }
 
-fn insert_newline(state: &mut CodeEditorState, _shift: bool, cx: &mut Context<CodeEditorState>) {
+fn matching_closing(open: char) -> Option<char> {
+    match open {
+        '{' => Some('}'),
+        '[' => Some(']'),
+        '(' => Some(')'),
+        _ => None,
+    }
+}
+
+pub(crate) fn insert_newline(
+    state: &mut CodeEditorState,
+    _shift: bool,
+    cx: &mut Context<CodeEditorState>,
+) {
     let indentation = state.model.borrow().text.indentation();
+    if state.selections.len() == 1 {
+        let selection = state.primary_selection();
+        let start = selection.start();
+        let end = selection.end();
+        if start.line == end.line {
+            let line = state.model.line(start.line);
+            let prefix: String = line.chars().take(start.column).collect();
+            let suffix: String = line.chars().skip(end.column).collect();
+            let trimmed = prefix.trim_end();
+            if let (Some(open), Some(close)) = (trimmed.chars().last(), suffix.chars().next())
+                && matching_closing(open) == Some(close)
+            {
+                let base: String = line
+                    .chars()
+                    .take_while(|ch| *ch == ' ' || *ch == '\t')
+                    .collect();
+                let inner = format!("{base}{}", indentation.unit());
+                let inserted = format!(
+                    "
+{inner}
+{base}"
+                );
+                let caret = ModelPosition::new(start.line + 1, inner.chars().count());
+                edit_with(state, cx, |model| {
+                    model.apply_edits_selecting(
+                        vec![qraft_editor::Replace::new(start, end, inserted)],
+                        vec![Selection::caret(caret)],
+                    );
+                });
+                reveal_caret(state, cx);
+                return;
+            }
+        }
+    }
     let mut texts = Vec::with_capacity(state.selections.len());
     for selection in &state.selections {
         let line = state.model.line(selection.head.line);
@@ -642,8 +693,8 @@ pub(crate) fn handle_mouse_down(
     cx: &mut Context<CodeEditorState>,
 ) {
     state.focus_handle.focus(window, cx);
-    if state.find.open {
-        state.close_find(cx);
+    if state.find.open && state.find.input_focused {
+        state.set_find_input_focused(false, cx);
     }
     let position = position_for_point(state, event.position);
     let modifiers = event.modifiers;
@@ -868,28 +919,10 @@ impl CodeEditorState {
     }
 }
 
-/// 简单自动闭合：输入开括号/引号自动补对并停在中间；输入闭括号时跳过已存在的闭括号。
-fn try_auto_close(
-    state: &mut CodeEditorState,
-    text: &str,
-    cx: &mut Context<CodeEditorState>,
-) -> bool {
-    if !state.editable() || state.selections.len() != 1 {
-        return false;
-    }
-    let Some(ch) = text.chars().next() else {
-        return false;
-    };
-    let selection = state.primary_selection();
-    if !selection.is_empty() {
-        return false;
-    }
-    let head = selection.head;
+/// 当前语言的自动闭合字符对：`(open, close, is_quote)`。
+fn auto_close_pairs(state: &CodeEditorState) -> Vec<(char, char, bool)> {
     let language = state.model.language();
-    let line = state.model.line(head.line);
-    let chars: Vec<char> = line.chars().collect();
-    let next = chars.get(head.column).copied();
-    let mut pairs: Vec<(char, char)> = {
+    let mut pairs: Vec<(char, char, bool)> = {
         let inner = state.model.borrow();
         inner
             .text
@@ -897,40 +930,223 @@ fn try_auto_close(
             .language
             .bracket_pairs
             .iter()
-            .filter_map(|pair| Some((pair.open.chars().next()?, pair.close.chars().next()?)))
+            .filter_map(|pair| Some((pair.open.chars().next()?, pair.close.chars().next()?, false)))
             .collect()
     };
     let plaintext = matches!(language.as_str(), "text" | "plaintext" | "plain");
     if !plaintext {
-        pairs.extend([('"', '"'), ('\'', '\''), ('`', '`')]);
+        pairs.extend([('"', '"', true), ('\'', '\'', true), ('`', '`', true)]);
     }
-    if let Some((_, close)) = pairs.iter().find(|(open, _)| *open == ch) {
-        let next_char = next.unwrap_or('\n');
-        let auto_close = if matches!(ch, '"' | '\'' | '`') {
-            next_char == '\n'
-                || next_char.is_whitespace()
-                || matches!(next_char, ')' | ']' | '}' | ',' | '.' | ';' | ':')
-        } else {
-            next_char == '\n' || next_char.is_whitespace() || matches!(next_char, ')' | ']' | '}')
-        };
-        if auto_close {
-            let inserted = format!("{ch}{close}");
-            edit_with(state, cx, |model| model.insert(&inserted));
-            let mut caret = head;
-            caret.column += 1;
-            state.selections = vec![Selection::caret(caret)];
+    pairs
+}
+
+/// `CursorConfiguration.shouldAutoCloseBefore`：按引号/括号的默认前置字符集判断；
+/// 行尾（EOF）始终允许自动闭合。
+fn auto_close_before_allowed(quote: bool, next: Option<char>) -> bool {
+    let Some(next) = next else {
+        return true;
+    };
+    let allowed = if quote {
+        ";:.,=}])> \n\t"
+    } else {
+        "'\"`;:.,=}])> \n\t"
+    };
+    allowed.contains(next)
+}
+
+/// 自动闭合：
+/// - 输入开括号/引号自动补对并停在中间；
+/// - 有选区时用该字符包裹选区（autoSurround）；
+/// - 输入闭括号时跳过已存在的闭括号（type-over）；
+/// - 多光标逐光标处理。
+fn try_auto_close(
+    state: &mut CodeEditorState,
+    text: &str,
+    cx: &mut Context<CodeEditorState>,
+) -> bool {
+    if !state.editable() {
+        return false;
+    }
+    let mut chars = text.chars();
+    let Some(ch) = chars.next() else {
+        return false;
+    };
+    if chars.next().is_some() {
+        return false;
+    }
+    let pairs = auto_close_pairs(state);
+    if pairs.is_empty() {
+        return false;
+    }
+
+    if state.selections.len() > 1 {
+        if state
+            .selections
+            .iter()
+            .any(|selection| !selection.is_empty())
+        {
+            return false;
+        }
+        let mut head_positions = Vec::with_capacity(state.selections.len());
+        for selection in &state.selections {
+            let head = selection.head;
+            let line = state.model.line(head.line);
+            let next = line.chars().nth(head.column);
+            head_positions.push((head, next));
+        }
+        if let Some((_, close, _)) = pairs
+            .iter()
+            .find(|(open, close, _)| *open == ch && *close == ch)
+            .or_else(|| pairs.iter().find(|(_, close, _)| *close == ch))
+            && head_positions.iter().all(|(_, next)| *next == Some(*close))
+        {
+            let close = *close;
+            for (head, _) in &mut head_positions {
+                let line = state.model.line(head.line);
+                if line.chars().nth(head.column) == Some(close) {
+                    head.column += 1;
+                }
+            }
+            state.selections = head_positions
+                .into_iter()
+                .map(|(head, _)| Selection::caret(head))
+                .collect();
             cx.notify();
             return true;
         }
+        let Some((open, close, quote)) = pairs.iter().find(|(open, _, _)| *open == ch).copied()
+        else {
+            return false;
+        };
+        if !head_positions
+            .iter()
+            .all(|(_, next)| auto_close_before_allowed(quote, *next))
+        {
+            return false;
+        }
+        let pair = format!("{open}{close}");
+        let texts = vec![pair; state.selections.len()];
+        edit_with(state, cx, |model| {
+            model.insert_per_selection(&texts);
+        });
+        for selection in &mut state.selections {
+            if selection.head.column > 0 {
+                selection.head.column -= 1;
+                selection.anchor = selection.head;
+            }
+        }
+        cx.notify();
+        return true;
     }
-    if pairs.iter().any(|(_, close)| *close == ch) && next == Some(ch) {
+
+    let selection = state.primary_selection();
+    let head = selection.head;
+    let line = state.model.line(head.line);
+    let next = line.chars().nth(head.column);
+
+    if selection.is_empty()
+        && let Some((_, close, _)) = pairs.iter().find(|(_, close, _)| *close == ch)
+        && next == Some(*close)
+    {
         let mut caret = head;
         caret.column += 1;
         state.selections = vec![Selection::caret(caret)];
         cx.notify();
         return true;
     }
-    false
+
+    let Some((open, close, quote)) = pairs.iter().find(|(open, _, _)| *open == ch).copied() else {
+        return false;
+    };
+
+    if !selection.is_empty() {
+        let start = selection.start();
+        let end = selection.end();
+        let shifted_start = ModelPosition::new(start.line, start.column + 1);
+        let shifted_end = if end.line == start.line {
+            ModelPosition::new(end.line, end.column + 1)
+        } else {
+            end
+        };
+        let open_text = open.to_string();
+        let close_text = close.to_string();
+        edit_with(state, cx, |model| {
+            model.apply_edits_selecting(
+                vec![
+                    qraft_editor::Replace::new(start, start, open_text),
+                    qraft_editor::Replace::new(end, end, close_text),
+                ],
+                vec![Selection {
+                    anchor: shifted_start,
+                    head: shifted_end,
+                }],
+            );
+        });
+        reveal_caret(state, cx);
+        return true;
+    }
+
+    if !auto_close_before_allowed(quote, next) {
+        return false;
+    }
+    let inserted = format!("{open}{close}");
+    edit_with(state, cx, |model| model.insert(&inserted));
+    let mut caret = head;
+    caret.column += 1;
+    state.selections = vec![Selection::caret(caret)];
+    cx.notify();
+    true
+}
+
+/// 光标位于空括号/引号对中间时，Backspace 一次删除成对字符。
+pub(crate) fn try_delete_pair(
+    state: &mut CodeEditorState,
+    cx: &mut Context<CodeEditorState>,
+) -> bool {
+    if !state.editable() || state.selections.is_empty() {
+        return false;
+    }
+    if state
+        .selections
+        .iter()
+        .any(|selection| !selection.is_empty())
+    {
+        return false;
+    }
+    let pairs = auto_close_pairs(state);
+    let mut edits = Vec::with_capacity(state.selections.len());
+    for selection in &state.selections {
+        let head = selection.head;
+        if head.column == 0 {
+            return false;
+        }
+        let line = state.model.line(head.line);
+        let chars: Vec<char> = line.chars().collect();
+        let Some(previous) = head.column.checked_sub(1).and_then(|col| chars.get(col)) else {
+            return false;
+        };
+        let Some(next) = chars.get(head.column) else {
+            return false;
+        };
+        if !pairs
+            .iter()
+            .any(|(open, close, _)| open == previous && close == next)
+        {
+            return false;
+        }
+        edits.push(qraft_editor::Replace::new(
+            ModelPosition::new(head.line, head.column - 1),
+            ModelPosition::new(head.line, head.column + 1),
+            String::new(),
+        ));
+    }
+    if edits.is_empty() {
+        return false;
+    }
+    edit_with(state, cx, |model| {
+        model.apply_edits(edits);
+    });
+    true
 }
 
 impl EntityInputHandler for CodeEditorState {
@@ -985,7 +1201,7 @@ impl EntityInputHandler for CodeEditorState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.find.open {
+        if self.find.open && self.find.input_focused {
             self.insert_find_text(text, false, cx);
             return;
         }
@@ -1011,7 +1227,7 @@ impl EntityInputHandler for CodeEditorState {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.find.open {
+        if self.find.open && self.find.input_focused {
             self.insert_find_text(new_text, true, cx);
             return;
         }

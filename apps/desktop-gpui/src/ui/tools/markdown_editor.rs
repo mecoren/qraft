@@ -27,7 +27,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     TestSupportExt as _,
     AnyElement, AppContext as _, Context, Entity, Focusable as _, FontStyle, FontWeight,
-    HighlightStyle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
+    HighlightStyle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
     ScrollHandle, SharedString, StatefulInteractiveElement, StrikethroughStyle, Styled,
     StyledImage, StyledText, Subscription, Task, Window, div, img, px, rgb,
 };
@@ -2966,7 +2966,14 @@ impl MarkdownEditorView {
                         .test_support()
                         .w(px(260.))
                         .h(px(28.))
-                        .child(CodeEditor::new(input).h_full().w_full()),
+                        .child(
+                            CodeEditor::new(input)
+                                .find_labels(
+                                    crate::ui::tools::config::current_editor_find_labels(),
+                                )
+                                .h_full()
+                                .w_full(),
+                        ),
                 )
                 .child(
                     div()
@@ -3004,7 +3011,7 @@ impl MarkdownEditorView {
         )
     }
 
-    /// 多文档 Tab 栏：固定优先排序、脏点、关闭、新建。
+    /// 多文档 Tab 栏：统一使用 `qraft_editor_gpui::EditorTab`（固定优先排序、脏点、固定、关闭、新建）。
     #[allow(clippy::too_many_lines)]
     fn tabs_bar(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
@@ -3018,7 +3025,7 @@ impl MarkdownEditorView {
             .gap(px(1.))
             .overflow_x_scroll()
             .track_scroll(&self.tabs_scroll)
-            .px(px(2.));
+            .px(px(1.));
         for index in self.display_order() {
             let tab = &self.tabs[index];
             let active = index == self.active;
@@ -3033,215 +3040,108 @@ impl MarkdownEditorView {
             let menu_close_id = tab_id.clone();
             let menu_entity = cx.entity();
             let pinned = tab.pinned;
-            let dirty = tab.dirty;
             let title = tab.title.clone();
-            let pin_label = if pinned {
+            let menu_pin_label = if pinned {
                 i18n::t(lang, "tools.markdown_editor.tab_unpin").to_string()
             } else {
                 i18n::t(lang, "tools.markdown_editor.tab_pin").to_string()
             };
-            let menu_pin_label = pin_label.clone();
-            let close_label = i18n::t_with(
-                lang,
-                "tools.markdown_editor.close_tab_aria",
-                &[("title", &title)],
-            );
-            let mut item = div()
-                .id(SharedString::from(format!("md-tab-{tab_id}")))
-                .test_support()
-                .relative()
-                .flex_shrink_0()
-                .h_full()
-                .min_w(px(110.))
-                .max_w(px(200.))
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .px(px(8.))
-                .text_size(gpui::rems(12.0 / 15.0))
-                .text_color(if active {
-                    theme.foreground
-                } else {
-                    theme.muted_foreground
-                })
-                .when(active, |this| this.bg(theme.popover))
-                .when(!active, |this| {
-                    let hover = theme.accent;
-                    this.hover(move |style| style.bg(hover))
-                })
-                .cursor_pointer()
-                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+            let item = qraft_editor_gpui::EditorTab::new(
+                format!("md-tab-{tab_id}"),
+                title,
+            )
+            .close_id(format!("md-tab-close-{tab_id}"))
+            .pin_label(menu_pin_label.clone())
+            .icon(crate::ui::icon_path("file-text"))
+            .active(active)
+            .dirty(tab.dirty)
+            .pinned(pinned)
+            .pin_action(
+                format!("md-tab-pin-{tab_id}"),
+                cx.listener(move |this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.markdown_mut() {
-                        view.select_tab_id(&select_id, window, cx);
+                        view.toggle_pin(&pin_id, cx);
                     }
-                }))
-                .on_mouse_down(
-                    MouseButton::Middle,
-                    cx.listener(move |this: &mut ToolView, _, window, cx| {
-                        cx.stop_propagation();
-                        if let Some(view) = this.markdown_mut() {
-                            view.request_close_tab_id(&middle_id, window, cx);
-                        }
+                }),
+            )
+            .on_select(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.markdown_mut() {
+                    view.select_tab_id(&select_id, window, cx);
+                }
+            }))
+            .on_middle_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.markdown_mut() {
+                    view.request_close_tab_id(&middle_id, window, cx);
+                }
+            }))
+            .on_close(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.markdown_mut() {
+                    view.request_close_tab_id(&close_id, window, cx);
+                }
+            }))
+            .render(cx)
+            .test_support()
+            .context_menu(crate::ui::gated_context_menu(move |menu, _window, _cx| {
+                let activate_entity = menu_entity.clone();
+                let activate_id = menu_activate_id.clone();
+                let pin_entity = menu_entity.clone();
+                let pin_id = menu_pin_id.clone();
+                let rename_entity = menu_entity.clone();
+                let rename_id = menu_rename_id.clone();
+                let close_entity = menu_entity.clone();
+                let close_id = menu_close_id.clone();
+                menu.item(
+                    tab_menu_item(
+                        "md-tab-menu-activate",
+                        i18n::t(lang, "tools.markdown_editor.tab_activate").to_string(),
+                    )
+                    .on_click(move |_, window, cx| {
+                        activate_entity.update(cx, |this, cx| {
+                            if let Some(view) = this.markdown_mut() {
+                                view.select_tab_id(&activate_id, window, cx);
+                            }
+                        });
                     }),
                 )
-                .context_menu(crate::ui::gated_context_menu(move |menu, _window, _cx| {
-                    let activate_entity = menu_entity.clone();
-                    let activate_id = menu_activate_id.clone();
-                    let pin_entity = menu_entity.clone();
-                    let pin_id = menu_pin_id.clone();
-                    let rename_entity = menu_entity.clone();
-                    let rename_id = menu_rename_id.clone();
-                    let close_entity = menu_entity.clone();
-                    let close_id = menu_close_id.clone();
-                    menu.item(
-                        tab_menu_item(
-                            "md-tab-menu-activate",
-                            i18n::t(lang, "tools.markdown_editor.tab_activate").to_string(),
-                        )
-                        .on_click(move |_, window, cx| {
-                            activate_entity.update(cx, |this, cx| {
+                .item(
+                    tab_menu_item("md-tab-menu-pin", menu_pin_label.clone())
+                        .checked(pinned)
+                        .on_click(move |_, _, cx| {
+                            pin_entity.update(cx, |this, cx| {
                                 if let Some(view) = this.markdown_mut() {
-                                    view.select_tab_id(&activate_id, window, cx);
+                                    view.toggle_pin(&pin_id, cx);
                                 }
                             });
-                        }),
-                    )
-                    .item(
-                        tab_menu_item("md-tab-menu-pin", menu_pin_label.clone())
-                            .checked(pinned)
-                            .on_click(move |_, _, cx| {
-                                pin_entity.update(cx, |this, cx| {
-                                    if let Some(view) = this.markdown_mut() {
-                                        view.toggle_pin(&pin_id, cx);
-                                    }
-                                });
-                            }),
-                    )
-                    .item(
-                        tab_menu_item(
-                            "md-tab-menu-rename",
-                            i18n::t(lang, "tools.markdown_editor.tab_rename").to_string(),
-                        )
-                        .on_click(move |_, window, cx| {
-                            rename_entity.update(cx, |this, cx| {
-                                if let Some(view) = this.markdown_mut() {
-                                    view.start_rename(&rename_id, window, cx);
-                                }
-                            });
-                        }),
-                    )
-                    .separator()
-                    .item(
-                        tab_menu_item(
-                            "md-tab-menu-close",
-                            i18n::t(lang, "tools.markdown_editor.close").to_string(),
-                        )
-                        .on_click(move |_, window, cx| {
-                            close_entity.update(cx, |this, cx| {
-                                if let Some(view) = this.markdown_mut() {
-                                    view.request_close_tab_id(&close_id, window, cx);
-                                }
-                            });
-                        }),
-                    )
-                }))
-                .child(
-                    Icon::empty()
-                        .path(crate::ui::icon_path(if pinned {
-                            "pin"
-                        } else {
-                            "file-text"
-                        }))
-                        .size(px(12.))
-                        .text_color(if pinned {
-                            theme.primary
-                        } else {
-                            theme.muted_foreground
                         }),
                 )
-                .child(div().min_w_0().flex_1().truncate().child(title))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("md-tab-pin-{pin_id}")))
-                        .test_support()
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .justify_center()
-                        .size(px(16.))
-                        .rounded(px(6.))
-                        .text_color(if pinned {
-                            theme.primary
-                        } else {
-                            theme.muted_foreground
-                        })
-                        .hover({
-                            let hover = theme.accent;
-                            let foreground = theme.foreground;
-                            move |style| style.bg(hover).text_color(foreground)
-                        })
-                        .tooltip(move |window, cx| {
-                            crate::ui::tooltip(pin_label.clone()).build(window, cx)
-                        })
-                        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
-                            cx.stop_propagation();
+                .item(
+                    tab_menu_item(
+                        "md-tab-menu-rename",
+                        i18n::t(lang, "tools.markdown_editor.tab_rename").to_string(),
+                    )
+                    .on_click(move |_, window, cx| {
+                        rename_entity.update(cx, |this, cx| {
                             if let Some(view) = this.markdown_mut() {
-                                view.toggle_pin(&pin_id, cx);
+                                view.start_rename(&rename_id, window, cx);
                             }
-                        }))
-                        .child(
-                            Icon::empty()
-                                .path(crate::ui::icon_path("pin"))
-                                .size(px(11.)),
-                        ),
-                );
-            if dirty {
-                item = item.child(
-                    div()
-                        .flex_shrink_0()
-                        .size(px(6.))
-                        .rounded_full()
-                        .bg(theme.primary),
-                );
-            }
-            item = item.child(
-                div()
-                    .id(SharedString::from(format!("md-tab-close-{tab_id}")))
-                    .test_support()
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_center()
-                    .size(px(15.))
-                    .rounded(px(6.))
-                    .text_color(theme.muted_foreground)
-                    .hover({
-                        let danger = theme.danger;
-                        let foreground = theme.danger_foreground;
-                        move |style| style.bg(danger).text_color(foreground)
-                    })
-                    .tooltip(move |window, cx| {
-                        crate::ui::tooltip(close_label.clone()).build(window, cx)
-                    })
-                    .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
-                        cx.stop_propagation();
-                        if let Some(view) = this.markdown_mut() {
-                            view.request_close_tab_id(&close_id, window, cx);
-                        }
-                    }))
-                    .child("×"),
-            );
-            if active {
-                item = item.child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .left_0()
-                        .right_0()
-                        .h(px(2.))
-                        .bg(theme.primary),
-                );
-            }
+                        });
+                    }),
+                )
+                .separator()
+                .item(
+                    tab_menu_item(
+                        "md-tab-menu-close",
+                        i18n::t(lang, "tools.markdown_editor.close").to_string(),
+                    )
+                    .on_click(move |_, window, cx| {
+                        close_entity.update(cx, |this, cx| {
+                            if let Some(view) = this.markdown_mut() {
+                                view.request_close_tab_id(&close_id, window, cx);
+                            }
+                        });
+                    }),
+                )
+            }));
             scroll = scroll.child(item);
         }
         let new_label = i18n::t(lang, "tools.markdown_editor.new_doc").to_string();
@@ -3250,12 +3150,12 @@ impl MarkdownEditorView {
             .id("md-doc-tabs")
             .test_support()
             .flex()
-            .h(px(28.))
+            .h(px(32.))
             .flex_shrink_0()
             .items_center()
             .border_b_1()
             .border_color(theme.border)
-            .bg(theme.background)
+            .bg(theme.secondary)
             .child(scroll)
             .child(
                 div()
@@ -3265,7 +3165,7 @@ impl MarkdownEditorView {
                     .aria_label(new_label)
                     .flex()
                     .h_full()
-                    .w(px(28.))
+                    .w(px(30.))
                     .flex_shrink_0()
                     .items_center()
                     .justify_center()

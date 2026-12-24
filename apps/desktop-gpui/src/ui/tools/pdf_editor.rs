@@ -729,6 +729,19 @@ impl PdfEditorView {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_focus_tab_close(
+        &self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if let Some(id) = self.tabs.get(index).map(|tab| tab.id) {
+            let focus = self.tab_focus_handle(id, true, cx);
+            window.focus(&focus, cx);
+        }
+    }
+
     fn pick_file(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let picked = rfd::FileDialog::new()
             .add_filter(i18n::t(self.lang, "tools.pdf_editor.open"), &["pdf"])
@@ -2117,7 +2130,7 @@ impl PdfEditorView {
         }));
     }
 
-    /// 多文档标签栏（28px）：文件图标、标题、dirty 圆点/关闭、合并全部、打开。
+    /// 多文档标签栏（32px）：文件图标、标题、dirty 圆点/关闭、合并全部、打开。
     #[allow(clippy::too_many_lines)] // 单一标签栏视图树
     fn tab_bar(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
@@ -2130,7 +2143,9 @@ impl PdfEditorView {
             .flex_1()
             .min_w_0()
             .h_full()
-            .items_stretch()
+            .items_center()
+            .gap(px(1.))
+            .px(px(1.))
             .overflow_x_scroll();
         if let Some(index) = self
             .tabs
@@ -2148,178 +2163,71 @@ impl PdfEditorView {
             let active = self.active_tab == Some(tab.id);
             let dirty = self.tab_dirty(tab.id, cx);
             let tab_id = tab.id;
-            let close_id = tab.id;
             let title = tab.title.clone();
             let close_label =
                 i18n::t_with(lang, "tools.pdf_editor.close_tab_aria", &[("title", &title)]);
             let focus = self.tab_focus_handle(tab.id, false, cx);
             let close_focus = self.tab_focus_handle(tab.id, true, cx);
+            let close_focused = close_focus.is_focused(window);
+            let close_entity = cx.entity();
             let click_focus = focus.clone();
             let tooltip_title = title.clone();
-            let group = gpui::SharedString::from(format!("pdf-tab-{}", tab.id));
-            let dot_group = group.clone();
-            let close_group = group.clone();
-            let mut item = div()
-                .id(gpui::SharedString::from(format!("pdf-doc-tab-{index}")))
-                .test_support()
-                .role(gpui::Role::Tab)
-                .aria_selected(active)
-                .aria_label(title.clone())
-                .group(group)
-                .relative()
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap(px(6.))
-                .min_w(px(120.))
-                .max_w(px(208.))
-                .h_full()
-                .px(px(12.))
-                .border_r_1()
-                .border_color(theme.border)
-                .text_size(gpui::rems(12.0 / 15.0))
-                .text_color(if active {
-                    theme.foreground
-                } else {
-                    theme.muted_foreground
-                })
-                .when(active, |this| this.bg(theme.popover))
-                .when(!active, |this| {
-                    this.bg(theme.background)
-                        .hover(move |style| style.bg(theme.accent))
-                })
-                .cursor_pointer()
-                .track_focus(&focus)
-                .on_key_down(cx.listener(
-                    move |this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
-                        if crate::ui::interaction::handle_tab(event, window, cx) {
-                            return;
-                        }
-                        if crate::ui::interaction::is_activate_key(event) {
-                            cx.stop_propagation();
-                            if let Some(view) = this.pdf_mut() {
-                                view.activate_tab(tab_id, window, cx);
-                            }
-                        }
-                    },
-                ))
-                .on_mouse_down(
-                    MouseButton::Middle,
-                    cx.listener(move |this: &mut ToolView, _, window, cx| {
+            let item = qraft_editor_gpui::EditorTab::new(
+                format!("pdf-doc-tab-{index}"),
+                title.clone(),
+            )
+            .close_id(format!("pdf-doc-tab-close-{index}"))
+            .dirty_id(format!("pdf-doc-tab-dirty-{index}"))
+            .close_label(close_label)
+            .icon(crate::ui::icon_path("file-text"))
+            .active(active)
+            .dirty(dirty)
+            .on_select(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                window.focus(&click_focus, cx);
+                if let Some(view) = this.pdf_mut() {
+                    view.activate_tab(tab_id, window, cx);
+                }
+            }))
+            .on_middle_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.pdf_mut() {
+                    view.request_close_tab(tab_id, window, cx);
+                }
+            }))
+            .on_close(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.pdf_mut() {
+                    view.request_close_tab(tab_id, window, cx);
+                }
+            }))
+            .close_focus(close_focus, close_focused, move |window, cx| {
+                close_entity.update(cx, |this, cx| {
+                    if let Some(view) = this.pdf_mut() {
+                        view.request_close_tab(tab_id, window, cx);
+                    }
+                });
+            })
+            .render(cx)
+            .test_support()
+            .role(gpui::Role::Tab)
+            .aria_selected(active)
+            .aria_label(title)
+            .track_focus(&focus)
+            .on_key_down(cx.listener(
+                move |this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
+                    if crate::ui::interaction::handle_tab(event, window, cx) {
+                        return;
+                    }
+                    if crate::ui::interaction::is_activate_key(event) {
                         cx.stop_propagation();
                         if let Some(view) = this.pdf_mut() {
-                            view.request_close_tab(close_id, window, cx);
+                            view.activate_tab(tab_id, window, cx);
                         }
-                    }),
-                )
-                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
-                    window.focus(&click_focus, cx);
-                    if let Some(view) = this.pdf_mut() {
-                        view.activate_tab(tab_id, window, cx);
                     }
-                }))
-                .tooltip(move |window, cx| {
-                    crate::ui::tooltip(tooltip_title.clone()).build(window, cx)
-                })
-                .child(
-                    Icon::empty()
-                        .path(crate::ui::icon_path("file-text"))
-                        .size(px(14.))
-                        .text_color(if active {
-                            theme.primary
-                        } else {
-                            theme.muted_foreground.opacity(0.7)
-                        }),
-                )
-                .child(div().min_w_0().flex_1().truncate().child(title))
-                .child(
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .justify_center()
-                        .size(px(16.))
-                        .when(dirty, |this| {
-                            this.child(
-                                div()
-                                    .id(gpui::SharedString::from(format!(
-                                        "pdf-doc-tab-dirty-{index}"
-                                    )))
-                                    .test_support()
-                                    .size(px(8.))
-                                    .rounded_full()
-                                    .bg(theme.primary)
-                                    .group_hover(dot_group, |style| style.opacity(0.0)),
-                            )
-                        })
-                        .child(
-                            div()
-                                .id(gpui::SharedString::from(format!(
-                                    "pdf-doc-tab-close-{index}"
-                                )))
-                                .test_support()
-                                .role(gpui::Role::Button)
-                                .aria_label(close_label)
-                                .absolute()
-                                .size(px(16.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(6.))
-                                .text_color(theme.muted_foreground)
-                                .opacity(0.0)
-                                .group_hover(close_group, |style| style.opacity(1.0))
-                                .track_focus(&close_focus)
-                                .when(close_focus.is_focused(window), |this| {
-                                    this.opacity(1.0).border_1().border_color(theme.primary)
-                                })
-                                .on_key_down(cx.listener(
-                                    move |this: &mut ToolView,
-                                          event: &gpui::KeyDownEvent,
-                                          window,
-                                          cx| {
-                                        if crate::ui::interaction::handle_tab(event, window, cx) {
-                                            return;
-                                        }
-                                        if crate::ui::interaction::is_activate_key(event) {
-                                            cx.stop_propagation();
-                                            if let Some(view) = this.pdf_mut() {
-                                                view.request_close_tab(close_id, window, cx);
-                                            }
-                                        }
-                                    },
-                                ))
-                                .hover(move |style| {
-                                    style.bg(theme.danger).text_color(theme.danger_foreground)
-                                })
-                                .on_click(cx.listener(
-                                    move |this: &mut ToolView, _, window, cx| {
-                                        cx.stop_propagation();
-                                        if let Some(view) = this.pdf_mut() {
-                                            view.request_close_tab(close_id, window, cx);
-                                        }
-                                    },
-                                ))
-                                .child(
-                                    Icon::empty()
-                                        .path(crate::ui::icon_path("x"))
-                                        .size(px(12.)),
-                                ),
-                        ),
-                );
-            if active {
-                item = item.child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .left_0()
-                        .right_0()
-                        .h(px(3.))
-                        .bg(theme.primary),
-                );
-            }
-            item = item.when(focus.is_focused(window), |this| {
+                },
+            ))
+            .tooltip(move |window, cx| {
+                crate::ui::tooltip(tooltip_title.clone()).build(window, cx)
+            });
+            let item = item.when(focus.is_focused(window), |this| {
                 this.child(crate::ui::interaction::focus_ring_inside(
                     theme.primary.opacity(0.6),
                     0.0,
@@ -2360,11 +2268,11 @@ impl PdfEditorView {
             .test_support()
             .flex()
             .flex_shrink_0()
-            .h(px(28.))
-            .items_stretch()
+            .h(px(32.))
+            .items_center()
             .border_b_1()
             .border_color(theme.border)
-            .bg(theme.background)
+            .bg(theme.secondary)
             .child(scroll)
             .child(merge_button)
             .child(open_button)
