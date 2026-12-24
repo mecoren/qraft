@@ -6,7 +6,7 @@
  * - 版本单一来源：package.json 与 7 处版本一致（含 apps/desktop-nsh/nsh.json）
  * - 目录：48 条（46 工具 + 2 特殊页），每个工具在 spec.rs 有规格
  * - 最新 nsh 栈：nsh.json `nsh >=0.11.0` + features editor/highlight/math；
- *   ext Cargo nsh-core 0.11.0；CLI 0.11.0 nightly（nightly 通道 a6ab419）；无其它 UI 框架 / tsx 只依赖 nsh*
+ *   ext Cargo nsh-core 0.11.0；CLI 0.11.0 nightly（nightly 通道 b57d470）；无其它 UI 框架 / tsx 只依赖 nsh*
  * - 双语：zh/en 表键数一致；TSX `t()/tFmt()` 与 Rust `tr()` 及 spec 文案均可命中
  * - 布局/动效常量：窗口/标题栏/侧栏/节拍/Linear 主题 token
  * - 数据契约与无遥测：prefs.json/config.json/history.jsonl/.window-state.json 共享
