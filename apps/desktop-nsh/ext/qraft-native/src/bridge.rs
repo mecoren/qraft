@@ -1173,6 +1173,36 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
             })
             .to_string())
         }
+        "files.stat_many" => {
+            let paths: Vec<String> = body_value
+                .get("paths")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let result = blocking(move || {
+                paths
+                    .into_iter()
+                    .map(|item| {
+                        let path = Path::new(&item);
+                        let meta = std::fs::metadata(path).ok();
+                        json!({
+                            "exists": meta.is_some(),
+                            "mtimeMs": file_mtime_ms(path),
+                            "bytes": meta.map_or(0, |value| value.len()),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .map_err(|error| format!("文件状态任务中断: {error}"))?;
+            Ok(Value::Array(result).to_string())
+        }
         "editor.load" => Ok(workspaces::load_editor_workspace().to_string()),
         "editor.save" => {
             workspaces::save_editor_workspace(&body_value)?;

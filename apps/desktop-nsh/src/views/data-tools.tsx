@@ -1,6 +1,6 @@
 //! 专用数据处理视图：JSON↔CSV、JSON 数组表格、进制转换、重复行、列表比对、文件夹分析。
 
-import { Scroll, Text, View, effect, signal } from "nsh";
+import { List, Scroll, Text, View, effect, signal } from "nsh";
 import { Input, ResizablePanel, ResizablePanelGroup, Select } from "nsh/base";
 
 import * as api from "../api";
@@ -318,7 +318,10 @@ export function JsonTableView(props: { entry: api.CatalogEntry }) {
       .map((row) => row.map(cell).join(","))
       .join("\n");
   };
-  const renderRows = () => rows().slice(0, RENDER_LIMIT);
+  const renderRows = () =>
+    rows()
+      .slice(0, RENDER_LIMIT)
+      .map((cells, index) => ({ key: `${index}-${cells.join("\u0001")}`, cells }));
   const markdown = () => {
     const cols = columns();
     if (cols.length === 0) return "";
@@ -426,8 +429,17 @@ export function JsonTableView(props: { entry: api.CatalogEntry }) {
               {`${t("错误")}: ${session().error ?? ""}`}
             </Text>
           </If>
-          <Scroll class="flex-1 min-h-0 w-full">
-            <View class="w-full flex-col" testID="jtable-table">
+          <View class="flex-1 min-h-0 w-full flex-col" testID="jtable-table">
+            <If
+              when={columns().length > 0}
+              else={
+                <View class="w-full h-[220px] items-center justify-center">
+                  <Text class="text-[12px] text-muted-foreground">
+                    {pick("输入 JSON 数组后显示表格", "Enter a JSON array to see the table")}
+                  </Text>
+                </View>
+              }
+            >
               <If when={rows().length > RENDER_LIMIT}>
                 <Text
                   class="px-2 py-1 text-[11px] text-muted-foreground border-b border-border"
@@ -436,55 +448,50 @@ export function JsonTableView(props: { entry: api.CatalogEntry }) {
                   {`${pick("仅渲染前", "Rendering first")} ${RENDER_LIMIT} ${pick("行（共", "rows of")} ${rows().length} ${pick("行），导出包含全部", "rows); exports include all")}`}
                 </Text>
               </If>
-              <If
-                when={columns().length > 0}
-                else={
-                  <View class="w-full h-[220px] items-center justify-center">
-                    <Text class="text-[12px] text-muted-foreground">
-                      {pick("输入 JSON 数组后显示表格", "Enter a JSON array to see the table")}
-                    </Text>
-                  </View>
-                }
-              >
-                <View class="w-full flex-row border-b border-border bg-muted">
-                  <Each of={columns()} key={(column, index) => `${index}-${column}`}>
-                    {(column, index) => (
-                      <View
-                        class="flex-1 min-w-[96px] h-8 flex-row items-center px-2 hover:bg-accent"
-                        onPress={() => {
-                          const col = index();
-                          const current = tableSort();
-                          if (current.col === col) {
-                            tableSort.set({ col, desc: !current.desc });
-                          } else {
-                            tableSort.set({ col, desc: false });
-                          }
-                        }}
-                        testID={`jtable-th-${index()}`}
-                      >
-                        <Text class="text-[12px] font-medium text-foreground truncate">
-                          {column()}
-                        </Text>
-                      </View>
-                    )}
-                  </Each>
-                </View>
-                <Each of={renderRows()} key={(row, index) => `${index}-${row.join("\u0001")}`}>
-                  {(row) => (
-                    <View class="w-full flex-row border-b border-border hover:bg-accent">
-                      <Each of={row()} key={(cell, index) => `${index}-${cell}`}>
-                        {(cell) => (
-                          <Text class="flex-1 min-w-[96px] px-2 py-1.5 text-[12px] font-mono text-foreground truncate">
-                            {cell()}
-                          </Text>
-                        )}
-                      </Each>
+              <View class="w-full flex-row border-b border-border bg-muted">
+                <Each of={columns()} key={(column, index) => `${index}-${column}`}>
+                  {(column, index) => (
+                    <View
+                      class="flex-1 min-w-[96px] h-8 flex-row items-center px-2 hover:bg-accent"
+                      onPress={() => {
+                        const col = index();
+                        const current = tableSort();
+                        if (current.col === col) {
+                          tableSort.set({ col, desc: !current.desc });
+                        } else {
+                          tableSort.set({ col, desc: false });
+                        }
+                      }}
+                      testID={`jtable-th-${index()}`}
+                    >
+                      <Text class="text-[12px] font-medium text-foreground truncate">
+                        {column()}
+                      </Text>
                     </View>
                   )}
                 </Each>
-              </If>
-            </View>
-          </Scroll>
+              </View>
+              <List
+                each={renderRows()}
+                keyExtractor={(row) => row.key}
+                estimatedItemSize={30}
+                class="flex-1 min-h-0 w-full"
+                testID="jtable-list"
+              >
+                {(row) => (
+                  <View class="w-full h-[30px] flex-row items-center border-b border-border hover:bg-accent">
+                    <Each of={row().cells} key={(cell, index) => `${index}-${cell}`}>
+                      {(cell) => (
+                        <Text class="flex-1 min-w-[96px] px-2 text-[12px] font-mono text-foreground truncate">
+                          {cell()}
+                        </Text>
+                      )}
+                    </Each>
+                  </View>
+                )}
+              </List>
+            </If>
+          </View>
         </ResizablePanel>
       </ResizablePanelGroup>
     </View>
