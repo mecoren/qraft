@@ -650,7 +650,8 @@ export function isFavorite(toolId: string): boolean {
 }
 
 export function toggleFavorite(toolId: string): void {
-  if (toolId === defaultToolId()) return;
+  const entry = find(toolId);
+  if (!entry || entry.special || toolId === defaultToolId()) return;
   const current = shell().favorites;
   const next = current.includes(toolId)
     ? current.filter((id) => id !== toolId)
@@ -782,7 +783,8 @@ export function paletteItems(): PaletteItem[] {
       run: () => openTool(entry.id),
     };
   });
-  return [...detected, ...actions, ...tools].slice(0, 24);
+  // 与 Tauri 同序：剪贴板检测 → 工具（模糊匹配）→ 操作；不再截断到 24 条。
+  return [...detected, ...tools, ...actions];
 }
 
 export function searchResults() {
@@ -1022,7 +1024,8 @@ export async function refreshFileAssoc(): Promise<void> {
 /* ------------------------------- 窗口 ------------------------------- */
 
 export function collapsedForWindow(): boolean {
-  return shell().sidebarCollapsed || windowSize().width < 760;
+  // 窄窗不再强制轨栏：用户可在 720px 窗口内展开侧栏（与 Tauri 同口径）。
+  return shell().sidebarCollapsed;
 }
 
 export function sidebarVisualWidth(): number {

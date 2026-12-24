@@ -102,6 +102,16 @@ interface MdState {
 
 let markdownEditorGetter: (() => EditorRef | undefined) | undefined;
 
+/** Markdown 源码查找条（Ctrl+F；与文本编辑器查找不同：简单 next/prev + 高亮）。 */
+export const mdFindOpen = signal(false);
+export const mdFindQuery = signal("");
+
+export function shortcutMarkdownToggleFind(): void {
+  const next = !mdFindOpen();
+  mdFindOpen.set(next);
+  if (!next) mdFindQuery.set("");
+}
+
 function markdownEditor(): EditorRef | undefined {
   return markdownEditorGetter?.();
 }
@@ -261,9 +271,18 @@ function persistUiNow(): void {
         outlineWidth: clampOutlineWidth(state.outlineWidth),
         outlineOpen: state.outlineOpen,
         outlineListOpen: state.outlineListOpen,
+        mode: state.mode,
+        theme: state.theme,
       },
     })
     .catch(() => {});
+}
+
+/** 退出 / 关窗前冲刷未保存的 Markdown 草稿与 UI 偏好（憋掉 800ms 防抖）。 */
+export async function flushMarkdownWorkspace(): Promise<void> {
+  flushWysiwyg();
+  await persistDocsNow();
+  persistUiNow();
 }
 
 let hydrateStarted = false;
@@ -327,6 +346,8 @@ async function ensureHydrated(): Promise<void> {
         current.outlineListOpen === before.outlineListOpen
           ? (ui.outlineListOpen ?? true)
           : current.outlineListOpen,
+      mode: current.mode === before.mode ? (ui.mode ?? current.mode) : current.mode,
+      theme: current.theme === before.theme ? (ui.theme ?? current.theme) : current.theme,
     });
   } catch {
     patch({ hydrated: true });
@@ -741,12 +762,35 @@ function updateActiveContent(text: string): void {
   updateDocContent(state.active, text);
 }
 
+/** 未命名文档自动标题：取首行（去标题井号），过短不采纳、过长截断（对齐 Tauri `deriveMdTitle`）。 */
+function deriveMarkdownTitle(content: string): string | null {
+  for (const line of parseFrontMatter(content).body.split("\n")) {
+    const heading = /^#{1,6}\s+(.*)$/.exec(line.trim());
+    const text = (heading ? heading[1] : line.trim()).trim();
+    if (!text) continue;
+    if (Array.from(text).length <= 4) return null;
+    const chars = Array.from(text);
+    return chars.length > 40 ? `${chars.slice(0, 40).join("")}…` : text;
+  }
+  return null;
+}
+
 function updateDocContent(id: number, text: string): void {
   const state = markdownState();
   const doc = state.docs.find((item) => item.id === id);
   if (!doc || doc.content === text) return;
+  let title = doc.title;
+  if (
+    !doc.path &&
+    doc.autoTitle !== null &&
+    doc.title === doc.autoTitle &&
+    /^(未命名|Untitled)\.md$/i.test(doc.autoTitle)
+  ) {
+    const derived = deriveMarkdownTitle(text);
+    if (derived) title = derived;
+  }
   patch({
-    docs: state.docs.map((item) => (item.id === id ? { ...item, content: text } : item)),
+    docs: state.docs.map((item) => (item.id === id ? { ...item, content: text, title } : item)),
   });
   schedulePersist();
 }
@@ -1387,10 +1431,49 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
                 class="min-w-0 min-h-0 flex-col border-r border-border"
               >
                 <PanelHeader title={t("Markdown 源码")}>
+                  <Btn
+                    variant="action"
+                    onPress={shortcutMarkdownToggleFind}
+                    class="h-[22px] px-1"
+                    accessibilityLabel={t("查找")}
+                    testID="md-find-toggle"
+                  >
+                    <Icon name="search" size={12} />
+                  </Btn>
                   <Text class="text-[11px] font-mono text-muted-foreground">
                     {`${cachedDocumentStats(doc().content)[2]} ${t("行")}`}
                   </Text>
                 </PanelHeader>
+                <If when={mdFindOpen()}>
+                  <View
+                    class="h-9 shrink-0 w-full flex-row items-center gap-1.5 px-2 border-b border-border bg-muted"
+                    testID="md-find-bar"
+                  >
+                    <SmallField
+                      value={mdFindQuery()}
+                      onChange={(value) => mdFindQuery.set(value)}
+                      placeholder={t("查找")}
+                      class="w-[200px]"
+                      testID="md-find-query"
+                    />
+                    <ActionButton
+                      label={t("上一个")}
+                      onPress={() => markdownEditor()?.run("findPrevious")}
+                      testID="md-find-prev"
+                    />
+                    <ActionButton
+                      label={t("下一个")}
+                      onPress={() => markdownEditor()?.run("findNext")}
+                      testID="md-find-next"
+                    />
+                    <View class="flex-1" />
+                    <ActionButton
+                      label={t("关闭")}
+                      icon="x"
+                      onPress={shortcutMarkdownToggleFind}
+                    />
+                  </View>
+                </If>
                 <View class="flex-1 min-h-0 w-full" testID="markdown-source">
                   <Editor
                     ref={editorRef}
@@ -1400,6 +1483,11 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
                     lineHeight={FONT_DEFAULT + 7}
                     softWrap
                     readOnly={false}
+                    search={
+                      mdFindOpen() && mdFindQuery().trim() !== ""
+                        ? { query: mdFindQuery() }
+                        : undefined
+                    }
                     onChange={({ value }) => updateActiveContent(value)}
                     onPaste={(event) => {
                       if (event.files.some((file) => file.type.startsWith("image/"))) {

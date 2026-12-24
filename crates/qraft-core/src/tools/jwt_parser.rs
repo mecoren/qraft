@@ -13,6 +13,20 @@ use crate::core::output::{OutputMeta, ToolOutput};
 use crate::core::tool::{Tool, ToolCategory, ToolMetadata};
 use crate::register_tool;
 
+/// 宽容解码 JWT 分段：去除空白、标准 base64 (+/) 转 URL-safe、允许省略 padding。
+fn decode_segment(segment: &str) -> Result<Vec<u8>, base64::DecodeError> {
+    let cleaned: String = segment
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| match c {
+            '+' => '-',
+            '/' => '_',
+            other => other,
+        })
+        .collect();
+    URL_SAFE_NO_PAD.decode(cleaned.trim_end_matches('='))
+}
+
 pub struct JwtParser;
 
 impl Default for JwtParser {
@@ -39,8 +53,10 @@ impl Tool for JwtParser {
         let input_bytes = text.len();
         let start = Instant::now();
 
-        // JWT 形如 header.payload.signature,以 '.' 分隔
-        let parts: Vec<&str> = text.split('.').collect();
+        // JWT 形如 header.payload.signature,以 '.' 分隔；宽容首尾空白与分段内空白
+        // （从终端/日志粘贴时常见），并容忍标准 base64 字符与省略 padding。
+        let trimmed = text.trim();
+        let parts: Vec<&str> = trimmed.split('.').collect();
         if parts.len() != 3 {
             return Err(ToolError::InvalidInput(format!(
                 "JWT must have 3 segments separated by '.', got {}",
@@ -48,12 +64,11 @@ impl Tool for JwtParser {
             )));
         }
 
-        let header_bytes = URL_SAFE_NO_PAD
-            .decode(parts[0])
+        let header_bytes = decode_segment(parts[0])
             .map_err(|e| ToolError::ParseFailed(format!("header base64 decode failed: {e}")))?;
-        let payload_bytes = URL_SAFE_NO_PAD
-            .decode(parts[1])
+        let payload_bytes = decode_segment(parts[1])
             .map_err(|e| ToolError::ParseFailed(format!("payload base64 decode failed: {e}")))?;
+        let signature: String = parts[2].chars().filter(|c| !c.is_whitespace()).collect();
 
         let header: Value = serde_json::from_slice(&header_bytes)
             .map_err(|e| ToolError::ParseFailed(format!("header is not valid JSON: {e}")))?;
@@ -76,13 +91,13 @@ impl Tool for JwtParser {
             .map_err(|e| ToolError::Internal(e.to_string()))?;
         let out_text = format!(
             "Header:\n{}\n\nPayload:\n{}\n\nSignature:\n{}",
-            header_pretty, payload_pretty, parts[2]
+            header_pretty, payload_pretty, signature
         );
 
         let mut extra = serde_json::Map::new();
         extra.insert("header".to_string(), header);
         extra.insert("payload".to_string(), payload);
-        extra.insert("signature".to_string(), Value::String(parts[2].to_string()));
+        extra.insert("signature".to_string(), Value::String(signature));
         if let Some(exp) = expires_at {
             extra.insert("expires_at".to_string(), Value::String(exp));
         }
@@ -149,6 +164,26 @@ mod tests {
         let extra = output.extra.unwrap();
         assert_eq!(extra["header"]["alg"], "HS256");
         assert_eq!(extra["header"]["typ"], "JWT");
+    }
+
+    #[tokio::test]
+    async fn test_parse_jwt_tolerates_whitespace_and_padding() {
+        let tool = JwtParser::new();
+        let ctx = mock_context();
+        let spaced = format!("  {}\n\n", VALID_JWT.replacen('.', ".\n", 1));
+        let output = tool.execute(make_input(&spaced), &ctx).await.unwrap();
+        let extra = output.extra.unwrap();
+        assert_eq!(extra["payload"]["sub"], "1234567890");
+        assert_eq!(
+            extra["signature"],
+            "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+        );
+
+        // 允许 padding 与标准 base64 字符（+ /）
+        let mut padded = VALID_JWT.to_string();
+        padded.push('=');
+        let output = tool.execute(make_input(&padded), &ctx).await.unwrap();
+        assert_eq!(output.extra.unwrap()["header"]["alg"], "HS256");
     }
 
     #[tokio::test]

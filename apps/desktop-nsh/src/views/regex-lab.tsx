@@ -287,6 +287,33 @@ function updateTestCase(index: number, patch: Partial<TestCase>): void {
   );
 }
 
+/** 递归解释树节点：token 行 + 子节点缩进展开（分组/量词嵌套）。 */
+function ExplainNodeView(props: { node: RegexExplainNode; depth: number }) {
+  return (
+    <View class="w-full flex-col">
+      <View class="w-full flex-row items-start gap-2 px-2 py-1.5 rounded-[6px] hover:bg-accent">
+        <Text class="w-[120px] shrink-0 text-[11px] font-mono text-accent-ink truncate">
+          {props.node.token}
+        </Text>
+        <View class="flex-1 min-w-0 flex-col gap-0.5">
+          <Text class="text-[12px] font-medium text-foreground">{props.node.title}</Text>
+          <Text class="text-[12px] text-muted-foreground">{props.node.description}</Text>
+        </View>
+      </View>
+      <If when={(props.node.children?.length ?? 0) > 0}>
+        <View class="w-full flex-col" style={{ paddingLeft: 14 }}>
+          <Each
+            of={props.node.children ?? []}
+            key={(child) => `${child.span[0]}-${child.token}`}
+          >
+            {(child) => <ExplainNodeView node={child()} depth={props.depth + 1} />}
+          </Each>
+        </View>
+      </If>
+    </View>
+  );
+}
+
 export function RegexLabView(props: { entry: api.CatalogEntry }) {
   effect(() =>
     registerToolActions("regex_tester", {
@@ -320,6 +347,39 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
     substitutionSig();
     codeLangSig();
     const timer = setTimeout(() => void runCodegen(), 220);
+    return () => clearTimeout(timer);
+  });
+  effect(() => {
+    const timer = setTimeout(() => {
+      void api
+        .request<Record<string, unknown> | null>("prefs.load_tool", {
+          key: "regex_tester_session_v1",
+        })
+        .then((saved) => {
+          if (!saved || typeof saved !== "object") return;
+          if (typeof saved.pattern === "string") patternSig.set(saved.pattern);
+          if (typeof saved.flags === "string") flagsSig.set(saved.flags);
+          if (typeof saved.testText === "string") testTextSig.set(saved.testText);
+          if (typeof saved.substitution === "string") substitutionSig.set(saved.substitution);
+          if (Array.isArray(saved.cases)) testsCasesSig.set(saved.cases as TestCase[]);
+        })
+        .catch(() => {});
+    }, 0);
+    return () => clearTimeout(timer);
+  });
+  effect(() => {
+    const payload = {
+      pattern: patternSig(),
+      flags: flagsSig(),
+      testText: testTextSig(),
+      substitution: substitutionSig(),
+      cases: testsCasesSig(),
+    };
+    const timer = setTimeout(() => {
+      void api
+        .request("prefs.save_tool", { key: "regex_tester_session_v1", value: payload })
+        .catch(() => {});
+    }, 500);
     return () => clearTimeout(timer);
   });
   const output = () => liveOutSig();
@@ -700,6 +760,20 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
                               </Each>
                             </View>
                           </If>
+                          <If when={current.namedGroups.length > 0}>
+                            <View
+                              class="w-full flex-row flex-wrap gap-x-3 gap-y-0.5"
+                              testID={`regex-named-groups-${current.index}`}
+                            >
+                              <Each of={current.namedGroups} key={(group) => `${group.name}-${group.start}`}>
+                                {(group) => (
+                                  <Text class="text-[11px] font-mono text-accent-ink">
+                                    {`${group().name} = ${group().text} @${group().start}`}
+                                  </Text>
+                                )}
+                              </Each>
+                            </View>
+                          </If>
                         </View>
                       );
                     }}
@@ -944,17 +1018,7 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
                   }
                 >
                   <Each of={output()?.explain ?? []} key={(node) => `${node.span[0]}-${node.token}`}>
-                    {(node) => (
-                      <View class="w-full flex-row items-start gap-2 px-2 py-1.5 rounded-[6px] hover:bg-accent">
-                        <Text class="w-[120px] shrink-0 text-[11px] font-mono text-accent-ink truncate">
-                          {node().token}
-                        </Text>
-                        <View class="flex-1 min-w-0 flex-col gap-0.5">
-                          <Text class="text-[12px] font-medium text-foreground">{node().title}</Text>
-                          <Text class="text-[12px] text-muted-foreground">{node().description}</Text>
-                        </View>
-                      </View>
-                    )}
+                    {(node) => <ExplainNodeView node={node()} depth={0} />}
                   </Each>
                 </If>
               </If>

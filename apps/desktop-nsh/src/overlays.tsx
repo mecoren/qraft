@@ -312,10 +312,25 @@ function SearchModal() {
       else if (hit.page === "about") openOverlay("about");
     }
   };
-  const jumpToHit = (hit: { docId: number; line: number; col: number }) => {
+  const jumpToHit = (hit: {
+    docId: number;
+    line: number;
+    col: number;
+    preview?: string;
+    matchStart?: number;
+    matchEnd?: number;
+  }) => {
     openTool("text_editor");
     selectEditorTab(hit.docId);
-    void revealEditorPosition(hit.docId, hit.line, hit.col);
+    const start = hit.matchStart ?? Math.max(0, hit.col - 1);
+    const ranges = hit.preview
+      ? editorSearchRanges(hit.preview, shell().globalQuery, currentSearchOptions())
+      : [];
+    const range = ranges.find((item) => item.start === start);
+    const length = range
+      ? range.end - range.start
+      : Math.max(0, (hit.matchEnd ?? 0) - (hit.matchStart ?? 0));
+    void revealEditorPosition(hit.docId, hit.line, hit.col, length);
   };
   const submit = () => {
     const index = Math.min(shell().searchCursor, Math.max(0, total() - 1));

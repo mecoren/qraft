@@ -364,16 +364,16 @@ export function applyThemeTokens(
 /** 当前主题 token 十六进制值（设置页色板展示；依赖 token() 订阅）。 */
 export function swatchList(getToken: (name: string) => string): Array<[string, string]> {
   return [
-    ["画布 Canvas", getToken("background")],
-    ["表面 Surface 1", getToken("card")],
-    ["抬升 Surface 2", getToken("surface-2")],
-    ["主文本 Ink", getToken("foreground")],
-    ["次文本 Ink 2", getToken("ink-2")],
-    ["弱文本 Ink 3", getToken("ink-3")],
-    ["强调 Accent", getToken("primary")],
-    ["强调文本 Accent Ink", getToken("accent-ink")],
-    ["紧急 Urgent", getToken("destructive")],
-    ["警告 Warn", getToken("warning")],
-    ["正常 Ok", getToken("success")],
+    ["Canvas", getToken("background")],
+    ["Surface 1", getToken("card")],
+    ["Surface 2", getToken("surface-2")],
+    ["Ink", getToken("foreground")],
+    ["Ink 2", getToken("ink-2")],
+    ["Ink 3", getToken("ink-3")],
+    ["Accent", getToken("primary")],
+    ["Accent Ink", getToken("accent-ink")],
+    ["Urgent", getToken("destructive")],
+    ["Warn", getToken("warning")],
+    ["Ok", getToken("success")],
   ];
 }

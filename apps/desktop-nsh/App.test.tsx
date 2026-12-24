@@ -341,7 +341,9 @@ test("global search supports feature and text modes", async () => {
   await app.type("id:search-input", "world");
   await app.waitFor("id:search-text-hit");
   await app.press("id:search-text-hit");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("Ln 1.4")));
+  await app.waitUntil(() =>
+    app.texts().some((text) => text.includes("Ln 1.9") && text.includes("5 已选")),
+  );
 });
 
 test("global search groups hits by file with paging and per-file replace", async () => {
@@ -556,6 +558,15 @@ test("json formatter parses non-json formats, repairs with report and enriches t
   await app.waitFor("id:json-tree-inferred-$.url");
   await app.waitFor("id:json-tree-inferred-$.c");
   expect(app.shows("id:json-tree-copy-$.url")).toBe(true);
+  await app.wait(900);
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "json_formatter_docs_v1", value: null }),
+  );
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "json_formatter_history_v1", value: null }),
+  );
 });
 
 test("regex quick reference inserts tokens and test cases are editable", async () => {
@@ -866,6 +877,12 @@ test("markdown pastes image files into local mdasset assets", async () => {
   await app.press("id:md-mode-preview");
   await app.waitFor("id:markdown-preview");
   await app.waitUntil(() => !app.texts().some((text) => text.includes("mdasset:")));
+  // 等 800ms 防抖落盘后还原 Markdown 文档偏好，避免污染后续用例的默认样例文档。
+  await app.wait(900);
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "markdown_preview_docs_v1", value: null }),
+  );
 });
 
 test("pdf workspace supports lazy pages, click placement and close confirm", async () => {

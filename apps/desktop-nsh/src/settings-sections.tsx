@@ -5,7 +5,7 @@ import { Scroll, Text, View, effect, openUrl, signal, token, type ViewRef } from
 import { Button, Select } from "nsh/base";
 
 import * as api from "./api";
-import { CHANGE_CATEGORY_LABEL, CHANGELOG_VERSIONS } from "./changelog-data";
+import { CHANGELOG_VERSIONS } from "./changelog-data";
 import { pick, t } from "./i18n";
 import { PALETTE_PRESETS } from "./palettes";
 import {
@@ -1244,10 +1244,13 @@ function AboutInfoSection() {
   const infoRows = () => [
     [t("chrome.about.item_name"), "Qraft"],
     [t("chrome.about.item_version"), `v${version}`],
-    [t("chrome.about.item_ui_framework"), "Native Shell (nsh) 0.10.1 + nsh Kit"],
+    [t("chrome.about.item_ui_framework"), "Native Shell (nsh) 0.11.0 + nsh Kit"],
     [
       t("chrome.about.item_stack"),
-      "TSX + Rust nshm · Win32 · Direct2D · DirectWrite · 无 WebView",
+      pick(
+        "TSX + Rust nshm · Win32 · Direct2D · DirectWrite · 无 WebView",
+        "TSX + Rust nshm · Win32 · Direct2D · DirectWrite · no WebView",
+      ),
     ],
     [t("chrome.about.item_update_source"), "GitHub Releases"],
     [t("settings.language_label"), pick("简体中文", "English")],
@@ -1259,7 +1262,7 @@ function AboutInfoSection() {
         <View class="flex-col gap-0.5">
           <Text class="text-[26px] font-medium text-foreground">Qraft</Text>
           <Text class="text-[12px] text-muted-foreground">
-            {`${t("Native Shell 0.10 · 无 WebView · 单进程")} · ${t("工具目录与 GPUI / Tauri 同源")}`}
+            {`${pick("Native Shell 0.11 · 无 WebView · 单进程", "Native Shell 0.11 · no WebView · single process")} · ${pick("工具目录与 GPUI / Tauri 同源", "Catalog shared with GPUI / Tauri")}`}
           </Text>
         </View>
         <View class="flex-1" />
@@ -1326,8 +1329,7 @@ function AboutChangelogSection() {
                       <View class="w-full flex-row items-start gap-2">
                         <View class="h-[18px] px-1.5 items-center justify-center rounded-[6px] border border-border shrink-0">
                           <Text class="text-[11px] text-muted-foreground">
-                            {CHANGE_CATEGORY_LABEL[change().category as keyof typeof CHANGE_CATEGORY_LABEL] ??
-                              change().category}
+                            {t(`chrome.about.cat_${change().category}`)}
                           </Text>
                         </View>
                         <Text class="flex-1 min-w-0 text-[12px] text-foreground">
@@ -1394,8 +1396,33 @@ function AboutComponentsSection() {
               <Each of={group().items} key={(item) => item.name}>
                 {(item) => (
                   <View class="w-full min-h-10 flex-row items-center gap-2 px-3 py-1.5 border-b border-border">
-                    <Text class="flex-1 text-[12px] text-foreground truncate">{item().name}</Text>
+                    <View class="flex-1 min-w-0 flex-col gap-0.5">
+                      <View class="flex-row items-center gap-1.5">
+                        <Text class="text-[12px] text-foreground truncate">{item().name}</Text>
+                        <If when={!!item().version}>
+                          <Text class="text-[11px] font-mono text-muted-foreground shrink-0">
+                            {item().version}
+                          </Text>
+                        </If>
+                      </View>
+                      <If when={!!item().description}>
+                        <Text class="text-[11px] text-muted-foreground truncate">
+                          {item().description}
+                        </Text>
+                      </If>
+                    </View>
                     <Text class="text-[12px] text-muted-foreground shrink-0">{item().license}</Text>
+                    <If when={!!item().repo}>
+                      <Btn
+                        variant="action"
+                        onPress={() => void openUrl(item().repo ?? "")}
+                        accessibilityLabel={item().name}
+                        class="h-6 px-1"
+                        testID={`about-component-repo-${item().name}`}
+                      >
+                        <Icon name="file-code" size={12} />
+                      </Btn>
+                    </If>
                     <If when={!!item().homepage}>
                       <Btn
                         variant="action"

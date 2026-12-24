@@ -546,25 +546,49 @@ pub fn load_markdown_ui() -> Value {
         .get("outlineWidth")
         .and_then(Value::as_f64)
         .map_or(OUTLINE_WIDTH_DEFAULT, |value| value as f32);
+    let mode = pref
+        .get("mode")
+        .and_then(Value::as_str)
+        .filter(|value| ["split", "source", "preview", "wysiwyg"].contains(value))
+        .unwrap_or("split");
+    let theme = pref
+        .get("theme")
+        .and_then(Value::as_str)
+        .filter(|value| ["qraft", "github", "newsprint", "pixyll", "night"].contains(value))
+        .unwrap_or("qraft");
     json!({
         "outlineWidth": clamp_outline_width(width),
         "outlineOpen": pref.get("outlineOpen").and_then(Value::as_bool).unwrap_or(true),
         "outlineListOpen": pref.get("outlineListOpen").and_then(Value::as_bool).unwrap_or(true),
+        "mode": mode,
+        "theme": theme,
     })
 }
 
-/// 保存 Markdown 编辑器 UI 偏好。
+/// 保存 Markdown 编辑器 UI 偏好（含视图模式与预览主题）。
 pub fn save_markdown_ui(ui: &Value) {
     let width = ui
         .get("outlineWidth")
         .and_then(Value::as_f64)
         .map_or(OUTLINE_WIDTH_DEFAULT, |value| value as f32);
+    let mode = ui
+        .get("mode")
+        .and_then(Value::as_str)
+        .filter(|value| ["split", "source", "preview", "wysiwyg"].contains(value))
+        .unwrap_or("split");
+    let theme = ui
+        .get("theme")
+        .and_then(Value::as_str)
+        .filter(|value| ["qraft", "github", "newsprint", "pixyll", "night"].contains(value))
+        .unwrap_or("qraft");
     crate::store::save_tool_pref(
         "markdown_editor_ui_v1",
         &json!({
             "outlineWidth": clamp_outline_width(width),
             "outlineOpen": ui.get("outlineOpen").and_then(Value::as_bool).unwrap_or(true),
             "outlineListOpen": ui.get("outlineListOpen").and_then(Value::as_bool).unwrap_or(true),
+            "mode": mode,
+            "theme": theme,
         }),
     );
 }

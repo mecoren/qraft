@@ -386,6 +386,18 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
               </If>
             </View>
           </If>
+          <If when={session().alerts.length > 0}>
+            <View
+              class="shrink-0 w-full flex-col gap-1 px-3 py-1.5 border-b border-border bg-muted"
+              testID="b64-alerts"
+            >
+              <Each of={session().alerts} key={(message) => message}>
+                {(message) => (
+                  <Text class="text-[12px] text-warning">{`⚠ ${message()}`}</Text>
+                )}
+              </Each>
+            </View>
+          </If>
           <If when={dataUri() !== ""}>
             <View
               class="h-[220px] shrink-0 w-full flex-col items-center justify-center gap-1 p-2 border-b border-border bg-muted"
@@ -786,6 +798,8 @@ export function HashView(props: { entry: api.CatalogEntry }) {
 
 /* ------------------------------- 证书 / 公钥解析 ------------------------------- */
 
+const certAsn1Open = signal(false);
+
 function StructuredKeyView(props: {
   entry: api.CatalogEntry;
   toolId: "certificate_decoder" | "public_key_decoder";
@@ -925,6 +939,44 @@ function StructuredKeyView(props: {
                 }
               >
                 <RowsList rows={rows()} testID={`${isCert ? "cert" : "pubkey"}-rows`} />
+                <If when={String(extra().asn1 ?? "") !== ""}>
+                  <View
+                    class="w-full flex-col gap-1 mt-2 pt-2 border-t border-border"
+                    testID="cert-asn1"
+                  >
+                    <View class="w-full flex-row items-center gap-2 px-2">
+                      <Btn
+                        variant="action"
+                        onPress={() => certAsn1Open.set(!certAsn1Open())}
+                        class="h-[22px] px-1.5"
+                        testID="cert-asn1-toggle"
+                      >
+                        <Icon
+                          name={certAsn1Open() ? "chevron-down" : "chevron-right"}
+                          size={11}
+                        />
+                        <Text class="text-[12px] font-medium text-foreground">ASN.1 Dump</Text>
+                      </Btn>
+                      <View class="flex-1" />
+                      <Btn
+                        variant="action"
+                        onPress={() => void copyText(String(extra().asn1 ?? ""))}
+                        class="h-[22px] px-1.5"
+                        testID="cert-asn1-copy"
+                      >
+                        <Icon name="copy" size={11} />
+                      </Btn>
+                    </View>
+                    <If when={certAsn1Open()}>
+                      <Text
+                        class="text-[11px] font-mono text-muted-foreground px-2"
+                        testID="cert-asn1-text"
+                      >
+                        {String(extra().asn1 ?? "")}
+                      </Text>
+                    </If>
+                  </View>
+                </If>
               </If>
             </View>
           </Scroll>

@@ -185,35 +185,85 @@ export const LICENSES: LicenseEntry[] = [
   { name: "Lucide Icons", license: "ISC License", homepage: "https://lucide.dev" },
 ];
 
-export interface ComponentGroup {
-  titleKey: string;
-  items: Array<{ name: string; license: string; homepage?: string }>;
+export interface ComponentItem {
+  name: string;
+  license: string;
+  version?: string;
+  description?: string;
+  homepage?: string;
+  repo?: string;
 }
 
-/** 关于页「开源组件」清单：界面层 / 原生层两组。 */
+export interface ComponentGroup {
+  titleKey: string;
+  items: ComponentItem[];
+}
+
+/** 关于页「开源组件」清单：界面层 / 原生层两组（版本与 ext Cargo.lock 同步）。 */
 export const COMPONENT_GROUPS: ComponentGroup[] = [
   {
     titleKey: "chrome.about.tab_frontend",
     items: [
-      { name: "Native Shell TSX runtime (nsh)", license: "Apache-2.0", homepage: "https://nsh.dev" },
-      { name: "nsh/base (nsh Kit)", license: "Apache-2.0", homepage: "https://nsh.dev/elements" },
-      { name: "QuickJS engine", license: "MIT License", homepage: "https://bellard.org/quickjs" },
-      { name: "Lucide icon set", license: "ISC License", homepage: "https://lucide.dev" },
+      {
+        name: "Native Shell TSX runtime (nsh)",
+        license: "Apache-2.0",
+        version: "0.11.0 (b57d470 nightly)",
+        description: "TSX runtime, native host and bundler; no WebView",
+        homepage: "https://nsh.dev",
+        repo: "https://github.com/longbridge/nsh",
+      },
+      {
+        name: "nsh/base (nsh Kit)",
+        license: "Apache-2.0",
+        version: "0.11.0 (b57d470 nightly)",
+        description: "Editor, RichEditor, DiffView, TextView, List and dialog widgets",
+        homepage: "https://nsh.dev/elements",
+        repo: "https://github.com/longbridge/nsh",
+      },
+      {
+        name: "QuickJS engine",
+        license: "MIT License",
+        description: "JavaScript engine running TSX on native hosts",
+        homepage: "https://bellard.org/quickjs",
+        repo: "https://github.com/quickjs-ng/quickjs",
+      },
+      {
+        name: "Lucide icon set",
+        license: "ISC License",
+        description: "Open-source outline icon set",
+        homepage: "https://lucide.dev",
+        repo: "https://github.com/lucide-icons/lucide",
+      },
     ],
   },
   {
     titleKey: "chrome.about.tab_rust",
     items: [
-      { name: "nsh-core / nsh-base / nsh-platform-windows", license: "Apache-2.0", homepage: "https://nsh.dev" },
-      { name: "qraft-core / qraft-runtime", license: "MIT License", homepage: "https://github.com/mecoren/qraft" },
-      { name: "Tokio", license: "MIT License", homepage: "https://tokio.rs" },
-      { name: "hayro", license: "MIT License", homepage: "https://github.com/LaurenzV/hayro" },
-      { name: "calamine", license: "MIT License", homepage: "https://github.com/tafia/calamine" },
-      { name: "oxipng", license: "MIT License", homepage: "https://github.com/shssoichiro/oxipng" },
-      { name: "image", license: "MIT / Apache-2.0", homepage: "https://github.com/image-rs/image" },
-      { name: "qrcode / rqrr", license: "MIT / Apache-2.0", homepage: "https://crates.io/crates/qrcode" },
-      { name: "aes-gcm / pbkdf2 / hmac / sha2 / blake3", license: "MIT / Apache-2.0", homepage: "https://github.com/RustCrypto" },
-      { name: "chrono-tz", license: "MIT / Apache-2.0", homepage: "https://github.com/chronotope/chrono-tz" },
+      {
+        name: "nsh-core / nsh-base / nsh-platform-windows",
+        license: "Apache-2.0",
+        version: "0.11.0 (b57d470 nightly)",
+        description: "Native module macros, widgets and Win32 platform layer",
+        homepage: "https://nsh.dev",
+        repo: "https://github.com/longbridge/nsh",
+      },
+      {
+        name: "qraft-core / qraft-runtime",
+        license: "MIT License",
+        version: "0.3.8",
+        description: "Tool engine, shared runtime and persistence",
+        homepage: "https://github.com/mecoren/qraft",
+        repo: "https://github.com/mecoren/qraft",
+      },
+      { name: "Tokio", license: "MIT License", version: "1.54.2", description: "Async runtime for blocking tools and I/O", homepage: "https://tokio.rs", repo: "https://github.com/tokio-rs/tokio" },
+      { name: "hayro", license: "MIT License", version: "0.10.0", description: "PDF parsing and rasterization", homepage: "https://github.com/LaurenzV/hayro", repo: "https://github.com/LaurenzV/hayro" },
+      { name: "lopdf", license: "MIT License", version: "0.48.0", description: "PDF document model and editing", homepage: "https://github.com/J-F-Liu/lopdf", repo: "https://github.com/J-F-Liu/lopdf" },
+      { name: "calamine", license: "MIT License", version: "0.40.0", description: "Excel and OpenDocument spreadsheets", homepage: "https://github.com/tafia/calamine", repo: "https://github.com/tafia/calamine" },
+      { name: "oxipng", license: "MIT License", version: "9.1.5", description: "PNG lossless optimizer", homepage: "https://github.com/shssoichiro/oxipng", repo: "https://github.com/shssoichiro/oxipng" },
+      { name: "image", license: "MIT / Apache-2.0", version: "0.25.10", description: "Image decoding and encoding", homepage: "https://github.com/image-rs/image", repo: "https://github.com/image-rs/image" },
+      { name: "qrcode / rqrr", license: "MIT / Apache-2.0", version: "0.14.1 / 0.7.1", description: "QR code generation and decoding", homepage: "https://crates.io/crates/qrcode", repo: "https://github.com/kennytm/qrcode-rust" },
+      { name: "aes-gcm / pbkdf2 / hmac / sha2 / blake3", license: "MIT / Apache-2.0", version: "0.10.3 / 0.12.2 / 0.12.1 / 0.10.9 / 1.8.9", description: "Authenticated encryption, KDF and hashing", homepage: "https://github.com/RustCrypto", repo: "https://github.com/RustCrypto" },
+      { name: "chrono-tz", license: "MIT / Apache-2.0", version: "0.9.0", description: "IANA timezone database for chrono", homepage: "https://github.com/chronotope/chrono-tz", repo: "https://github.com/chronotope/chrono-tz" },
     ],
   },
 ];

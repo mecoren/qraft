@@ -20,7 +20,8 @@
     "titleBar": {
       "style": "hidden",
       "height": 32
-    }
+    },
+    "closeOnPress": false
   },
   "dependencies": {
     "qraft-native": {

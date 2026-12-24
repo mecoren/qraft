@@ -134,7 +134,35 @@ export function TimestampView(props: { entry: api.CatalogEntry }) {
     const date = new Date();
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}:${String(date.getSeconds()).padStart(2, "0")}`;
   };
+  const relativeLabel = (data: Record<string, unknown>): string => {
+    const seconds = Number(data.unix_seconds);
+    if (!Number.isFinite(seconds)) return String(data.relative ?? "");
+    const diff = seconds - nowSeconds();
+    const abs = Math.abs(diff);
+    if (abs < 45) return pick("刚刚", "just now");
+    const units: Array<[string, number, string]> = [
+      ["年", 31_536_000, "year"],
+      ["个月", 2_592_000, "month"],
+      ["周", 604_800, "week"],
+      ["天", 86_400, "day"],
+      ["小时", 3_600, "hour"],
+      ["分钟", 60, "minute"],
+      ["秒", 1, "second"],
+    ];
+    for (const [zh, size, en] of units) {
+      if (abs >= size) {
+        const count = Math.floor(abs / size);
+        if (shell().language === "en-US") {
+          const unit = count === 1 ? en : `${en}s`;
+          return diff < 0 ? `${count} ${unit} ago` : `in ${count} ${unit}`;
+        }
+        return diff < 0 ? `${count} ${zh}前` : `${count} ${zh}后`;
+      }
+    }
+    return pick("刚刚", "just now");
+  };
   const rows = () => {
+    tick();
     if (session().error || !session().output) return [];
     const data = extra();
     const weekday = () => {
@@ -150,7 +178,7 @@ export function TimestampView(props: { entry: api.CatalogEntry }) {
       { label: pick("星期", "Weekday"), value: `${weekday()} (${data.weekday_index ?? "-"})` },
       { label: pick("年内第几天", "Day of year"), value: String(data.day_of_year ?? "") },
       { label: pick("ISO 周", "ISO week"), value: String(data.iso_week ?? "") },
-      { label: pick("相对时间", "Relative"), value: String(data.relative ?? "") },
+      { label: pick("相对时间", "Relative"), value: relativeLabel(data) },
     ];
   };
   return (
@@ -446,6 +474,8 @@ export function CronView(props: { entry: api.CatalogEntry }) {
   const fields = () => (extra().fields as Array<{ name: string; value: string }> | undefined) ?? [];
   const next = () => (extra().next as string[] | undefined) ?? [];
   const previous = () => (extra().previous as string[] | undefined) ?? [];
+  const presetExpr = (expr: string) =>
+    session().params.include_seconds === "true" ? `0 ${expr}` : expr;
   return (
     <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
       <ToolHeader entry={props.entry} />
@@ -495,7 +525,7 @@ export function CronView(props: { entry: api.CatalogEntry }) {
           <Each of={CRON_PRESETS} key={(preset) => preset.expr}>
             {(preset) => (
               <Btn
-                onPress={() => setInput("cron_parser", preset().expr)}
+                onPress={() => setInput("cron_parser", presetExpr(preset().expr))}
                 class="h-[24px] px-2 rounded-[6px] border border-border hover:bg-accent"
                 testID={`cron-preset-${preset().expr}`}
               >

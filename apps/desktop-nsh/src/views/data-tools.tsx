@@ -279,7 +279,7 @@ interface TableExtra {
 }
 
 const tableSort = signal<{ col: number; desc: boolean }>({ col: -1, desc: false });
-const RENDER_LIMIT = 200;
+const RENDER_LIMIT = 2000;
 
 export function JsonTableView(props: { entry: api.CatalogEntry }) {
   const id = "json_array_table";
