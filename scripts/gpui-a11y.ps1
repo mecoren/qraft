@@ -22,14 +22,19 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $dir = Join-Path $env:TEMP ("qraft-gpui-a11y-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $prefs = Join-Path $dir "prefs.json"
-@'
+$prefsJson = @'
 {
   "version": 1,
   "language": "zh-CN",
   "palette": "daylight",
-  "themeMode": "light"
+  "themeMode": "light",
+  "favorites": ["base64_codec"],
+  "recents": ["base64_codec", "json_formatter"],
+  "updatedAt": 1999999999999,
+  "source": "gpui"
 }
-'@ | Set-Content -LiteralPath $prefs -Encoding utf8
+'@
+[System.IO.File]::WriteAllText($prefs, $prefsJson, (New-Object System.Text.UTF8Encoding($false)))
 
 Get-Process -Name qraft-gpui -ErrorAction SilentlyContinue | Stop-Process -Force
 $wait = (Get-Date).AddSeconds(5)
@@ -109,6 +114,10 @@ try {
   $hasAbout = $names -contains "关于"
   $hasMinimize = $names -contains "最小化"
   $hasMaximize = $names -contains "最大化"
+  # 欢迎页最近 / 收藏 / 所有工具会重复出现同一工具卡；修复重复 a11y 节点 ID 后
+  # 三处卡片都应保留在真实 UIA 树中（Base64 出现 3 次）。
+  $base64Cards = @($nodes | Where-Object { $_.Current.Name -eq "Base64 转换器" }).Count
+  $jsonCards = @($nodes | Where-Object { $_.Current.Name -eq "JSON 格式化器" }).Count
 
   if (-not $hasNav) { $failures += "missing sidebar navigation label 工具导航" }
   if (-not $hasTools) { $failures += "missing sidebar row 所有工具" }
@@ -117,6 +126,8 @@ try {
   if (-not $hasAbout) { $failures += "missing 关于 control" }
   if (-not $hasMinimize) { $failures += "missing 最小化 titlebar control" }
   if (-not $hasMaximize) { $failures += "missing 最大化 titlebar control" }
+  if ($base64Cards -lt 3) { $failures += "expected 3 Base64 tool-card nodes (recent/favorite/all), got $base64Cards" }
+  if ($jsonCards -lt 2) { $failures += "expected 2 JSON tool-card nodes (recent/all), got $jsonCards" }
 
   $stats = [ordered]@{
     exe = $Exe
@@ -126,6 +137,8 @@ try {
     unnamedInteractive = $unnamedInteractive.Count
     navLabel = $hasNav
     titlebarLabels = $hasMinimize -and $hasMaximize
+    base64Cards = $base64Cards
+    jsonCards = $jsonCards
     nodes = @(
       $nodes | ForEach-Object {
         $c = $_.Current
