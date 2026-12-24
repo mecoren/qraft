@@ -1,6 +1,7 @@
 package cn.wait.qraft.mobile.ui.tools
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,6 +69,10 @@ fun ToolScreen(state: QraftState, strings: Strings, toolId: String) {
         return
     }
     val favorite = tool.id in state.favorites
+    val favoriteTint by animateColorAsState(
+        targetValue = if (favorite) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onBackground,
+        label = "favorite-tint",
+    )
     QraftScaffold(
         topBar = {
             QraftTopBar(
@@ -90,7 +96,7 @@ fun ToolScreen(state: QraftState, strings: Strings, toolId: String) {
                                 strings.t("收藏", "Favorite")
                             },
                             modifier = Modifier.size(24.dp),
-                            tint = if (favorite) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onBackground,
+                            tint = favoriteTint,
                         )
                     }
                 },

@@ -345,22 +345,28 @@ private fun DiffPanel(diff: List<DiffLine>, onlyChanges: Boolean = false) {
 }
 
 /** 把行内词级差异区间渲染为高亮片段的等宽文本。 */
+@Composable
 private fun diffAnnotated(line: DiffLine, highlight: Color): AnnotatedString {
-    if (line.spans.isEmpty()) return AnnotatedString(line.text.ifEmpty { " " })
-    return buildAnnotatedString {
-        var cursor = 0
-        for (span in line.spans) {
-            val start = span.start.coerceIn(0, line.text.length)
-            val end = span.end.coerceIn(start, line.text.length)
-            if (start > cursor) append(line.text.substring(cursor, start))
-            if (end > start) {
-                withStyle(SpanStyle(background = highlight)) {
-                    append(line.text.substring(start, end))
+    return remember(line, highlight) {
+        if (line.spans.isEmpty()) {
+            AnnotatedString(line.text.ifEmpty { " " })
+        } else {
+            buildAnnotatedString {
+                var cursor = 0
+                for (span in line.spans) {
+                    val start = span.start.coerceIn(0, line.text.length)
+                    val end = span.end.coerceIn(start, line.text.length)
+                    if (start > cursor) append(line.text.substring(cursor, start))
+                    if (end > start) {
+                        withStyle(SpanStyle(background = highlight)) {
+                            append(line.text.substring(start, end))
+                        }
+                        cursor = end
+                    }
                 }
-                cursor = end
+                if (cursor < line.text.length) append(line.text.substring(cursor))
             }
         }
-        if (cursor < line.text.length) append(line.text.substring(cursor))
     }
 }
 
@@ -655,8 +661,10 @@ private fun MarkdownPreview(markdown: String) {
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     val headingPositions = remember { mutableStateMapOf<Int, Int>() }
-    val outline = blocks.mapIndexedNotNull { index, block ->
-        if (block is MdBlock.Heading) Triple(index, block.level, block.text) else null
+    val outline = remember(blocks) {
+        blocks.mapIndexedNotNull { index, block ->
+            if (block is MdBlock.Heading) Triple(index, block.level, block.text) else null
+        }
     }
     Column(Modifier.fillMaxWidth()) {
         if (outline.size > 1) {
@@ -696,21 +704,27 @@ private fun MarkdownPreview(markdown: String) {
                     headingPositions[index] = coordinates.positionInParent().y.toInt()
                 }
                 when (block) {
-                    is MdBlock.Heading -> Text(
-                        text = MarkdownEngine.annotated(block.text),
-                        style = if (block.level == 1) Linear.PageTitle else Linear.Title.copy(
-                            fontSize = if (block.level == 2) 20.sp else 17.sp,
-                            lineHeight = if (block.level == 2) 28.sp else 24.sp,
-                        ),
-                        color = Linear.Ink,
-                        modifier = positionModifier.padding(top = 8.dp, bottom = 4.dp),
-                    )
-                    is MdBlock.Paragraph -> Text(
-                        text = MarkdownEngine.annotated(block.text),
-                        style = Linear.Body,
-                        color = Linear.Ink,
-                        modifier = Modifier.padding(vertical = 4.dp),
-                    )
+                    is MdBlock.Heading -> {
+                        val headingText = remember(block.text) { MarkdownEngine.annotated(block.text) }
+                        Text(
+                            text = headingText,
+                            style = if (block.level == 1) Linear.PageTitle else Linear.Title.copy(
+                                fontSize = if (block.level == 2) 20.sp else 17.sp,
+                                lineHeight = if (block.level == 2) 28.sp else 24.sp,
+                            ),
+                            color = Linear.Ink,
+                            modifier = positionModifier.padding(top = 8.dp, bottom = 4.dp),
+                        )
+                    }
+                    is MdBlock.Paragraph -> {
+                        val paragraphText = remember(block.text) { MarkdownEngine.annotated(block.text) }
+                        Text(
+                            text = paragraphText,
+                            style = Linear.Body,
+                            color = Linear.Ink,
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                    }
                     is MdBlock.Math -> Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -731,16 +745,19 @@ private fun MarkdownPreview(markdown: String) {
                             maxLines = 2,
                         )
                     }
-                    is MdBlock.Quote -> Text(
-                        text = MarkdownEngine.annotated(block.text),
-                        style = Linear.Subtitle,
-                        color = Linear.Ink2,
-                        modifier = Modifier
-                            .padding(vertical = 4.dp)
-                            .clip(Linear.ChipShape)
-                            .background(Linear.Surface1)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                    )
+                    is MdBlock.Quote -> {
+                        val quoteText = remember(block.text) { MarkdownEngine.annotated(block.text) }
+                        Text(
+                            text = quoteText,
+                            style = Linear.Subtitle,
+                            color = Linear.Ink2,
+                            modifier = Modifier
+                                .padding(vertical = 4.dp)
+                                .clip(Linear.ChipShape)
+                                .background(Linear.Surface1)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                    }
                     is MdBlock.Bullet -> Column(Modifier.padding(vertical = 2.dp)) {
                         block.items.forEachIndexed { itemIndex, item ->
                             val state = block.taskStates.getOrNull(itemIndex)
@@ -749,8 +766,9 @@ private fun MarkdownPreview(markdown: String) {
                                 false -> "☐ "
                                 null -> if (block.ordered) "${itemIndex + 1}. " else "• "
                             }
+                            val itemText = remember(item, prefix) { prefix + MarkdownEngine.annotated(item) }
                             Text(
-                                text = prefix + MarkdownEngine.annotated(item),
+                                text = itemText,
                                 style = Linear.Body,
                                 color = Linear.Ink,
                                 modifier = Modifier.padding(start = 8.dp, top = 2.dp),
@@ -842,13 +860,14 @@ private fun MarkdownPreview(markdown: String) {
 
 @Composable
 private fun TableRowCells(cells: List<String>, header: Boolean) {
+    val annotatedCells = remember(cells) { cells.map(MarkdownEngine::annotated) }
     Row(
         modifier = Modifier.background(if (header) Linear.Surface2 else Linear.Surface1),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        cells.forEach { cell ->
+        annotatedCells.forEach { cell ->
             Text(
-                text = MarkdownEngine.annotated(cell),
+                text = cell,
                 style = if (header) Linear.MetaSmall else Linear.MetaRegular,
                 color = if (header) Linear.Ink else Linear.Ink2,
                 modifier = Modifier.width(136.dp).padding(horizontal = 8.dp, vertical = 3.dp),

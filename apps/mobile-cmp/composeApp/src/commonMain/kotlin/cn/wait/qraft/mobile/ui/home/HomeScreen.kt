@@ -43,7 +43,11 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
@@ -307,6 +311,7 @@ private fun BrowseTab(
                                     favorite = tool.id in state.favorites,
                                     meta = strings.label(tool.category),
                                     onClick = { onOpenTool(tool.id) },
+                                    query = query,
                                 )
                             }
                         }
@@ -493,7 +498,15 @@ private fun ToolRow(
     meta: String?,
     onClick: () -> Unit,
     onToggleFavorite: (() -> Unit)? = null,
+    query: String = "",
 ) {
+    val palette = Linear.scheme
+    val title = remember(tool, language, query, palette) {
+        highlightQuery(tool.name(language), query, Linear.Accent)
+    }
+    val subtitle = remember(tool, language, query, palette) {
+        highlightQuery(tool.description(language), query, Linear.AccentInk)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -505,14 +518,14 @@ private fun ToolRow(
         ToolGlyph(tool)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = tool.name(language),
+                text = title,
                 style = Linear.Title,
                 color = Linear.Ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = tool.description(language),
+                text = subtitle,
                 style = Linear.Subtitle,
                 color = Linear.Ink2,
                 maxLines = 1,
@@ -724,5 +737,25 @@ private fun SettingsTab(state: QraftState, strings: Strings) {
                 bottom = padding.calculateBottomPadding() + 112.dp,
             ),
         )
+    }
+}
+
+/** 搜索命中的片段用主色强调，未命中时直接返回原文本。 */
+private fun highlightQuery(text: String, query: String, highlight: Color): AnnotatedString {
+    val needle = query.trim()
+    if (needle.isEmpty()) return AnnotatedString(text)
+    var cursor = 0
+    var index = text.indexOf(needle, cursor, ignoreCase = true)
+    if (index < 0) return AnnotatedString(text)
+    return buildAnnotatedString {
+        while (index >= 0) {
+            if (index > cursor) append(text.substring(cursor, index))
+            withStyle(SpanStyle(color = highlight, fontWeight = FontWeight.SemiBold)) {
+                append(text.substring(index, index + needle.length))
+            }
+            cursor = index + needle.length
+            index = text.indexOf(needle, cursor, ignoreCase = true)
+        }
+        if (cursor < text.length) append(text.substring(cursor))
     }
 }

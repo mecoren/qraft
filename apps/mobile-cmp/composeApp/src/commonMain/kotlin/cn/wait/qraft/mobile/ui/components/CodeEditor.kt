@@ -58,15 +58,16 @@ fun HighlightedCodeArea(
         if ((composition?.max ?: 0) > value.length) composition = null
     }
 
-    val visualTransformation = remember(language, Linear.isLight) {
-        VisualTransformation { original ->
-            TransformedText(highlight(original.text, language), OffsetMapping.Identity)
-        }
+    val palette = Linear.scheme
+    val highlighted = remember(value, language, palette) { highlight(value, language) }
+    val plain = remember(value) { AnnotatedString(value) }
+    val visualTransformation = remember(highlighted) {
+        VisualTransformation { TransformedText(highlighted, OffsetMapping.Identity) }
     }
 
     TextField(
         value = TextFieldValue(
-            annotatedString = AnnotatedString(value),
+            annotatedString = plain,
             selection = selection,
             composition = composition,
         ),
