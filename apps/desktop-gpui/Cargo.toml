@@ -10,6 +10,8 @@ publish = false
 # 独立 workspace：GPUI 依赖图与后端 crates 分离，避免拖慢根 workspace 的
 # cargo test / clippy；后端 crate 仍以 ../../crates 路径依赖共享。
 [workspace]
+members = ["crates/qraft-editor-gpui"]
+resolver = "3"
 
 [[bin]]
 name = "qraft-gpui"
@@ -18,11 +20,15 @@ path = "src/main.rs"
 # 三平台共用依赖。Windows / macOS / Linux 都编译完整 GPUI 壳；平台专有 API
 # 在源码里用 cfg 分支隔离，Windows 专有 crate 放在文件末尾的 target 段。
 [dependencies]
-# 唯一直接依赖：gpui-kit 把官方 gpui / gpui-base / gpui-component 钉在同一组版本上。
-# 不要直接依赖 gpui：升级时三者必须一起动。
-gpui = { package = "gpui-kit", version = "=1.1.0", features = ["syntect"] }
+# 唯一直接依赖：gpui-kit 统一钉住 gpui-base / gpui-component，并在这里选择
+# GPUI Fast 后端；不要直接依赖 gpui，升级时整套一起动。
+gpui = { package = "gpui-kit", version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "syntect", "x11", "web-threads"] }
 qraft-core = { path = "../../crates/qraft-core" }
+qraft-editor = { path = "../../crates/qraft-editor" }
+qraft-editor-gpui = { path = "crates/qraft-editor-gpui" }
 qraft-runtime = { path = "../../crates/qraft-runtime" }
+# 编辑器独立渲染层的语法高亮：与 gpui-kit 的 syntect 特性同版本、同纯 Rust 正则后端。
+syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -137,7 +143,8 @@ windows-sys = { version = "0.59", features = [
 
 [dev-dependencies]
 # 同一包在测试构建里启用 test-support；正常二进制不受影响。
-gpui = { package = "gpui-kit", version = "=1.1.0", features = ["test-support", "syntect"] }
+# 显式关闭默认特性，避免把 gpui-pre 后端重新拉回测试依赖图。
+gpui = { package = "gpui-kit", version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "syntect", "x11", "web-threads", "test-support"] }
 tempfile = "3.10"
 
 [lints.clippy]
@@ -169,13 +176,9 @@ strip = "symbols"
 [profile.release.package."*"]
 opt-level = 2
 
-# gpui-kit 1.0 换用官方 gpui 0.3.0，vendor/gpui-pre 的 Argus 补丁已不在依赖图中。
-# ratex-gpui 0.4.2 仍依赖 gpui-pre；本地 fork 改接官方 gpui，避免同时链接两套 GPUI。
+# 本壳使用 gpui-kit 的 gpui-fast 后端；ratex-gpui 0.4.2 上游依赖 gpui-pre/gpui，
+# 本地 fork 改接 gpui-fast，避免同时链接两套 GPUI。
 [patch.crates-io]
 ratex-gpui = { path = "../../vendor/ratex-gpui" }
-# gpui 0.3 官方 Windows 后端每个 vsync 无条件下发 RedrawWindow，空闲窗口
-# 仍持续 WM_PAINT（实测空闲 CPU 1.3–2.5%）。本地补丁改为按 GPUI 的
-# frame_waker / schedule_frame 需求标志唤醒，仅在需要帧时失效窗口。
-gpui_platform_windows = { path = "../../vendor/gpui_platform_windows" }
 # SQL 方言词法数据（npm sql-formatter 15.x 的 clause 集），排版仍由 0.5.1 完成。
 sqlformat = { path = "../../vendor/sqlformat" }

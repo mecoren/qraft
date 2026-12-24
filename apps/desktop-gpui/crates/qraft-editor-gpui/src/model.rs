@@ -1,0 +1,376 @@
+//! Monaco 式共享文档模型：文本、折叠、撤销栈与语法 token 缓存。
+//!
+//! [`EditorModel`] 是 `Rc<RefCell<..>>` 句柄，可被多个 [`super::CodeEditorState`]
+//! 视图共享：文本与撤销栈只有一份，每个视图只维护自己的选区、滚动与装饰。
+
+use std::cell::{Ref, RefCell, RefMut};
+use std::ops::Range;
+use std::rc::Rc;
+
+use gpui::{SharedString, WeakEntity};
+use qraft_editor::{LineTokens, Selection, TextModel, TokenKind, config::LanguageConfig};
+
+use super::CodeEditorState;
+use super::syntax::SyntaxCache;
+
+/// 把 Tab 展开为空格，使渲染列宽、选区矩形与 token 字节偏移一致。
+#[must_use]
+pub fn expand_tabs(line: &str, tab_size: usize) -> String {
+    let tab_size = tab_size.max(1);
+    if !line.contains('\t') {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len() + 8);
+    for ch in line.chars() {
+        if ch == '\t' {
+            let column = out.chars().count();
+            let spaces = tab_size - column % tab_size;
+            out.extend(std::iter::repeat_n(' ', spaces));
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// 字符列转显示列（Tab 按制表位展开）。
+#[must_use]
+pub fn visible_column(line: &str, column: usize, tab_size: usize) -> usize {
+    let tab_size = tab_size.max(1);
+    line.chars().take(column).fold(0, |visible, ch| {
+        if ch == '\t' {
+            visible + tab_size - visible % tab_size
+        } else {
+            visible + 1
+        }
+    })
+}
+
+/// 显示列转最接近的字符列（用于鼠标命中）。
+#[must_use]
+pub fn column_at_visible(line: &str, target: usize, tab_size: usize) -> usize {
+    let tab_size = tab_size.max(1);
+    let mut visible = 0usize;
+    for (index, ch) in line.chars().enumerate() {
+        let width = if ch == '\t' {
+            tab_size - visible % tab_size
+        } else {
+            1
+        };
+        if target < visible + width {
+            return if target.saturating_sub(visible) * 2 >= width {
+                index + 1
+            } else {
+                index
+            };
+        }
+        visible += width;
+    }
+    line.chars().count()
+}
+
+/// 共享模型内部状态；仅在 crate 内通过 [`EditorModel::borrow_mut`] 访问。
+pub(crate) struct EditorModelInner {
+    pub(crate) text: TextModel,
+    pub(crate) language: String,
+    pub(crate) syntax: String,
+    pub(crate) tokens: SyntaxCache,
+    pub(crate) tab_size: usize,
+    pub(crate) hard_tabs: bool,
+    pub(crate) views: Vec<WeakEntity<CodeEditorState>>,
+}
+
+/// 可由多个编辑器视图共享的文档模型句柄。
+#[derive(Clone)]
+pub struct EditorModel {
+    inner: Rc<RefCell<EditorModelInner>>,
+}
+
+impl std::fmt::Debug for EditorModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EditorModel")
+            .field("version", &self.version())
+            .field("language", &self.language())
+            .finish_non_exhaustive()
+    }
+}
+
+impl EditorModel {
+    /// 创建一个独立模型。
+    #[must_use]
+    pub fn new(text: &str, language: &str) -> Self {
+        let language = if language.is_empty() {
+            "text"
+        } else {
+            language
+        };
+        let text_model = TextModel::with_config(
+            text,
+            LanguageConfig::for_id(language),
+            qraft_editor::Indentation::default(),
+            None,
+        );
+        Self {
+            inner: Rc::new(RefCell::new(EditorModelInner {
+                text: text_model,
+                language: language.to_string(),
+                syntax: language.to_string(),
+                tokens: SyntaxCache::default(),
+                tab_size: 4,
+                hard_tabs: false,
+                views: Vec::new(),
+            })),
+        }
+    }
+
+    pub(crate) fn borrow(&self) -> Ref<'_, EditorModelInner> {
+        self.inner.borrow()
+    }
+
+    pub(crate) fn borrow_mut(&self) -> RefMut<'_, EditorModelInner> {
+        self.inner.borrow_mut()
+    }
+
+    pub(crate) fn register_view(&self, view: WeakEntity<CodeEditorState>) {
+        let mut inner = self.borrow_mut();
+        inner.views.retain(|existing| existing.upgrade().is_some());
+        if !inner
+            .views
+            .iter()
+            .any(|existing| existing.entity_id() == view.entity_id())
+        {
+            inner.views.push(view);
+        }
+    }
+
+    pub(crate) fn views(&self) -> Vec<WeakEntity<CodeEditorState>> {
+        self.borrow().views.clone()
+    }
+
+    /// 当前文本（含文档行尾）。
+    #[must_use]
+    pub fn value(&self) -> SharedString {
+        self.borrow().text.text().into()
+    }
+
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.borrow().text.text()
+    }
+
+    #[must_use]
+    pub fn version(&self) -> u32 {
+        self.borrow().text.version()
+    }
+
+    #[must_use]
+    pub fn line_count(&self) -> usize {
+        self.borrow().text.document().line_count()
+    }
+
+    #[must_use]
+    pub fn line(&self, line: usize) -> String {
+        self.borrow().text.document().line(line).to_string()
+    }
+
+    #[must_use]
+    pub fn language(&self) -> String {
+        self.borrow().language.clone()
+    }
+
+    pub(crate) fn set_language(&self, language: &str) {
+        let mut inner = self.borrow_mut();
+        inner.language = language.to_string();
+        inner.text.document_mut().language = LanguageConfig::for_id(language);
+    }
+
+    #[must_use]
+    pub fn syntax(&self) -> String {
+        self.borrow().syntax.clone()
+    }
+
+    pub(crate) fn set_syntax(&self, syntax: &str) {
+        self.borrow_mut().syntax = syntax.to_string();
+    }
+
+    #[must_use]
+    pub fn tab_size(&self) -> usize {
+        self.borrow().tab_size
+    }
+
+    #[must_use]
+    pub fn hard_tabs(&self) -> bool {
+        self.borrow().hard_tabs
+    }
+
+    pub(crate) fn set_tab_size(&self, tab_size: usize, hard_tabs: bool) {
+        let mut inner = self.borrow_mut();
+        inner.tab_size = tab_size.max(1);
+        inner.hard_tabs = hard_tabs;
+        let mut indentation = inner.text.indentation();
+        indentation.tab_size = inner.tab_size;
+        indentation.insert_spaces = !hard_tabs;
+        inner.text.set_indentation(indentation);
+    }
+
+    /// 用程序化文本替换整个文档并回到开头；保留撤销栈。
+    pub(crate) fn replace_all_text(&self, text: &str) {
+        let mut inner = self.borrow_mut();
+        let eol = qraft_editor::Eol::of(text);
+        inner.text.document_mut().eol = eol;
+        inner.text.set_text(text);
+        inner
+            .text
+            .set_selection(Selection::caret(qraft_editor::Position::default()));
+    }
+
+    /// 文档整体替换后让语法缓存从零开始。
+    pub(crate) fn invalidate_tokens(&self) {
+        self.borrow_mut().tokens = SyntaxCache::default();
+    }
+
+    /// 当前 token 缓存是否需要后台重新分词。
+    #[must_use]
+    pub(crate) fn needs_background_tokenize(&self) -> bool {
+        let inner = self.borrow();
+        let language = inner.syntax.clone();
+        inner.tokens.uninitialized_for(&language, inner.tab_size)
+            || inner.tokens.cached_lines() == 0
+    }
+
+    /// 捕获后台分词所需的快照（语法名、缩进、版本与全文行）。
+    pub(crate) fn tokenize_snapshot(&self) -> (u32, String, usize, Vec<String>) {
+        let inner = self.borrow();
+        (
+            inner.text.version(),
+            inner.syntax.clone(),
+            inner.tab_size,
+            inner.text.document().lines().to_vec(),
+        )
+    }
+
+    /// 接收后台分词结果；版本/语言/缩进已变化时丢弃。
+    pub(crate) fn adopt_background_tokens(
+        &self,
+        version: u32,
+        language: &str,
+        tab_size: usize,
+        doc: crate::syntax::TokenizedDocument,
+    ) -> bool {
+        let mut inner = self.borrow_mut();
+        if inner.text.version() != version || inner.syntax != language || inner.tab_size != tab_size
+        {
+            return false;
+        }
+        inner.tokens.adopt(version, language, tab_size, doc);
+        true
+    }
+
+    #[must_use]
+    pub fn is_dirty(&self) -> bool {
+        self.borrow().text.is_dirty()
+    }
+
+    pub(crate) fn mark_saved(&self) {
+        self.borrow_mut().text.mark_saved();
+    }
+
+    #[must_use]
+    pub fn eol(&self) -> qraft_editor::Eol {
+        self.borrow().text.eol()
+    }
+
+    pub(crate) fn set_eol(&self, eol: qraft_editor::Eol) {
+        self.borrow_mut().text.set_eol(eol);
+    }
+
+    /// 获取某一行的语法 token（按版本/语言/缩进延迟按需解析）。
+    #[must_use]
+    pub fn line_tokens(&self, line: usize) -> LineTokens {
+        let mut inner = self.borrow_mut();
+        let tab_size = inner.tab_size.max(1);
+        let version = inner.text.version();
+        let syntax = inner.syntax.clone();
+        let EditorModelInner { text, tokens, .. } = &mut *inner;
+        let lines = text.document().lines();
+        let change_line = text.last_edit_line();
+        tokens.line(
+            version,
+            &syntax,
+            tab_size,
+            lines,
+            line,
+            change_line,
+            |line_text| expand_tabs(line_text, tab_size),
+        )
+    }
+
+    /// 给定字符列的 token 类别。
+    #[must_use]
+    pub fn token_kind_at(&self, line: usize, column: usize) -> TokenKind {
+        let tab_size = self.tab_size();
+        let tokens = self.line_tokens(line);
+        let text = self.borrow().text.document().line(line).to_string();
+        let visible = visible_column(&text, column, tab_size);
+        let expanded = expand_tabs(&text, tab_size);
+        let byte = expanded
+            .char_indices()
+            .nth(visible)
+            .map_or(expanded.len(), |(byte, _)| byte);
+        tokens.kind_at(byte)
+    }
+
+    pub(crate) fn selection_byte_range(&self, selection: Selection) -> Range<usize> {
+        let inner = self.borrow();
+        let document = inner.text.document();
+        let eol = inner.text.eol();
+        let start = document.position_to_byte_with_eol(selection.start(), eol);
+        let end = document.position_to_byte_with_eol(selection.end(), eol);
+        start..end
+    }
+
+    pub(crate) fn byte_offset_to_position(&self, offset: usize) -> qraft_editor::Position {
+        let inner = self.borrow();
+        inner
+            .text
+            .document()
+            .byte_offset_to_position_with_eol(offset, inner.text.eol())
+    }
+
+    pub(crate) fn position_to_byte(&self, position: qraft_editor::Position) -> usize {
+        let inner = self.borrow();
+        inner
+            .text
+            .document()
+            .position_to_byte_with_eol(position, inner.text.eol())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expands_tabs_and_maps_columns() {
+        assert_eq!(expand_tabs("a\tb", 4), "a   b");
+        assert_eq!(visible_column("a\tb", 2, 4), 4);
+        assert_eq!(column_at_visible("a\tb", 3, 4), 2);
+        assert_eq!(column_at_visible("a\tb", 4, 4), 2);
+    }
+
+    #[test]
+    fn shared_model_keeps_one_text_and_config() {
+        let model = EditorModel::new("hello", "rust");
+        let clone = model.clone();
+        assert_eq!(model.value().as_ref(), "hello");
+        model.set_language("json");
+        assert_eq!(clone.language(), "json");
+        model.set_tab_size(2, true);
+        assert_eq!(clone.tab_size(), 2);
+        assert!(clone.hard_tabs());
+        model.replace_all_text("{\r\n  \"a\": 1\r\n}");
+        assert_eq!(model.eol(), qraft_editor::Eol::Crlf);
+        assert_eq!(clone.value().as_ref(), "{\r\n  \"a\": 1\r\n}");
+        assert_ne!(model.line_tokens(1).tokens.len(), 0);
+    }
+}

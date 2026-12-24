@@ -4,7 +4,7 @@
 
 use chrono::{Local, Utc};
 use chrono_tz::Tz;
-use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
@@ -15,6 +15,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
 };
 
+use qraft_editor_gpui::CodeEditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::cron::Schedule;
 use crate::ui::tools::ToolView;
@@ -71,8 +72,8 @@ pub struct CronParserView {
     expression: gpui::Entity<InputState>,
     count: gpui::Entity<InputState>,
     timezone: gpui::Entity<SelectState<SearchableVec<String>>>,
-    upcoming: gpui::Entity<TextareaState>,
-    previous: gpui::Entity<TextareaState>,
+    upcoming: gpui::Entity<CodeEditorState>,
+    previous: gpui::Entity<CodeEditorState>,
     include_seconds: bool,
     /// 时区下拉里「本地时区」的展示文案（选择后映射回 `local`）。
     local_label: String,
@@ -112,11 +113,11 @@ impl CronParserView {
             )
         });
         let upcoming = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.cron_parser.empty_hint"))
         });
         let previous = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.cron_parser.empty_hint"))
         });
         let expression_sub = cx.subscribe(
@@ -520,7 +521,7 @@ impl CronParserView {
     fn result_pane(
         id: &'static str,
         title: String,
-        editor: &gpui::Entity<TextareaState>,
+        editor: &gpui::Entity<CodeEditorState>,
         cx: &Context<ToolView>,
     ) -> AnyElement {
         let theme = cx.theme();

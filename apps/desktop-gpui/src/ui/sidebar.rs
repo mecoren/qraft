@@ -236,6 +236,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                 list = list.child(tool_row(
                     shell,
                     entry,
+                    "",
                     active,
                     foreground,
                     hover,
@@ -296,6 +297,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             list = list.child(tool_row(
                 shell,
                 entry,
+                "favorite",
                 active,
                 foreground,
                 hover,
@@ -329,6 +331,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                     list = list.child(tool_row(
                         shell,
                         entry,
+                        "",
                         active,
                         foreground,
                         hover,
@@ -793,6 +796,7 @@ fn category_header(
 fn tool_row(
     shell: &QraftShell,
     entry: &'static Entry,
+    section: &'static str,
     active: bool,
     foreground: Hsla,
     hover: Hsla,
@@ -812,11 +816,19 @@ fn tool_row(
     let favorite_count = shell.favorites().len();
     let menu_this = cx.entity();
     let name = catalog::name(entry, lang);
-    nav.push_list(format!("sidebar-tool-{id}"));
-    let focus = shell.row_focus(format!("sidebar-tool-{id}"), cx);
+    // 同一工具可同时出现在收藏区与分类区；行 id 与焦点键按区域区分，
+    // 避免同一帧出现重复的全局 ElementId 与共享焦点。
+    let row_key = if section.is_empty() {
+        format!("tool-{id}")
+    } else {
+        format!("tool-{section}-{id}")
+    };
+    let nav_key = format!("sidebar-{row_key}");
+    nav.push_list(nav_key.clone());
+    let focus = shell.row_focus(nav_key, cx);
 
     let row = div()
-        .id(SharedString::from(format!("tool-{id}")))
+        .id(SharedString::from(row_key))
         .test_support()
         .role(gpui::Role::Button)
         .aria_label(name)

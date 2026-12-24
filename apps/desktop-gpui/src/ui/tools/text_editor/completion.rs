@@ -14,13 +14,14 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use anyhow::Result;
-use gpui::component::input::{CompletionProvider, EditorState, HoverProvider, Rope};
+use gpui::component::input::{CompletionProvider, HoverProvider, Rope};
 use gpui::{App, Task, Window};
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, Hover,
     HoverContents, MarkupContent, MarkupKind,
 };
 
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n;
 use crate::logic::lang_service;
 
@@ -35,6 +36,7 @@ const SCAN_RADIUS_CHARS: usize = 100_000;
 
 /// 给编辑器挂载语言服务 completion/hover；语言 id 变化时重新安装。
 pub fn install(state: &mut EditorState, language: &str) {
+    state.set_language_silent(language);
     let lsp = state.lsp_mut();
     lsp.completion_provider = Some(Rc::new(WordCompletionProvider {
         language: language.to_string(),

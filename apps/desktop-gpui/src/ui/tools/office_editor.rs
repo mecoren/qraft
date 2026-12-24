@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::component::{ActiveTheme, Icon};
-use gpui::component::input::{EditorState, Input, InputEvent, InputState};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::Sizable as _;
 use gpui::prelude::FluentBuilder as _;
@@ -22,6 +22,7 @@ use gpui::{
     Subscription, Task, TestSupportExt as _, UnderlineStyle, Window, div, img, px, uniform_list,
 };
 
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::office::{
     self, MAX_OFFICE_BYTES, OfficeDoc, OfficeFormat, SheetData, SlidesDoc, WordBlock, WordDoc,

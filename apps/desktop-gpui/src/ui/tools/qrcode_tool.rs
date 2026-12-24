@@ -19,7 +19,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{InputEvent, TextareaState};
+use gpui::component::input::{InputEvent};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::tab::{Tab, TabBar};
@@ -29,6 +29,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, StyledImage, Subscription, Window, div, img, px,
 };
 
+use qraft_editor_gpui::CodeEditorState;
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
@@ -189,8 +190,8 @@ pub struct QrcodeToolView {
     mode: QrMode,
     ec: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     scale: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
-    input: gpui::Entity<TextareaState>,
-    decoded: gpui::Entity<TextareaState>,
+    input: gpui::Entity<CodeEditorState>,
+    decoded: gpui::Entity<CodeEditorState>,
     preview: Option<Arc<gpui::RenderImage>>,
     qr_image: Option<image::RgbaImage>,
     scan_preview: Option<Arc<gpui::RenderImage>>,
@@ -232,11 +233,11 @@ impl QrcodeToolView {
             )
         });
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.qrcode_tool.input_placeholder"))
         });
         let decoded = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.qrcode_tool.choose_image"))
         });
 

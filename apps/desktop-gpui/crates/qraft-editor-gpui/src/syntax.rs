@@ -1,0 +1,455 @@
+//! 独立编辑器的语法 token 缓存。
+//!
+//! 直接使用 Syntect 解析作用域栈并映射为 [`TokenKind`]，渲染层再把类别映射到
+//! 当前主题色，不依赖 gpui-base 的 `InputHighlighter`。
+
+use std::sync::LazyLock;
+
+use qraft_editor::{LineTokens, Token, TokenKind};
+use syntect::parsing::{ParseState, ScopeStack, SyntaxSet};
+
+static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
+
+/// 把编辑器使用的语言别名映射到 Syntect 的语法名/扩展名。
+fn syntax_token(language: &str) -> &str {
+    let lower = language.to_ascii_lowercase();
+    let mapped = match lower.as_str() {
+        "text" | "plaintext" | "plain" => Some("txt"),
+        "js" | "javascript" => Some("js"),
+        "ts" | "typescript" => Some("ts"),
+        "sh" | "shell" | "bash" | "zsh" => Some("sh"),
+        "md" | "markdown" => Some("md"),
+        "ini" | "conf" => Some("ini"),
+        "yml" | "yaml" => Some("yaml"),
+        "toml" => Some("toml"),
+        "rs" | "rust" => Some("rs"),
+        "json" | "jsonc" | "json5" => Some("json"),
+        "sql" => Some("sql"),
+        "html" | "htm" => Some("html"),
+        "css" => Some("css"),
+        "xml" => Some("xml"),
+        "py" | "python" => Some("py"),
+        "diff" | "patch" => Some("diff"),
+        "powershell" | "ps1" => Some("ps1"),
+        "perl" | "pl" => Some("pl"),
+        "dockerfile" | "docker" => Some("dockerfile"),
+        "c" => Some("c"),
+        "cpp" | "c++" => Some("cpp"),
+        "cs" | "csharp" | "c#" => Some("cs"),
+        "go" => Some("go"),
+        "java" => Some("java"),
+        "kotlin" | "kt" => Some("kt"),
+        "lua" => Some("lua"),
+        "php" => Some("php"),
+        "ruby" | "rb" => Some("rb"),
+        "swift" => Some("swift"),
+        "bat" | "batch" | "cmd" => Some("bat"),
+        _ => None,
+    };
+    mapped.unwrap_or(language)
+}
+
+fn classify(stack: &ScopeStack) -> TokenKind {
+    // 从最内层作用域向外查找，先命中的语义优先。
+    for scope in stack.as_slice().iter().rev() {
+        let name = scope.build_string();
+        let name = name.as_str();
+        if name.starts_with("comment") {
+            return TokenKind::Comment;
+        }
+        if name.starts_with("string") {
+            return TokenKind::String;
+        }
+        if name.starts_with("constant.numeric") {
+            return TokenKind::Number;
+        }
+        if name.starts_with("keyword")
+            || name.starts_with("storage.modifier")
+            || name.starts_with("storage.type")
+        {
+            if name.contains("operator") {
+                return TokenKind::Operator;
+            }
+            return TokenKind::Keyword;
+        }
+        if name.starts_with("entity.name.type")
+            || name.starts_with("entity.name.class")
+            || name.starts_with("support.type")
+        {
+            return TokenKind::Type;
+        }
+        if name.starts_with("entity.name.function") || name.starts_with("support.function") {
+            return TokenKind::Function;
+        }
+        if name.starts_with("constant.language") || name.starts_with("variable.other.constant") {
+            return TokenKind::Constant;
+        }
+        if name.starts_with("keyword.operator") || name.starts_with("punctuation.operator") {
+            return TokenKind::Operator;
+        }
+        if name.starts_with("punctuation") {
+            return TokenKind::Punctuation;
+        }
+        if name.starts_with("entity.other.attribute-name") || name.starts_with("meta.annotation") {
+            return TokenKind::Attribute;
+        }
+        if name.starts_with("variable") || name.starts_with("entity.name") {
+            return TokenKind::Variable;
+        }
+    }
+    TokenKind::Plain
+}
+
+/// 用 Syntect 解析一行并累计作用域栈，返回该行的 token。
+fn tokenize_lines(lines: &[String], language: &str) -> Vec<LineTokens> {
+    let Some(syntax) = SYNTAXES
+        .find_syntax_by_token(syntax_token(language))
+        .or_else(|| SYNTAXES.find_syntax_by_extension(syntax_token(language)))
+    else {
+        return lines
+            .iter()
+            .map(|line| LineTokens::plain(line.len()))
+            .collect();
+    };
+    let mut state = ParseState::new(syntax);
+    let mut stack = ScopeStack::new();
+    let mut result = Vec::with_capacity(lines.len());
+    for line in lines {
+        // Syntect 的 default-syntaxes 以 `\n` 结尾的语法定义解析；行尾补 `\n` 保证规则一致。
+        let mut source = line.clone();
+        source.push('\n');
+        let ops = state.parse_line(&source, &SYNTAXES).unwrap_or_default();
+        let mut tokens = Vec::new();
+        let mut start = 0usize;
+        for (byte, op) in ops {
+            let byte = byte.min(line.len());
+            if byte > start {
+                tokens.push(Token::new(start, byte, classify(&stack)));
+            }
+            let _ = stack.apply(&op);
+            start = byte.max(start);
+        }
+        if start < line.len() {
+            tokens.push(Token::new(start, line.len(), classify(&stack)));
+        }
+        if tokens.is_empty() {
+            tokens.push(Token::new(0, line.len(), TokenKind::Plain));
+        }
+        result.push(LineTokens { tokens });
+    }
+    result
+}
+
+/// 对单行（已展开 Tab、可能含注入文本）做独立高亮，用于含注入文本的行。
+pub(crate) fn tokenize_display_line(line: &str, language: &str) -> LineTokens {
+    let Some(syntax) = SYNTAXES
+        .find_syntax_by_token(syntax_token(language))
+        .or_else(|| SYNTAXES.find_syntax_by_extension(syntax_token(language)))
+    else {
+        return LineTokens::plain(line.len());
+    };
+    let mut state = ParseState::new(syntax);
+    let mut stack = ScopeStack::new();
+    let mut source = line.to_string();
+    source.push('\n');
+    let ops = state.parse_line(&source, &SYNTAXES).unwrap_or_default();
+    let mut tokens = Vec::new();
+    let mut start = 0usize;
+    for (byte, op) in ops {
+        let byte = byte.min(line.len());
+        if byte > start {
+            tokens.push(Token::new(start, byte, classify(&stack)));
+        }
+        let _ = stack.apply(&op);
+        start = byte.max(start);
+    }
+    if start < line.len() {
+        tokens.push(Token::new(start, line.len(), classify(&stack)));
+    }
+    if tokens.is_empty() {
+        tokens.push(Token::new(0, line.len(), TokenKind::Plain));
+    }
+    LineTokens { tokens }
+}
+
+/// 每隔多少行保存一份解析状态检查点。
+const CHECKPOINT_INTERVAL: usize = 64;
+
+/// 一次完整后台 tokenize 的结果。
+pub(crate) struct TokenizedDocument {
+    tokens: Vec<LineTokens>,
+    checkpoints: Vec<(usize, ParseState, ScopeStack)>,
+    parse: Option<ParseState>,
+    stack: ScopeStack,
+}
+
+/// 延迟、按行缓存语法 token：只在可视行需要时顺序解析到该行。
+///
+/// 编辑时只让首行变更行之后的缓存失效，并从最近检查点恢复解析状态，避免每次
+/// 按键都从第 0 行重新解析整个文档。
+pub struct SyntaxCache {
+    version: u32,
+    language: String,
+    tab_size: usize,
+    parse: Option<ParseState>,
+    stack: ScopeStack,
+    lines: Vec<LineTokens>,
+    checkpoints: Vec<(usize, ParseState, ScopeStack)>,
+}
+
+impl Default for SyntaxCache {
+    fn default() -> Self {
+        Self {
+            version: u32::MAX,
+            language: String::new(),
+            tab_size: 0,
+            parse: None,
+            stack: ScopeStack::new(),
+            lines: Vec::new(),
+            checkpoints: Vec::new(),
+        }
+    }
+}
+
+fn syntax_for(language: &str) -> Option<&'static syntect::parsing::SyntaxReference> {
+    let token = syntax_token(language);
+    SYNTAXES
+        .find_syntax_by_token(token)
+        .or_else(|| SYNTAXES.find_syntax_by_extension(token))
+}
+
+impl SyntaxCache {
+    fn reset(&mut self, version: u32, language: &str, tab_size: usize) {
+        self.version = version;
+        self.language = language.to_string();
+        self.tab_size = tab_size;
+        self.lines.clear();
+        self.checkpoints.clear();
+        self.parse = syntax_for(language).map(ParseState::new);
+        self.stack = ScopeStack::new();
+    }
+
+    /// 让 `from_line` 及之后的 token 失效；回到最近的检查点（最多回退 64 行）。
+    fn invalidate_from(&mut self, from_line: usize) {
+        let restart = self
+            .checkpoints
+            .iter()
+            .rev()
+            .find(|(index, _, _)| *index <= from_line)
+            .map(|(index, parse, stack)| (*index, parse.clone(), stack.clone()));
+        if let Some((line, parse, stack)) = restart {
+            self.lines.truncate(line);
+            self.checkpoints.retain(|(index, _, _)| *index <= line);
+            self.parse = Some(parse);
+            self.stack = stack;
+        } else {
+            self.lines.clear();
+            self.checkpoints.clear();
+            self.parse = syntax_for(&self.language).map(ParseState::new);
+            self.stack = ScopeStack::new();
+        }
+    }
+
+    /// 获取指定行 token；版本变化时按 `change_line_hint` 增量失效。
+    #[allow(clippy::too_many_arguments)]
+    pub fn line(
+        &mut self,
+        version: u32,
+        language: &str,
+        tab_size: usize,
+        lines: &[String],
+        line: usize,
+        change_line_hint: usize,
+        expand_tabs: impl Fn(&str) -> String,
+    ) -> LineTokens {
+        if self.language != language || self.tab_size != tab_size {
+            self.reset(version, language, tab_size);
+        } else if self.version != version {
+            if version == self.version.wrapping_add(1) {
+                let from = change_line_hint.min(self.lines.len());
+                self.invalidate_from(from);
+            } else {
+                self.reset(version, language, tab_size);
+            }
+            self.version = version;
+        }
+        while self.lines.len() <= line && self.lines.len() < lines.len() {
+            let index = self.lines.len();
+            if index.is_multiple_of(CHECKPOINT_INTERVAL)
+                && let Some(parse) = self.parse.as_ref()
+            {
+                self.checkpoints
+                    .push((index, parse.clone(), self.stack.clone()));
+            }
+            let expanded = expand_tabs(&lines[index]);
+            let tokens = if let Some(parse) = self.parse.as_mut() {
+                parse_line_tokens(parse, &mut self.stack, &expanded)
+            } else {
+                LineTokens::plain(expanded.len())
+            };
+            self.lines.push(tokens);
+        }
+        self.lines.get(line).cloned().unwrap_or_else(|| {
+            let expanded = expand_tabs(lines.get(line).map_or("", String::as_str));
+            LineTokens::plain(expanded.len())
+        })
+    }
+
+    /// 当前已缓存的 token 行数。
+    #[must_use]
+    pub fn cached_lines(&self) -> usize {
+        self.lines.len()
+    }
+
+    /// 当前缓存对应的版本与语言是否匹配。
+    #[must_use]
+    pub fn matches(&self, version: u32, language: &str, tab_size: usize) -> bool {
+        self.version == version && self.language == language && self.tab_size == tab_size
+    }
+
+    /// 接收后台完整分词的成果（调用方已确认版本、语言、缩进仍匹配）。
+    pub(crate) fn adopt(
+        &mut self,
+        version: u32,
+        language: &str,
+        tab_size: usize,
+        doc: TokenizedDocument,
+    ) {
+        self.version = version;
+        self.language = language.to_string();
+        self.tab_size = tab_size;
+        self.lines = doc.tokens;
+        self.checkpoints = doc.checkpoints;
+        self.parse = doc.parse;
+        self.stack = doc.stack;
+    }
+
+    /// 当前缓存的 token 是否不适用于指定语言/缩进（需要重新分词）。
+    #[must_use]
+    pub fn uninitialized_for(&self, language: &str, tab_size: usize) -> bool {
+        self.language != language || self.tab_size != tab_size || self.lines.is_empty()
+    }
+}
+
+/// 在后台线程完整分词整份文档（含供后续增量编辑使用的检查点）。
+pub(crate) fn tokenize_document(
+    lines: &[String],
+    language: &str,
+    _tab_size: usize,
+    expand_tabs: impl Fn(&str) -> String,
+) -> TokenizedDocument {
+    let syntax = syntax_for(language);
+    let mut parse = syntax.map(ParseState::new);
+    let mut stack = ScopeStack::new();
+    let mut tokens = Vec::with_capacity(lines.len());
+    let mut checkpoints = Vec::with_capacity(lines.len() / CHECKPOINT_INTERVAL + 1);
+    for (index, line) in lines.iter().enumerate() {
+        if index.is_multiple_of(CHECKPOINT_INTERVAL)
+            && let Some(state) = parse.as_ref()
+        {
+            checkpoints.push((index, state.clone(), stack.clone()));
+        }
+        let expanded = expand_tabs(line);
+        let line_tokens = if let Some(state) = parse.as_mut() {
+            parse_line_tokens(state, &mut stack, &expanded)
+        } else {
+            LineTokens::plain(expanded.len())
+        };
+        tokens.push(line_tokens);
+    }
+    TokenizedDocument {
+        tokens,
+        checkpoints,
+        parse,
+        stack,
+    }
+}
+
+fn parse_line_tokens(state: &mut ParseState, stack: &mut ScopeStack, line: &str) -> LineTokens {
+    let mut source = line.to_string();
+    source.push('\n');
+    let ops = state.parse_line(&source, &SYNTAXES).unwrap_or_default();
+    let mut tokens = Vec::new();
+    let mut start = 0usize;
+    for (byte, op) in ops {
+        let byte = byte.min(line.len());
+        if byte > start {
+            tokens.push(Token::new(start, byte, classify(stack)));
+        }
+        let _ = stack.apply(&op);
+        start = byte.max(start);
+    }
+    if start < line.len() {
+        tokens.push(Token::new(start, line.len(), classify(stack)));
+    }
+    if tokens.is_empty() {
+        tokens.push(Token::new(0, line.len(), TokenKind::Plain));
+    }
+    LineTokens { tokens }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tokenizes_rust_keywords_and_comments() {
+        let lines = vec![
+            "fn main() { // hi".to_string(),
+            "    let x = 1;".to_string(),
+        ];
+        let tokens = tokenize_lines(&lines, "rust");
+        assert!(
+            tokens[0]
+                .tokens
+                .iter()
+                .any(|token| token.kind == TokenKind::Keyword),
+            "{:?}",
+            tokens
+        );
+        assert!(
+            tokens[0]
+                .tokens
+                .iter()
+                .any(|token| token.kind == TokenKind::Comment),
+            "{:?}",
+            tokens
+        );
+    }
+
+    #[test]
+    fn unknown_language_falls_back_to_plain() {
+        let lines = vec!["hello world".to_string()];
+        let tokens = tokenize_lines(&lines, "not-a-language");
+        assert_eq!(tokens[0].tokens.len(), 1);
+        assert_eq!(tokens[0].tokens[0].kind, TokenKind::Plain);
+    }
+
+    #[test]
+    fn incremental_edit_reuses_prefix_from_checkpoint() {
+        let mut cache = SyntaxCache::default();
+        let lines: Vec<String> = (0..130).map(|i| format!("let x{i} = {i};")).collect();
+        for line in 0..130 {
+            let _ = cache.line(1, "rust", 4, &lines, line, 0, |line| line.to_string());
+        }
+        assert_eq!(cache.cached_lines(), 130);
+        let mut edited = lines;
+        edited[120] = "let z = 1;".to_string();
+        let _ = cache.line(2, "rust", 4, &edited, 125, 120, |line| line.to_string());
+        // 从最近的检查点 64 重新解析到 125。
+        assert_eq!(cache.cached_lines(), 126);
+        let _ = cache.line(2, "rust", 4, &edited, 129, 120, |line| line.to_string());
+        assert_eq!(cache.cached_lines(), 130);
+    }
+
+    #[test]
+    fn cache_reuses_tokens_until_version_changes() {
+        let mut cache = SyntaxCache::default();
+        let lines = vec!["let x = 1;".to_string()];
+        let first = cache.line(1, "rust", 4, &lines, 0, 0, |line| line.to_string());
+        let second = cache.line(1, "rust", 4, &lines, 0, 0, |line| line.to_string());
+        assert_eq!(first, second);
+        let changed = cache.line(2, "rust", 4, &lines, 0, 0, |line| line.to_string());
+        assert_ne!(changed.tokens.len(), 0);
+    }
+}

@@ -30,9 +30,9 @@ ratex-render = { version = "0.1", features = ["embed-fonts"] }
 # KaTeX font-families the viewer won't have — which renders with the wrong shapes.
 ratex-svg = { version = "0.1", features = ["embed-fonts"] }
 
-# Local patch: upstream 0.4.2 depends on `gpui-pre`; gpui-kit 1.0 uses the official
-# gpui crates, so this copy points at official gpui 0.3.0 to keep one GPUI runtime.
-gpui = { version = "=0.3.0" }
+# Local patch: upstream 0.4.2 depends on `gpui-pre`; qraft uses gpui-kit's
+# `gpui-fast` backend, so this copy points at gpui-fast 0.1.24 to keep one GPUI runtime.
+gpui = { package = "gpui-fast", version = "=0.1.24", default-features = false }
 
 # Decode RaTeX's PNG into BGRA frames for `RenderImage`. Pin to gpui's `image` minor
 # (0.25), like `gpui-pdf`, so `Frame`/`RgbaImage` unify with what `RenderImage::new` wants.

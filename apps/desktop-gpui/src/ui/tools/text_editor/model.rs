@@ -278,35 +278,21 @@ pub struct FindOptions {
     pub regex: bool,
 }
 
-/// 按选项编译匹配器；字面量走 escape，全词用 `\b` 包裹。
-fn find_pattern(needle: &str, options: FindOptions) -> Result<regex::Regex, String> {
-    let pattern = if options.regex {
-        needle.to_string()
-    } else {
-        let escaped = regex::escape(needle);
-        if options.whole_word {
-            format!(r"\b{escaped}\b")
-        } else {
-            escaped
-        }
-    };
-    regex::RegexBuilder::new(&pattern)
-        .case_insensitive(!options.case_sensitive)
-        .build()
-        .map_err(|error| error.to_string())
-}
-
 /// 返回所有匹配的字节区间；正则在编译失败时返回 `Err(错误文案)`。
 pub fn find_ranges(
     content: &str,
     needle: &str,
     options: FindOptions,
 ) -> Result<Vec<Range<usize>>, String> {
-    if needle.is_empty() {
-        return Ok(Vec::new());
-    }
-    let pattern = find_pattern(needle, options)?;
-    Ok(pattern.find_iter(content).map(|m| m.range()).collect())
+    qraft_editor::find_byte_ranges(
+        content,
+        needle,
+        qraft_editor::FindOptions {
+            case_sensitive: options.case_sensitive,
+            whole_word: options.whole_word,
+            regex: options.regex,
+        },
+    )
 }
 
 /// 把指定区间替换为替换串（纯字面量）。
@@ -356,48 +342,9 @@ pub fn regex_replace_range(
 /// 从内容检测缩进方式（最多采样 1000 行）。
 #[must_use]
 pub fn detect_indent(content: &str) -> Option<IndentStyle> {
-    let mut tabs = 0usize;
-    let mut spaces = 0usize;
-    let mut space_widths = std::collections::BTreeMap::<usize, usize>::new();
-    for line in content.lines().take(1000) {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let mut leading_spaces = 0usize;
-        let mut has_tab = false;
-        for ch in line.chars() {
-            match ch {
-                '\t' => {
-                    has_tab = true;
-                    break;
-                }
-                ' ' => leading_spaces += 1,
-                _ => break,
-            }
-        }
-        if has_tab {
-            tabs += 1;
-        } else if leading_spaces > 0 {
-            spaces += 1;
-            *space_widths.entry(leading_spaces).or_default() += 1;
-        }
-    }
-    if tabs == 0 && spaces == 0 {
-        return None;
-    }
-    if tabs > spaces {
-        return Some(IndentStyle {
-            insert_spaces: false,
-            tab_size: 4,
-        });
-    }
-    let width = space_widths
-        .into_iter()
-        .max_by_key(|(width, count)| (*count, std::cmp::Reverse(*width)))
-        .map_or(4, |(width, _)| width);
-    Some(IndentStyle {
-        insert_spaces: true,
-        tab_size: width.clamp(1, 8),
+    qraft_editor_gpui::detect_indentation(content).map(|indent| IndentStyle {
+        insert_spaces: indent.insert_spaces,
+        tab_size: indent.tab_size,
     })
 }
 
@@ -647,45 +594,16 @@ pub fn line_comment_token(language: &str) -> Option<&'static str> {
 ///
 /// 语言无关：某行之后的连续非空行缩进更深时，折叠到最后一个更深行。
 /// 空白行不结束候选（避免 JSON/YAML 中空行打断整块），遇到同级/更浅缩进即停。
+#[cfg(test)]
 #[must_use]
 pub fn fold_ranges(text: &str) -> Vec<(usize, usize)> {
     const MAX_CANDIDATES: usize = 20_000;
 
-    let lines: Vec<&str> = text.lines().collect();
-    let indents: Vec<Option<usize>> = lines
-        .iter()
-        .map(|line| {
-            if line.trim().is_empty() {
-                None
-            } else {
-                Some(
-                    line.chars()
-                        .take_while(|ch| ch.is_whitespace())
-                        .map(|ch| if ch == '\t' { 4 } else { 1 })
-                        .sum(),
-                )
-            }
-        })
-        .collect();
-
-    let mut ranges = Vec::new();
-    for (start, indent) in indents.iter().enumerate() {
-        let Some(indent) = indent else {
-            continue;
-        };
-        let mut end = start;
-        for (index, next) in indents.iter().enumerate().skip(start + 1) {
-            match next {
-                Some(next_indent) if *next_indent > *indent => end = index,
-                Some(_) => break,
-                None => {}
-            }
-        }
-        if end > start && ranges.len() < MAX_CANDIDATES {
-            ranges.push((start, end));
-        }
-    }
-    ranges
+    let document = qraft_editor::TextDocument::from_text(text);
+    qraft_editor::compute_fold_ranges(document.lines(), 4, Some(MAX_CANDIDATES))
+        .into_iter()
+        .map(|range| (range.start, range.end))
+        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

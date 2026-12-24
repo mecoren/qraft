@@ -2,7 +2,12 @@
 # 与 omnipass 同构：根 workspace 只收后端 crates；Tauri/GPUI/Rune 壳各自独立
 # workspace（apps/*/Cargo.toml 内声明 `[workspace]`），避免把 GUI 依赖图拖进
 # 后端 crate 的日常 cargo test / clippy。
-members = ["crates/qraft-core", "crates/qraft-runtime", "crates/qraft-tauri"]
+members = [
+    "crates/qraft-core",
+    "crates/qraft-editor",
+    "crates/qraft-runtime",
+    "crates/qraft-tauri",
+]
 resolver = "3"
 exclude = ["vendor/gpui-pre", "vendor/gpui-pre-windows", "vendor/sqlformat"]
 

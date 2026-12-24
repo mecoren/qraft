@@ -36,10 +36,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{
-    EditorState, InputEvent, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle,
-    TabSize, Textarea, TextareaState,
-};
+use gpui::component::input::{InputEvent, TabSize};
 use gpui::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
@@ -54,6 +51,10 @@ use qraft_runtime::store::config::{ConfigStore as _, JsonConfigStore};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use qraft_editor_gpui::{
+    CodeEditor, CodeEditorState, CodeEditorState as EditorState, RangeDecoration, RangeDecorationCollection,
+    RangeDecorationStyle,
+};
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
@@ -292,7 +293,7 @@ pub struct TextCompareView {
     close_target: Option<String>,
     /// 待重命名的文档 id。
     rename_target: Option<String>,
-    rename_input: Option<Entity<TextareaState>>,
+    rename_input: Option<Entity<CodeEditorState>>,
     _rename_sub: Option<Subscription>,
     notice: Option<String>,
     /// 两侧输入变化后的防抖任务；新输入到来时替换旧任务。
@@ -1153,10 +1154,10 @@ impl TextCompareView {
             return;
         };
         let title = self.docs[index].title.clone();
-        let input = cx.new(|cx| TextareaState::new(window, cx).default_value(title));
+        let input = cx.new(|cx| CodeEditorState::new(window, cx).line_number(false).language("text").single_line(true).default_value(title));
         let sub = cx.subscribe(
             &input,
-            |_this: &mut ToolView, _: Entity<TextareaState>, event: &InputEvent, cx| {
+            |_this: &mut ToolView, _: Entity<CodeEditorState>, event: &InputEvent, cx| {
                 if !matches!(event, InputEvent::PressEnter { .. }) {
                     return;
                 }
@@ -2736,7 +2737,7 @@ fn render_close_bar(doc: &CompareDoc, lang: Lang, cx: &Context<ToolView>) -> Any
         .into_any_element()
 }
 
-/// 重命名条：单行 `TextareaState` + 确定 / 取消。
+/// 重命名条：单行 `CodeEditorState` + 确定 / 取消。
 fn render_rename_bar(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
     let theme = cx.theme();
     let Some(input) = view.rename_input.as_ref() else {
@@ -2764,7 +2765,7 @@ fn render_rename_bar(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>)
             div()
                 .w(px(280.))
                 .h(px(28.))
-                .child(Textarea::new(input).h_full().w_full()),
+                .child(CodeEditor::new(input).h_full().w_full()),
         )
         .child(
             Button::new("tc-rename-confirm")

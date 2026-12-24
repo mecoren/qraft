@@ -43,88 +43,64 @@ const ROW_HEIGHT_PX: u64 = 20;
 /// GPUI 列表单轴像素上限（超过后按滚动单元分组）。
 const MAX_LIST_PX: u64 = 16_000_000;
 
-/// 行窗口缓存（共享给 `uniform_list` 渲染闭包，渲染时按需补载）。
+/// 行窗口缓存：委托 `qraft-editor` 的 [`WindowedBuffer`]，按需从磁盘补窗。
 pub(super) struct LineCache {
-    path: PathBuf,
-    encoding: Option<String>,
-    start_line: u64,
-    lines: Vec<String>,
-    truncated_last: bool,
-    calibration: Vec<(u64, u64)>,
+    buffer: qraft_editor::WindowedBuffer,
 }
 
 impl LineCache {
-    fn new(path: PathBuf, info: &LargeFileInfo) -> Self {
-        Self {
-            path,
-            encoding: Some(info.encoding.clone()),
-            start_line: 1,
-            lines: Vec::new(),
-            truncated_last: false,
-            calibration: info
-                .calibration
-                .iter()
-                .map(|point| (point.line, point.offset))
-                .collect(),
-        }
+    fn new(path: &Path, info: &LargeFileInfo) -> Self {
+        let path_string = path.to_string_lossy().into_owned();
+        let encoding = Some(info.encoding.clone());
+        let calibration: Vec<(u64, u64)> = info
+            .calibration
+            .iter()
+            .map(|point| (point.line, point.offset))
+            .collect();
+        let line_count = usize::try_from(info.line_count).unwrap_or(usize::MAX);
+        let window_lines = usize::try_from(WINDOW_LINES).unwrap_or(2000);
+        let buffer = qraft_editor::WindowedBuffer::new(
+            line_count,
+            window_lines,
+            move |start0, max_lines| {
+                let target_line = u64::try_from(start0).ok()?.checked_add(1)?;
+                let anchor = calibration
+                    .iter()
+                    .rev()
+                    .find(|(line, _)| *line <= target_line)
+                    .copied()
+                    .unwrap_or((1, 0));
+                let window = read_file_lines(
+                    &path_string,
+                    encoding.as_deref(),
+                    anchor.1,
+                    anchor.0,
+                    target_line,
+                    u64::try_from(max_lines).unwrap_or(WINDOW_LINES),
+                )
+                .ok()?;
+                let start = usize::try_from(window.start_line.saturating_sub(1)).unwrap_or(0);
+                Some(qraft_editor::BufferWindow {
+                    start,
+                    lines: window.lines,
+                    truncated_last: window.truncated,
+                })
+            },
+        );
+        Self { buffer }
     }
 
     /// 确保 `range`（0-based 行下标）已加载；不足时同步读一窗。
-    fn ensure(&mut self, range: Range<usize>) {
-        if self.lines.is_empty() {
-            self.load_from(1);
-            if self.lines.is_empty() {
-                return;
-            }
-        }
-        let first = self.start_line;
-        let last = self.start_line + self.lines.len() as u64 - 1;
-        let target_start = u64::try_from(range.start).unwrap_or(u64::MAX) + 1;
-        let target_end = u64::try_from(range.end).unwrap_or(u64::MAX);
-        if target_start >= first && target_end <= last {
-            return;
-        }
-        self.load_from(target_start);
+    fn ensure(&self, range: Range<usize>) -> bool {
+        self.buffer.ensure(range)
     }
 
-    fn load_from(&mut self, target_line: u64) {
-        let anchor = self
-            .calibration
-            .iter()
-            .rev()
-            .find(|(line, _)| *line <= target_line)
-            .copied()
-            .unwrap_or((1, 0));
-        match read_file_lines(
-            &self.path.to_string_lossy(),
-            self.encoding.as_deref(),
-            anchor.1,
-            anchor.0,
-            target_line,
-            WINDOW_LINES,
-        ) {
-            Ok(window) => {
-                self.start_line = if window.count == 0 {
-                    target_line
-                } else {
-                    window.start_line
-                };
-                self.lines = window.lines;
-                self.truncated_last = window.truncated;
-            }
-            Err(_) => {
-                self.lines.clear();
-            }
-        }
+    fn line(&self, index0: usize) -> Option<String> {
+        self.buffer.line(index0)
     }
 
-    fn line(&self, index0: usize) -> Option<&str> {
-        let target = u64::try_from(index0).ok()?.checked_add(1)?;
-        if target < self.start_line {
-            return None;
-        }
-        let offset = usize::try_from(target - self.start_line).ok()?;
-        self.lines.get(offset).map(String::as_str)
+    fn truncated_at(&self, index0: usize) -> bool {
+        self.buffer.truncated_at(index0)
     }
 }
 
@@ -243,7 +219,7 @@ impl TextEditorView {
             Ok(info) => {
                 state.progress = 100;
                 state.cache = Rc::new(RefCell::new(Some(LineCache::new(
-                    path.to_path_buf(),
+                    path,
                     &info,
                 ))));
                 tab.encoding.clone_from(&info.encoding);
@@ -436,7 +412,7 @@ impl TextEditorView {
             .as_ref()
             .and_then(|cache| {
                 let index = usize::try_from(line.saturating_sub(1)).ok()?;
-                cache.line(index).map(ToString::to_string)
+                cache.line(index)
             })
             .unwrap_or_default();
         self.status = if text.is_empty() {
@@ -721,9 +697,9 @@ fn render_lines(
     let list = uniform_list("large-file-lines", count, move |range, _window, _cx| {
         let source_start = u64::try_from(range.start).unwrap_or(0) * group;
         let source_end = u64::try_from(range.end).unwrap_or(0).saturating_mul(group) + group;
-        let mut cache_ref = cache.borrow_mut();
-        if let Some(cache) = cache_ref.as_mut() {
-            cache.ensure(
+        let cache_ref = cache.borrow();
+        if let Some(cache) = cache_ref.as_ref() {
+            let _ = cache.ensure(
                 usize::try_from(source_start).unwrap_or(0)..usize::try_from(source_end).unwrap_or(0),
             );
         }
@@ -734,10 +710,10 @@ fn render_lines(
             let text = cache_ref
                 .as_ref()
                 .and_then(|cache| cache.line(source_index))
-                .map_or_else(String::new, ToString::to_string);
+                .unwrap_or_default();
             let truncated = cache_ref
                 .as_ref()
-                .is_some_and(|cache| cache.truncated_last && source_index + 1 == cache.lines.len());
+                .is_some_and(|cache| cache.truncated_at(source_index));
             let is_selected = selected.is_some_and(|selected| {
                 selected >= line && selected < line + group
             });

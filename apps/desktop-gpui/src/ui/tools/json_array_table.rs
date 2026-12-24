@@ -15,7 +15,7 @@ use std::cmp::Ordering;
 use std::ops::Range;
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{InputEvent, TextareaState};
+use gpui::component::input::{InputEvent};
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
@@ -26,6 +26,7 @@ use gpui::{
 };
 use serde_json::{Map, Value};
 
+use qraft_editor_gpui::CodeEditorState;
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
@@ -57,7 +58,7 @@ struct TableData {
 
 /// JSON 数组表格视图。
 pub struct JsonArrayTableView {
-    input: gpui::Entity<TextareaState>,
+    input: gpui::Entity<CodeEditorState>,
     lang: Lang,
     deep_flatten: bool,
     first_row_header: bool,
@@ -74,7 +75,7 @@ pub struct JsonArrayTableView {
 impl JsonArrayTableView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.json_array_table.input_title"))
         });
         let input_subscription =

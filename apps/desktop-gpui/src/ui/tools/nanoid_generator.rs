@@ -1,12 +1,13 @@
 //! `NanoID` 生成器（M3）：拒绝采样算法与 TS 版同语义。
 
-use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Subscription,
     Window, div, px,
 };
 
+use qraft_editor_gpui::CodeEditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::nanoid::{DEFAULT_ALPHABET, DEFAULT_SIZE, generate, validate_alphabet};
 use crate::ui::tools::ToolView;
@@ -16,7 +17,7 @@ pub struct NanoidGeneratorView {
     alphabet: gpui::Entity<InputState>,
     size: gpui::Entity<InputState>,
     count: gpui::Entity<InputState>,
-    output: gpui::Entity<TextareaState>,
+    output: gpui::Entity<CodeEditorState>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -38,7 +39,7 @@ impl NanoidGeneratorView {
                 .default_value("5")
         });
         let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.nanoid_generator.section_hint"))
         });
         let mut view = Self {

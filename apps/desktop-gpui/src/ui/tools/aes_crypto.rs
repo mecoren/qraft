@@ -1,6 +1,6 @@
 //! AES-256-GCM 加解密（M3）：口令派生 / 原始密钥，自包含 Base64 信封。
 
-use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
@@ -8,6 +8,7 @@ use gpui::{
     Window, div, px,
 };
 
+use qraft_editor_gpui::CodeEditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::aes::{decrypt, encrypt};
 use crate::ui::tools::ToolView;
@@ -17,8 +18,8 @@ pub struct AesCryptoView {
     encrypt_mode: bool,
     use_passphrase: bool,
     key: gpui::Entity<InputState>,
-    input: gpui::Entity<TextareaState>,
-    output: gpui::Entity<TextareaState>,
+    input: gpui::Entity<CodeEditorState>,
+    output: gpui::Entity<CodeEditorState>,
     error: Option<String>,
     _subs: Vec<Subscription>,
 }
@@ -32,11 +33,11 @@ impl AesCryptoView {
                 .masked(true)
         });
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.aes_crypto.plaintext_placeholder"))
         });
         let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.aes_crypto.ciphertext_output"))
         });
         // Tauri 版仅在输入与本机密钥齐全时计算；这里订阅文本与密钥变化。

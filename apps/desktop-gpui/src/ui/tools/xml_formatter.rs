@@ -1,6 +1,6 @@
 //! XML 格式化（M3）：quick-xml 事件往返；缩进 2/4 空格、Tab、压缩，可选属性换行。
 
-use gpui::component::input::{EditorState, InputEvent};
+use gpui::component::input::{InputEvent};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
@@ -10,6 +10,7 @@ use gpui::{
     Window, div, px,
 };
 
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::xml_fmt::{IndentMode, format_with};
 use crate::ui::tools::ToolView;

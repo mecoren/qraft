@@ -17,7 +17,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use gpui::component::input::{Input, InputEvent, InputState, EditorState};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
@@ -32,6 +32,7 @@ use rand::seq::SliceRandom as _;
 use qraft_core::tools::folder_analyzer::search::{SearchOptions, build_matcher};
 use qraft_runtime::media::text_encoding::{decode_text, detect_encoding};
 
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;

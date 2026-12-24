@@ -3,13 +3,12 @@
 //! 一次注册后在每个窗口挂载，统一 rem 基准、CJK 字体回退、tabluar 数字
 //! （`tnum`）、1.4 行高与用户字体权重。显式元素样式仍可覆盖这些默认值。
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use gpui::base::{Root, RootPlugin};
 use gpui::{
-    App, Context, Div, FontFallbacks, FontFeatures, FontWeight, IntoElement, Render, Stateful,
-    Styled, Window, div, px, relative,
+    App, Context, Div, FontFallbacks, FontFeatureTag, FontFeatures, FontWeight, IntoElement,
+    Render, Stateful, Styled, Window, div, px, relative,
 };
 
 /// 全局字体权重；`0` 表示尚未设置（使用 GPUI 默认 NORMAL）。
@@ -82,7 +81,10 @@ impl RootPlugin for ProductSurface {
             "Segoe UI".into(),
         ]));
         // 计数、耗时、端口等数字使用等宽数字，避免逐帧跳动。
-        text_style.font_features = Some(FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
+        text_style.font_features = Some(FontFeatures::new([(
+            FontFeatureTag::expect_valid(*b"tnum"),
+            1,
+        )]));
         // Linear body 15 / line-height +5 = 20px（4/3）。
         text_style.line_height = Some(relative(4.0 / 3.0));
         text_style.font_weight = Some(ui_font_weight());

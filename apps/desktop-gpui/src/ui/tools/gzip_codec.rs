@@ -14,7 +14,7 @@ use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use gpui::component::button::Button;
-use gpui::component::input::{EditorState, InputEvent};
+use gpui::component::input::{InputEvent};
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::prelude::FluentBuilder as _;
@@ -23,6 +23,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;

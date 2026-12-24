@@ -1,6 +1,6 @@
 //! YAML 格式化（M3）：多文档、2/4 空格或压缩、可选键排序（`serde_yaml` 语义往返）。
 
-use gpui::component::input::{EditorState, InputEvent};
+use gpui::component::input::{InputEvent};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
@@ -10,6 +10,7 @@ use gpui::{
     Window, div, px,
 };
 
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::yaml_fmt::{Indent as YamlIndent, format_with, inspect};
 use crate::ui::tools::ToolView;

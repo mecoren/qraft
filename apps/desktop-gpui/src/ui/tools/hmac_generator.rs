@@ -1,6 +1,6 @@
 //! HMAC 计算（M3）：算法/输出编码可选，左右分栏输入与结果。
 
-use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::{ActiveTheme, IndexPath, Sizable};
@@ -9,6 +9,7 @@ use gpui::{
     Styled, Subscription, Window, div, px,
 };
 
+use qraft_editor_gpui::CodeEditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::hmac::{Algorithm, Encoding, compute};
 use crate::ui::tools::ToolView;
@@ -18,8 +19,8 @@ pub struct HmacView {
     algorithm: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     encoding: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     secret: gpui::Entity<InputState>,
-    message: gpui::Entity<TextareaState>,
-    output: gpui::Entity<TextareaState>,
+    message: gpui::Entity<CodeEditorState>,
+    output: gpui::Entity<CodeEditorState>,
     window_handle: AnyWindowHandle,
     subscriptions: Vec<Subscription>,
 }
@@ -45,11 +46,11 @@ impl HmacView {
         });
         let secret = cx.new(|cx| InputState::new(window, cx).masked(true));
         let message = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.hmac_generator.message_placeholder"))
         });
         let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.hmac_generator.output_title"))
         });
         let mut view = Self {

@@ -10,7 +10,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64_STANDARD, URL_SAFE as BASE64_URL_SAFE};
-use gpui::component::input::{EditorState, InputEvent, Position};
+use gpui::component::input::{InputEvent, Position};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
@@ -23,6 +23,7 @@ use gpui::{
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n::{self, Lang};
 use crate::service::tools::ToolService;
 use crate::ui::tools::ToolView;

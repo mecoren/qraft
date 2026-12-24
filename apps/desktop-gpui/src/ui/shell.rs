@@ -11412,6 +11412,44 @@ mod tests {
     }
 
     #[gpui::test]
+    fn sidebar_favorite_and_category_rows_have_unique_a11y_nodes(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("prefs.json"),
+            r#"{"version":1,"favorites":["base64_codec"],"expandedCategories":["encoder"]}"#,
+        )
+        .unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+        visual.simulate_accessibility_activation();
+        visual.update(|window, cx| {
+            // 同一工具同时出现在收藏区与展开的分类时，debug 版不得触发重复 a11y 节点断言。
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("tool-favorite-base64_codec").is_some());
+            assert!(window.try_find("tool-base64_codec").is_some());
+        });
+        drop(shell);
+    }
+
+    #[gpui::test]
+    fn every_visible_tool_renders_with_unique_a11y_nodes(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+        visual.simulate_accessibility_activation();
+        for entry in crate::catalog::visible_tools() {
+            visual.update(|window, cx| {
+                shell.update(cx, |this, cx| this.open_tool(entry.id, window, cx));
+                window.draw(cx).clear(cx);
+            });
+            visual.run_until_parked();
+        }
+        drop(shell);
+    }
+
+    #[gpui::test]
     fn welcome_recent_and_catalog_cards_have_unique_a11y_nodes(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(

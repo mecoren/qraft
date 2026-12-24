@@ -1,12 +1,13 @@
 //! ULID 生成器（M3）：48bit 时间戳 + 80bit 随机，Crockford Base32。
 
-use gpui::component::input::{Input, InputState, TextareaState};
+use gpui::component::input::{Input, InputState};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
     px,
 };
 
+use qraft_editor_gpui::CodeEditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::ulid::generate;
 use crate::ui::tools::ToolView;
@@ -14,7 +15,7 @@ use crate::ui::tools::config;
 
 pub struct UlidGeneratorView {
     count: gpui::Entity<InputState>,
-    output: gpui::Entity<TextareaState>,
+    output: gpui::Entity<CodeEditorState>,
 }
 
 impl UlidGeneratorView {
@@ -25,7 +26,7 @@ impl UlidGeneratorView {
                 .default_value("5")
         });
         // Tauri 版结果编辑器不带占位文案（标题固定为 ULID）。
-        let output = cx.new(|cx| TextareaState::new(window, cx));
+        let output = cx.new(|cx| CodeEditorState::new(window, cx).line_number(false).language("text"));
         Self { count, output }
     }
 

@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
-use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
@@ -30,6 +30,7 @@ use gpui::{
     Styled, Subscription, Window, div, px, uniform_list,
 };
 
+use qraft_editor_gpui::CodeEditorState;
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
@@ -232,7 +233,7 @@ pub struct DuplicateDetectorView {
     dedupe_select: gpui::Entity<SelectState<SearchableVec<String>>>,
     offset: gpui::Entity<InputState>,
     length: gpui::Entity<InputState>,
-    input: gpui::Entity<TextareaState>,
+    input: gpui::Entity<CodeEditorState>,
     rows: Rc<Vec<DupRow>>,
     stats: DupStats,
     error: Option<String>,
@@ -257,7 +258,7 @@ impl DuplicateDetectorView {
         let offset = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
         let length = cx.new(|cx| InputState::new(window, cx).placeholder("1"));
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.duplicate_detector.input_title"))
         });
         let match_select = cx.new(|cx| {

@@ -14,7 +14,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use chrono::{NaiveDate, NaiveTime, Utc};
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{InputEvent, TextareaState};
+use gpui::component::input::{InputEvent};
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::{
     AnyElement, AnyWindowHandle, AppContext as _, Context, InteractiveElement, IntoElement,
@@ -24,6 +24,7 @@ use num_bigint::BigUint;
 use sha1::Sha1;
 use sha2::{Digest as _, Sha256};
 
+use qraft_editor_gpui::CodeEditorState;
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
@@ -64,7 +65,7 @@ const PARSE_DEBOUNCE_MS: u64 = 300;
 
 /// 证书解码视图。
 pub struct CertificateDecoderView {
-    input: gpui::Entity<TextareaState>,
+    input: gpui::Entity<CodeEditorState>,
     report: Option<CertificateReport>,
     error: Option<String>,
     /// ASN.1 面板是否展开（默认折叠）。
@@ -94,7 +95,7 @@ impl CertificateDecoderView {
 
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let input = cx.new(|cx| {
-            let mut state = TextareaState::new(window, cx)
+            let mut state = CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.certificate_decoder.title_input"));
             if let Ok(sample) = std::env::var("QRAFT_GPUI_CERT_SAMPLE") {
                 state.set_value(sample, window, cx);

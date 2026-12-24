@@ -1,0 +1,30 @@
+[package]
+name = "qraft-editor-gpui"
+version = "0.3.8"
+description = "Qraft reusable GPUI code editor component (GPUI Fast)"
+authors = ["Qraft Team"]
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[dependencies]
+# 与 qraft-gpui 共用同一 gpui-kit / gpui-fast，避免链接两套 GPUI。
+gpui = { package = "gpui-kit", version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "syntect", "x11", "web-threads"] }
+qraft-editor = { path = "../../../../crates/qraft-editor" }
+anyhow = "1"
+syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
+lsp-types = { version = "0.97", features = ["proposed"] }
+
+[dev-dependencies]
+gpui = { package = "gpui-kit", version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "syntect", "x11", "web-threads", "test-support"] }
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+dbg_macro = "deny"
+print_stdout = "deny"

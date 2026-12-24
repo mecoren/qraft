@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use gpui::component::input::{EditorState, InputEvent, Position};
+use gpui::component::input::{InputEvent, Position};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
@@ -18,6 +18,7 @@ use gpui::{
 use qraft_core::ToolInput;
 use serde_json::json;
 
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;

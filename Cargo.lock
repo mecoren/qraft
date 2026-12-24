@@ -3506,6 +3506,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "qraft-editor"
+version = "0.3.8"
+dependencies = [
+ "regex",
+]
+
+[[package]]
 name = "qraft-runtime"
 version = "0.3.8"
 dependencies = [

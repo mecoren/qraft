@@ -15,7 +15,7 @@ use std::sync::Arc;
 use gpui::component::ActiveTheme;
 use gpui::component::button::Button;
 use gpui::component::checkbox::Checkbox;
-use gpui::component::input::{EditorState, Input, InputEvent, InputState};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::{Icon, IndexPath, Sizable as _};
@@ -27,6 +27,7 @@ use gpui::{
     canvas, div, px, rgb,
 };
 
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::pdf::{self, PdfDoc};
 use crate::logic::pdf_edit;
@@ -59,7 +60,7 @@ fn zoom_by_step(zoom: f32, direction: i8) -> f32 {
 fn scroll_zoom_direction(delta: &gpui::ScrollDelta) -> i8 {
     let y = match delta {
         gpui::ScrollDelta::Pixels(point) => point.y.as_f32(),
-        gpui::ScrollDelta::Lines(point) => point.y,
+        gpui::ScrollDelta::Lines(point) | gpui::ScrollDelta::Pages(point) => point.y,
     };
     if y < 0.0 { 1 } else { -1 }
 }

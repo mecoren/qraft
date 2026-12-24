@@ -92,6 +92,7 @@ apps/
     src-tauri/           # main.rs(插件/setup/invoke)、build.rs、tauri*.conf.json、capabilities/、icons/、windows/
     scripts/             # tauri.mjs(dev 配置注入)、copy-monaco、copy-pdf-assets、图标生成
   desktop-gpui/          # GPUI + GPUI Kit 原生壳(Windows 优先;非 Windows stub),独立 workspace
+    crates/qraft-editor-gpui/ # 可复用 GPUI 代码编辑器组件(GPUI Fast;视图/输入/命令/查找替换/minimap/吸顶/增量语法缓存),模型在 crates/qraft-editor
   desktop-rune/          # Rune + rune-kit 原生壳,独立 workspace
   desktop-nsh/           # NSH 0.10 TSX 混合壳(TSX + Rust nshm),独立 workspace
   mobile-cmp/            # Compose Multiplatform 移动端壳(Miuix + SaltUI),独立 Gradle workspace

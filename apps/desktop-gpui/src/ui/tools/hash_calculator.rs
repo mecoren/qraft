@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use gpui::component::input::{InputEvent, TextareaState};
+use gpui::component::input::{InputEvent};
 use gpui::component::progress::Progress;
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
@@ -17,6 +17,7 @@ use gpui::{
 };
 use qraft_core::{StreamEvent, ToolError, ToolInput};
 
+use qraft_editor_gpui::CodeEditorState;
 use crate::i18n::{self, Lang};
 use crate::service::tools::{StreamSession, ToolService};
 use crate::ui::tools::ToolView;
@@ -31,8 +32,8 @@ enum HashMode {
 
 pub struct HashCalculatorView {
     algorithm: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
-    input: gpui::Entity<TextareaState>,
-    output: gpui::Entity<TextareaState>,
+    input: gpui::Entity<CodeEditorState>,
+    output: gpui::Entity<CodeEditorState>,
     mode: HashMode,
     loading: bool,
     error: Option<String>,
@@ -81,11 +82,11 @@ impl HashCalculatorView {
             )
         });
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.hash_calculator.input_placeholder"))
         });
         let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.hash_calculator.output_placeholder"))
         });
         let mut view = Self {

@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{EditorState, Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui::component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui::component::scroll::ScrollableElement as _;
@@ -37,6 +37,7 @@ use qraft_runtime::media::text_encoding::{
 use qraft_runtime::store::config::{ConfigStore as _, JsonConfigStore};
 use serde::{Deserialize, Serialize};
 
+use qraft_editor_gpui::{CodeEditor, CodeEditorState, CodeEditorState as EditorState};
 use crate::i18n::{self, Lang};
 use crate::logic::markdown::{self, Block, InlineRun};
 use crate::logic::markdown_ext;
@@ -439,7 +440,7 @@ pub struct MarkdownEditorView {
     close_after_save: Option<String>,
     /// 重命名 Tab 的目标与输入框实体。
     rename_target: Option<String>,
-    rename_input: Option<Entity<TextareaState>>,
+    rename_input: Option<Entity<CodeEditorState>>,
     rename_sub: Option<Subscription>,
     /// 活动文档字数统计（输入 / 切换 / 载入时更新）。
     stats: MdStats,
@@ -1156,10 +1157,10 @@ impl MarkdownEditorView {
             return;
         };
         let title = tab.title.clone();
-        let input = cx.new(|cx| TextareaState::new(window, cx).default_value(title));
+        let input = cx.new(|cx| CodeEditorState::new(window, cx).line_number(false).language("text").single_line(true).default_value(title));
         let sub = cx.subscribe(
             &input,
-            |_this: &mut ToolView, _: Entity<TextareaState>, event: &InputEvent, cx| {
+            |_this: &mut ToolView, _: Entity<CodeEditorState>, event: &InputEvent, cx| {
                 if !matches!(event, InputEvent::PressEnter { .. }) {
                     return;
                 }
@@ -2965,7 +2966,7 @@ impl MarkdownEditorView {
                         .test_support()
                         .w(px(260.))
                         .h(px(28.))
-                        .child(Textarea::new(input).h_full().w_full()),
+                        .child(CodeEditor::new(input).h_full().w_full()),
                 )
                 .child(
                     div()

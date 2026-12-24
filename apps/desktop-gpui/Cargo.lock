@@ -3440,7 +3440,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "55fdd445b22974572102383c9d6ece249fb9344f78f90094412903b1aa06f984"
 dependencies = [
  "anyhow",
- "gpui",
+ "gpui-fast",
  "log",
  "reqwest",
  "rust-embed",
@@ -3712,6 +3712,8 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700"
 dependencies = [
  "accesskit 0.24.1",
  "accesskit_windows 0.34.0",
@@ -6922,6 +6924,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "qraft-editor"
+version = "0.3.8"
+dependencies = [
+ "regex",
+]
+
+[[package]]
+name = "qraft-editor-gpui"
+version = "0.3.8"
+dependencies = [
+ "anyhow",
+ "gpui-kit",
+ "lsp-types",
+ "qraft-editor",
+ "syntect",
+]
+
+[[package]]
 name = "qraft-gpui"
 version = "0.3.8"
 dependencies = [
@@ -6956,6 +6976,8 @@ dependencies = [
  "png 0.17.16",
  "pulldown-cmark",
  "qraft-core",
+ "qraft-editor",
+ "qraft-editor-gpui",
  "qraft-runtime",
  "qrcode",
  "quick-xml 0.38.4",
@@ -6973,6 +6995,7 @@ dependencies = [
  "sha2 0.10.9",
  "similar",
  "sqlformat",
+ "syntect",
  "tempfile",
  "tokio",
  "tokio-util",
@@ -7269,7 +7292,7 @@ dependencies = [
 name = "ratex-gpui"
 version = "0.4.2"
 dependencies = [
- "gpui",
+ "gpui-fast",
  "image",
  "ratex-layout",
  "ratex-parser",

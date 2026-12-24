@@ -16,24 +16,22 @@ use std::collections::HashSet;
 use std::ops::Range;
 #[cfg(not(test))]
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use gpui::component::input::{
-    EditorState, FoldRange, HighlightStyleResolver, Input, InputEdit, InputEvent,
-    InputHighlighter, InputState, Rope, Textarea, TextareaState,
-};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Focusable as _, HighlightStyle,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Focusable as _,
     InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
     div, px,
 };
 
+use qraft_editor_gpui::{CodeEditor, CodeEditorState};
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::regex_data_generated as regex_data;
 use crate::logic::regex_data_generated::TemplateItem;
@@ -332,7 +330,7 @@ impl RegexSession {
 struct TestCaseRow {
     id: u64,
     description: gpui::Entity<InputState>,
-    text: gpui::Entity<TextareaState>,
+    text: gpui::Entity<CodeEditorState>,
     should_match: bool,
     result: Option<RegexTestResult>,
 }
@@ -493,7 +491,7 @@ impl RegexTesterView {
                 state
             });
             let text = cx.new(|cx| {
-                let mut state = TextareaState::new(window, cx)
+                let mut state = CodeEditorState::new(window, cx).line_number(false).language("text")
                     .placeholder(i18n::t(lang, "tools.regex_tester.case_text_placeholder"));
                 if !case_text.is_empty() {
                     state.set_value(case_text.clone(), window, cx);
@@ -757,20 +755,14 @@ impl RegexTesterView {
             (start < end).then_some((start, end))
         });
         let theme = cx.theme();
-        let highlighter = MatchHighlighter {
-            spans,
+        let highlights = match_highlight_spans(
+            &spans,
             active,
-            color: theme.primary.opacity(0.16),
-            active_color: theme.primary.opacity(0.32),
-        };
-        self.text.update(cx, |state, cx| {
-            state.set_highlighter_factory(
-                Rc::new(move |_language| {
-                    Some(Box::new(highlighter.clone()) as Box<dyn InputHighlighter>)
-                }),
-                cx,
-            );
-        });
+            theme.primary.opacity(0.16),
+            theme.primary.opacity(0.32),
+        );
+        self.text
+            .update(cx, |state, cx| state.set_match_highlights(highlights, cx));
     }
 
     // ============================================================
@@ -784,7 +776,7 @@ impl RegexTesterView {
                 .placeholder(i18n::t(lang, "tools.regex_tester.case_description"))
         });
         let text = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.regex_tester.case_text_placeholder"))
         });
         let id = self.next_case_id;
@@ -1741,7 +1733,7 @@ impl RegexTesterView {
                             .flex_1()
                             .min_w_0()
                             .h(px(48.))
-                            .child(Textarea::new(&row.text).h_full().w_full()),
+                            .child(CodeEditor::new(&row.text).h_full().w_full()),
                     )
                     .child(
                         div()
@@ -2758,84 +2750,21 @@ fn menu_icon(name: &'static str, color: gpui::Hsla) -> Icon {
         .text_color(color)
 }
 
-/// 匹配高亮器：把匹配区间画成编辑器背景色块，悬停区间加深。
-#[derive(Clone)]
-struct MatchHighlighter {
-    spans: Vec<(usize, usize)>,
+/// 把匹配区间展开为背景高亮（悬停/当前项加深）。
+fn match_highlight_spans(
+    spans: &[(usize, usize)],
     active: Option<(usize, usize)>,
     color: gpui::Hsla,
     active_color: gpui::Hsla,
-}
-
-impl MatchHighlighter {
-    /// 生成覆盖 `range` 全程、互不重叠的样式段。
-    fn ranges(&self, range: &Range<usize>) -> Vec<(Range<usize>, HighlightStyle)> {
-        let mut hits: Vec<(usize, usize, gpui::Hsla)> = self
-            .spans
-            .iter()
-            .map(|(start, end)| (*start, *end, self.color))
-            .collect();
-        if let Some((start, end)) = self.active {
-            hits.push((start, end, self.active_color));
-        }
-        hits.sort_by_key(|(start, _, _)| *start);
-
-        let mut out = Vec::new();
-        let mut cursor = range.start;
-        for (start, end, color) in hits {
-            if end <= range.start || start >= range.end {
-                continue;
-            }
-            let clipped_start = start.max(cursor);
-            if clipped_start >= end {
-                continue;
-            }
-            if clipped_start > cursor {
-                out.push((cursor..clipped_start, HighlightStyle::default()));
-            }
-            let clipped_end = end.min(range.end);
-            if clipped_end > clipped_start {
-                let style = HighlightStyle {
-                    background_color: Some(color),
-                    ..HighlightStyle::default()
-                };
-                out.push((clipped_start..clipped_end, style));
-                cursor = clipped_end;
-            }
-        }
-        if cursor < range.end {
-            out.push((cursor..range.end, HighlightStyle::default()));
-        }
-        out
+) -> Vec<(Range<usize>, gpui::Hsla)> {
+    let mut out: Vec<(Range<usize>, gpui::Hsla)> = spans
+        .iter()
+        .map(|(start, end)| (start.min(end).to_owned()..start.max(end).to_owned(), color))
+        .collect();
+    if let Some((start, end)) = active {
+        out.push((start.min(end)..start.max(end), active_color));
     }
-}
-
-impl InputHighlighter for MatchHighlighter {
-    fn language(&self) -> gpui::SharedString {
-        "text".into()
-    }
-
-    fn update(
-        &mut self,
-        _edit: Option<InputEdit>,
-        _text: &Rope,
-        _folding: bool,
-        _window: &mut Window,
-        _cx: &mut Context<EditorState>,
-    ) {
-    }
-
-    fn styles(
-        &self,
-        range: &Range<usize>,
-        _resolver: &dyn HighlightStyleResolver,
-    ) -> Vec<(Range<usize>, HighlightStyle)> {
-        self.ranges(range)
-    }
-
-    fn fold_ranges(&self, _text: &Rope) -> Vec<FoldRange> {
-        Vec::new()
-    }
+    out
 }
 
 #[cfg(test)]
@@ -2886,24 +2815,16 @@ mod tests {
     }
 
     #[test]
-    fn highlighter_covers_the_whole_range_without_overlaps() {
-        let highlighter = MatchHighlighter {
-            spans: vec![(2, 4), (8, 10)],
-            active: Some((8, 10)),
-            color: gpui::Hsla::default(),
-            active_color: gpui::Hsla::default(),
-        };
-
-        let ranges = highlighter.ranges(&(0..12));
-
-        assert_eq!(ranges.len(), 5);
-        assert_eq!(ranges[0].0, 0..2);
-        assert_eq!(ranges[1].0, 2..4);
-        assert_eq!(ranges[2].0, 4..8);
-        assert_eq!(ranges[3].0, 8..10);
-        assert_eq!(ranges[4].0, 10..12);
-        assert!(ranges[1].1.background_color.is_some());
-        assert!(ranges[3].1.background_color.is_some());
-        assert!(ranges[0].1.background_color.is_none());
+    fn match_highlights_include_active_span() {
+        let spans = match_highlight_spans(
+            &[(2, 4), (8, 10)],
+            Some((8, 10)),
+            gpui::Hsla::default(),
+            gpui::Hsla::default(),
+        );
+        assert_eq!(spans.len(), 3);
+        assert_eq!(spans[0].0, 2..4);
+        assert_eq!(spans[1].0, 8..10);
+        assert_eq!(spans[2].0, 8..10);
     }
 }

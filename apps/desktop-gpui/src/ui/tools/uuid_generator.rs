@@ -3,7 +3,7 @@
 //! 参数经 `ToolInput.params` 传给 `qraft-core` 的 `uuid_generator`：
 //! version(v4/v7)、count(1..=1000)、uppercase、hyphens。
 
-use gpui::component::input::{Input, InputState, TextareaState};
+use gpui::component::input::{Input, InputState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
@@ -15,6 +15,7 @@ use gpui::{
 use qraft_core::ToolInput;
 use serde_json::json;
 
+use qraft_editor_gpui::CodeEditorState;
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
@@ -23,7 +24,7 @@ use crate::ui::tools::config;
 pub struct UuidGeneratorView {
     version: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     count: gpui::Entity<InputState>,
-    output: gpui::Entity<TextareaState>,
+    output: gpui::Entity<CodeEditorState>,
     uppercase: bool,
     hyphens: bool,
     loading: bool,
@@ -47,7 +48,7 @@ impl UuidGeneratorView {
                 .default_value("1")
         });
         let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.uuid_generator.output_placeholder"))
         });
 

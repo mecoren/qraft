@@ -3,7 +3,7 @@
 //! 行为对齐 Tauri `JsonCsvConverter.tsx`：输入、方向与选项变化即时重算，
 //! 输入始终为纯文本编辑器；转换错误写入输出编辑器（与 Tauri 一致）。
 
-use gpui::component::input::{EditorState, InputEvent};
+use gpui::component::input::{InputEvent};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
@@ -14,6 +14,7 @@ use gpui::{
     Subscription, Window, div, px,
 };
 
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::json_csv::{Delimiter, convert_csv_to_json, convert_json_to_csv};
 use crate::ui::tools::ToolView;

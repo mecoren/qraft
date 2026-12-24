@@ -35,7 +35,7 @@ const FRONTEND_FORMAT_LIMIT: usize = 2 * 1024 * 1024;
 const BACKEND_MAX_INPUT: usize = 10 * 1024 * 1024;
 
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::input::{EditorState, Input, InputEvent, InputState, Position};
+use gpui::component::input::{Input, InputEvent, InputState, Position};
 use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
@@ -51,6 +51,7 @@ use jsonpath_rust::JsonPath as _;
 use qraft_core::OutputMeta;
 use serde_json::json;
 
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::json_entity::{self, EntityLanguage};
 use crate::logic::json_formats::{self, DataFormat};

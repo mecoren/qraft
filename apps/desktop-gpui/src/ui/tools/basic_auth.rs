@@ -1,6 +1,6 @@
 //! Basic Auth 生成/解码（M3，RFC 7617）。
 
-use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
@@ -8,6 +8,7 @@ use gpui::{
     Window, div, px,
 };
 
+use qraft_editor_gpui::CodeEditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::basic_auth::{decode, encode};
 use crate::ui::tools::ToolView;
@@ -18,7 +19,7 @@ pub struct BasicAuthView {
     username: gpui::Entity<InputState>,
     password: gpui::Entity<InputState>,
     encoded: gpui::Entity<InputState>,
-    output: gpui::Entity<TextareaState>,
+    output: gpui::Entity<CodeEditorState>,
     /// 解码态结果（Tauri 用两行 Username/Password 呈现，空为 "-"）。
     decoded_user: Option<String>,
     decoded_password: Option<String>,
@@ -35,7 +36,7 @@ impl BasicAuthView {
                 .placeholder(i18n::t(lang, "tools.basic_auth_generator.encoded_input"))
         });
         let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.basic_auth_generator.section_hint"))
         });
         // Tauri 版随用户名 / 密码 / 编码输入实时重算；这里订阅三处输入。

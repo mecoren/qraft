@@ -4,7 +4,6 @@
 //! 换行；行级说明通过 caption 的原生 title 浮层展示（M2 的全局限定浮层）。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Editor, EditorState, Textarea, TextareaState};
 use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::{
@@ -18,6 +17,7 @@ use crate::catalog;
 use crate::i18n;
 use crate::state::actions::SendToTool;
 use crate::ui::tools::ToolView;
+use qraft_editor_gpui::{CodeEditor, CodeEditorState, CodeEditorState as EditorState};
 
 /// 工具内代码编辑器的全局字号（由设置页 `editor.display.fontSize` 同步）。
 ///
@@ -43,7 +43,7 @@ pub fn editor_font_size() -> f32 {
 
 /// 统一的代码编辑器元素：跟随设置页字号，可选只读。
 pub fn editor(state: &gpui::Entity<EditorState>, readonly: bool) -> AnyElement {
-    let editor = Editor::new(state)
+    let editor = CodeEditor::new(state)
         .h_full()
         .w_full()
         .text_size(px(editor_font_size()));
@@ -239,16 +239,9 @@ pub struct TextCursor {
     pub column: u32,
 }
 
-/// 读取文本框内容与光标位置（`InputState` 的 `cursor_position` 为 0 基，这里转 1 基）。
-pub fn text_cursor(state: &gpui::Entity<TextareaState>, cx: &App) -> TextCursor {
-    let input = state.read(cx);
-    let text = input.value().to_string();
-    let position = input.cursor_position();
-    TextCursor {
-        text,
-        line: position.line + 1,
-        column: position.character + 1,
-    }
+/// 读取文本框内容与光标位置（`cursor_position` 为 0 基，这里转 1 基）。
+pub fn text_cursor(state: &gpui::Entity<CodeEditorState>, cx: &App) -> TextCursor {
+    code_cursor(state, cx)
 }
 
 /// 读取代码编辑器内容与光标位置（`cursor_position` 为 0 基，这里转 1 基）。
@@ -295,10 +288,9 @@ pub fn code_editor(
         .into_any_element()
 }
 
-/// 文本框编辑器：文本区 + 底部状态栏，替代裸 `Textarea` 让普通文本工具也具备
-/// 与 `CodeEditor` 面板一致的字符数 / 行列 / 缩进 / `EOL` 信息。
+/// 文本框编辑器：文本区 + 底部状态栏，统一使用独立 `CodeEditor` 渲染层。
 pub fn text_editor(
-    state: &gpui::Entity<TextareaState>,
+    state: &gpui::Entity<CodeEditorState>,
     readonly: bool,
     tab_size: usize,
     cx: &App,
@@ -309,7 +301,7 @@ pub fn text_editor(
     } else {
         "LF"
     };
-    let textarea = Textarea::new(state).h_full().w_full();
+    let textarea = CodeEditor::new(state).h_full().w_full();
     let textarea = if readonly {
         textarea.readonly(true).into_any_element()
     } else {

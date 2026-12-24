@@ -12,7 +12,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{InputEvent, TextareaState};
+use gpui::component::input::{InputEvent};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
@@ -20,6 +20,7 @@ use gpui::{
 };
 use sha2::{Digest as _, Sha256};
 
+use qraft_editor_gpui::CodeEditorState;
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
@@ -99,7 +100,7 @@ fn report_to_text(report: &KeyReport) -> String {
 
 /// 公钥解析视图。
 pub struct PublicKeyDecoderView {
-    input: gpui::Entity<TextareaState>,
+    input: gpui::Entity<CodeEditorState>,
     report: Option<KeyReport>,
     error: Option<String>,
     _input_sub: Subscription,
@@ -120,7 +121,7 @@ impl PublicKeyDecoderView {
 
     pub fn new(_lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder(
+            CodeEditorState::new(window, cx).line_number(false).language("text").placeholder(
                 "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----",
             )
         });

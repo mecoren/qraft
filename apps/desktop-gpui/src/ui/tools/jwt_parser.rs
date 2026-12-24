@@ -3,7 +3,7 @@
 //! 三节各自可复制，与 Tauri `JwtParser.tsx` 对齐。
 
 use chrono::{Local, TimeZone as _};
-use gpui::component::input::{EditorState, InputEvent};
+use gpui::component::input::{InputEvent};
 use gpui::component::ActiveTheme;
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled,
@@ -11,6 +11,7 @@ use gpui::{
 };
 use qraft_core::ToolInput;
 
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;

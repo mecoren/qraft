@@ -1,6 +1,6 @@
 //! 列表比对（M3）：A/B/结果三栏，交集/并集/仅 A/仅 B。
 
-use gpui::component::input::{InputEvent, TextareaState};
+use gpui::component::input::{InputEvent};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
@@ -10,6 +10,7 @@ use gpui::{
     Window, div, px,
 };
 
+use qraft_editor_gpui::CodeEditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::list_compare::{Mode, compare};
 use crate::ui::tools::ToolView;
@@ -18,9 +19,9 @@ use crate::ui::tools::config;
 #[allow(clippy::struct_excessive_bools)] // 大小写/修剪/计数三个独立开关
 pub struct ListComparerView {
     mode: gpui::Entity<SelectState<SearchableVec<String>>>,
-    list_a: gpui::Entity<TextareaState>,
-    list_b: gpui::Entity<TextareaState>,
-    result: gpui::Entity<TextareaState>,
+    list_a: gpui::Entity<CodeEditorState>,
+    list_b: gpui::Entity<CodeEditorState>,
+    result: gpui::Entity<CodeEditorState>,
     case_sensitive: bool,
     trim: bool,
     with_counts: bool,
@@ -55,13 +56,13 @@ impl ListComparerView {
             )
         });
         let list_a = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder(i18n::t(lang, "tools.list_comparer.list_a"))
+            CodeEditorState::new(window, cx).line_number(false).language("text").placeholder(i18n::t(lang, "tools.list_comparer.list_a"))
         });
         let list_b = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder(i18n::t(lang, "tools.list_comparer.list_b"))
+            CodeEditorState::new(window, cx).line_number(false).language("text").placeholder(i18n::t(lang, "tools.list_comparer.list_b"))
         });
         let result = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.list_comparer.result_pending"))
         });
         // Tauri 版随输入 / 模式 / 选项实时重算；这里订阅控件变化。

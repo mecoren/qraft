@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Input, InputState, TextareaState};
+use gpui::component::input::{Input, InputState};
 use gpui::component::notification::Notification;
 use gpui::component::progress::Progress;
 use gpui::component::switch::Switch;
@@ -29,6 +29,7 @@ use gpui::{
 use qraft_core::{StreamEvent, ToolError, ToolInput, ToolOutput};
 use serde_json::Value;
 
+use qraft_editor_gpui::CodeEditorState;
 use crate::i18n::{self, Lang};
 use crate::service::tools::{StreamSession, ToolService};
 use crate::ui::tools::ToolView;
@@ -176,7 +177,7 @@ pub struct FolderAnalyzerView {
     pattern: gpui::Entity<InputState>,
     target: Option<PathBuf>,
     /// 搜索结果的只读文档 / 单文件预览 / 后端文本兜底共用同一编辑框。
-    output: gpui::Entity<TextareaState>,
+    output: gpui::Entity<CodeEditorState>,
     report: Option<AnalyzerReport>,
     result_mode: Option<AnalyzerMode>,
     scan_tab: ScanTab,
@@ -205,7 +206,7 @@ impl FolderAnalyzerView {
             InputState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.folder_analyzer.placeholder_pattern"))
         });
-        let output = cx.new(|cx| TextareaState::new(window, cx));
+        let output = cx.new(|cx| CodeEditorState::new(window, cx).line_number(false).language("text"));
         Self {
             lang,
             mode: AnalyzerMode::Scan,
@@ -912,7 +913,7 @@ impl FolderAnalyzerView {
     fn render_text_fallback(
         lang: Lang,
         mode: AnalyzerMode,
-        output: &gpui::Entity<TextareaState>,
+        output: &gpui::Entity<CodeEditorState>,
         cx: &Context<ToolView>,
     ) -> AnyElement {
         div()
@@ -1371,7 +1372,7 @@ impl FolderAnalyzerView {
     fn render_search_result(
         lang: Lang,
         report: &SearchReport,
-        output: &gpui::Entity<TextareaState>,
+        output: &gpui::Entity<CodeEditorState>,
         cx: &Context<ToolView>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -1426,7 +1427,7 @@ impl FolderAnalyzerView {
     fn render_file_result(
         lang: Lang,
         report: &FileInspectReport,
-        output: &gpui::Entity<TextareaState>,
+        output: &gpui::Entity<CodeEditorState>,
         cx: &Context<ToolView>,
     ) -> AnyElement {
         let theme = cx.theme();

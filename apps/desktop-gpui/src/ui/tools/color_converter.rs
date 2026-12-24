@@ -9,7 +9,7 @@
 #![allow(clippy::needless_pass_by_ref_mut, clippy::option_if_let_else)]
 
 use gpui::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
-use gpui::component::input::{EditorState, Input, InputEvent, InputState};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::{ActiveTheme, IndexPath, Sizable};
@@ -18,6 +18,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;

@@ -8,12 +8,13 @@
 use std::time::Duration;
 
 use gpui::component::ActiveTheme;
-use gpui::component::input::{EditorState, InputEvent};
+use gpui::component::input::{InputEvent};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, InteractiveElement, IntoElement,
     ParentElement, Styled, Subscription, Task, Window, div, px,
 };
 
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::xsd::{self, Issue, ValidateOutcome};
 use crate::ui::tools::ToolView;

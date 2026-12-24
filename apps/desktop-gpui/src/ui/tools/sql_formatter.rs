@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use gpui::component::input::{EditorState, InputEvent};
+use gpui::component::input::{InputEvent};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
@@ -17,6 +17,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
 };
 
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::sql_fmt::{self, Indent, KeywordCase, SqlDialect};
 use crate::ui::tools::ToolView;

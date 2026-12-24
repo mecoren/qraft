@@ -31,10 +31,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui::component::input::{
-    Editor, EditorState, FoldRange, InputEvent, InputState, RangeDecoration, RangeDecorationCollection,
-    RangeDecorationStyle, TabSize, TextDecoration, TextDecorationCollection,
-};
+use gpui::component::input::{InputState, TabSize};
 use gpui::component::resizable::ResizableState;
 use gpui::component::ActiveTheme;
 use gpui::{
@@ -44,6 +41,11 @@ use gpui::{
 
 use crate::i18n::{self, Lang};
 use crate::logic::naming;
+use qraft_editor_gpui::{
+    CodeEditor, CodeEditorEvent as InputEvent, CodeEditorState as EditorState,
+    RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, TextDecoration,
+    TextDecorationCollection, apply_fold_candidates,
+};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::diff::{DiffOptions, DiffResult, compute_diff};
 use qraft_runtime::media::text_encoding::{
@@ -681,12 +683,9 @@ impl TextEditorView {
             state.set_indent_guides(indent_guides, window, cx);
             state.set_highlighter(highlight, cx);
             state.set_value(text, window, cx);
-            // syntect 高亮器不提供折叠候选；用缩进规则补一层，保证语言无关。
-            let folds = model::fold_ranges(&state.value())
-                .into_iter()
-                .map(|(start, end)| FoldRange::new(start, end))
-                .collect();
-            state.apply_highlighter_fold_candidates(folds, cx);
+            // syntect 高亮器不提供折叠候选；用 qraft-editor 的缩进规则补一层。
+            let text = state.value().to_string();
+            apply_fold_candidates(&mut state, &text, indent.tab_size, cx);
             state
         })
     }
@@ -4489,11 +4488,8 @@ impl TextEditorView {
         }
         editor.update(cx, |state, cx| {
             state.set_value(text.to_string(), window, cx);
-            let folds = model::fold_ranges(&state.value())
-                .into_iter()
-                .map(|(start, end)| FoldRange::new(start, end))
-                .collect();
-            state.apply_highlighter_fold_candidates(folds, cx);
+            let text = state.value().to_string();
+            apply_fold_candidates(state, &text, 4, cx);
             state.set_selected_range(offset..offset, cx);
         });
         self.refresh_tab_bracket_colors(id, cx);
@@ -4667,7 +4663,7 @@ pub(super) fn editor_element(tab: &EditorTab, font_size: f32) -> AnyElement {
     let Some(editor) = tab.editor.as_ref() else {
         return div().into_any_element();
     };
-    Editor::new(editor)
+    CodeEditor::new(editor)
         .h_full()
         .w_full()
         .text_size(px(font_size))

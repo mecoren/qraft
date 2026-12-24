@@ -1,7 +1,7 @@
 //! 密码生成器（M3）：纯本地生成，参数与熵提示对齐 TS 版。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{EditorState, Input, InputEvent, InputState, MaskPattern};
+use gpui::component::input::{Input, InputEvent, InputState, MaskPattern};
 use gpui::component::progress::Progress;
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, Disableable, Sizable};
@@ -10,6 +10,7 @@ use gpui::{
     Window, div, px,
 };
 
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::password::{PasswordOptions, generate};
 use crate::ui::tools::ToolView;

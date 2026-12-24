@@ -1,6 +1,6 @@
 //! 乱数假文生成器（M3）：词/句/段三种粒度。
 
-use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
@@ -10,6 +10,7 @@ use gpui::{
     Window, div, px,
 };
 
+use qraft_editor_gpui::CodeEditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::lorem::{Granularity, generate_with_os};
 use crate::ui::tools::ToolView;
@@ -18,7 +19,7 @@ use crate::ui::tools::config;
 pub struct LoremIpsumView {
     granularity: gpui::Entity<SelectState<SearchableVec<String>>>,
     count: gpui::Entity<InputState>,
-    output: gpui::Entity<TextareaState>,
+    output: gpui::Entity<CodeEditorState>,
     start_with_lorem: bool,
     _subs: Vec<Subscription>,
 }
@@ -43,7 +44,7 @@ impl LoremIpsumView {
                 .default_value("3")
         });
         let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            CodeEditorState::new(window, cx).line_number(false).language("text")
                 .placeholder(i18n::t(lang, "tools.lorem_ipsum.output_title"))
         });
         // Tauri 版用 useMemo 随配置实时生成；这里订阅控件变化并立即重生成。
