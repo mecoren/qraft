@@ -865,7 +865,7 @@ impl OfficeEditorView {
         cx.notify();
     }
 
-    /// 多文档标签栏（28px）：kind 图标、标题、关闭、打开。
+    /// 多文档标签栏（32px）：kind 图标、标题、关闭、打开。
     #[allow(clippy::too_many_lines)] // 单一标签栏视图树
     fn tab_bar(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
@@ -901,6 +901,9 @@ impl OfficeEditorView {
             let close_label =
                 i18n::t_with(lang, "tools.office_editor.close_tab_aria", &[("title", &title)]);
             let focus = self.tab_focus_handle(tab.id, false, cx);
+            let close_focus = self.tab_focus_handle(tab.id, true, cx);
+            let close_focused = close_focus.is_focused(window);
+            let close_entity = cx.entity();
             let click_focus = focus.clone();
             let tooltip_title = format!(
                 "{} · {}",
@@ -931,6 +934,13 @@ impl OfficeEditorView {
                     view.close_tab(tab_id, cx);
                 }
             }))
+            .close_focus(close_focus, close_focused, move |_window, cx| {
+                close_entity.update(cx, |this, cx| {
+                    if let Some(view) = this.office_mut() {
+                        view.close_tab(tab_id, cx);
+                    }
+                });
+            })
             .render(cx)
             .test_support()
             .role(gpui::Role::Tab)

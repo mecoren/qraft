@@ -8,13 +8,14 @@ use gpui::component::Icon;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Entity, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, SharedString, Styled, div, px,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, SharedString, Styled, div, px, rems,
 };
 
 use super::CodeEditorState;
 use super::find::{FindFocus, FindLabels, FindSnapshot};
 
 const PANEL_WIDTH: f32 = 419.;
+const MIN_PANEL_WIDTH: f32 = 312.;
 const FIELD_HEIGHT: f32 = 25.;
 const ROW_GAP: f32 = 4.;
 const ACTION_SIZE: f32 = 22.;
@@ -63,7 +64,7 @@ pub(crate) fn render_find_bar(
         }
         let available = f32::from(state.frame.viewport.width) + f32::from(state.frame.gutter_width);
         let max_width = (available - 28.).max(220.);
-        let min_width = 260_f32.min(max_width);
+        let min_width = MIN_PANEL_WIDTH.min(max_width);
         let width = state
             .find
             .resized_width
@@ -90,7 +91,7 @@ pub(crate) fn render_find_bar(
     let has_query = !snapshot.query.is_empty();
     let has_matches = snapshot.match_count > 0;
     let expanded = snapshot.replace_mode && view.editable;
-    let field_width = (view.width - 26. - 4. - COUNT_WIDTH - ACTION_SIZE * 4. - 3.).max(120.);
+    let field_width = (view.width - 26. - 4. - COUNT_WIDTH - ACTION_SIZE * 4. - 5.).max(120.);
 
     let query_focused = view.input_focused && view.focus == FindFocus::Query;
     let replace_focused = view.input_focused && view.focus == FindFocus::Replacement;
@@ -162,7 +163,7 @@ pub(crate) fn render_find_bar(
         .justify_center()
         .overflow_hidden()
         .whitespace_nowrap()
-        .text_size(px(12.))
+        .text_size(rems(12.0 / 15.0))
         .text_color(count_color)
         .child(count_label);
 
@@ -227,7 +228,7 @@ pub(crate) fn render_find_bar(
         .border_color(theme.border)
         .bg(theme.popover)
         .font_family(theme.font_family.clone())
-        .text_size(px(FONT_SIZE))
+        .text_size(rems(FONT_SIZE / 15.0))
         .line_height(px(19.))
         .text_color(theme.foreground)
         .pl(px(26.))
@@ -300,7 +301,7 @@ pub(crate) fn render_find_bar(
     let release_entity = state_entity.clone();
     let sash_width = view.width;
     let max_sash_width = view.max_width;
-    let min_sash_width = 260_f32.min(max_sash_width);
+    let min_sash_width = MIN_PANEL_WIDTH.min(max_sash_width);
     bar = bar.child(
         div()
             .id(SharedString::from(format!(
@@ -374,7 +375,7 @@ pub(crate) fn render_find_bar(
         bar = bar.child(
             div()
                 .mt(px(2.))
-                .text_size(px(12.))
+                .text_size(rems(12.0 / 15.0))
                 .text_color(theme.danger)
                 .child(error.clone()),
         );

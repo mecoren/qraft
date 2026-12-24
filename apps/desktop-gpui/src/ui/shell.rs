@@ -11242,6 +11242,44 @@ mod tests {
     }
 
     #[gpui::test]
+    fn pdf_close_button_keyboard_activation(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let alpha = dir.path().join("alpha.pdf");
+        let beta = dir.path().join("beta.pdf");
+        std::fs::write(&alpha, pdf_sample_bytes("Alpha")).unwrap();
+        std::fs::write(&beta, pdf_sample_bytes("Beta")).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("pdf_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                pdf.test_open_path(&alpha, window, cx);
+                pdf.test_open_path(&beta, window, cx);
+                pdf.test_focus_tab_close(0, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            view
+        });
+
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                assert_eq!(pdf.test_tabs().len(), 1, "Enter 应触发关闭按钮");
+                assert_eq!(pdf.test_active_tab(), Some(0));
+                assert!(pdf.test_page_text(cx).contains("Beta"));
+            });
+        });
+    }
+
+    #[gpui::test]
     fn office_tab_keyboard_activation(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let first = dir.path().join("sample.xlsx");

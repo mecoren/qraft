@@ -7,13 +7,14 @@
 use gpui::component::{ActiveTheme as _, Icon};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, ClickEvent, Div, InteractiveElement, IntoElement, MouseButton, MouseUpEvent,
+    App, ClickEvent, Div, FocusHandle, InteractiveElement, IntoElement, MouseButton, MouseUpEvent,
     ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, TestSupportExt as _,
     Window, div, px, rems,
 };
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type MiddleClickHandler = Box<dyn Fn(&MouseUpEvent, &mut Window, &mut App) + 'static>;
+type CloseActivateHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 
 /// 单个编辑器标签页。
 pub struct EditorTab {
@@ -21,6 +22,7 @@ pub struct EditorTab {
     close_id: SharedString,
     dirty_id: Option<SharedString>,
     close_label: SharedString,
+    pin_label: SharedString,
     title: SharedString,
     description: Option<SharedString>,
     icon: Option<SharedString>,
@@ -34,6 +36,7 @@ pub struct EditorTab {
     on_close: Option<ClickHandler>,
     on_pin_toggle: Option<ClickHandler>,
     on_middle_click: Option<MiddleClickHandler>,
+    close_focus: Option<(FocusHandle, bool, CloseActivateHandler)>,
 }
 
 impl EditorTab {
@@ -46,6 +49,7 @@ impl EditorTab {
             close_id,
             dirty_id: None,
             close_label: SharedString::new_static("Close Tab"),
+            pin_label: SharedString::new_static("Pin Tab"),
             title: title.into(),
             description: None,
             icon: None,
@@ -59,6 +63,7 @@ impl EditorTab {
             on_close: None,
             on_pin_toggle: None,
             on_middle_click: None,
+            close_focus: None,
         }
     }
 
@@ -77,6 +82,12 @@ impl EditorTab {
     /// 关闭按钮的无障碍标签（本地化文案）。
     pub fn close_label(mut self, label: impl Into<SharedString>) -> Self {
         self.close_label = label.into();
+        self
+    }
+
+    /// 固定按钮的无障碍标签（本地化文案）。
+    pub fn pin_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.pin_label = label.into();
         self
     }
 
@@ -142,6 +153,18 @@ impl EditorTab {
         handler: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_middle_click = Some(Box::new(handler));
+        self
+    }
+
+    /// 关闭按钮的键盘焦点：显示焦点描边，Tab/Shift+Tab 在可聚焦元素间移动，
+    /// Enter/Space 触发关闭。`focused` 由调用方按当前帧焦点状态传入。
+    pub fn close_focus(
+        mut self,
+        focus: FocusHandle,
+        focused: bool,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.close_focus = Some((focus, focused, Box::new(handler)));
         self
     }
 
@@ -252,7 +275,7 @@ impl EditorTab {
                     .id(pin_id)
                     .test_support()
                     .role(gpui::Role::Button)
-                    .aria_label("Pin Tab")
+                    .aria_label(self.pin_label.clone())
                     .flex()
                     .flex_shrink_0()
                     .items_center()
@@ -289,7 +312,35 @@ impl EditorTab {
                 .justify_center()
                 .size(px(18.))
                 .rounded(px(5.))
+                .border_1()
+                .border_color(gpui::transparent_black())
                 .text_color(muted);
+            if let Some((focus, focused, handler)) = self.close_focus {
+                close_button = close_button
+                    .border_color(if focused {
+                        primary
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .track_focus(&focus)
+                    .on_key_down(
+                        move |event, window, cx| match event.keystroke.key.as_str() {
+                            "tab" => {
+                                cx.stop_propagation();
+                                if event.keystroke.modifiers.shift {
+                                    window.focus_prev(cx);
+                                } else {
+                                    window.focus_next(cx);
+                                }
+                            }
+                            "enter" | "space" => {
+                                cx.stop_propagation();
+                                handler(window, cx);
+                            }
+                            _ => {}
+                        },
+                    );
+            }
             if self.dirty {
                 let dot = div()
                     .size(px(7.))
