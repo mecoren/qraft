@@ -3850,16 +3850,16 @@ enum InferredKind {
 struct InferredTag {
     kind: InferredKind,
     /// 原始字符串值（chip 点击复制用）。
-    value: String,
+    value: gpui::SharedString,
 }
 
 struct TreeRow {
-    path: String,
+    path: gpui::SharedString,
     depth: usize,
-    key: String,
-    value: Option<String>,
+    key: gpui::SharedString,
+    value: Option<gpui::SharedString>,
     /// 完整 JSON 文本（复制值用；容器是完整子树）。
-    raw: String,
+    raw: gpui::SharedString,
     expandable: bool,
     expanded: bool,
     kind: TreeKind,
@@ -3970,28 +3970,31 @@ fn parse_inferred_color(value: &str) -> Option<(u32, f32)> {
 }
 
 /// 树形视图缓存键：输出文本与折叠态任一变化都会重建。
+///
+/// 输出文本来自 `EditorState::value()` 的 `SharedString`（引用计数），缓存键用
+/// 分配指针 + 长度比较即可 O(1) 命中，避免此前每帧对整段输出重算哈希。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct TreeCacheKey {
+    output_ptr: usize,
     output_len: usize,
-    output_hash: u64,
     tree_touched: bool,
     collapsed_hash: u64,
 }
 
 struct TreeCache {
     key: TreeCacheKey,
+    /// 持有缓存对应的输出串，保证其分配地址在缓存存活期间不被复用。
+    output: gpui::SharedString,
     rows: Vec<TreeRow>,
     all_paths: Vec<String>,
     primitive: bool,
 }
 
 fn tree_cache_key(
-    output_text: &str,
+    output_text: &gpui::SharedString,
     tree_touched: bool,
     collapsed: &HashSet<String>,
 ) -> TreeCacheKey {
-    let mut output_hasher = DefaultHasher::new();
-    output_hasher.write(output_text.as_bytes());
     let mut collapsed_keys: Vec<&String> = collapsed.iter().collect();
     collapsed_keys.sort_unstable();
     let mut collapsed_hasher = DefaultHasher::new();
@@ -3999,8 +4002,8 @@ fn tree_cache_key(
         key.as_str().hash(&mut collapsed_hasher);
     }
     TreeCacheKey {
+        output_ptr: output_text.as_ptr() as usize,
         output_len: output_text.len(),
-        output_hash: output_hasher.finish(),
         tree_touched,
         collapsed_hash: collapsed_hasher.finish(),
     }
@@ -4024,25 +4027,47 @@ fn collect_tree(
     ) || matches!(value, serde_json::Value::Array(list) if !list.is_empty());
     let expanded = expandable && !collapsed.contains(path);
     let (preview, kind, inferred) = match value {
-        serde_json::Value::Object(map) => (Some(format!("{{{}}}", map.len())), TreeKind::Object, None),
-        serde_json::Value::Array(list) => (Some(format!("[{}]", list.len())), TreeKind::Array, None),
+        serde_json::Value::Object(map) => (
+            Some(gpui::SharedString::from(format!("{{{}}}", map.len()))),
+            TreeKind::Object,
+            None,
+        ),
+        serde_json::Value::Array(list) => (
+            Some(gpui::SharedString::from(format!("[{}]", list.len()))),
+            TreeKind::Array,
+            None,
+        ),
         serde_json::Value::String(text) => {
             let inferred = infer_content_kind(text).map(|kind| InferredTag {
                 kind,
-                value: text.clone(),
+                value: gpui::SharedString::from(text.clone()),
             });
-            (Some(format!("\"{text}\"")), TreeKind::String, inferred)
+            (
+                Some(gpui::SharedString::from(format!("\"{text}\""))),
+                TreeKind::String,
+                inferred,
+            )
         }
-        serde_json::Value::Number(number) => (Some(number.to_string()), TreeKind::Number, None),
-        serde_json::Value::Bool(flag) => (Some(flag.to_string()), TreeKind::Bool, None),
-        serde_json::Value::Null => (Some("null".to_string()), TreeKind::Null, None),
+        serde_json::Value::Number(number) => {
+            (Some(gpui::SharedString::from(number.to_string())), TreeKind::Number, None)
+        }
+        serde_json::Value::Bool(flag) => (
+            Some(gpui::SharedString::from(flag.to_string())),
+            TreeKind::Bool,
+            None,
+        ),
+        serde_json::Value::Null => (
+            Some(gpui::SharedString::from("null")),
+            TreeKind::Null,
+            None,
+        ),
     };
     rows.push(TreeRow {
-        path: path.to_string(),
+        path: gpui::SharedString::from(path.to_string()),
         depth,
-        key: key.to_string(),
+        key: gpui::SharedString::from(key.to_string()),
         value: preview,
-        raw: serde_json::to_string(value).unwrap_or_default(),
+        raw: gpui::SharedString::from(serde_json::to_string(value).unwrap_or_default()),
         expandable,
         expanded,
         kind,
@@ -4092,11 +4117,11 @@ fn collect_tree(
 /// 「已省略其余 N 个子节点」占位行；不可折叠、不提供复制动作。
 fn hidden_children_row(path: &str, depth: usize, hidden: usize) -> TreeRow {
     TreeRow {
-        path: format!("{path}.__hidden"),
+        path: gpui::SharedString::from(format!("{path}.__hidden")),
         depth,
-        key: String::new(),
+        key: gpui::SharedString::from(""),
         value: None,
-        raw: String::new(),
+        raw: gpui::SharedString::from(""),
         expandable: false,
         expanded: false,
         kind: TreeKind::Null,
@@ -4135,14 +4160,18 @@ fn collect_container_paths(
 }
 
 /// 取得树形视图缓存；输出文本或折叠态变化时重建（每帧最多解析一次）。
-fn tree_data(view: &JsonFormatterView, output_text: &str) -> Result<Rc<TreeCache>, ()> {
+fn tree_data(
+    view: &JsonFormatterView,
+    output_text: &gpui::SharedString,
+) -> Result<Rc<TreeCache>, ()> {
     let key = tree_cache_key(output_text, view.tree_touched, &view.collapsed);
     if let Some(cache) = view.tree_cache.borrow().as_ref()
         && cache.key == key
+        && std::ptr::eq(cache.output.as_ptr(), output_text.as_ptr())
     {
         return Ok(cache.clone());
     }
-    let value = json_ops::parse_smart(output_text).map_err(|_| ())?;
+    let value = json_ops::parse_smart(output_text.as_ref()).map_err(|_| ())?;
     let mut containers = Vec::new();
     collect_container_paths(&value, "$", 0, &mut containers);
     let all_paths: Vec<String> = containers.iter().map(|(path, _)| path.clone()).collect();
@@ -4163,6 +4192,7 @@ fn tree_data(view: &JsonFormatterView, output_text: &str) -> Result<Rc<TreeCache
     );
     let cache = Rc::new(TreeCache {
         key,
+        output: output_text.clone(),
         rows,
         all_paths,
         primitive,
@@ -4173,7 +4203,7 @@ fn tree_data(view: &JsonFormatterView, output_text: &str) -> Result<Rc<TreeCache
 
 /// 树形视图：工具栏（展开/收起全部 + 容器计数）+ 可折叠行。
 fn tree_body(
-    output_text: &str,
+    output_text: &gpui::SharedString,
     view: &JsonFormatterView,
     lang: Lang,
     cx: &Context<ToolView>,
@@ -4224,9 +4254,7 @@ fn tree_body(
         if row.hidden > 0 {
             list = list.child(
                 div()
-                    .id(gpui::SharedString::from(format!(
-                        "json-tree-hidden-{index}"
-                    )))
+                    .id(("json-tree-hidden", index))
                     .flex()
                     .items_center()
                     .h(px(22.))
@@ -4247,7 +4275,7 @@ fn tree_body(
         }
         let path = row.path.clone();
         let mut line = div()
-            .id(gpui::SharedString::from(format!("json-tree-row-{index}")))
+            .id(("json-tree-row", index))
             .flex()
             .items_center()
             .gap(px(4.))
@@ -4261,10 +4289,10 @@ fn tree_body(
             .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
                 if let Some(view) = this.json_formatter_mut() {
                     view.tree_touched = true;
-                    if view.collapsed.contains(&path) {
-                        view.collapsed.remove(&path);
+                    if view.collapsed.contains(path.as_ref()) {
+                        view.collapsed.remove(path.as_ref());
                     } else {
-                        view.collapsed.insert(path.clone());
+                        view.collapsed.insert(path.to_string());
                     }
                     cx.notify();
                 }
@@ -4312,7 +4340,7 @@ fn tree_body(
             let label = i18n::t(lang, label_key);
             let copy_value = tag.value.clone();
             let mut chip = div()
-                .id(gpui::SharedString::from(format!("json-tree-inferred-{index}")))
+                .id(("json-tree-inferred", index))
                 .role(gpui::Role::Button)
                 .aria_label(label)
                 .flex_shrink_0()
@@ -4331,7 +4359,7 @@ fn tree_body(
                 .hover(move |style| style.text_color(theme.foreground))
                 .on_click(cx.listener(move |_: &mut ToolView, _, _, cx| {
                     cx.stop_propagation();
-                    crate::ui::toast_bus::copy(copy_value.clone(), cx);
+                    crate::ui::toast_bus::copy(copy_value.to_string(), cx);
                 }));
             if tag.kind == InferredKind::Color
                 && let Some((rgb, alpha)) = parse_inferred_color(&tag.value)
@@ -4359,7 +4387,7 @@ fn tree_body(
         );
         line = line.child(
             div()
-                .id(gpui::SharedString::from(format!("json-tree-copy-path-{index}")))
+                .id(("json-tree-copy-path", index))
                 .role(gpui::Role::Button)
                 .aria_label(copy_path_label)
                 .flex_shrink_0()
@@ -4372,7 +4400,7 @@ fn tree_body(
                 .hover(move |style| style.bg(theme.accent))
                 .on_click(cx.listener(move |_: &mut ToolView, _, _, cx| {
                     cx.stop_propagation();
-                    crate::ui::toast_bus::copy(copy_path.clone(), cx);
+                    crate::ui::toast_bus::copy(copy_path.to_string(), cx);
                 }))
                 .child(
                     Icon::empty()
@@ -4384,7 +4412,7 @@ fn tree_body(
         let copy_value = row.raw.clone();
         line = line.child(
             div()
-                .id(gpui::SharedString::from(format!("json-tree-copy-value-{index}")))
+                .id(("json-tree-copy-value", index))
                 .role(gpui::Role::Button)
                 .aria_label(i18n::t(lang, "chrome.copy"))
                 .flex_shrink_0()
@@ -4397,7 +4425,7 @@ fn tree_body(
                 .hover(move |style| style.bg(theme.accent))
                 .on_click(cx.listener(move |_: &mut ToolView, _, _, cx| {
                     cx.stop_propagation();
-                    crate::ui::toast_bus::copy(copy_value.clone(), cx);
+                    crate::ui::toast_bus::copy(copy_value.to_string(), cx);
                 }))
                 .child(
                     Icon::empty()
