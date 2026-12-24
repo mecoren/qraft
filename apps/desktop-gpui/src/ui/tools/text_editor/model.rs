@@ -270,7 +270,8 @@ pub fn detect_language_from_content(content: &str) -> Option<&'static str> {
     None
 }
 
-/// 查找选项：大小写 / 全词 / 正则。
+/// 查找选项：大小写 / 全词 / 正则（仅测试模型查找助手时使用）。
+#[cfg(test)]
 #[derive(Debug, Clone, Copy)]
 pub struct FindOptions {
     pub case_sensitive: bool,
@@ -279,6 +280,7 @@ pub struct FindOptions {
 }
 
 /// 返回所有匹配的字节区间；正则在编译失败时返回 `Err(错误文案)`。
+#[cfg(test)]
 pub fn find_ranges(
     content: &str,
     needle: &str,
@@ -296,6 +298,7 @@ pub fn find_ranges(
 }
 
 /// 把指定区间替换为替换串（纯字面量）。
+#[cfg(test)]
 #[must_use]
 pub fn replace_ranges(content: &str, ranges: &[Range<usize>], replacement: &str) -> String {
     let mut out = String::with_capacity(content.len());
@@ -310,33 +313,6 @@ pub fn replace_ranges(content: &str, ranges: &[Range<usize>], replacement: &str)
     }
     out.push_str(&content[cursor..]);
     out
-}
-
-/// 用原始正则 pattern 替换全部匹配（支持 `$1/$name`）。
-#[must_use]
-pub fn regex_replace_all(content: &str, pattern: &regex::Regex, replacement: &str) -> String {
-    pattern.replace_all(content, replacement).into_owned()
-}
-
-/// 用原始正则 pattern 替换单个匹配区间（区间由 `find_ranges` 给出）。
-#[must_use]
-pub fn regex_replace_range(
-    content: &str,
-    pattern: &regex::Regex,
-    range: Range<usize>,
-    replacement: &str,
-) -> Option<String> {
-    let captures = pattern.captures_at(content, range.start)?;
-    if captures.get(0).map(|m| m.range()) != Some(range.clone()) {
-        return None;
-    }
-    let mut expanded = String::new();
-    captures.expand(replacement, &mut expanded);
-    let mut out = String::with_capacity(content.len() + expanded.len());
-    out.push_str(&content[..range.start]);
-    out.push_str(&expanded);
-    out.push_str(&content[range.end..]);
-    Some(out)
 }
 
 /// 从内容检测缩进方式（最多采样 1000 行）。
@@ -421,6 +397,7 @@ fn char_boundary(text: &str, offset: usize) -> usize {
     offset
 }
 
+#[cfg(test)]
 fn is_word_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
 }
@@ -428,6 +405,7 @@ fn is_word_char(ch: char) -> bool {
 ///
 /// 光标落在单词尾部时选左侧单词；落在非单词字符上时选中该字符。
 /// 与 Zed `SelectNext` 第一次按下时选当前词的语义一致。
+#[cfg(test)]
 #[must_use]
 pub fn word_range_at(text: &str, offset: usize) -> Range<usize> {
     let offset = char_boundary(text, offset);
@@ -463,6 +441,7 @@ pub fn word_range_at(text: &str, offset: usize) -> Range<usize> {
 ///
 /// `active` 是当前活动选区，用来避免重复选中同一处；返回值与活动选区
 /// 不重叠，交给 `add_selection` 追加为多光标。
+#[cfg(test)]
 #[must_use]
 pub fn next_occurrence(
     text: &str,
@@ -490,6 +469,7 @@ pub fn next_occurrence(
 }
 
 /// 全部匹配区间（非重叠），最多 `limit` 条。
+#[cfg(test)]
 #[must_use]
 pub fn occurrence_ranges(text: &str, needle: &str, limit: usize) -> Vec<Range<usize>> {
     if needle.is_empty() || limit == 0 {
@@ -525,6 +505,7 @@ pub fn line_block_range(text: &str, start: usize, end: usize) -> Range<usize> {
 ///
 /// 返回 `(被替换区间, 替换文本, 交换后光标在替换文本内的偏移)`。最后一行
 /// 没有换行时按“交换行内容”补一个换行，避免把两行粘成一行。
+#[cfg(test)]
 #[must_use]
 pub fn move_line_block(
     text: &str,

@@ -49,6 +49,7 @@ pub mod model;
 mod overlays;
 mod render;
 mod syntax;
+mod tabs;
 mod types;
 
 use std::cell::{Ref, RefCell};
@@ -56,6 +57,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{Hash as _, Hasher as _};
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::component::input::{FoldRange, Lsp, Rope, TabSize};
 use gpui::{
@@ -70,8 +72,9 @@ use qraft_editor::{
 };
 
 pub use command::{EditorCommand, command_for_keystroke};
-pub use find::FindSnapshot;
+pub use find::{FindLabels, FindSnapshot};
 pub use model::EditorModel;
+pub use tabs::EditorTab;
 pub use types::{
     InputEvent, InputEvent as CodeEditorEvent, IntoEditorPosition, Position, RangeDecoration,
     RangeDecorationCollection, RangeDecorationStyle, TextDecoration, TextDecorationCollection,
@@ -144,6 +147,13 @@ struct WrapCache {
     lines: Vec<(String, Vec<Range<usize>>)>,
 }
 
+/// 选区相同文本的其余命中高亮缓存（键：版本 + 主选区起止位置）。
+#[derive(Default)]
+pub(crate) struct SelectionHighlightCache {
+    key: Option<(u32, usize, usize, usize, usize)>,
+    ranges: Rc<Vec<Range<usize>>>,
+}
+
 /// 编辑器视图选项集合；对应 Monaco 的 `IEditorOptions` 常用子集。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EditorOptions {
@@ -154,6 +164,7 @@ pub struct EditorOptions {
     pub sticky_scroll: bool,
     pub scrollbars: bool,
     pub render_whitespace: bool,
+    pub selection_highlight: bool,
     pub single_line: bool,
     pub read_only: bool,
 }
@@ -168,6 +179,7 @@ impl Default for EditorOptions {
             sticky_scroll: false,
             scrollbars: true,
             render_whitespace: false,
+            selection_highlight: true,
             single_line: false,
             read_only: false,
         }
@@ -225,6 +237,9 @@ pub struct CodeEditorState {
     pub(crate) show_scrollbars: bool,
     /// 是否把空格/制表符显示为可见符号。
     pub(crate) render_whitespace: bool,
+    /// 是否自动高亮与当前选区相同的其余文本（Monaco `selectionHighlight`）。
+    pub(crate) selection_highlight: bool,
+    selection_highlights: RefCell<SelectionHighlightCache>,
     /// 正在后台分词的（版本、语言、缩进），避免重复调度。
     tokenize_inflight: Option<(u32, String, usize)>,
     /// 已同步到本视图的模型折叠代次。
@@ -288,6 +303,8 @@ impl CodeEditorState {
             sticky_scroll: false,
             show_scrollbars: true,
             render_whitespace: false,
+            selection_highlight: true,
+            selection_highlights: RefCell::new(SelectionHighlightCache::default()),
             tokenize_inflight: None,
             folding_generation,
             wrap_cache: RefCell::new(WrapCache::default()),
@@ -330,6 +347,12 @@ impl CodeEditorState {
         self
     }
 
+    /// 是否高亮与当前选区相同的其余文本。
+    pub const fn selection_highlight(mut self, show: bool) -> Self {
+        self.selection_highlight = show;
+        self
+    }
+
     /// 读取当前视图选项。
     #[must_use]
     pub const fn options(&self) -> EditorOptions {
@@ -341,6 +364,7 @@ impl CodeEditorState {
             sticky_scroll: self.sticky_scroll,
             scrollbars: self.show_scrollbars,
             render_whitespace: self.render_whitespace,
+            selection_highlight: self.selection_highlight,
             single_line: self.single_line,
             read_only: self.read_only,
         }
@@ -355,6 +379,7 @@ impl CodeEditorState {
         self.sticky_scroll = options.sticky_scroll;
         self.show_scrollbars = options.scrollbars;
         self.render_whitespace = options.render_whitespace;
+        self.selection_highlight = options.selection_highlight;
         self.single_line = options.single_line;
         self.read_only = options.read_only;
         if self.soft_wrap {
@@ -510,6 +535,17 @@ impl CodeEditorState {
             return;
         }
         self.edit_text(cx, TextModel::delete_forward);
+    }
+
+    /// 文档是否含有非常规行终止符（U+2028 / U+2029）。
+    #[must_use]
+    pub fn has_unusual_line_terminators(&self) -> bool {
+        self.model.borrow().text.has_unusual_line_terminators()
+    }
+
+    /// 删除全部非常规行终止符，作为一步可撤销编辑。
+    pub fn remove_unusual_line_terminators(&mut self, cx: &mut Context<Self>) -> bool {
+        self.model_op(cx, TextModel::remove_unusual_line_terminators)
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
@@ -1492,6 +1528,87 @@ impl CodeEditorState {
         changed
     }
 
+    /// 与当前选区相同的其余文本区间（字节范围，最多 999 条，与 rscode
+    /// selectionHighlighter 一致：仅单行选区、长度 ≤200、超大数据集跳过）。
+    pub(crate) fn selection_highlights(&self) -> Rc<Vec<Range<usize>>> {
+        if !self.selection_highlight || self.find.open || self.selections.len() != 1 {
+            return Rc::new(Vec::new());
+        }
+        let selection = self.primary_selection();
+        if selection.is_empty() || selection.start().line != selection.end().line {
+            return Rc::new(Vec::new());
+        }
+        let start = selection.start();
+        let end = selection.end();
+        let key = (
+            self.model.version(),
+            start.line,
+            start.column,
+            end.line,
+            end.column,
+        );
+        {
+            let cache = self.selection_highlights.borrow();
+            if cache.key == Some(key) {
+                return cache.ranges.clone();
+            }
+        }
+        let mut highlights = Vec::new();
+        {
+            let inner = self.model.borrow();
+            let document = inner.text.document();
+            if document.line_count() <= 300_000 {
+                let line = document.line(start.line);
+                let needle: String = line
+                    .chars()
+                    .skip(start.column)
+                    .take(end.column.saturating_sub(start.column))
+                    .collect();
+                if !needle.trim().is_empty() && needle.chars().count() <= 200 {
+                    let options = qraft_editor::FindOptions {
+                        case_sensitive: true,
+                        whole_word: false,
+                        regex: false,
+                    };
+                    if let Ok(matches) =
+                        qraft_editor::find_matches_limited(document, &needle, options, 1000)
+                    {
+                        let selected: Vec<Range<usize>> = self
+                            .selections
+                            .iter()
+                            .filter(|item| !item.is_empty())
+                            .map(|item| {
+                                document
+                                    .position_to_byte_with_eol(item.start(), qraft_editor::Eol::Lf)
+                                    ..document.position_to_byte_with_eol(
+                                        item.end(),
+                                        qraft_editor::Eol::Lf,
+                                    )
+                            })
+                            .collect();
+                        for found in matches {
+                            if selected.iter().any(|range| {
+                                range.start < found.byte_range.end
+                                    && found.byte_range.start < range.end
+                            }) {
+                                continue;
+                            }
+                            highlights.push(found.byte_range);
+                            if highlights.len() >= 999 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let ranges = Rc::new(highlights);
+        let mut cache = self.selection_highlights.borrow_mut();
+        cache.key = Some(key);
+        cache.ranges = ranges.clone();
+        ranges
+    }
+
     pub(crate) fn editable(&self) -> bool {
         !self.read_only && !self.disabled
     }
@@ -1507,6 +1624,7 @@ pub struct CodeEditor {
     readonly: bool,
     font_size: Option<Pixels>,
     theme: Option<EditorTheme>,
+    find_labels: Option<FindLabels>,
 }
 
 impl CodeEditor {
@@ -1518,6 +1636,7 @@ impl CodeEditor {
             readonly: false,
             font_size: None,
             theme: None,
+            find_labels: None,
         }
     }
 
@@ -1536,6 +1655,12 @@ impl CodeEditor {
     /// 覆盖编辑器外观（颜色 / 字体）；未设置的字段沿用全局主题。
     pub fn theme(mut self, theme: EditorTheme) -> Self {
         self.theme = Some(theme);
+        self
+    }
+
+    /// 渲染期覆盖内置查找/替换浮层文案（宿主本地化）；默认沿用状态上的文案。
+    pub fn find_labels(mut self, labels: FindLabels) -> Self {
+        self.find_labels = Some(labels);
         self
     }
 }
@@ -1561,6 +1686,7 @@ impl CodeEditor {
         bool,
         Option<Pixels>,
         Option<EditorTheme>,
+        Option<FindLabels>,
     ) {
         (
             self.state,
@@ -1568,6 +1694,7 @@ impl CodeEditor {
             self.readonly,
             self.font_size,
             self.theme,
+            self.find_labels,
         )
     }
 }
@@ -1759,6 +1886,171 @@ one"
     }
 
     #[gpui::test]
+    fn find_preserve_case_regex_and_single_replace(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let handle = cx.open_window(size(px(480.), px(320.)), move |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value("foo Foo FOO", window, cx);
+                state.open_find(true, cx);
+                state.set_find_query("foo", cx);
+                state.toggle_find_option(3, cx);
+                assert!(state.find_snapshot().preserve_case);
+                state.set_find_replacement("bar", cx);
+                state.replace_all_find(cx);
+                assert_eq!(state.value().as_ref(), "bar Bar BAR");
+
+                state.set_value("x1 y22", window, cx);
+                state.open_find(true, cx);
+                state.set_find_options(true, false, true, false, cx);
+                state.set_find_query(r"(?P<letter>[a-z])(?P<num>\d+)", cx);
+                state.set_find_replacement("${num}-\\U${letter}", cx);
+                assert_eq!(state.find_snapshot().match_count, 2);
+                state.replace_all_find(cx);
+                assert_eq!(state.value().as_ref(), "1-X 22-Y");
+
+                state.set_value("one one one", window, cx);
+                state.open_find(true, cx);
+                state.set_find_options(false, false, false, false, cx);
+                state.set_find_query("one", cx);
+                state.set_find_replacement("two", cx);
+                state.find_step(true, cx);
+                state.replace_current_find(cx);
+                assert_eq!(state.value().as_ref(), "two one one");
+                state.replace_all_find(cx);
+                assert_eq!(state.value().as_ref(), "two two two");
+
+                state.set_value("foo foo foo", window, cx);
+                state.set_selection_raw(
+                    Selection {
+                        anchor: ModelPosition::new(0, 4),
+                        head: ModelPosition::new(0, 7),
+                    },
+                    cx,
+                );
+                state.open_find(false, cx);
+                state.set_find_options(false, false, false, false, cx);
+                state.set_find_query("foo", cx);
+                assert_eq!(state.find_snapshot().match_count, 3);
+                state.toggle_find_in_selection(cx);
+                assert!(state.find_snapshot().in_selection);
+                assert_eq!(state.find_snapshot().match_count, 1);
+                state.set_find_replacement("bar", cx);
+                state.replace_all_find(cx);
+                assert_eq!(state.value().as_ref(), "foo bar foo");
+                state.toggle_find_in_selection(cx);
+                assert!(!state.find_snapshot().in_selection);
+
+                state.close_find(cx);
+                assert!(!state.find_snapshot().open);
+            });
+            *slot.borrow_mut() = Some(state.clone());
+            let view = cx.new(|_| EditorHost { state });
+            gpui::base::Root::new(view, window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let state = state_slot.borrow().clone().expect("state");
+        let _ = cx.update_window(any, |_, window, cx| {
+            state.update(cx, |state, cx| {
+                state.open_find(true, cx);
+                state.set_find_query("foo", cx);
+                state.set_find_replacement("bar", cx);
+                state.find.focus = super::find::FindFocus::Replacement;
+            });
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    #[gpui::test]
+    fn auto_close_surrounds_selection_and_deletes_pairs(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let window = cx.open_window(size(px(320.), px(200.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_language_name("rust", cx);
+                state.set_value("word", window, cx);
+                state.select_all(cx);
+                state.replace_text_in_range(None, "(", window, cx);
+                assert_eq!(state.value().as_ref(), "(word)");
+                assert_eq!(state.selected_text().as_ref(), "word");
+
+                state.set_value("a", window, cx);
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 0)), cx);
+                state.replace_text_in_range(None, "(", window, cx);
+                assert_eq!(state.value().as_ref(), "(a");
+
+                state.set_value("(\"\")", window, cx);
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 2)), cx);
+                assert!(super::input::try_delete_pair(state, cx));
+                assert_eq!(state.value().as_ref(), "()");
+
+                state.set_value("()", window, cx);
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 1)), cx);
+                assert!(super::input::try_delete_pair(state, cx));
+                assert_eq!(state.value().as_ref(), "");
+
+                state.set_value("", window, cx);
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 0)), cx);
+                state.replace_text_in_range(None, "(", window, cx);
+                assert_eq!(state.value().as_ref(), "()");
+                state.replace_text_in_range(None, "\"", window, cx);
+                assert_eq!(state.value().as_ref(), "(\"\")");
+                assert_eq!(state.cursor_position().character, 2);
+
+                state.set_value("foo bar foo baz foo", window, cx);
+                state.set_selection_raw(
+                    Selection {
+                        anchor: ModelPosition::new(0, 0),
+                        head: ModelPosition::new(0, 3),
+                    },
+                    cx,
+                );
+                assert_eq!(state.selection_highlights().as_slice(), &[8..11, 16..19]);
+                let options = EditorOptions {
+                    selection_highlight: false,
+                    ..state.options()
+                };
+                state.set_options(options, cx);
+                assert!(state.selection_highlights().is_empty());
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let _ = window;
+    }
+
+    #[gpui::test]
+    fn enter_between_brackets_indents_and_places_closing_brace(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let window = cx.open_window(size(px(320.), px(200.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_language_name("rust", cx);
+                state.set_value("fn f() {}", window, cx);
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 8)), cx);
+                super::input::insert_newline(state, false, cx);
+                assert_eq!(state.value().as_ref(), "fn f() {\n    \n}");
+                assert_eq!(state.primary_selection().head, ModelPosition::new(1, 4));
+
+                state.set_value("  if x {}", window, cx);
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 8)), cx);
+                super::input::insert_newline(state, false, cx);
+                assert_eq!(state.value().as_ref(), "  if x {\n      \n  }");
+                assert_eq!(state.primary_selection().head, ModelPosition::new(1, 6));
+
+                state.set_value("foo bar", window, cx);
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 3)), cx);
+                super::input::insert_newline(state, false, cx);
+                assert_eq!(state.value().as_ref(), "foo\n bar");
+                assert_eq!(state.primary_selection().head, ModelPosition::new(1, 0));
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let _ = window;
+    }
+
+    #[gpui::test]
     fn shared_model_syncs_views_and_snippet_selection(cx: &mut TestAppContext) {
         cx.update(gpui::init);
         let state_slot = Rc::new(RefCell::new(None));
@@ -1785,6 +2077,7 @@ one"
             // 自动闭合、闭括号跳过与 Alt 列选择。
             let extra = cx.new(|cx| CodeEditorState::new(window, cx));
             extra.update(cx, |state, cx| {
+                state.set_language_name("rust", cx);
                 state.replace_text_in_range(None, "(", window, cx);
                 assert_eq!(state.value().as_ref(), "()");
                 assert_eq!(state.cursor_position().character, 1);

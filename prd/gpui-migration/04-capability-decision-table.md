@@ -179,7 +179,7 @@ Tauri 现状：Monaco Editor（`apps/desktop-tauri/src/components/ui/code-editor
 | CAP-13 | Markdown 行内公式/本地图片 | `pulldown-cmark` 已保留 `InlineMath` run，用 RaTeX 栅格化；本地相对路径/`file://` 图片经 GPUI 图片管线加载，远程 URL 不联网并显示占位符。 |
 | CAP-10 | GPUI 发布形态 | **便携归档 + Windows 未签名 NSIS 安装器**；仍不提供代码签名与公证，二者不纳入双壳对齐目标。Windows 更新复用 Tauri `latest.json` + NSIS 验签链路；发布物料含 SBOM 与 SHA256SUMS。 |
 | CAP-11 | 双壳偏好 | `prefs.json` 与 `config.json.tool_prefs.shell_ui` 带 `updatedAt` / `source` 双向同步，最后写入者胜出。 |
-| CAP-UPSTREAM-01 | GPUI Kit 1.0 上游私有补丁缺口 | 升级到 `gpui-kit = =1.0.0`（官方 `gpui 0.3.0`）后，Argus 在 `gpui-pre 0.3.15` 上的三项私有补丁没有对应实现：① `hover_fills_in_place`（hover 原地改 scene quad，不重绘视图）→ 改为缓存 region 内通知重绘，窗口其他区域仍重放；② `paint_transform` / `LiveTransformValue`（布局与命中区保持终态、仅绘制期位移/缩放/透明）→ 浮层改淡入淡出、页面切换与工具卡上浮改相对定位偏移，图标缩放改尺寸；③ `set_content_zoom`（整窗内容缩放）→ 字号档位改根插件 rem 基准 + theme.font_size。视觉终态/功能仍可用，但动效路径与缩放范围与 Argus 不等价；若 Argus 升级或官方补齐 API 再迁移。空闲帧时钟不在缺口内：`vendor/gpui_platform_windows` 补丁实现 `frame_waker` / `schedule_frame`，vsync 线程仅在有需求时失效窗口。 | 
+| CAP-UPSTREAM-01 | GPUI Kit 上游私有补丁缺口 | 第 67 轮将 `gpui-kit = =1.1.0` 切换到 GPUI Fast 后端（`gpui-fast 0.1.24`，`Cargo.lock` 同时锁定官方 `gpui 0.3.0`，无 `gpui-pre`）。Argus 在 `gpui-pre 0.3.15` 上的三项私有补丁没有对应实现：① `hover_fills_in_place`（hover 原地改 scene quad，不重绘视图）→ 改为缓存 region 内通知重绘，窗口其他区域仍重放；② `paint_transform` / `LiveTransformValue`（布局与命中区保持终态、仅绘制期位移/缩放/透明）→ 浮层改淡入淡出、页面切换与工具卡上浮改相对定位偏移，图标缩放改尺寸；③ `set_content_zoom`（整窗内容缩放）→ 字号档位改根插件 rem 基准 + theme.font_size。视觉终态/功能仍可用，但动效路径与缩放范围与 Argus 不等价；若 Argus 升级或官方补齐 API 再迁移。原 `vendor/gpui_platform_windows` 按需帧补丁只作用于官方 `gpui 0.3.0` Windows 后端，GPUI Fast 后端起用后不再进入依赖图；`vendor/ratex-gpui` 已改接 `gpui-fast =0.1.24`。 | 
 
 ## 12. 2026-12-17 状态更新（编辑器显示项与 Markdown 工作区）
 

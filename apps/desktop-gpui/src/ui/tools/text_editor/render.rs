@@ -1,4 +1,5 @@
-//! 编辑器工作区渲染：左栏卡片、Tab 栏、面包屑、查找栏、状态栏、空态。
+//! 编辑器工作区渲染：左栏卡片、Tab 栏、面包屑、状态栏、空态；查找替换浮层由
+//! 编辑器组件内置绘制。
 
 #![allow(
     clippy::too_many_lines,
@@ -20,6 +21,7 @@ use gpui::{
 
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
+use qraft_editor_gpui::EditorTab as EditorTabView;
 
 use super::{BatchClose, TextEditorView, model, pickers};
 
@@ -168,20 +170,20 @@ pub(super) fn render(
         .on_action(cx.listener(
             |this: &mut ToolView,
              _: &crate::state::actions::EditorSelectNextOccurrence,
-             _window,
+             window,
              cx| {
                 if let Some(view) = this.text_editor_mut() {
-                    view.select_next_occurrence(cx);
+                    view.select_next_occurrence(window, cx);
                 }
             },
         ))
         .on_action(cx.listener(
             |this: &mut ToolView,
              _: &crate::state::actions::EditorSelectAllOccurrences,
-             _window,
+             window,
              cx| {
                 if let Some(view) = this.text_editor_mut() {
-                    view.select_all_occurrences(cx);
+                    view.select_all_occurrences(window, cx);
                 }
             },
         ))
@@ -745,7 +747,7 @@ fn folder_section(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> 
     )
 }
 
-/// 右侧主卡片：Tab 栏 + 面包屑 + 查找 + 编辑器 + 状态栏。
+/// 右侧主卡片：Tab 栏 + 面包屑 + 编辑器 + 状态栏。
 fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
     let theme = cx.theme();
     let body = if view.active_compare.is_some() {
@@ -777,12 +779,7 @@ fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEl
         .child(tabs_bar(view, lang, cx))
         .when(
             view.active_compare.is_none() && !view.active_tab().is_some_and(|tab| tab.is_large()),
-            |this| {
-                this.child(breadcrumb(view, cx))
-                    .when(view.find_visible, |this| {
-                        this.child(find_bar(view, lang, cx))
-                    })
-            },
+            |this| this.child(breadcrumb(view, cx)),
         )
         .when_some(external_banner(view, lang, cx), ParentElement::child)
         .when_some(view.error.as_ref(), |this, error| {
@@ -1102,8 +1099,19 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
         .items_center()
         .gap(px(1.))
         .overflow_x_scroll()
+        .track_scroll(&view.tabs_scroll)
         .px(px(1.));
     let order = view.display_order();
+    if let Some(active_tab) = view.active_tab() {
+        if view.tab_scroll_target.get() != Some(active_tab.id)
+            && let Some(position) = order.iter().position(|&index| index == view.active)
+        {
+            view.tabs_scroll.scroll_to_item(position);
+            view.tab_scroll_target.set(Some(active_tab.id));
+        }
+    } else if view.active_compare.is_none() {
+        view.tab_scroll_target.set(None);
+    }
     if order.is_empty() {
         scroll = scroll.child(
             div()
@@ -1118,34 +1126,36 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
         let active = index == view.active;
         let tab_id = tab.id;
         let entity = cx.entity();
-        let title = tab.title.clone();
-        let mut item = div()
-            .id(SharedString::from(format!("editor-tab-{}", tab.id)))
+        let mut item = EditorTabView::new(
+            format!("editor-tab-{}", tab.id),
+            tab.title.clone(),
+        )
+        .close_id(format!("editor-tab-close-{}", tab.id))
+        .icon(crate::ui::icon_path("file"))
+        .active(active)
+        .dirty(tab.dirty)
+        .pinned(tab.pinned)
+        .on_select(cx.listener(move |this: &mut ToolView, _, window, cx| {
+            if let Some(view) = this.text_editor_mut() {
+                view.select_tab(index, window, cx);
+            }
+        }))
+        .on_close(cx.listener(move |this: &mut ToolView, _, window, cx| {
+            if let Some(view) = this.text_editor_mut() {
+                view.request_close(tab_id, window, cx);
+            }
+        }))
+        .on_middle_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+            if let Some(view) = this.text_editor_mut() {
+                view.request_close(tab_id, window, cx);
+            }
+        }));
+        if tab.is_large() {
+            item = item.badge(i18n::t(lang, "tools.text_editor.large_badge").to_string());
+        }
+        let item = item
+            .render(cx)
             .test_support()
-            .relative()
-            .flex_shrink_0()
-            .h_full()
-            .min_w(px(96.))
-            .max_w(px(208.))
-            .flex()
-            .items_center()
-            .gap(px(5.))
-            .px(px(8.))
-            .text_size(gpui::rems(12.0 / 15.0))
-            .text_color(if active {
-                theme.foreground
-            } else {
-                theme.muted_foreground
-            })
-            .when(active, |this| this.bg(theme.popover))
-            .when(!active, |this| {
-                this.hover(move |style| style.bg(theme.accent))
-            })
-            .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
-                if let Some(view) = this.text_editor_mut() {
-                    view.select_tab(index, window, cx);
-                }
-            }))
             .on_drag(
                 TabDrag {
                     index,
@@ -1166,72 +1176,7 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
             )
             .context_menu(crate::ui::gated_context_menu(move |menu, _window, _cx| {
                 tab_context_menu(menu, entity.clone(), tab_id, index)
-            }))
-            .child(
-                Icon::empty()
-                    .path(crate::ui::icon_path(if tab.pinned {
-                        "pin"
-                    } else {
-                        "file"
-                    }))
-                    .size(px(12.))
-                    .text_color(if tab.pinned {
-                        theme.primary
-                    } else {
-                        theme.muted_foreground
-                    }),
-            )
-            .child(div().min_w_0().flex_1().truncate().child(title))
-            .when(tab.is_large(), |this| {
-                this.child(
-                    div()
-                        .flex_shrink_0()
-                        .rounded(px(6.))
-                        .bg(theme.accent)
-                        .px(px(4.))
-                        .text_size(gpui::rems(11.0 / 15.0))
-                        .child(i18n::t(lang, "tools.text_editor.large_badge")),
-                )
-            });
-        if tab.dirty {
-            item = item.child(
-                div()
-                    .flex_shrink_0()
-                    .size(px(6.))
-                    .rounded_full()
-                    .bg(theme.primary),
-            );
-        }
-        item = item.child(
-            div()
-                .id(SharedString::from(format!("editor-tab-close-{}", tab.id)))
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .justify_center()
-                .size(px(15.))
-                .rounded(px(6.))
-                .text_color(theme.muted_foreground)
-                .hover(move |style| style.bg(theme.danger).text_color(theme.danger_foreground))
-                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
-                    cx.stop_propagation();
-                    if let Some(view) = this.text_editor_mut() {
-                        view.request_close(tab_id, window, cx);
-                    }
-                }))
-                .child("×"),
-        );
-        if active {
-            item = item.child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(2.))
-                    .bg(theme.primary),
-            );
-        }
+            }));
         scroll = scroll.child(item);
     }
 
@@ -1239,89 +1184,40 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
         let id = pair.id;
         let active = view.active_compare == Some(id);
         let (left, right) = view.compare_titles(id);
-        scroll = scroll.child(
-            div()
-                .id(SharedString::from(format!("editor-compare-tab-{id}")))
-                .relative()
-                .flex_shrink_0()
-                .h_full()
-                .min_w(px(96.))
-                .max_w(px(208.))
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .px(px(8.))
-                .text_size(gpui::rems(12.0 / 15.0))
-                .text_color(if active {
-                    theme.foreground
-                } else {
-                    theme.muted_foreground
-                })
-                .when(active, |this| this.bg(theme.popover))
-                .when(!active, |this| {
-                    this.hover(move |style| style.bg(theme.accent))
-                })
-                .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.text_editor_mut() {
-                        view.activate_compare(id, cx);
-                    }
-                }))
-                .child(
-                    Icon::empty()
-                        .path(crate::ui::icon_path("git-compare-arrows"))
-                        .size(px(12.))
-                        .text_color(theme.muted_foreground),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .truncate()
-                        .child(format!("{left} ⟷ {right}")),
-                )
-                .child(
-                    div()
-                        .id(SharedString::from(format!("editor-compare-tab-close-{id}")))
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .justify_center()
-                        .size(px(15.))
-                        .rounded(px(6.))
-                        .text_color(theme.muted_foreground)
-                        .hover(move |style| {
-                            style.bg(theme.danger).text_color(theme.danger_foreground)
-                        })
-                        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
-                            cx.stop_propagation();
-                            if let Some(view) = this.text_editor_mut() {
-                                view.close_compare(id, cx);
-                            }
-                        }))
-                        .child("×"),
-                )
-                .when(active, |this| {
-                    this.child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(2.))
-                            .bg(theme.primary),
-                    )
-                }),
-        );
+        let item = EditorTabView::new(
+            format!("editor-compare-tab-{id}"),
+            format!("{left} ⟷ {right}"),
+        )
+        .close_id(format!("editor-compare-tab-close-{id}"))
+        .icon(crate::ui::icon_path("git-compare-arrows"))
+        .active(active)
+        .on_select(cx.listener(move |this: &mut ToolView, _, _, cx| {
+            if let Some(view) = this.text_editor_mut() {
+                view.activate_compare(id, cx);
+            }
+        }))
+        .on_close(cx.listener(move |this: &mut ToolView, _, _, cx| {
+            if let Some(view) = this.text_editor_mut() {
+                view.close_compare(id, cx);
+            }
+        }))
+        .on_middle_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+            if let Some(view) = this.text_editor_mut() {
+                view.close_compare(id, cx);
+            }
+        }))
+        .render(cx);
+        scroll = scroll.child(item);
     }
 
     let mut bar = div()
         .flex()
-        .h(px(28.))
+        .h(px(32.))
         .flex_shrink_0()
         .items_center()
         .border_b_1()
         .border_color(theme.border)
-        .bg(theme.background)
+        .bg(theme.secondary)
         .child(scroll);
     if !view.tabs.is_empty() || !view.compares.is_empty() {
         let entity = cx.entity();
@@ -1428,144 +1324,6 @@ fn breadcrumb(view: &TextEditorView, cx: &Context<ToolView>) -> AnyElement {
         );
     }
     crumb.into_any_element()
-}
-
-fn find_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
-    let theme = cx.theme();
-    let toggle = |id: &'static str,
-                  label: &'static str,
-                  active: bool,
-                  cx: &Context<ToolView>,
-                  action: fn(&mut TextEditorView, &mut Context<ToolView>)| {
-        let mut button = Button::new(id).small();
-        button = if active {
-            button.primary()
-        } else {
-            button.ghost()
-        };
-        button
-            .label(label)
-            .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
-                if let Some(view) = this.text_editor_mut() {
-                    action(view, cx);
-                }
-            }))
-    };
-    let mut bar = div()
-        .flex()
-        .flex_wrap()
-        .flex_shrink_0()
-        .items_center()
-        .gap(px(6.))
-        .border_b_1()
-        .border_color(theme.border)
-        .px(px(10.))
-        .py(px(4.))
-        .child(
-            gpui::component::input::Input::new(&view.find)
-                .small()
-                .w(px(200.)),
-        )
-        .child(toggle(
-            "editor-find-case",
-            "Aa",
-            view.find_case,
-            cx,
-            |view, cx| {
-                view.toggle_find_case(cx);
-            },
-        ))
-        .child(toggle(
-            "editor-find-word",
-            "W",
-            view.find_word,
-            cx,
-            |view, cx| {
-                view.toggle_find_word(cx);
-            },
-        ))
-        .child(toggle(
-            "editor-find-regex",
-            ".*",
-            view.find_regex,
-            cx,
-            |view, cx| {
-                view.toggle_find_regex(cx);
-            },
-        ));
-    if let Some(label) = view.find_label() {
-        bar = bar.child(
-            div()
-                .rounded(px(6.))
-                .bg(theme.accent)
-                .px(px(5.))
-                .py(px(1.))
-                .text_size(gpui::rems(12.0 / 15.0))
-                .child(label),
-        );
-    }
-    bar = bar
-        .child(
-            Button::new("editor-find-prev")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.text_editor.find_prev"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.text_editor_mut() {
-                        view.find_move(false, cx);
-                    }
-                })),
-        )
-        .child(
-            Button::new("editor-find-next")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.text_editor.find_next"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.text_editor_mut() {
-                        view.find_move(true, cx);
-                    }
-                })),
-        )
-        .child(
-            gpui::component::input::Input::new(&view.replace)
-                .small()
-                .w(px(180.)),
-        )
-        .child(
-            Button::new("editor-replace")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.text_editor.replace"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.text_editor_mut() {
-                        view.replace_current(window, cx);
-                    }
-                })),
-        )
-        .child(
-            Button::new("editor-replace-all")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.text_editor.replace_all"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.text_editor_mut() {
-                        view.replace_all_active(window, cx);
-                    }
-                })),
-        )
-        .child(
-            Button::new("editor-find-close")
-                .small()
-                .ghost()
-                .label("×")
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.text_editor_mut() {
-                        view.close_find(cx);
-                    }
-                })),
-        );
-    bar.into_any_element()
 }
 
 fn external_banner(

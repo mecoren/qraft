@@ -109,6 +109,17 @@ impl LanguageConfig {
             &[("{", "}"), ("(", ")"), ("[", "]")],
         );
         const HASH: Rule = (Some("#"), None, &[("{", "}"), ("(", ")"), ("[", "]")]);
+        if matches!(
+            id.to_ascii_lowercase().as_str(),
+            "text" | "plaintext" | "plain"
+        ) {
+            return Self {
+                id: id.to_string(),
+                line_comment: None,
+                block_comment: None,
+                bracket_pairs: Vec::new(),
+            };
+        }
         let (line, block, brackets): Rule = match id.to_ascii_lowercase().as_str() {
             "css" => (
                 None,
@@ -154,4 +165,23 @@ pub struct EditorConfig {
     pub language: LanguageConfig,
     pub indentation: Indentation,
     pub eol: Option<Eol>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_text_has_no_comment_or_bracket_rules() {
+        for id in ["text", "plaintext", "plain"] {
+            let config = LanguageConfig::for_id(id);
+            assert_eq!(config.id, id);
+            assert!(config.line_comment.is_none());
+            assert!(config.block_comment.is_none());
+            assert_eq!(config.bracket_pairs.len(), 0);
+        }
+        let rust = LanguageConfig::for_id("rust");
+        assert_eq!(rust.line_comment.as_deref(), Some("//"));
+        assert_eq!(rust.bracket_pairs.len(), 3);
+    }
 }

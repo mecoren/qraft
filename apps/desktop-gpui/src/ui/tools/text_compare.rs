@@ -2765,7 +2765,12 @@ fn render_rename_bar(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>)
             div()
                 .w(px(280.))
                 .h(px(28.))
-                .child(CodeEditor::new(input).h_full().w_full()),
+                .child(
+                    CodeEditor::new(input)
+                        .find_labels(config::current_editor_find_labels())
+                        .h_full()
+                        .w_full(),
+                ),
         )
         .child(
             Button::new("tc-rename-confirm")

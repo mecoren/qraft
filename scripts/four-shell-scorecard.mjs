@@ -477,9 +477,9 @@ const FRAMEWORK_DOCS = [
   },
   {
     shell: 'GPUI',
-    stack: 'gpui-kit 1.1.0 + 官方 gpui 0.3.0（`Cargo.lock` 锁定）；本地 `vendor/gpui_platform_windows` 按需帧补丁；Rust edition 2024',
+    stack: 'gpui-kit 1.1.0 + GPUI Fast 0.1.24（`Cargo.lock` 同时锁定官方 gpui 0.3.0、无 gpui-pre）；ratex-gpui 本地补丁改接 gpui-fast；Rust edition 2024',
     basis:
-      '官方 crate：<https://crates.io/crates/gpui/0.3.0>、<https://crates.io/crates/gpui-kit/1.1.0>（原生 GPU 绘制、无 WebView）。项目证据：`prd/gpui-migration/74-round61-verification.md`（2026-12-23 第 61 轮：`cargo test --locked` 683 passed ×2、`check-gpui-parity --release` 20/20、i18n 0 违规、能力台账 105 行 4.8%、release exe 71,057,920 B / zip 25,262,097 B / SBOM 1052 组件、`gpui-perf.ps1` 3 轮 external 265ms / firstFrame 271ms / RSS 77.1MB / 空闲 CPU 0%、UIA 65 节点 0 未命名、长会话 36 切换稳态 +3.3%）；本地 `vendor/gpui_platform_windows` 按需帧 + DirectWrite 单次字体集合补丁；7 套预设 + 5 档字号/字重。 第 62 轮见 `prd/gpui-migration/75-round62-verification.md`（684 tests ×2、启动 262ms、UIA 65/64/0、Base64 PDF 预览、长会话 +3.5%）；第 63 轮见 `prd/gpui-migration/76-round63-verification.md`（Markdown 预览 HTML 块内联编辑、686 tests ×2、能力台账 102/4/0 = 3.8%）；第 64 轮见 `prd/gpui-migration/77-round64-verification.md`（系统高对比 + IME 组合/提交、690 passed、Setup 18,302,127 B / 17.45MiB）。',
+      '官方 crate：<https://crates.io/crates/gpui/0.3.0>、<https://crates.io/crates/gpui-kit/1.1.0>、<https://crates.io/crates/gpui-fast/0.1.24>（原生 GPU 绘制、无 WebView）。项目证据：`prd/gpui-migration/74-round61-verification.md`（2026-12-23 第 61 轮：`cargo test --locked` 683 passed ×2、`check-gpui-parity --release` 20/20、i18n 0 违规、能力台账 105 行 4.8%、release exe 71,057,920 B / zip 25,262,097 B / SBOM 1052 组件、`gpui-perf.ps1` 3 轮 external 265ms / firstFrame 271ms / RSS 77.1MB / 空闲 CPU 0%、UIA 65 节点 0 未命名、长会话 36 切换稳态 +3.3%）；7 套预设 + 5 档字号/字重。 第 62 轮见 `prd/gpui-migration/75-round62-verification.md`（684 tests ×2、启动 262ms、UIA 65/64/0、Base64 PDF 预览、长会话 +3.5%）；第 63 轮见 `prd/gpui-migration/76-round63-verification.md`（Markdown 预览 HTML 块内联编辑、686 tests ×2、能力台账 102/4/0 = 3.8%）；第 64 轮见 `prd/gpui-migration/77-round64-verification.md`（系统高对比 + IME 组合/提交、690 passed、Setup 18,302,127 B / 17.45MiB）；第 67 轮见 `prd/gpui-migration/83-round67-verification.md`（切换 GPUI Fast 后端、可复用 qraft-editor 组件与统一 EditorTab）。',
   },
   {
     shell: 'Rune',

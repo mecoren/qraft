@@ -125,3 +125,5 @@
 | CAP-06 | video_to_gif | 非 Windows 平台视频转 GIF | 降级 | apps/desktop-gpui/src/ui/tools/video_to_gif.rs:644 | 依赖 Windows Media Foundation，非 Windows 返回明确错误 |
 | CAP-07 | office_editor | 工作表跨行合并单元格整块绘制 | 已实现 | apps/desktop-gpui/src/ui/tools/office_editor.rs:1683 | 跨行合并按 row_span×24 整块绘制并跳过覆盖格；跨列展宽保留 |
 | CAP-08 | markdown_editor | 富文本表格网格化编辑 | 已实现 | apps/desktop-gpui/src/ui/tools/markdown_editor.rs:3606 | 点击预览单元格弹出内联输入，回车经 markdown_ext::replace_table_cell 回写源码 |
+| TOOL-text_editor-004 | text_editor | 内置查找/替换浮层（历史/IME/选区内/保留大小写/正则捕获）与选区同词高亮、自动闭合 | 已实现 | apps/desktop-gpui/crates/qraft-editor-gpui/src/find.rs:278 | 组件内置可编辑查找替换浮层与替换模式解析；选区同词高亮缓存；自动闭合/包围/成对删除；宿主注入本地化文案 |
+| TOOL-text_editor-005 | text_editor | 可复用 EditorTab 标签组件（文本/Markdown/JSON/PDF/Office 共用） | 已实现 | apps/desktop-gpui/crates/qraft-editor-gpui/src/tabs.rs:1 | 统一激活/脏点/固定/关闭/中键/右键/拖拽语义与 rscode 连接式视觉，保留各工具 testid 与关闭确认 |

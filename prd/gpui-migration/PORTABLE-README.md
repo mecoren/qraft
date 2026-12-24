@@ -75,7 +75,7 @@ GPUI 壳的默认发布形态是**便携归档**（zip / tar.gz，解压即用�
 - 设置字段搜索命中会滚动并短暂高亮；工具内区块锚点仍只打开对应工具，不滚动到具体位置。
 - 「检查更新」在 Windows 安装版走静默安装；非 Windows 仅提示前往 Releases 手动下载；安装版文件关联由 NSIS 自动登记，便携版需在关于页手动注册/撤销。
 - 工具卡 hover 已实现 2px 上浮、阴影、左上光晕与图标 1.05 缩放；光晕用大模糊阴影近似 CSS `radial-gradient`。`backdrop-filter` 类背景模糊仍未实现（Windows 由 Mica 承担）。
-- 框架锁版 `gpui-kit 1.1.0`（官方 `gpui 0.3.0`，crates.io 最新版本）：`ratex-gpui` 与 `gpui_platform_windows` 使用本地补丁（后者按需帧唤醒，替代每 vsync 无条件重绘）；Argus 的其余私有 GPUI 补丁（hover 原地填充、绘制期 `LiveTransform`、content zoom）未迁移，按 `CAP-UPSTREAM-01` 以缓存 region 重绘、淡入淡出/相对偏移替代；7 套预设主题与 5 档字号/字重可用。
+- 框架锁版 `gpui-kit 1.1.0`（crates.io 最新版本），第 67 轮启用 GPUI Fast 后端（`gpui-fast 0.1.24`，`Cargo.lock` 同时锁定官方 `gpui 0.3.0`、无 `gpui-pre`）：`ratex-gpui` 使用本地补丁改接 `gpui-fast`；原官方 gpui 的 `gpui_platform_windows` 按需帧补丁已不在依赖图；Argus 的其余私有 GPUI 补丁（hover 原地填充、绘制期 `LiveTransform`、content zoom）未迁移，按 `CAP-UPSTREAM-01` 以缓存 region 重绘、淡入淡出/相对偏移替代；7 套预设主题与 5 档字号/字重可用。
 - Tooltip 与菜单的互斥仍受 gpui-kit 组件库限制；本次未 fork 上游，避免维护整份 5MB 源码。
 - 收藏/最近使用/调色板/字体存 `prefs.json`，并与 `config.json` 的 `tool_prefs.shell_ui` 带时间戳双向同步（最后写入者胜出）；`config.json`、`history.jsonl`、`.window-state.json` 共享。
 
