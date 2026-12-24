@@ -335,11 +335,7 @@ async fn run_tool(body: &Value) -> Result<Value, String> {
         .to_owned();
     let params = string_map(body.get("params"));
     let started = Instant::now();
-    let json_extended = id == "json_formatter"
-        && (params.get("sort_keys").is_some_and(|value| value == "true")
-            || params
-                .get("convert_to")
-                .is_some_and(|value| !value.trim().is_empty()));
+    let json_extended = id == "json_formatter";
     let result: Result<RunOutcome, String> = if id == "base64_codec" {
         run_base64(&input, &params).await
     } else if json_extended {
@@ -1201,6 +1197,17 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
             workspaces::save_markdown_ui(ui);
             Ok("{}".to_owned())
         }
+        "markdown.save_image" => {
+            let base64 = body_str(&body_value, "base64");
+            let ext = body_str(&body_value, "ext");
+            let name = workspaces::markdown_save_image(base64, ext)?;
+            Ok(json_string(&name))
+        }
+        "markdown.read_image" => {
+            let name = body_str(&body_value, "name");
+            let base64 = workspaces::markdown_read_image(name)?;
+            Ok(json_string(&base64))
+        }
         "prefs.load_tool" => {
             let key = body_str(&body_value, "key");
             Ok(match store::load_tool_pref(key) {
@@ -1399,6 +1406,20 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
             .await
             .map_err(|error| format!("JSON 查询中断: {error}"))??;
             Ok(output)
+        }
+        "json.repair" => {
+            let input = body_str(&body_value, "input").to_owned();
+            let result = blocking(move || handlers::json_repair(&input))
+                .await
+                .map_err(|error| format!("JSON 修复中断: {error}"))?;
+            Ok(result.to_string())
+        }
+        "json.diagnose" => {
+            let input = body_str(&body_value, "input").to_owned();
+            let result = blocking(move || handlers::json_diagnose(&input))
+                .await
+                .map_err(|error| format!("JSON 诊断中断: {error}"))?;
+            Ok(result.to_string())
         }
         "regex.live" => {
             let input: regex_lab::RegexLiveInput = serde_json::from_value(body_value)

@@ -440,6 +440,105 @@ pub fn markdown_html(title: &str, source: &str) -> String {
     crate::logic::markdown::to_html_document(title, &blocks)
 }
 
+/// 允许落盘的粘贴图片扩展名（与 Tauri `md_assets` 对齐）。
+const MD_ASSET_EXTS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+/// 单张粘贴图片上限（16MB，拒绝异常载荷）。
+const MD_ASSET_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// 粘贴图片资产目录：默认与 Tauri 同路径（`app_data_dir/markdown_assets`），
+/// 可用 `QRAFT_NSH_MD_ASSETS` 指向隔离目录。
+fn md_assets_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("QRAFT_NSH_MD_ASSETS")
+        && !dir.trim().is_empty()
+    {
+        return PathBuf::from(dir);
+    }
+    qraft_runtime::paths::data_dir().join("markdown_assets")
+}
+
+/// 校验资产文件名：仅 `[A-Za-z0-9._-]`、白名单扩展名、不含 `..`。
+pub fn is_valid_markdown_asset_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > 128 || name.contains("..") {
+        return false;
+    }
+    let ok_chars = name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    let ext = name
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    ok_chars && MD_ASSET_EXTS.contains(&ext.as_str())
+}
+
+/// 在 `dir` 下落盘一张 Base64 图片，返回生成的资产名（`img-<hex>.<ext>`）。
+fn write_markdown_asset(dir: &Path, base64: &str, ext: &str) -> Result<String, String> {
+    use base64::Engine as _;
+
+    let ext = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+    if !MD_ASSET_EXTS.contains(&ext.as_str()) {
+        return Err(format!("unsupported image ext: {ext}"));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(base64.trim())
+        .map_err(|error| format!("invalid base64: {error}"))?;
+    if bytes.is_empty() {
+        return Err("empty image".to_owned());
+    }
+    if bytes.len() > MD_ASSET_MAX_BYTES {
+        return Err("image too large (max 16MB)".to_owned());
+    }
+    std::fs::create_dir_all(dir).map_err(|error| format!("create assets dir: {error}"))?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let mut salt = 0u32;
+    loop {
+        let suffix = hash_str(&format!("{nanos}-{salt}-{}", bytes.len())) & 0xffff_ffff_ffff;
+        let name = format!("img-{suffix:012x}.{ext}");
+        let path = dir.join(&name);
+        if !path.exists() {
+            std::fs::write(&path, &bytes).map_err(|error| format!("write asset: {error}"))?;
+            return Ok(name);
+        }
+        salt = salt.wrapping_add(1);
+    }
+}
+
+/// 读取资产图片为 Base64（非法文件名 / 缺失文件返回可读错误）。
+fn read_markdown_asset(dir: &Path, name: &str) -> Result<String, String> {
+    use base64::Engine as _;
+
+    if !is_valid_markdown_asset_name(name) {
+        return Err(format!("invalid asset name: {name}"));
+    }
+    let path = dir.join(name);
+    if !path.is_file() {
+        return Err(format!("asset not found: {name}"));
+    }
+    let bytes = std::fs::read(&path).map_err(|error| format!("read asset: {error}"))?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+/// 保存一张粘贴 / 拖入的 Markdown 图片资产，返回 `mdasset:` 引用的资产名。
+///
+/// # Errors
+///
+/// 扩展名不在白名单、Base64 非法、超过 16MB 或写盘失败时返回可读错误。
+pub fn markdown_save_image(base64: &str, ext: &str) -> Result<String, String> {
+    write_markdown_asset(&md_assets_dir(), base64, ext)
+}
+
+/// 读取 Markdown 图片资产为 Base64。
+///
+/// # Errors
+///
+/// 资产名非法或文件不存在 / 读取失败时返回可读错误。
+pub fn markdown_read_image(name: &str) -> Result<String, String> {
+    read_markdown_asset(&md_assets_dir(), name)
+}
+
 /// 读取 Markdown 编辑器 UI 偏好（与 GPUI 同 key：`markdown_editor_ui_v1`）。
 pub fn load_markdown_ui() -> Value {
     let pref = crate::store::load_tool_pref("markdown_editor_ui_v1").unwrap_or_else(|| json!({}));
@@ -1512,6 +1611,26 @@ mod tests {
     fn session_tables_start_empty_of_foreign_ids() {
         let (pdfs, offices) = session_counts();
         assert!(pdfs < 1000 && offices < 1000);
+    }
+
+    #[test]
+    fn markdown_assets_roundtrip_and_reject_traversal() {
+        use base64::Engine as _;
+
+        let dir = tempfile::tempdir().expect("temp");
+        let bytes = [137u8, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3];
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let name = write_markdown_asset(dir.path(), &b64, ".PNG").expect("save");
+        assert!(name.starts_with("img-") && name.ends_with(".png"), "{name}");
+        assert!(is_valid_markdown_asset_name(&name));
+        assert_eq!(read_markdown_asset(dir.path(), &name).expect("read"), b64);
+
+        assert!(!is_valid_markdown_asset_name("../evil.png"));
+        assert!(!is_valid_markdown_asset_name("img-abc.exe"));
+        assert!(write_markdown_asset(dir.path(), &b64, "gif").is_err());
+        assert!(write_markdown_asset(dir.path(), "not base64!!!", "png").is_err());
+        assert!(read_markdown_asset(dir.path(), "../evil.png").is_err());
+        assert!(read_markdown_asset(dir.path(), "img-missing.png").is_err());
     }
 
     #[test]

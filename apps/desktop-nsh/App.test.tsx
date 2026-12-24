@@ -2,6 +2,7 @@ import { Qraft } from "qraft-native";
 import { expect, open, test } from "nsh/test";
 
 import { PALETTE_PRESETS } from "./src/palettes";
+import { resolveMarkdownAssets } from "./src/markdown-assets";
 import { applySyncedPrefs, shell } from "./src/state";
 import { contrastRatio, highContrastTokens, paletteTokens } from "./src/theme";
 import {
@@ -519,6 +520,44 @@ test("json query supports jsonpath and jmespath engines with filters and functio
   await app.waitUntil(() => (app.value("id:json-query-result") ?? "").includes("JMESPath"));
 });
 
+test("json formatter parses non-json formats, repairs with report and enriches tree", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await openPaletteTool(app, "JSON 格式化", "json_formatter");
+  await app.waitFor("id:json-input");
+
+  await app.clear("id:json-input");
+  await app.paste("id:json-input", { text: "a: 1\nb:\n  - x\n" });
+  await app.waitUntil(() => (app.value("id:json-output") ?? "").includes('"a": 1'), {
+    timeout: 10000,
+  });
+  expect(app.value("id:json-output")).toContain('"b"');
+
+  await app.clear("id:json-input");
+  await app.type("id:json-input", '{"a": 1 "b": 2}');
+  await app.waitFor("id:json-error");
+  await app.press("id:json-repair");
+  await app.waitFor("id:json-repair-report");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("已修复")), {
+    timeout: 10000,
+  });
+  await app.waitUntil(() => (app.value("id:json-output") ?? "").includes('"a": 1'));
+  expect(app.value("id:json-input")).toContain('"a": 1');
+
+  await app.clear("id:json-input");
+  await app.type("id:json-input", '{"a" 1}');
+  await app.waitFor("id:json-error-loc");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("缺少冒号")));
+
+  await app.clear("id:json-input");
+  await app.type("id:json-input", '{"url":"https://example.com","c":"#ff8800"}');
+  await app.waitUntil(() => (app.value("id:json-output") ?? "").includes("example.com"));
+  await app.press("id:json-view-tree");
+  await app.waitFor("id:json-tree");
+  await app.waitFor("id:json-tree-inferred-$.url");
+  await app.waitFor("id:json-tree-inferred-$.c");
+  expect(app.shows("id:json-tree-copy-$.url")).toBe(true);
+});
+
 test("regex quick reference inserts tokens and test cases are editable", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await openPaletteTool(app, "正则", "regex_tester");
@@ -793,6 +832,40 @@ test("markdown workspace format toolbar, front matter and rich copy work", async
   await app.waitUntil(() => app.texts().some((text) => text.includes("**")));
   await app.press("id:md-copy-rich");
   await app.waitUntil(() => app.texts().includes("已复制富文本"));
+});
+
+test("markdown pastes image files into local mdasset assets", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await openPaletteTool(app, "markdown", "markdown_editor");
+  await app.waitFor("id:markdown-source");
+  await app.clear("id:markdown-source");
+  await app.paste("id:markdown-source", {
+    files: [new URL("./assets/icon.png", import.meta.url).href],
+  });
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("mdasset:img-")),
+    { timeout: 15000 },
+  );
+  const name = /mdasset:(img-[A-Za-z0-9._-]+\.png)/.exec(app.texts().join("\n"))?.[1];
+  expect(Boolean(name)).toBe(true);
+
+  const base64 = JSON.parse(
+    await Qraft.request("markdown.read_image", JSON.stringify({ name })),
+  ) as string;
+  expect(base64.startsWith("iVBORw0KGgo")).toBe(true);
+
+  const ref = `![image](mdasset:${name})`;
+  const resolved = await resolveMarkdownAssets(ref);
+  expect(resolved.startsWith("![image](data:image/png;base64,iVBORw0KGgo")).toBe(true);
+  const html = await Qraft.request(
+    "markdown.html",
+    JSON.stringify({ title: "t", source: resolved }),
+  );
+  expect(html.includes("data:image/png;base64,iVBORw0KGgo")).toBe(true);
+
+  await app.press("id:md-mode-preview");
+  await app.waitFor("id:markdown-preview");
+  await app.waitUntil(() => !app.texts().some((text) => text.includes("mdasset:")));
 });
 
 test("pdf workspace supports lazy pages, click placement and close confirm", async () => {

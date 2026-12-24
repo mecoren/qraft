@@ -413,6 +413,8 @@ async function savePdfAs(id: number): Promise<void> {
 async function writePdfTo(id: number, path: string, closeAfter = false): Promise<void> {
   const tab = pdfState().tabs.find((item) => item.id === id);
   if (!tab) return;
+  const overlaySnapshot = tab.overlays;
+  const valuesSnapshot = tab.values;
   try {
     const result = await api.request<api.PdfSaveResult>("pdf.save", {
       tabId: id,
@@ -431,17 +433,21 @@ async function writePdfTo(id: number, path: string, closeAfter = false): Promise
         color: item.color,
       })),
     });
-    patchTab(id, () => ({
-      path,
-      title: api.fileTitle(path),
-      bytesLen: result.bytesLen,
-      pageCount: result.pageCount,
-      fields: result.fields,
-      values: result.values,
-      overlays: [],
-      modified: false,
-      currentPage: Math.min(tab.currentPage, Math.max(0, result.pageCount - 1)),
-    }));
+    patchTab(id, (current) => {
+      const sameOverlays = current.overlays === overlaySnapshot;
+      const sameValues = current.values === valuesSnapshot;
+      return {
+        path,
+        title: api.fileTitle(path),
+        bytesLen: result.bytesLen,
+        pageCount: result.pageCount,
+        fields: result.fields,
+        values: sameValues ? result.values : current.values,
+        overlays: sameOverlays ? [] : current.overlays,
+        modified: !(sameOverlays && sameValues),
+        currentPage: Math.min(tab.currentPage, Math.max(0, result.pageCount - 1)),
+      };
+    });
     renderRequests.clear();
     renderCache.set({});
     renderTick.set(renderTick() + 1);
