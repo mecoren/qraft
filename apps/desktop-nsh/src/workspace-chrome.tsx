@@ -291,7 +291,7 @@ function pinnedCount(tabs: TabItem[]): number {
 /** 工作区工具栏容器（40 px 高）。 */
 export function WorkspaceToolbar(props: { children?: JSX.Element | JSX.Element[] }) {
   return (
-    <View class="h-10 shrink-0 w-full flex-row items-center gap-1 px-3 border-b border-border">
+    <View class="min-h-10 shrink-0 w-full flex-row flex-wrap items-center gap-1 px-3 py-1 border-b border-border">
       {props.children}
     </View>
   );

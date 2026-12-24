@@ -3174,9 +3174,25 @@ function EditorSidebar() {
   const state = () => editorState();
   return (
     <View class="w-full h-full min-h-0 flex-col border-r border-border bg-card">
-      <View class="h-7 shrink-0 flex-row items-center justify-between border-b border-input px-1.5">
-        <Text class="text-[12px] font-medium text-muted-foreground">{t("打开的编辑器")}</Text>
+      <View class="h-7 shrink-0 flex-row items-center justify-between gap-1 border-b border-input px-1.5">
+        <Text class="min-w-0 flex-1 text-[12px] font-medium text-muted-foreground truncate">
+          {t("打开的编辑器")}
+        </Text>
         <Text class="text-[12px] text-muted-foreground">{String(state().docs.length)}</Text>
+        <ActionButton
+          icon="save"
+          accessibilityLabel={pick("全部保存", "Save all")}
+          onPress={shortcutEditorSaveAll}
+          testID="editor-save-all"
+          class="h-[22px] px-1"
+        />
+        <ActionButton
+          icon="x"
+          accessibilityLabel={pick("全部关闭", "Close all")}
+          onPress={shortcutEditorCloseAll}
+          testID="editor-close-all"
+          class="h-[22px] px-1"
+        />
       </View>
       <View class="h-7 shrink-0 w-full flex-row items-center gap-1 px-1.5 border-b border-input">
         <ActionButton
@@ -3191,21 +3207,6 @@ function EditorSidebar() {
           icon="diff"
           onPress={openTabCompare}
           testID="editor-compare-run"
-          class="h-[22px] px-1"
-        />
-        <View class="flex-1" />
-        <ActionButton
-          icon="save"
-          accessibilityLabel={pick("全部保存", "Save all")}
-          onPress={shortcutEditorSaveAll}
-          testID="editor-save-all"
-          class="h-[22px] px-1"
-        />
-        <ActionButton
-          icon="x"
-          accessibilityLabel={pick("全部关闭", "Close all")}
-          onPress={shortcutEditorCloseAll}
-          testID="editor-close-all"
           class="h-[22px] px-1"
         />
       </View>

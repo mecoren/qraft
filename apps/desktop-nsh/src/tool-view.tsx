@@ -248,7 +248,7 @@ function GenericToolbar(props: {
     return t("就绪");
   };
   return (
-    <View class="h-10 shrink-0 w-full flex-row items-center gap-2 px-3 border-b border-border">
+    <View class="min-h-10 shrink-0 w-full flex-row flex-wrap items-center gap-2 px-3 py-1 border-b border-border">
       <Btn
         variant="primary"
         onPress={() => void runTool(props.id)}
@@ -275,9 +275,9 @@ function GenericToolbar(props: {
           </Text>
         </View>
       ) : null}
-      <View class="flex-1" />
+      <View class="flex-1 min-w-[80px]" />
       <Text
-        class={`text-[12px] font-mono truncate ${
+        class={`min-w-0 max-w-full text-[12px] font-mono truncate ${
           props.session().error ? "text-destructive" : "text-muted-foreground"
         }`}
       >
