@@ -66,7 +66,8 @@ use std::rc::Rc;
 use gpui::component::input::{FoldRange, Lsp, Rope, TabSize};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Hsla, IntoElement,
-    Pixels, Point, RenderOnce, Size, StyleRefinement, Styled, Task, Window, px, size,
+    Pixels, Point, RenderOnce, Size, StyleRefinement, Styled, Subscription, Task, Window, px,
+    size,
 };
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionResponse, CompletionTriggerKind, Hover,
@@ -372,6 +373,10 @@ pub struct CodeEditorState {
     /// 不改变文本的光标移动历史（Ctrl+U）。
     pub(crate) cursor_history: CursorHistory,
     pub(crate) focus_handle: FocusHandle,
+    /// 编辑器是否聚焦；光标动画任务只在此状态运行。
+    cursor_blink_focused: bool,
+    /// 焦点订阅（失焦停闪烁、聚焦重启），随状态存活。
+    _focus_subscriptions: Vec<Subscription>,
     pub(crate) placeholder: gpui::SharedString,
     pub(crate) line_numbers: bool,
     pub(crate) soft_wrap: bool,
@@ -503,7 +508,7 @@ impl CodeEditorState {
 
     /// 绑定一个共享模型（Monaco 式多视图）。
     #[must_use]
-    pub fn from_model(model: EditorModel, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn from_model(model: EditorModel, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut folding = FoldingModel::default();
         let folding_generation;
         let seen_version;
@@ -517,11 +522,13 @@ impl CodeEditorState {
             seen_version = inner.text.version();
         }
         model.register_view(cx.weak_entity());
-        Self {
+        let mut state = Self {
             model,
             selections: vec![Selection::caret(ModelPosition::default())],
             cursor_history: CursorHistory::default(),
             focus_handle: cx.focus_handle(),
+            cursor_blink_focused: false,
+            _focus_subscriptions: Vec::new(),
             placeholder: gpui::SharedString::default(),
             line_numbers: true,
             soft_wrap: false,
@@ -606,7 +613,28 @@ impl CodeEditorState {
             folding_generation,
             wrap_cache: RefCell::new(WrapCache::default()),
             max_line_columns_cache: RefCell::new(None),
-        }
+        };
+        let focus_in = cx.on_focus_in(&state.focus_handle, window, |state, _window, cx| {
+            if !state.cursor_blink_focused {
+                state.cursor_blink_focused = true;
+                state.restart_cursor_blink(cx);
+                cx.notify();
+            }
+        });
+        let focus_out = cx.on_focus_out(
+            &state.focus_handle,
+            window,
+            |state, _event, _window, cx| {
+                if state.cursor_blink_focused {
+                    state.cursor_blink_focused = false;
+                    state.cursor_blink_task = None;
+                    state.cursor_blink_hidden = false;
+                    cx.notify();
+                }
+            },
+        );
+        state._focus_subscriptions = vec![focus_in, focus_out];
+        state
     }
 
     /// 返回底层共享模型句柄。
@@ -1733,6 +1761,15 @@ impl CodeEditorState {
     pub(crate) fn restart_cursor_blink(&mut self, cx: &mut Context<Self>) {
         self.cursor_blink_started = std::time::Instant::now();
         self.cursor_blink_hidden = false;
+        if !cursor_blink::should_animate_cursor(
+            self.cursor_blinking,
+            self.cursor_blink_focused,
+            self.read_only,
+            self.disabled,
+        ) {
+            self.cursor_blink_task = None;
+            return;
+        }
         let weak = cx.weak_entity();
         self.cursor_blink_task = match self.cursor_blinking {
             CursorBlinkStyle::Blink => Some(cx.spawn(async move |_, async_cx| {
@@ -1744,8 +1781,12 @@ impl CodeEditorState {
                     let keep = weak
                         .update(async_cx, |state, cx| {
                             if state.cursor_blinking != CursorBlinkStyle::Blink
-                                || state.read_only
-                                || state.disabled
+                                || !cursor_blink::should_animate_cursor(
+                                    state.cursor_blinking,
+                                    state.cursor_blink_focused,
+                                    state.read_only,
+                                    state.disabled,
+                                )
                             {
                                 return false;
                             }
@@ -1768,8 +1809,12 @@ impl CodeEditorState {
                     let keep = weak
                         .update(async_cx, |state, cx| {
                             if !state.cursor_blinking.is_animated()
-                                || state.read_only
-                                || state.disabled
+                                || !cursor_blink::should_animate_cursor(
+                                    state.cursor_blinking,
+                                    state.cursor_blink_focused,
+                                    state.read_only,
+                                    state.disabled,
+                                )
                             {
                                 return false;
                             }
