@@ -22,6 +22,7 @@ pub(crate) fn handle_key_down(
     let keystroke = &event.keystroke;
     let key = keystroke.key.as_str();
     let modifiers = keystroke.modifiers;
+    state.restart_cursor_blink(cx);
     let cmd = modifiers.control || modifiers.platform;
     let shift = modifiers.shift;
     let alt = modifiers.alt;
@@ -786,6 +787,7 @@ pub(crate) fn handle_mouse_down(
     cx: &mut Context<CodeEditorState>,
 ) {
     state.focus_handle.focus(window, cx);
+    state.restart_cursor_blink(cx);
     state.end_middle_scroll(cx);
     if state.find.open && state.find.input_focused {
         state.set_find_input_focused(false, cx);

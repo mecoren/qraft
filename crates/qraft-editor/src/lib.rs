@@ -40,6 +40,7 @@ pub mod column;
 pub mod comment_ops;
 pub mod comments;
 pub mod config;
+pub mod css_color;
 pub mod cursor;
 pub mod cursor_ops;
 pub mod cursor_undo;
@@ -89,6 +90,7 @@ pub use column::column_selections;
 pub use comment_ops::LineCommentKind;
 pub use comments::toggle_line_comments;
 pub use config::{EditorConfig, Eol, Indentation, IndentationRules, LanguageConfig};
+pub use css_color::{ColorDecorator, Rgba as CssColor, color_decorators, css_color};
 pub use cursor::{
     column_from_visible, delete_all_left_range, delete_all_right_range, delete_left_range,
     delete_right_range, left, line_end, line_start, normalize_indentation, right, shift_line_edit,
@@ -128,8 +130,8 @@ pub use search::{
     replace_all_with, replace_range,
 };
 pub use section_headers::{
-    MARK_SECTION_HEADER_REGEX, RegionMarkers, SectionHeader, find_section_headers,
-    fit_section_header, moved_section_headers,
+    MARK_SECTION_HEADER_REGEX, RegionMarkers, SectionHeader, enclosing_section_headers,
+    find_section_headers, fit_section_header, moved_section_headers,
 };
 pub use selection::{Position, Selection, normalize_selections};
 pub use smart_select::selection_ranges as smart_selection_ranges;
