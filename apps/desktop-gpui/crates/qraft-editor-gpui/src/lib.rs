@@ -73,8 +73,9 @@ use lsp_types::{
     HoverContents, MarkedString,
 };
 use qraft_editor::{
-    CursorHistory, FoldRange as ModelFoldRange, FoldingModel, InjectedText, InjectedTextSet,
-    Position as ModelPosition, Selection, SnippetSession, TextModel, WrappingIndent,
+    CursorHistory, DecorationType as RichDecorationType, FoldRange as ModelFoldRange, FoldingModel,
+    InjectedText, InjectedTextSet, Position as ModelPosition, Selection, SnippetSession,
+    TextDecoration as RichDecoration, TextModel, WrappingIndent, decorations_from_options,
     expand_snippet,
 };
 
@@ -452,6 +453,11 @@ pub struct CodeEditorState {
     pub(crate) cursor_blinking: CursorBlinkStyle,
     /// 是否绘制行内颜色字面量的色块装饰器。
     pub(crate) color_decorators: bool,
+    /// 富装饰类型定义（扩展 `createTextEditorDecorationType`）。
+    pub(crate) rich_decoration_types: BTreeMap<String, RichDecorationType>,
+    /// 富装饰实例（按类型 key 覆盖）。
+    pub(crate) rich_decorations: Vec<RichDecoration>,
+    next_decoration_order: usize,
     cursor_blink_started: std::time::Instant,
     cursor_blink_hidden: bool,
     cursor_blink_task: Option<Task<()>>,
@@ -579,6 +585,9 @@ impl CodeEditorState {
             cursor_style: CursorStyle::Line,
             cursor_blinking: CursorBlinkStyle::Blink,
             color_decorators: true,
+            rich_decoration_types: BTreeMap::new(),
+            rich_decorations: Vec::new(),
+            next_decoration_order: 0,
             cursor_blink_started: std::time::Instant::now(),
             cursor_blink_hidden: false,
             cursor_blink_task: None,
@@ -2511,6 +2520,49 @@ impl CodeEditorState {
             .collect()
     }
 
+    /// 注册或替换一个富装饰类型（选项为 rscode `IDecorationRenderOptions` JSON）。
+    pub fn define_decoration_type(
+        &mut self,
+        key: impl Into<String>,
+        options: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        let order = self.next_decoration_order;
+        self.next_decoration_order = self.next_decoration_order.saturating_add(1);
+        self.rich_decoration_types
+            .insert(key.into(), RichDecorationType::new(&options, order));
+        cx.notify();
+    }
+
+    /// 设置某个富装饰类型的实例范围（`IDecorationOptions` 数组，1 基行列）。
+    pub fn set_rich_decorations(
+        &mut self,
+        key: &str,
+        options: &serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        let mut decorations = decorations_from_options(key, options);
+        if let Some(kind) = self.rich_decoration_types.get(key) {
+            let style = kind.style(true);
+            for decoration in &mut decorations {
+                decoration.stickiness = kind.stickiness;
+                decoration.is_whole_line = style.is_whole_line;
+                decoration.hides_text = style.hides_text;
+            }
+        }
+        self.rich_decorations.retain(|existing| existing.key != key);
+        self.rich_decorations.extend(decorations);
+        cx.notify();
+    }
+
+    /// 清除某个富装饰类型的实例与类型定义。
+    pub fn clear_rich_decorations(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.rich_decorations
+            .retain(|decoration| decoration.key != key);
+        self.rich_decoration_types.remove(key);
+        cx.notify();
+    }
+
     // ============================================================
     // 装饰
     // ============================================================
@@ -4016,6 +4068,46 @@ world",
                 // 未知区间不会误折叠任何既有区间。
                 state.set_collapsed_folds(&[(9, 12)], cx);
                 assert_eq!(state.collapsed_folds().len(), 0);
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let _ = window;
+    }
+
+    #[gpui::test]
+    fn rich_decorations_define_set_and_clear(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let window = cx.open_window(size(px(420.), px(240.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.define_decoration_type(
+                    "blame",
+                    serde_json::json!({
+                        "isWholeLine": true,
+                        "backgroundColor": "#11223344",
+                        "after": { "contentText": " (main)" },
+                    }),
+                    cx,
+                );
+                state.set_rich_decorations(
+                    "blame",
+                    &serde_json::json!([{
+                        "range": {
+                            "startLineNumber": 1,
+                            "startColumn": 1,
+                            "endLineNumber": 1,
+                            "endColumn": 1
+                        },
+                        "renderOptions": { "after": { "contentText": " (main)" } }
+                    }]),
+                    cx,
+                );
+                assert_eq!(state.rich_decorations.len(), 1);
+                assert!(state.rich_decorations[0].is_whole_line);
+                assert_eq!(state.rich_decorations[0].start, ModelPosition::new(0, 0));
+                state.clear_rich_decorations("blame", cx);
+                assert_eq!(state.rich_decorations.len(), 0);
+                assert!(!state.rich_decoration_types.contains_key("blame"));
             });
             gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
         });

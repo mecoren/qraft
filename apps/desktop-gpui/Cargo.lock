@@ -6943,6 +6943,7 @@ dependencies = [
  "gpui-kit",
  "lsp-types",
  "qraft-editor",
+ "serde_json",
  "syntect",
 ]
 
