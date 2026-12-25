@@ -96,3 +96,9 @@
 
 - 渲染层新增 `diagnostic_line_severities`（把诊断的字节范围换算为逐行最严重级别，跨行展开上限 500 行），行号槽按级别显示 4px 色点（error/warning/info/hint）；`render_row` 对诊断覆盖行绘制 8% 透明度整行弱背景，保留既有行内下划线。
 - `qraft-editor-gpui` **42 passed / 1 ignored**；clippy/fmt 通过；提交 `4f67d296` → merge `7454aedd`。
+
+
+## 11. 后续补强：查找匹配多光标命令（2026-12-26）
+
+- `EditorCommand` 新增 `AddSelectionToPreviousFindMatch`、`MoveSelectionToNextFindMatch`、`MoveSelectionToPreviousFindMatch`、`SelectHighlights`；执行逻辑补齐反向查找回绕、把主选区移动到上/下一个匹配（空选区先扩为所在单词）、`SelectHighlights` 复用全选同词匹配。命令变体 109 → 113。
+- 新增 GPUI 用例 `find_match_multicursor_commands_add_previous_move_and_select_highlights`；`qraft-editor-gpui` **43 passed / 1 ignored**，`desktop-gpui` **714 passed**，fmt/clippy 通过；提交 `f504fd07` → merge `ad415001`。
