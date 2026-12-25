@@ -43,6 +43,114 @@ const diffSig = signal<CompareExtra | null>(null);
 const errorSig = signal<string | null>(null);
 const seqRef = { value: 0 };
 
+interface FallbackBlock {
+  index: number;
+  firstRow: number;
+  leftStart: number | null;
+  leftEnd: number | null;
+  rightStart: number | null;
+  rightEnd: number | null;
+  leftBefore: number;
+  rightBefore: number;
+}
+
+let fallbackBlockCache: {
+  rows: DiffRow[];
+  blocks: FallbackBlock[];
+  byRow: Map<number, FallbackBlock>;
+} | null = null;
+
+/** 把 ignoreCase 回退行按连续变更分组，供逐块替换与折叠复用（按 rows 引用缓存）。 */
+function fallbackBlocks(rows: DiffRow[]): {
+  blocks: FallbackBlock[];
+  byRow: Map<number, FallbackBlock>;
+} {
+  if (fallbackBlockCache && fallbackBlockCache.rows === rows) return fallbackBlockCache;
+  const blocks: FallbackBlock[] = [];
+  const byRow = new Map<number, FallbackBlock>();
+  let leftSeen = 0;
+  let rightSeen = 0;
+  let index = 0;
+  while (index < rows.length) {
+    const row = rows[index];
+    if (row.kind === "equal") {
+      leftSeen = row.leftNo ?? leftSeen;
+      rightSeen = row.rightNo ?? rightSeen;
+      index += 1;
+      continue;
+    }
+    const firstRow = index;
+    const leftBefore = leftSeen;
+    const rightBefore = rightSeen;
+    const leftNos: number[] = [];
+    const rightNos: number[] = [];
+    while (index < rows.length && rows[index].kind !== "equal") {
+      const current = rows[index];
+      if (current.leftNo !== null) {
+        leftNos.push(current.leftNo);
+        leftSeen = current.leftNo;
+      }
+      if (current.rightNo !== null) {
+        rightNos.push(current.rightNo);
+        rightSeen = current.rightNo;
+      }
+      index += 1;
+    }
+    const block: FallbackBlock = {
+      index: blocks.length,
+      firstRow,
+      leftStart: leftNos.length > 0 ? Math.min(...leftNos) : null,
+      leftEnd: leftNos.length > 0 ? Math.max(...leftNos) : null,
+      rightStart: rightNos.length > 0 ? Math.min(...rightNos) : null,
+      rightEnd: rightNos.length > 0 ? Math.max(...rightNos) : null,
+      leftBefore,
+      rightBefore,
+    };
+    blocks.push(block);
+    byRow.set(firstRow, block);
+  }
+  fallbackBlockCache = { rows, blocks, byRow };
+  return fallbackBlockCache;
+}
+
+function splitCompareLines(text: string): string[] {
+  return text === "" ? [] : text.split(/\r\n|\r|\n/);
+}
+
+/** 用一侧变更块覆盖对侧对应行区间（对侧为空区间时按块前锚点插入）。 */
+function applyFallbackBlock(useSide: "left" | "right", block: FallbackBlock): void {
+  const leftNow = leftSig();
+  const rightNow = rightSig();
+  const sourceText = useSide === "left" ? leftNow : rightNow;
+  const targetText = useSide === "left" ? rightNow : leftNow;
+  const sourceStart = useSide === "left" ? block.leftStart : block.rightStart;
+  const sourceEnd = useSide === "left" ? block.leftEnd : block.rightEnd;
+  const targetStart = useSide === "left" ? block.rightStart : block.leftStart;
+  const targetEnd = useSide === "left" ? block.rightEnd : block.leftEnd;
+  const targetBefore = useSide === "left" ? block.rightBefore : block.leftBefore;
+  const sourceLines =
+    sourceStart !== null && sourceEnd !== null
+      ? splitCompareLines(sourceText).slice(sourceStart - 1, sourceEnd)
+      : [];
+  const targetLines = splitCompareLines(targetText);
+  let nextLines: string[];
+  if (targetStart !== null && targetEnd !== null) {
+    nextLines = [
+      ...targetLines.slice(0, targetStart - 1),
+      ...sourceLines,
+      ...targetLines.slice(targetEnd),
+    ];
+  } else {
+    const at = Math.max(0, Math.min(targetBefore, targetLines.length));
+    nextLines = [...targetLines.slice(0, at), ...sourceLines, ...targetLines.slice(at)];
+  }
+  const eol = targetText.includes("\r\n") ? "\r\n" : "\n";
+  const nextTarget = nextLines.join(eol);
+  if (useSide === "left") setActiveCompareSides(leftNow, nextTarget);
+  else setActiveCompareSides(nextTarget, rightNow);
+  void runDiff();
+}
+
 interface CompareDoc {
   id: number;
   title: string;
@@ -554,6 +662,13 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
   const extra = () => diffSig();
   const stats = () => extra()?.stats;
   const rows = () => extra()?.rows ?? [];
+  const fallback = () => fallbackBlocks(rows());
+  const visibleFallbackRows = () => {
+    const all = rows();
+    const items = all.map((row, index) => ({ row, index }));
+    if (!ignoreCaseSig() || !foldSig() || fallback().blocks.length === 0) return items;
+    return items.filter((item) => item.row.kind !== "equal");
+  };
   const diffOld = () => {
     const text = leftSig();
     return ignoreEolSig() ? text.replace(/\r\n/g, "\n").replace(/\r/g, "\n") : text;
@@ -712,6 +827,12 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
           <Text class="text-[11px] text-foreground">{pick("交换", "Swap")}</Text>
         </Btn>
         <View class="flex-1" />
+        {toggle(
+          pick("折叠未变", "Fold unchanged"),
+          foldSig(),
+          () => foldSig.set(!foldSig()),
+          "compare-fold",
+        )}
         <If when={!ignoreCaseSig()}>
           {toggle(
             pick("并排", "Split"),
@@ -724,12 +845,6 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
             layoutSig() === "unified",
             () => layoutSig.set("unified"),
             "compare-layout-unified",
-          )}
-          {toggle(
-            pick("折叠未变", "Fold unchanged"),
-            foldSig(),
-            () => foldSig.set(!foldSig()),
-            "compare-fold",
           )}
           <Btn
             onPress={() => void diffRef.previousHunk()}
@@ -797,9 +912,13 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
           <If when={ignoreCaseSig()}>
             <Scroll class="flex-1 min-h-0 w-full" testID="compare-rows">
               <View class="w-full flex-col py-1">
-                <Each of={rows()} key={(row, index) => `${index}-${row.kind}-${row.leftNo ?? 0}-${row.rightNo ?? 0}`}>
-                  {(row) => {
-                    const current = row();
+                <Each
+                  of={visibleFallbackRows()}
+                  key={(item) => `${item.index}-${item.row.kind}-${item.row.leftNo ?? 0}-${item.row.rightNo ?? 0}`}
+                >
+                  {(item) => {
+                    const current = item().row;
+                    const block = fallback().byRow.get(item().index) ?? null;
                     const bg =
                       current.kind === "delete"
                         ? "bg-destructive/10"
@@ -822,6 +941,36 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
                         <Text class="flex-1 min-w-0 text-[12px] font-mono text-foreground">
                           {current.kind === "delete" ? current.left ?? "" : current.right ?? current.left ?? ""}
                         </Text>
+                        <If when={block !== null}>
+                          <View class="flex-row items-center gap-1 shrink-0">
+                            <Btn
+                              variant="action"
+                              onPress={() => {
+                                if (block) applyFallbackBlock("left", block);
+                              }}
+                              class="h-[22px] px-1.5"
+                              testID={`compare-use-left-${block?.index ?? 0}`}
+                              accessibilityLabel={pick("用左侧替换右侧", "Use left for right")}
+                            >
+                              <Text class="text-[11px] text-muted-foreground">
+                                {pick("← 用左侧", "← Use left")}
+                              </Text>
+                            </Btn>
+                            <Btn
+                              variant="action"
+                              onPress={() => {
+                                if (block) applyFallbackBlock("right", block);
+                              }}
+                              class="h-[22px] px-1.5"
+                              testID={`compare-use-right-${block?.index ?? 0}`}
+                              accessibilityLabel={pick("用右侧替换左侧", "Use right for left")}
+                            >
+                              <Text class="text-[11px] text-muted-foreground">
+                                {pick("用右侧 →", "Use right →")}
+                              </Text>
+                            </Btn>
+                          </View>
+                        </If>
                       </View>
                     );
                   }}

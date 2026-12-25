@@ -949,6 +949,30 @@ test("markdown pastes image files into local mdasset assets", async () => {
   );
 });
 
+test("editor markdown preview renders mermaid and strips front matter", async () => {
+  await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
+  const app = await open("./App.tsx", DESKTOP);
+  await app.press("id:sidebar-tool-text_editor");
+  await app.waitFor("id:editor-workspace");
+  await app.clear("id:editor-workspace");
+  await app.paste("id:editor-workspace", {
+    text: "---\ntitle: Hidden\n---\n\n# Preview Title\n\n```mermaid\ngraph TD\n  A --> B\n```\n",
+  });
+  await app.waitFor("id:editor-md-preview");
+  await app.press("id:editor-md-preview");
+  await app.waitFor("id:editor-md-preview-pane");
+  await app.waitFor("id:editor-md-preview-content");
+  await app.waitUntil(() =>
+    app.texts("id:editor-md-preview-content").some((text) => text.includes("Preview Title")),
+  );
+  await app.waitUntil(
+    () => !app.texts("id:editor-md-preview-content").join("\n").includes("graph TD"),
+    { timeout: 15000 },
+  );
+  expect(app.texts("id:editor-md-preview-content").join("\n").includes("title: Hidden")).toBe(false);
+  await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
+});
+
 test("pdf workspace supports lazy pages, click placement and close confirm", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await app.dropFiles("id:app-root", [fixtureUrl("sample.pdf")]);
@@ -1346,6 +1370,28 @@ test("text compare uses DiffView with layout and hunk controls", async () => {
   await app.waitFor("id:compare-rows");
   await app.press("id:compare-opt-case");
   await app.waitFor("id:compare-diffview");
+});
+
+test("text compare ignore-case fallback supports block actions and folding", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await openPaletteTool(app, "文本比较", "text_compare");
+  await app.waitFor("id:compare-input-left");
+  await app.type("id:compare-input-left", "Alpha\nkeep\nbeta");
+  await app.type("id:compare-input-right", "alpha\nkeep\ngamma");
+  await app.press("id:compare-opt-case");
+  await app.waitFor("id:compare-rows");
+  await app.waitUntil(() => app.texts("id:compare-rows").some((text) => text.includes("keep")));
+  await app.press("id:compare-fold");
+  await app.waitUntil(() => !app.texts("id:compare-rows").some((text) => text.includes("keep")));
+  await app.press("id:compare-fold");
+  await app.waitFor("id:compare-use-left-0");
+  await app.press("id:compare-use-left-0");
+  await app.waitUntil(() => (app.value("id:compare-input-right") ?? "").includes("beta"));
+  await app.clear("id:compare-input-right");
+  await app.type("id:compare-input-right", "alpha\nkeep\nomega");
+  await app.waitFor("id:compare-use-right-0");
+  await app.press("id:compare-use-right-0");
+  await app.waitUntil(() => (app.value("id:compare-input-left") ?? "").includes("omega"));
 });
 
 test("markdown wysiwyg mode edits rich text and syncs markdown", async () => {
