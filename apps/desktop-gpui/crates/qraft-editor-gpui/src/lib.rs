@@ -103,6 +103,19 @@ pub struct EditorTheme {
     pub danger: Option<Hsla>,
 }
 
+/// 按文档版本缓存的缩进层级（避免每帧全量扫描所有行）。
+struct IndentGuidesCache {
+    version: u32,
+    tab_size: usize,
+    indent_size: usize,
+    levels: Rc<Vec<usize>>,
+}
+
+/// 括号匹配缓存项：(版本, 行, 列, 语言签名, 结果)。
+type BracketMatchCache = (u32, usize, usize, u64, Option<qraft_editor::BracketMatch>);
+/// 吸顶作用域回退缓存项：(版本, 顶部行, tab 宽, 头部行)。
+type StickyFallbackCache = (u32, usize, usize, Vec<usize>);
+
 /// 视图渲染所需的布局度量；由渲染层在 prepaint 阶段写回。
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct EditorFrame {
@@ -442,6 +455,12 @@ pub struct CodeEditorState {
     pub(crate) section_headers_cache: RefCell<Option<(u32, Rc<Vec<qraft_editor::SectionHeader>>)>>,
     /// 按文档版本缓存的 minimap 采样行。
     pub(crate) minimap_cache: RefCell<Option<(u32, usize, Vec<overlays::MinimapRow>)>>,
+    /// 缩进参考线层级缓存（版本 / tab / 缩进步长）。
+    indent_guides_cache: RefCell<Option<IndentGuidesCache>>,
+    /// 括号匹配缓存：(版本, 行, 列, 语言签名) → 匹配结果。
+    bracket_match_cache: RefCell<Option<BracketMatchCache>>,
+    /// 无区块标题时吸顶作用域的缩进回退缓存：(版本, 顶部行, tab 宽) → 头部行。
+    sticky_fallback_cache: RefCell<Option<StickyFallbackCache>>,
     pub(crate) rounded_selection: bool,
     pub(crate) highlight_active_indent_guide: bool,
     pub(crate) line_height_ratio: f32,
@@ -559,6 +578,9 @@ impl CodeEditorState {
             cursor_blink_task: None,
             section_headers_cache: RefCell::new(None),
             minimap_cache: RefCell::new(None),
+            indent_guides_cache: RefCell::new(None),
+            bracket_match_cache: RefCell::new(None),
+            sticky_fallback_cache: RefCell::new(None),
             rounded_selection: true,
             highlight_active_indent_guide: true,
             line_height_ratio: 1.5,
@@ -1584,6 +1606,101 @@ impl CodeEditorState {
     pub fn set_color_decorators(&mut self, show: bool, cx: &mut Context<Self>) {
         self.color_decorators = show;
         cx.notify();
+    }
+
+    /// 当前文档版本对应的缩进层级与缩进步长（按版本缓存，避免每帧全量扫描）。
+    pub(crate) fn indent_levels(&self) -> (Rc<Vec<usize>>, usize) {
+        let (version, tab_size, indent_size) = {
+            let model = self.model.borrow();
+            let document = model.text.document();
+            (
+                model.text.version(),
+                document.indentation.tab_size,
+                document.indentation.indent_size(),
+            )
+        };
+        if let Some(cache) = &*self.indent_guides_cache.borrow()
+            && cache.version == version
+            && cache.tab_size == tab_size
+            && cache.indent_size == indent_size
+        {
+            return (cache.levels.clone(), cache.indent_size);
+        }
+        let levels = {
+            let model = self.model.borrow();
+            let document = model.text.document();
+            Rc::new(qraft_editor::indent_guides(
+                document.lines(),
+                document.indentation.tab_size,
+                document.indentation.indent_size(),
+                false,
+            ))
+        };
+        *self.indent_guides_cache.borrow_mut() = Some(IndentGuidesCache {
+            version,
+            tab_size,
+            indent_size,
+            levels: levels.clone(),
+        });
+        (levels, indent_size)
+    }
+
+    /// 主光标处的括号匹配（按版本与光标位置缓存）。
+    pub(crate) fn bracket_match(&self) -> Option<qraft_editor::BracketMatch> {
+        let (version, head, language_hash) = {
+            let inner = self.model.borrow();
+            let head = self.primary_selection().head;
+            let mut hasher = DefaultHasher::new();
+            inner.language.hash(&mut hasher);
+            inner
+                .text
+                .document()
+                .language
+                .bracket_pairs
+                .len()
+                .hash(&mut hasher);
+            (inner.text.version(), head, hasher.finish())
+        };
+        if let Some((cached_version, line, column, cached_language, result)) =
+            &*self.bracket_match_cache.borrow()
+            && *cached_version == version
+            && *line == head.line
+            && *column == head.column
+            && *cached_language == language_hash
+        {
+            return *result;
+        }
+        let result = {
+            let inner = self.model.borrow();
+            let document = inner.text.document();
+            qraft_editor::matching_bracket(document, head, &document.language.bracket_pairs)
+        };
+        *self.bracket_match_cache.borrow_mut() =
+            Some((version, head.line, head.column, language_hash, result));
+        result
+    }
+
+    /// 无区块标题时按缩进回退的吸顶作用域头部（按版本与顶部行缓存）。
+    pub(crate) fn sticky_scope_headers(&self, top_line: usize) -> Vec<usize> {
+        let (version, tab_size) = {
+            let model = self.model.borrow();
+            (model.text.version(), model.tab_size)
+        };
+        if let Some((cached_version, cached_top, cached_tab, headers)) =
+            &*self.sticky_fallback_cache.borrow()
+            && *cached_version == version
+            && *cached_top == top_line
+            && *cached_tab == tab_size
+        {
+            return headers.clone();
+        }
+        let headers = {
+            let model = self.model.borrow();
+            qraft_editor::sticky_scope_headers(model.text.document().lines(), top_line, 3)
+        };
+        *self.sticky_fallback_cache.borrow_mut() =
+            Some((version, top_line, tab_size, headers.clone()));
+        headers
     }
 
     /// 当前文档版本对应的区块标题（`#region` / `MARK:`），按版本缓存。
@@ -3742,5 +3859,40 @@ world",
             });
             gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
         });
+    }
+
+    #[gpui::test]
+    fn render_caches_reuse_until_version_or_cursor_changes(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let window = cx.open_window(size(px(420.), px(240.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_language_name("rust", cx);
+                state.set_value(
+                    "// #region Demo\nfn main() {\n    let x = (1 + 2);\n}\n// #endregion\n",
+                    window,
+                    cx,
+                );
+                state.set_selection_raw(Selection::caret(ModelPosition::new(2, 12)), cx);
+                let (levels, size) = state.indent_levels();
+                let (cached, cached_size) = state.indent_levels();
+                assert!(Rc::ptr_eq(&levels, &cached));
+                assert_eq!(size, cached_size);
+                let headers = state.section_headers();
+                let cached_headers = state.section_headers();
+                assert!(Rc::ptr_eq(&headers, &cached_headers));
+                let pair = state.bracket_match().expect("matching bracket");
+                assert_eq!(pair.open.line, 2);
+                state.set_selection_raw(Selection::caret(ModelPosition::new(2, 14)), cx);
+                assert_eq!(state.bracket_match(), None);
+                state.insert_text("a", cx);
+                let (after_edit, _) = state.indent_levels();
+                assert!(!Rc::ptr_eq(&levels, &after_edit));
+                let headers_after_edit = state.section_headers();
+                assert!(!Rc::ptr_eq(&headers, &headers_after_edit));
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let _ = window;
     }
 }

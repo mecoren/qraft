@@ -110,7 +110,8 @@ pub(crate) fn render_sticky_scroll(
             3,
         );
         let texts: Vec<String> = if scoped.is_empty() {
-            qraft_editor::sticky_scope_headers(lines, top_model_line, 3)
+            state
+                .sticky_scope_headers(top_model_line)
                 .into_iter()
                 .filter_map(|line| {
                     lines
