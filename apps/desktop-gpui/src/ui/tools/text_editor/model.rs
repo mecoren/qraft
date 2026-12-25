@@ -914,6 +914,23 @@ pub struct WorkspaceFile {
     pub sidebar_width: f32,
 }
 
+/// 重启后恢复的编辑器视图状态（游标与滚动位置）。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceViewState {
+    #[serde(default)]
+    pub anchor_line: u32,
+    #[serde(default)]
+    pub anchor_column: u32,
+    #[serde(default)]
+    pub head_line: u32,
+    #[serde(default)]
+    pub head_column: u32,
+    /// 纵向滚动偏移（向下为正）。
+    #[serde(default)]
+    pub scroll_top: f64,
+}
+
 /// 工作区里的单个 Tab（草稿最多 200k 字符）。
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -943,6 +960,9 @@ pub struct WorkspaceTab {
     pub encoding: Option<String>,
     #[serde(default)]
     pub large_file: bool,
+    /// 游标与滚动位置（旧 workspace 文件缺省）。
+    #[serde(default)]
+    pub view_state: Option<WorkspaceViewState>,
 }
 
 /// 文件大小展示（与 Tauri `formatBytes` 同口径）。
@@ -1294,6 +1314,44 @@ pub fn bracket_color_spans(text: &str) -> Vec<BracketSpan> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_view_state_roundtrips_and_old_files_default_none() {
+        let old: WorkspaceFile = serde_json::from_str(
+            r#"{"tabs":[{"draft":"x"}],"active":0,"folders":[],"expandedDirs":[]}"#,
+        )
+        .expect("old workspace json");
+        assert_eq!(old.tabs.len(), 1);
+        assert!(old.tabs[0].view_state.is_none());
+
+        let state = WorkspaceFile {
+            tabs: vec![WorkspaceTab {
+                draft: "abc".to_string(),
+                view_state: Some(WorkspaceViewState {
+                    anchor_line: 1,
+                    anchor_column: 2,
+                    head_line: 3,
+                    head_column: 4,
+                    scroll_top: 120.5,
+                }),
+                ..WorkspaceTab::default()
+            }],
+            ..WorkspaceFile::default()
+        };
+        let json = serde_json::to_string(&state).expect("serialize");
+        let parsed: WorkspaceFile = serde_json::from_str(&json).expect("parse");
+        let view = parsed.tabs[0].view_state.expect("view state");
+        assert_eq!(
+            (
+                view.anchor_line,
+                view.anchor_column,
+                view.head_line,
+                view.head_column,
+                view.scroll_top
+            ),
+            (1, 2, 3, 4, 120.5)
+        );
+    }
 
     #[test]
     fn languages_infer_by_extension_and_filename() {

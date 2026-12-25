@@ -18,7 +18,10 @@ use qraft_editor::{Position as ModelPosition, Selection, TokenKind};
 
 use super::model::{expand_tabs, visible_column};
 use super::types::RangeDecorationStyle;
-use super::{CodeEditor, CodeEditorState, EditorFrame, WrapRow, input};
+use super::{
+    CodeEditor, CodeEditorState, CursorStyle, DiagnosticSeverity, EditorFrame, WhitespaceMode,
+    WrapRow, input,
+};
 
 /// 渲染入口。
 pub(crate) fn render_editor(
@@ -67,8 +70,11 @@ pub(crate) fn render_editor(
             theme.danger = value;
         }
     }
-    let font_size = font_size_override.unwrap_or(theme.mono_font_size);
-    let line_height = px(f32::from(font_size) * 1.5);
+    let base_font_size = font_size_override.unwrap_or(theme.mono_font_size);
+    let zoom = state_entity.read(cx).zoom_multiplier();
+    let font_size = px(f32::from(base_font_size) * zoom);
+    let line_height_ratio = state_entity.read(cx).line_height_ratio.max(0.5);
+    let line_height = px(f32::from(font_size) * line_height_ratio);
     let char_width = measure_char_width(window, &theme, font_size);
     let focus_handle = state_entity.read(cx).focus_handle.clone();
     let (
@@ -142,6 +148,7 @@ pub(crate) fn render_editor(
                     start_col: 0,
                     end_col: usize::MAX,
                     first: true,
+                    indent_cols: 0,
                 })
                 .collect()
         }
@@ -153,14 +160,31 @@ pub(crate) fn render_editor(
         let document = inner.text.document();
         qraft_editor::matching_bracket(document, head, &document.language.bracket_pairs)
     };
-    let overlays = prepare_overlays(&state_entity, cx, &row_specs, theme.primary);
+    let active_indent = {
+        let state = state_entity.read(cx);
+        let model = state.model.borrow();
+        let document = model.text.document();
+        let indentation = document.indentation;
+        let levels = qraft_editor::indent_guides(
+            document.lines(),
+            indentation.tab_size,
+            indentation.indent_size(),
+            false,
+        );
+        qraft_editor::active_indent_guide(&levels, state.primary_selection().head.line)
+    };
+    let overlays = prepare_overlays(&state_entity, cx, &row_specs, &theme);
     let no_prepared: &[PreparedRange] = &[];
 
     let focused = focus_handle.is_focused(window);
     let mut rows = Vec::with_capacity(row_specs.len());
     for (offset, row) in row_specs.iter().enumerate() {
         let view_line = first_row + offset;
-        let y = px(view_line as f32 * f32::from(line_height) - f32::from(scroll_top));
+        let zone_offset = state_entity
+            .read(cx)
+            .view_zones
+            .offset_before_line(row.model_line);
+        let y = px(view_line as f32 * f32::from(line_height) + zone_offset - f32::from(scroll_top));
         rows.push(render_row(
             &state_entity,
             cx,
@@ -173,6 +197,7 @@ pub(crate) fn render_editor(
             &theme,
             indent_guides,
             bracket_pair,
+            active_indent.clone(),
             RowOverlaysRef {
                 decorations: overlays
                     .decorations
@@ -192,6 +217,10 @@ pub(crate) fn render_editor(
                     .map_or(no_prepared, Vec::as_slice),
                 text_decorations: overlays
                     .text_decorations
+                    .get(&row.model_line)
+                    .map_or(&[], Vec::as_slice),
+                diagnostics: overlays
+                    .diagnostics
                     .get(&row.model_line)
                     .map_or(&[], Vec::as_slice),
             },
@@ -219,6 +248,8 @@ pub(crate) fn render_editor(
     let state_up = state_entity.clone();
     let state_key = state_entity.clone();
     let state_scroll = state_entity.clone();
+    let state_middle_down = state_entity.clone();
+    let state_middle_up = state_entity.clone();
     let focus_for_canvas = focus_handle.clone();
     let prepaint_state = state_entity.clone();
     let font_family = theme.mono_font_family.clone();
@@ -248,16 +279,23 @@ pub(crate) fn render_editor(
                 input::handle_mouse_down(state, event, window, cx);
             });
         })
-        .on_mouse_move(move |event, _window, cx| {
+        .on_mouse_move(move |event, window, cx| {
             state_move.update(cx, |state, cx| {
-                input::handle_mouse_move(state, event, cx);
+                input::handle_mouse_move(state, event, window, cx);
             });
         })
-        .on_mouse_up(MouseButton::Left, move |_event, _window, cx| {
-            state_up.update(cx, |state, _cx| {
-                state.drag_anchor = None;
-                state.column_anchor = None;
+        .on_mouse_up(MouseButton::Left, move |event, _window, cx| {
+            state_up.update(cx, |state, cx| {
+                input::handle_mouse_up(state, event, cx);
             });
+        })
+        .on_mouse_down(MouseButton::Middle, move |event, _window, cx| {
+            state_middle_down.update(cx, |state, cx| {
+                state.start_middle_scroll(event.position, cx);
+            });
+        })
+        .on_mouse_up(MouseButton::Middle, move |_, _window, cx| {
+            state_middle_up.update(cx, |state, cx| state.end_middle_scroll(cx));
         })
         .on_scroll(move |event, _window, cx| {
             state_scroll.update(cx, |state, cx| {
@@ -323,6 +361,39 @@ pub(crate) fn render_editor(
         ));
     }
 
+    let progress_visible = state_entity.read(cx).progress_visible();
+    let middle_dot = {
+        let state = state_entity.read(cx);
+        state.middle_scroll.as_ref().map(|session| {
+            let center = session.origin() - state.frame.bounds.origin;
+            div()
+                .absolute()
+                .left(center.x - px(3.5))
+                .top(center.y - px(3.5))
+                .size(px(7.))
+                .rounded_full()
+                .border_1()
+                .border_color(theme.background)
+                .bg(theme.foreground)
+                .opacity(0.5)
+                .into_any_element()
+        })
+    };
+    if progress_visible {
+        root = root.child(
+            div()
+                .id(("editor-progress", state_entity.entity_id()))
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(2.))
+                .bg(theme.primary)
+                .occlude(),
+        );
+    }
+    root = root.children(middle_dot);
+
     if sticky_scroll
         && !row_specs.is_empty()
         && first_row > 0
@@ -340,6 +411,12 @@ pub(crate) fn render_editor(
     }
 
     if show_scrollbars {
+        root = root.child(super::overlays::render_overview_ruler(
+            &state_entity,
+            cx,
+            &theme,
+            minimap_width,
+        ));
         root = root.child(super::overlays::render_scrollbar(
             &state_entity,
             cx,
@@ -348,6 +425,17 @@ pub(crate) fn render_editor(
             viewport.height,
             line_height,
         ));
+    }
+    if show_scrollbars
+        && let Some(horizontal) = super::overlays::render_horizontal_scrollbar(
+            &state_entity,
+            cx,
+            &theme,
+            minimap_width,
+            char_width,
+        )
+    {
+        root = root.child(horizontal);
     }
 
     if show_minimap {
@@ -369,6 +457,17 @@ pub(crate) fn render_editor(
         line_height,
     );
     root = root.children(completion_popup);
+    if let Some(hover_popup) = render_hover_popup(
+        &state_entity,
+        cx,
+        &theme,
+        gutter_width,
+        scroll_left,
+        line_height,
+        char_width,
+    ) {
+        root = root.child(hover_popup);
+    }
 
     if let Some(find_bar) = super::find_view::render_find_bar(
         &state_entity,
@@ -391,6 +490,14 @@ struct RowOverlays {
     selection_highlights: HashMap<usize, Vec<PreparedRange>>,
     find_matches: HashMap<usize, Vec<PreparedRange>>,
     text_decorations: HashMap<usize, Vec<PreparedTextDecoration>>,
+    diagnostics: HashMap<usize, Vec<PreparedDiagnostic>>,
+}
+
+#[derive(Clone, Copy)]
+struct PreparedDiagnostic {
+    start: ModelPosition,
+    end: ModelPosition,
+    color: Hsla,
 }
 
 /// 单行渲染所需的覆盖层切片。
@@ -401,6 +508,7 @@ struct RowOverlaysRef<'a> {
     selection: &'a [PreparedRange],
     find: &'a [PreparedRange],
     text_decorations: &'a [PreparedTextDecoration],
+    diagnostics: &'a [PreparedDiagnostic],
 }
 
 /// 预处理后的文本装饰区间（已是文档位置）。
@@ -445,8 +553,9 @@ fn prepare_overlays(
     state_entity: &Entity<CodeEditorState>,
     cx: &App,
     row_specs: &[WrapRow],
-    primary: Hsla,
+    theme: &gpui::component::Theme,
 ) -> RowOverlays {
+    let primary = theme.primary;
     let mut overlays = RowOverlays::default();
     let mut visible_lines: Vec<usize> = row_specs.iter().map(|row| row.model_line).collect();
     visible_lines.sort_unstable();
@@ -504,6 +613,43 @@ fn prepare_overlays(
         let end = document.byte_offset_to_position_with_eol(range.end, eol);
         push_range(&mut overlays.highlights, start, end, *color, false, None);
     }
+    if state.semantic_highlighting {
+        for token in &state.semantic_tokens {
+            if token.range.start > token.range.end {
+                continue;
+            }
+            let start = document.byte_offset_to_position_with_eol(token.range.start, eol);
+            let end = document.byte_offset_to_position_with_eol(token.range.end, eol);
+            let style = token_highlight(token.kind, theme);
+            if style.color.is_none() {
+                continue;
+            }
+            for_each_visible_line(&visible_lines, start, end, |line| {
+                overlays
+                    .text_decorations
+                    .entry(line)
+                    .or_default()
+                    .push(PreparedTextDecoration { start, end, style });
+            });
+        }
+    }
+    if state.unicode_highlight {
+        for range in &state.unicode_highlights {
+            if range.start > range.end {
+                continue;
+            }
+            let start = document.byte_offset_to_position_with_eol(range.start, eol);
+            let end = document.byte_offset_to_position_with_eol(range.end, eol);
+            push_range(
+                &mut overlays.decorations,
+                start,
+                end,
+                theme.warning,
+                true,
+                None,
+            );
+        }
+    }
     for decoration in state.text_decorations.values().flatten() {
         let range = decoration.range();
         if range.start > range.end {
@@ -541,6 +687,28 @@ fn prepare_overlays(
             false,
             None,
         );
+    }
+
+    for diagnostic in &state.diagnostics {
+        let range = &diagnostic.range;
+        if range.start > range.end {
+            continue;
+        }
+        let start = document.byte_offset_to_position_with_eol(range.start, eol);
+        let end = document.byte_offset_to_position_with_eol(range.end, eol);
+        let color = match diagnostic.severity {
+            DiagnosticSeverity::Error => theme.danger,
+            DiagnosticSeverity::Warning => theme.warning,
+            DiagnosticSeverity::Information => theme.primary,
+            DiagnosticSeverity::Hint => theme.muted_foreground,
+        };
+        for_each_visible_line(&visible_lines, start, end, |line| {
+            overlays
+                .diagnostics
+                .entry(line)
+                .or_default()
+                .push(PreparedDiagnostic { start, end, color });
+        });
     }
 
     if state.find.open && !state.find.matches.is_empty() {
@@ -627,7 +795,9 @@ fn render_gutter(
     let mut rows = Vec::with_capacity(specs.len());
     for (offset, row) in specs.iter().enumerate() {
         let view_line = first_row + offset;
-        let top = px(view_line as f32 * f32::from(line_height) - f32::from(scroll_top));
+        let top = px(view_line as f32 * f32::from(line_height)
+            + state.view_zones.offset_before_line(row.model_line)
+            - f32::from(scroll_top));
         let is_active = row.model_line == primary_line && row.first;
         let fold_index = row
             .first
@@ -666,8 +836,14 @@ fn render_gutter(
         } else {
             div().w(px(12.)).text_center().into_any_element()
         };
+        let gutter_entity = state_entity.clone();
+        let gutter_line = row.model_line;
         rows.push(
             div()
+                .id(SharedString::from(format!(
+                    "editor-gutter-{:?}-{view_line}",
+                    state_entity.entity_id()
+                )))
                 .absolute()
                 .left_0()
                 .top(top)
@@ -679,6 +855,12 @@ fn render_gutter(
                 .gap(px(4.))
                 .pr(px(6.))
                 .text_color(if is_active { active_color } else { color })
+                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    cx.stop_propagation();
+                    gutter_entity.update(cx, |state, cx| {
+                        input::handle_gutter_mouse_down(state, gutter_line, event, window, cx);
+                    });
+                })
                 .child(marker)
                 .child(number)
                 .into_any_element(),
@@ -703,6 +885,8 @@ struct RowGeometry {
     seg_start: usize,
     seg_end: usize,
     base_col: usize,
+    /// 续行缩进列数。
+    indent_cols: usize,
     seg_start_byte: usize,
     seg_end_byte: usize,
     expanded: SharedString,
@@ -712,7 +896,7 @@ struct RowGeometry {
 impl RowGeometry {
     fn x(&self, column: usize, char_width: Pixels, scroll_left: Pixels) -> Pixels {
         let visible = visible_column(self.raw_line.as_ref(), column, self.tab_size);
-        char_width * visible.saturating_sub(self.base_col) as f32 - scroll_left
+        char_width * (visible.saturating_sub(self.base_col) + self.indent_cols) as f32 - scroll_left
     }
 
     fn width(&self, start: usize, end: usize, char_width: Pixels) -> Pixels {
@@ -741,6 +925,7 @@ fn row_geometry(row: &WrapRow, raw_line: String, tab_size: usize) -> RowGeometry
             seg_start,
             seg_end,
             base_col,
+            indent_cols: row.indent_cols,
             seg_start_byte,
             seg_end_byte,
             expanded,
@@ -756,6 +941,7 @@ fn row_geometry(row: &WrapRow, raw_line: String, tab_size: usize) -> RowGeometry
         seg_start,
         seg_end,
         base_col,
+        indent_cols: row.indent_cols,
         seg_start_byte,
         seg_end_byte,
         expanded,
@@ -776,6 +962,7 @@ fn render_row(
     theme: &gpui::component::Theme,
     indent_guides: bool,
     bracket_pair: Option<qraft_editor::BracketMatch>,
+    active_indent: (std::ops::RangeInclusive<usize>, usize),
     overlays: RowOverlaysRef<'_>,
     focused: bool,
 ) -> AnyElement {
@@ -796,6 +983,7 @@ fn render_row(
         let display_len = display.chars().count();
         let geometry = RowGeometry {
             base_col: 0,
+            indent_cols: 0,
             raw_line: SharedString::from(display),
             seg_start: 0,
             seg_end: display_len,
@@ -878,14 +1066,33 @@ fn render_row(
         let (display_start, display_end) = (map_col(clipped_start), map_col(clipped_end));
         let left = geometry.x(display_start, char_width, scroll_left);
         let width = geometry.width(display_start, display_end, char_width);
+        let mut block = div()
+            .absolute()
+            .left(left)
+            .top_0()
+            .w(width)
+            .h(line_height)
+            .bg(selection_color);
+        if state.rounded_selection && start.line == end.line {
+            block = block.rounded(px(2.));
+        }
+        children.push(block.into_any_element());
+    }
+
+    // 选区锚点竖条（`anchorSelect.css` 的 2px #007ACC）。
+    if let Some(anchor) = state.model.borrow().text.selection_anchor()
+        && anchor.line == model_line
+        && anchor.column >= raw_seg_start
+        && (anchor.column < raw_seg_end || (anchor.column == raw_seg_end && row.end_col >= raw_len))
+    {
         children.push(
             div()
                 .absolute()
-                .left(left)
+                .left(geometry.x(anchor.column, char_width, scroll_left))
                 .top_0()
-                .w(width)
+                .w(px(2.))
                 .h(line_height)
-                .bg(selection_color)
+                .bg(gpui::Hsla::from(gpui::rgb(0x0000_7ACC)))
                 .into_any_element(),
         );
     }
@@ -923,6 +1130,38 @@ fn render_row(
         } else {
             block.bg(decoration.color).into_any_element()
         });
+    }
+    for diagnostic in overlays.diagnostics {
+        let (start, end) = (diagnostic.start, diagnostic.end);
+        if model_line < start.line || model_line > end.line {
+            continue;
+        }
+        let start_col = if model_line == start.line {
+            start.column
+        } else {
+            0
+        };
+        let end_col = if model_line == end.line {
+            end.column
+        } else {
+            raw_len
+        };
+        let clipped_start = start_col.max(raw_seg_start);
+        let clipped_end = end_col.min(raw_seg_end);
+        if clipped_start >= clipped_end {
+            continue;
+        }
+        let (display_start, display_end) = (map_col(clipped_start), map_col(clipped_end));
+        children.push(
+            div()
+                .absolute()
+                .left(geometry.x(display_start, char_width, scroll_left))
+                .top(line_height - px(2.))
+                .w(geometry.width(display_start, display_end, char_width))
+                .h(px(1.5))
+                .bg(diagnostic.color)
+                .into_any_element(),
+        );
     }
     for highlight in overlays.highlights {
         let (start, end) = (highlight.start, highlight.end);
@@ -1035,11 +1274,45 @@ fn render_row(
         );
     }
 
-    // 空白字符可视化。
-    if state.render_whitespace {
+    // 空白字符可视化（none / boundary / selection / trailing / all）。
+    let whitespace_mode = if state.whitespace_mode != WhitespaceMode::None {
+        state.whitespace_mode
+    } else if state.render_whitespace {
+        WhitespaceMode::All
+    } else {
+        WhitespaceMode::None
+    };
+    if whitespace_mode != WhitespaceMode::None {
         let marker = theme.muted_foreground.opacity(0.45);
         let start_col = raw_seg_start;
         let end_col = raw_seg_end;
+        let leading_end = raw_line
+            .chars()
+            .take_while(|ch| *ch == ' ' || *ch == '\t')
+            .count();
+        let trailing_start = raw_line.trim_end_matches([' ', '\t']).chars().count();
+        let in_selection = |col: usize| {
+            state.selections.iter().any(|selection| {
+                if selection.is_empty() {
+                    return false;
+                }
+                let (start, end) = (selection.start(), selection.end());
+                if model_line < start.line || model_line > end.line {
+                    return false;
+                }
+                let left = if model_line == start.line {
+                    start.column
+                } else {
+                    0
+                };
+                let right = if model_line == end.line {
+                    end.column
+                } else {
+                    raw_len
+                };
+                col >= left && col < right
+            })
+        };
         let mut drawn = 0usize;
         for (col, ch) in raw_line.chars().enumerate() {
             if col < start_col {
@@ -1047,6 +1320,16 @@ fn render_row(
             }
             if col >= end_col || drawn >= 400 {
                 break;
+            }
+            let show = match whitespace_mode {
+                WhitespaceMode::None => false,
+                WhitespaceMode::All => true,
+                WhitespaceMode::Trailing => col >= trailing_start,
+                WhitespaceMode::Boundary => col < leading_end || col >= trailing_start,
+                WhitespaceMode::Selection => in_selection(col),
+            };
+            if !show {
+                continue;
             }
             match ch {
                 ' ' => {
@@ -1100,15 +1383,24 @@ fn render_row(
         let mut level = indent_size;
         while level <= guide_cols {
             if level >= geometry.base_col && level < seg_visual_end {
-                let left = char_width * (level - geometry.base_col) as f32 - scroll_left;
+                let left = char_width * (level - geometry.base_col + geometry.indent_cols) as f32
+                    - scroll_left;
+                let active = state.highlight_active_indent_guide
+                    && active_indent.1 > 0
+                    && active_indent.0.contains(&model_line)
+                    && level == active_indent.1.saturating_mul(indent_size);
                 children.push(
                     div()
                         .absolute()
                         .left(left)
                         .top_0()
-                        .w(px(1.))
+                        .w(if active { px(2.) } else { px(1.) })
                         .h(line_height)
-                        .bg(theme.border.opacity(0.6))
+                        .bg(if active {
+                            theme.primary.opacity(0.55)
+                        } else {
+                            theme.border.opacity(0.6)
+                        })
                         .into_any_element(),
                 );
             }
@@ -1198,7 +1490,7 @@ fn render_row(
 
     let mut text_el = div()
         .absolute()
-        .left(-scroll_left)
+        .left(char_width * geometry.indent_cols as f32 - scroll_left)
         .top_0()
         .h(line_height)
         .whitespace_nowrap()
@@ -1211,6 +1503,30 @@ fn render_row(
         text_el = text_el.child(StyledText::new(geometry.expanded.clone()).with_highlights(runs));
     }
     children.push(text_el.into_any_element());
+
+    // 幽灵文本（inline completion）：仅主光标为空选区且位于建议位置时绘制。
+    if let Some(ghost) = &state.ghost_text
+        && injected.is_none()
+        && state.primary_selection().is_empty()
+        && state.primary_selection().head == ModelPosition::new(ghost.line, ghost.column)
+        && ghost.line == model_line
+        && ghost.column >= raw_seg_start
+        && (ghost.column < raw_seg_end || (ghost.column == raw_seg_end && row.end_col >= raw_len))
+    {
+        children.push(
+            div()
+                .absolute()
+                .left(geometry.x(ghost.column, char_width, scroll_left))
+                .top_0()
+                .h(line_height)
+                .whitespace_nowrap()
+                .text_size(font_size)
+                .line_height(line_height)
+                .text_color(theme.muted_foreground.opacity(0.55))
+                .child(ghost.text.clone())
+                .into_any_element(),
+        );
+    }
 
     // IME 组合区间下划线。
     if injected.is_none()
@@ -1251,16 +1567,53 @@ fn render_row(
         } else {
             theme.primary
         };
-        children.push(
-            div()
+        let left = geometry.x(map_col(head.column), char_width, scroll_left);
+        let cursor = match state.cursor_style {
+            CursorStyle::Block => div()
                 .absolute()
-                .left(geometry.x(map_col(head.column), char_width, scroll_left))
+                .left(left)
+                .top_0()
+                .w(char_width)
+                .h(line_height)
+                .bg(color.opacity(0.55)),
+            CursorStyle::BlockOutline => div()
+                .absolute()
+                .left(left)
+                .top_0()
+                .w(char_width)
+                .h(line_height)
+                .border_1()
+                .border_color(color),
+            CursorStyle::Underline => div()
+                .absolute()
+                .left(left)
+                .bottom_0()
+                .w(char_width)
+                .h(px(2.))
+                .bg(color),
+            CursorStyle::UnderlineThin => div()
+                .absolute()
+                .left(left)
+                .bottom_0()
+                .w(char_width)
+                .h(px(1.))
+                .bg(color),
+            CursorStyle::LineThin => div()
+                .absolute()
+                .left(left)
+                .top_0()
+                .w(px(1.))
+                .h(line_height)
+                .bg(color),
+            CursorStyle::Line => div()
+                .absolute()
+                .left(left)
                 .top_0()
                 .w(px(2.))
                 .h(line_height)
-                .bg(color)
-                .into_any_element(),
-        );
+                .bg(color),
+        };
+        children.push(cursor.into_any_element());
     }
 
     let _ = &mut children;
@@ -1273,6 +1626,65 @@ fn render_row(
         .overflow_hidden()
         .children(children)
         .into_any_element()
+}
+
+fn render_hover_popup(
+    state_entity: &Entity<CodeEditorState>,
+    cx: &mut App,
+    theme: &gpui::component::Theme,
+    gutter_width: Pixels,
+    scroll_left: Pixels,
+    line_height: Pixels,
+    char_width: Pixels,
+) -> Option<AnyElement> {
+    let state = state_entity.read(cx);
+    let hover = state.hover.as_ref()?;
+    if hover.text.trim().is_empty() {
+        return None;
+    }
+    let position = ModelPosition::new(hover.line, hover.column);
+    let text = state.model.line(hover.line);
+    let tab_size = state.model.tab_size();
+    let visible = visible_column(&text, hover.column, tab_size);
+    let view_line = state.view_line_for_position(position);
+    let left = gutter_width + char_width * visible as f32 - scroll_left;
+    let top = line_height * view_line as f32 + px(state.view_zones.offset_before_line(hover.line))
+        - state.scroll_top
+        + line_height;
+    let cleaned = hover.text.replace("**", "").replace('`', "");
+    let lines: Vec<String> = cleaned.lines().take(16).map(str::to_string).collect();
+    let mut content = div().flex().flex_col().gap(px(2.));
+    for line in lines {
+        content = content.child(
+            div()
+                .min_w_0()
+                .whitespace_normal()
+                .child(if line.is_empty() {
+                    " ".to_string()
+                } else {
+                    line
+                }),
+        );
+    }
+    Some(
+        div()
+            .absolute()
+            .left(left.max(px(4.)))
+            .top(top.max(px(4.)))
+            .w(px(360.))
+            .max_h(px(220.))
+            .overflow_hidden()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .p(px(8.))
+            .text_size(px(12.))
+            .line_height(px(17.))
+            .text_color(theme.foreground)
+            .child(content)
+            .into_any_element(),
+    )
 }
 
 fn marked_columns_on_line(
@@ -1324,7 +1736,9 @@ fn render_completion(
     let text = state.model.line(head.line);
     let vis = visible_column(&text, head.column, state.model.tab_size());
     let left = gutter_width + state.frame.char_width * vis as f32 - scroll_left;
-    let top = line_height * view_line as f32 - state.scroll_top + line_height;
+    let top = line_height * view_line as f32 + px(state.view_zones.offset_before_line(head.line))
+        - state.scroll_top
+        + line_height;
     let first = popup.selected.saturating_sub(3);
     let last = (first + 8).min(popup.items.len());
     let mut list = div().flex().flex_col();
@@ -1460,6 +1874,7 @@ mod tests {
             start_col: 0,
             end_col: usize::MAX,
             first: true,
+            indent_cols: 0,
         }
     }
 
@@ -1484,6 +1899,7 @@ mod tests {
             start_col: 1,
             end_col: 2,
             first: false,
+            indent_cols: 0,
         };
         let geometry = row_geometry(&row, "汉a汉".to_string(), 4);
         assert_eq!(geometry.base_col, 2);
@@ -1492,6 +1908,22 @@ mod tests {
         assert_eq!(geometry.expanded.as_ref(), "a");
         assert_eq!(geometry.x(1, px(8.), px(0.)), px(0.));
         assert_eq!(geometry.x(2, px(8.), px(0.)), px(8.));
+    }
+
+    #[test]
+    fn row_geometry_with_continuation_indent() {
+        let row = WrapRow {
+            model_line: 0,
+            start_col: 4,
+            end_col: 8,
+            first: false,
+            indent_cols: 4,
+        };
+        let geometry = row_geometry(&row, "    abcd".to_string(), 4);
+        assert_eq!(geometry.base_col, 4);
+        assert_eq!(geometry.x(4, px(8.), px(0.)), px(32.));
+        assert_eq!(geometry.x(5, px(8.), px(0.)), px(40.));
+        assert_eq!(geometry.width(4, 6, px(8.)), px(16.));
     }
 
     #[test]

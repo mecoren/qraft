@@ -4,7 +4,8 @@
 //! 语法高亮内的 token 忽略由视图层处理。
 
 use crate::document::TextDocument;
-use crate::selection::Position;
+use crate::edit::{Replace, TextModel};
+use crate::selection::{Position, Selection};
 
 /// 一对括号字符。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,6 +83,191 @@ pub fn matching_bracket(
 
 fn first_char(text: &str) -> Option<char> {
     text.chars().next()
+}
+
+fn last_char(text: &str) -> Option<char> {
+    text.chars().last()
+}
+
+/// 光标位于 `bracket` 上或其紧邻右侧时视为命中该括号。
+fn at_bracket(position: Position, bracket: Position) -> bool {
+    position.line == bracket.line
+        && (position.column == bracket.column || position.column == bracket.column + 1)
+}
+
+/// 从文档开头扫描到 `position`，返回最内层仍打开的括号位置。
+fn enclosing_open(
+    document: &TextDocument,
+    position: Position,
+    pairs: &[BracketPair],
+) -> Option<Position> {
+    let mut stack: Vec<(usize, Position)> = Vec::new();
+    let line_count = document.line_count();
+    let end_line = position.line.min(line_count.saturating_sub(1));
+    for line in 0..=end_line {
+        let chars: Vec<char> = document.line(line).chars().collect();
+        let limit = if line == end_line {
+            position.column.min(chars.len())
+        } else {
+            chars.len()
+        };
+        for (column, ch) in chars.iter().enumerate().take(limit) {
+            if let Some(index) = pairs
+                .iter()
+                .position(|pair| first_char(&pair.open) == Some(*ch))
+            {
+                stack.push((index, Position::new(line, column)));
+            } else if let Some(&(index, _)) = stack.last()
+                && last_char(&pairs[index].close) == Some(*ch)
+            {
+                stack.pop();
+            }
+        }
+    }
+    stack.last().map(|&(_, position)| position)
+}
+
+/// 从 `position` 起向后找第一个括号字符。
+fn next_bracket(
+    document: &TextDocument,
+    position: Position,
+    pairs: &[BracketPair],
+) -> Option<Position> {
+    let line_count = document.line_count();
+    for line in position.line.min(line_count.saturating_sub(1))..line_count {
+        let chars: Vec<char> = document.line(line).chars().collect();
+        let start = if line == position.line {
+            position.column.min(chars.len())
+        } else {
+            0
+        };
+        for (column, ch) in chars.iter().enumerate().skip(start) {
+            let is_bracket = pairs.iter().any(|pair| {
+                first_char(&pair.open) == Some(*ch) || last_char(&pair.close) == Some(*ch)
+            });
+            if is_bracket {
+                return Some(Position::new(line, column));
+            }
+        }
+    }
+    None
+}
+
+fn pair_at_or_around(
+    document: &TextDocument,
+    position: Position,
+    pairs: &[BracketPair],
+    include_next: bool,
+) -> Option<BracketMatch> {
+    if let Some(pair) = matching_bracket(document, position, pairs) {
+        return Some(pair);
+    }
+    if let Some(open) = enclosing_open(document, position, pairs)
+        && let Some(pair) = matching_bracket(document, open, pairs)
+    {
+        return Some(pair);
+    }
+    if include_next && let Some(next) = next_bracket(document, position, pairs) {
+        return matching_bracket(document, next, pairs);
+    }
+    None
+}
+
+impl TextModel {
+    /// 跳到光标处/外层/后续括号的配对括号；返回是否移动。
+    pub fn jump_to_bracket(&mut self) -> bool {
+        let pairs = self.document.language.bracket_pairs.clone();
+        if pairs.is_empty() {
+            return false;
+        }
+        let mut selections = Vec::with_capacity(self.selections.len());
+        for &selection in &self.selections {
+            let position = selection.start();
+            let target = pair_at_or_around(&self.document, position, &pairs, true).map_or(
+                position,
+                |pair| {
+                    if at_bracket(position, pair.open) {
+                        pair.close
+                    } else if at_bracket(position, pair.close) {
+                        pair.open
+                    } else {
+                        pair.close
+                    }
+                },
+            );
+            selections.push(Selection::caret(target));
+        }
+        if selections == self.selections {
+            return false;
+        }
+        self.set_selections(selections);
+        true
+    }
+
+    /// 从当前括号（或外层/后续括号）选区到其配对括号。
+    pub fn select_to_bracket(&mut self, select_brackets: bool) -> bool {
+        let pairs = self.document.language.bracket_pairs.clone();
+        if pairs.is_empty() {
+            return false;
+        }
+        let mut selections = Vec::with_capacity(self.selections.len());
+        for &selection in &self.selections {
+            let position = selection.start();
+            let Some(pair) = pair_at_or_around(&self.document, position, &pairs, true) else {
+                selections.push(selection);
+                continue;
+            };
+            let after_open = Position::new(pair.open.line, pair.open.column + 1);
+            let after_close = Position::new(pair.close.line, pair.close.column + 1);
+            let (mut from, mut to) = if select_brackets {
+                (pair.open, after_close)
+            } else {
+                (after_open, pair.close)
+            };
+            if at_bracket(position, pair.close) && !at_bracket(position, pair.open) {
+                std::mem::swap(&mut from, &mut to);
+            }
+            selections.push(Selection {
+                anchor: from,
+                head: to,
+            });
+        }
+        if selections == self.selections {
+            return false;
+        }
+        self.set_selections(selections);
+        true
+    }
+
+    /// 删除光标处（或外层）括号对的左右括号；返回是否发生编辑。
+    pub fn remove_brackets(&mut self) -> bool {
+        let pairs = self.document.language.bracket_pairs.clone();
+        if pairs.is_empty() {
+            return false;
+        }
+        let mut edits = Vec::new();
+        for &selection in &self.selections {
+            let Some(pair) = pair_at_or_around(&self.document, selection.head, &pairs, false)
+            else {
+                continue;
+            };
+            for bracket in [pair.open, pair.close] {
+                let line_len = self.document.line_len(bracket.line);
+                if bracket.column < line_len {
+                    edits.push(Replace::new(
+                        bracket,
+                        Position::new(bracket.line, bracket.column + 1),
+                        String::new(),
+                    ));
+                }
+            }
+        }
+        if edits.is_empty() {
+            return false;
+        }
+        let applied = self.apply_edits_tracked(edits);
+        !applied.is_empty()
+    }
 }
 
 /// 括号匹配最多扫描的行数：避免在超长未闭合括号上每帧扫全文档。
@@ -184,5 +370,56 @@ mod tests {
         let document = TextDocument::from_text("fn main() {");
         let pairs = LanguageConfig::for_id("rust").bracket_pairs;
         assert!(matching_bracket(&document, Position::new(0, 10), &pairs).is_none());
+
+        let mut model = TextModel::with_config(
+            "fn main() {",
+            LanguageConfig::for_id("rust"),
+            crate::config::Indentation::default(),
+            None,
+        );
+        model.set_selection(Selection::caret(Position::new(0, 10)));
+        assert!(!model.jump_to_bracket());
+    }
+
+    fn bracket_model(text: &str) -> TextModel {
+        TextModel::with_config(
+            text,
+            LanguageConfig::for_id("rust"),
+            crate::config::Indentation::default(),
+            None,
+        )
+    }
+
+    #[test]
+    fn jump_and_select_to_matching_or_enclosing_bracket() {
+        let mut model = bracket_model("var x = (3 + (5-7)); y();");
+        model.set_selection(Selection::caret(Position::new(0, 19)));
+        assert!(model.jump_to_bracket());
+        assert_eq!(model.primary_selection().head, Position::new(0, 8));
+        assert!(model.jump_to_bracket());
+        assert_eq!(model.primary_selection().head, Position::new(0, 18));
+
+        let mut model = bracket_model("const x = {\n    a: [0, 1]\n};");
+        model.set_selection(Selection::caret(Position::new(1, 4)));
+        assert!(model.select_to_bracket(false));
+        assert_eq!(
+            model.primary_selection(),
+            Selection {
+                anchor: Position::new(0, 11),
+                head: Position::new(2, 0),
+            }
+        );
+    }
+
+    #[test]
+    fn removes_brackets_around_cursor_or_enclosing() {
+        let mut model = bracket_model("var x = (3 + (5-7)); y();");
+        model.set_selection(Selection::caret(Position::new(0, 8)));
+        assert!(model.remove_brackets());
+        assert_eq!(model.text(), "var x = 3 + (5-7); y();");
+        model.set_selection(Selection::caret(Position::new(0, 15)));
+        assert!(model.remove_brackets());
+        assert_eq!(model.text(), "var x = 3 + 5-7; y();");
+        assert!(!model.remove_brackets());
     }
 }

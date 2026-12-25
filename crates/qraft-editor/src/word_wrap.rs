@@ -44,11 +44,60 @@ pub fn char_width(ch: char, column: usize, tab_size: usize) -> usize {
     let code = ch as u32;
     if is_zero_width_character(code) || code < 0x20 {
         0
-    } else if is_full_width_character(code) {
+    } else if is_full_width_character(code) || crate::graphemes::is_emoji_imprecise(ch) {
         2
     } else {
         1
     }
+}
+
+/// 软换行续行缩进（对齐 `WrappingIndent`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WrappingIndent {
+    None,
+    #[default]
+    Same,
+    Indent,
+    DeepIndent,
+}
+
+impl WrappingIndent {
+    #[must_use]
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value {
+            Some("none") => Self::None,
+            Some("indent") => Self::Indent,
+            Some("deepIndent") => Self::DeepIndent,
+            _ => Self::Same,
+        }
+    }
+
+    /// 续行缩进列数：按前导空白计算，`Indent`/`DeepIndent` 额外增加 Tab 宽度。
+    #[must_use]
+    pub fn continuation_columns(self, tab_size: usize, line: &str) -> usize {
+        let tab_size = tab_size.max(1);
+        let base_indent: usize = line
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .fold(0, |col, c| col + char_width(c, col, tab_size));
+        match self {
+            Self::None => 0,
+            Self::Same => base_indent,
+            Self::Indent => base_indent + tab_size,
+            Self::DeepIndent => base_indent + tab_size * 2,
+        }
+    }
+}
+
+/// 带续行缩进的折行；每段仍为原行的字符列区间。
+#[must_use]
+pub fn wrap_line_with_indent(
+    line: &str,
+    width_cols: usize,
+    tab_size: usize,
+    continuation_cols: usize,
+) -> Vec<Range<usize>> {
+    wrap_line_impl(line, width_cols, tab_size, continuation_cols)
 }
 
 /// 一行按显示宽度折行后的各段（字符列半开区间）。
@@ -57,6 +106,15 @@ pub fn char_width(ch: char, column: usize, tab_size: usize) -> usize {
 /// 时在超宽处硬断。空行返回 `0..0`，保证每个模型行至少一段。
 #[must_use]
 pub fn wrap_line(line: &str, width_cols: usize, tab_size: usize) -> Vec<Range<usize>> {
+    wrap_line_impl(line, width_cols, tab_size, 0)
+}
+
+fn wrap_line_impl(
+    line: &str,
+    width_cols: usize,
+    tab_size: usize,
+    continuation_cols: usize,
+) -> Vec<Range<usize>> {
     let width_cols = width_cols.max(1);
     let tab_size = tab_size.max(1);
     let chars: Vec<char> = line.chars().collect();
@@ -75,7 +133,12 @@ pub fn wrap_line(line: &str, width_cols: usize, tab_size: usize) -> Vec<Range<us
         let ch_width = char_width(ch, column, tab_size);
         let next_index = index + 1;
         let next_ch = chars.get(next_index).copied();
-        if width > 0 && width + ch_width > width_cols {
+        let limit = if segments.is_empty() {
+            width_cols
+        } else {
+            width_cols.saturating_sub(continuation_cols).max(1)
+        };
+        if width > 0 && width + ch_width > limit {
             let break_at = last_break
                 .filter(|&candidate| candidate > start && candidate <= index)
                 .unwrap_or_else(|| index.max(start + 1));
@@ -207,5 +270,15 @@ mod tests {
         assert_eq!(wrap_line("abc def", 6, 4), vec![0..4, 4..7]);
         // 括号前允许断行。
         assert_eq!(wrap_line("foo(bar)", 4, 4), vec![0..3, 3..7, 7..8]);
+    }
+
+    #[test]
+    fn emoji_is_two_columns_and_continuation_indent_narrows_wrapped_rows() {
+        assert_eq!(char_width('😀', 0, 4), 2);
+        assert_eq!(
+            wrap_line_with_indent("abcdefgh", 4, 4, 2),
+            vec![0..4, 4..6, 6..8]
+        );
+        assert_eq!(WrappingIndent::Indent.continuation_columns(4, "  x"), 6);
     }
 }

@@ -166,6 +166,163 @@ impl InjectedTextSet {
     }
 }
 
+/// 一行的列坐标布局：模型字符的 x、注入文本宽度、grapheme 边界换算。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LineLayout {
+    text_x: Vec<f32>,
+    injections: Vec<(usize, f32)>,
+    grapheme_stops: Vec<usize>,
+}
+
+impl LineLayout {
+    /// `injections` 为 (字符列, 宽度) 列表，宽度单位为典型半宽字符列。
+    #[must_use]
+    pub fn new(text: &str, tab_size: usize, injections: &[(usize, f32)]) -> Self {
+        let tab_size = tab_size.max(1);
+        let chars: Vec<char> = text.chars().collect();
+        let mut text_x = Vec::with_capacity(chars.len() + 1);
+        let mut visible = 0usize;
+        let mut x = 0f32;
+        text_x.push(0.0);
+        for &ch in &chars {
+            let width = crate::word_wrap::char_width(ch, visible, tab_size);
+            visible += width;
+            x += width as f32;
+            text_x.push(x);
+        }
+        let mut grapheme_stops = Vec::new();
+        let mut offset = 0;
+        while offset < chars.len() {
+            grapheme_stops.push(offset);
+            offset += crate::graphemes::next_char_length(&chars, offset);
+        }
+        grapheme_stops.push(chars.len());
+        let mut sorted_injections: Vec<(usize, f32)> = injections
+            .iter()
+            .copied()
+            .filter(|(column, width)| *column <= chars.len() && *width > 0.0)
+            .collect();
+        sorted_injections.sort_by_key(|a| a.0);
+        Self {
+            text_x,
+            injections: sorted_injections,
+            grapheme_stops,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.text_x.len().saturating_sub(1)
+    }
+
+    fn injected_before(&self, column: usize, including_column: bool) -> f32 {
+        self.injections
+            .iter()
+            .take_while(|(at, _)| *at < column || (including_column && *at == column))
+            .map(|(_, width)| *width)
+            .sum()
+    }
+
+    /// 模型文本字符列处的 x（不含注入文本）。
+    #[must_use]
+    pub fn text_x_at(&self, column: usize) -> f32 {
+        self.text_x[column.min(self.len())]
+    }
+
+    /// 模型列 `column` 之前的 x（不含该列注入文本）。
+    #[must_use]
+    pub fn x(&self, column: usize) -> f32 {
+        let column = column.min(self.len());
+        self.text_x[column] + self.injected_before(column, false)
+    }
+
+    /// 光标在 `column` 且越过 `past` 个该列注入文本时的 x。
+    #[must_use]
+    pub fn cursor_x(&self, column: usize, past: usize) -> f32 {
+        let column = column.min(self.len());
+        let at_column: f32 = self
+            .injections
+            .iter()
+            .filter(|(at, _)| *at == column)
+            .take(past)
+            .map(|(_, width)| *width)
+            .sum();
+        self.x(column) + at_column
+    }
+
+    /// 字符 `column` 起始 x（包含该列的注入文本）。
+    #[must_use]
+    pub fn char_x(&self, column: usize) -> f32 {
+        let column = column.min(self.len());
+        self.text_x[column] + self.injected_before(column, true)
+    }
+
+    /// 模型字符范围对应的 (start_x, end_x)；空范围位于注入文本之前。
+    #[must_use]
+    pub fn range(&self, start: usize, end: usize) -> (f32, f32) {
+        if start == end {
+            (self.x(start), self.x(start))
+        } else {
+            (self.char_x(start), self.x(end))
+        }
+    }
+
+    /// 含行尾注入文本的行宽。
+    #[must_use]
+    pub fn width(&self) -> f32 {
+        self.char_x(self.len())
+    }
+
+    /// 包含 `column` 的 grapheme 簇字符列范围。
+    #[must_use]
+    pub fn cluster_bounds(&self, column: usize) -> std::ops::Range<usize> {
+        let len = self.len();
+        if len == 0 {
+            return 0..0;
+        }
+        let column = column.min(len);
+        let index = self
+            .grapheme_stops
+            .partition_point(|&stop| stop <= column)
+            .saturating_sub(1);
+        let start = self
+            .grapheme_stops
+            .get(index)
+            .copied()
+            .unwrap_or(0)
+            .min(len);
+        let end = self
+            .grapheme_stops
+            .get(index + 1)
+            .copied()
+            .unwrap_or(len)
+            .min(len);
+        start..end.max(start)
+    }
+
+    /// 距离 x 最近的字符列（平局取左侧）。
+    #[must_use]
+    pub fn column_at(&self, x: f32) -> usize {
+        let len = self.len();
+        let mut best_column = 0;
+        let mut best_distance = f32::MAX;
+        for column in 0..=len {
+            for past in 0..=self
+                .injections
+                .iter()
+                .filter(|(at, _)| *at == column)
+                .count()
+            {
+                let distance = (self.cursor_x(column, past) - x).abs();
+                if distance + 1e-4 < best_distance {
+                    best_distance = distance;
+                    best_column = column;
+                }
+            }
+        }
+        best_column
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,5 +347,20 @@ mod tests {
         assert_eq!(set.display_text("abcd"), "a123bcd");
         assert_eq!(set.visible_len(4), 7);
         assert_eq!(set.entries()[0].stops, CursorStops::Right);
+    }
+
+    #[test]
+    fn line_layout_counts_injections_clusters_and_ranges() {
+        let layout = LineLayout::new("a\u{301}bc", 4, &[(2, 3.0)]);
+        assert_eq!(layout.cluster_bounds(1), 0..2);
+        assert_eq!(layout.text_x_at(2), 1.0);
+        assert!((layout.x(2) - 1.0).abs() < 1e-6);
+        assert!((layout.char_x(2) - 4.0).abs() < 1e-6);
+        assert!((layout.cursor_x(2, 1) - 4.0).abs() < 1e-6);
+        assert!((layout.width() - 6.0).abs() < 1e-6);
+        let (start, end) = layout.range(1, 3);
+        assert!((start - 1.0).abs() < 1e-6);
+        assert!((end - 5.0).abs() < 1e-6);
+        assert_eq!(layout.column_at(3.8), 2);
     }
 }

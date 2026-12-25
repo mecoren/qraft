@@ -100,6 +100,10 @@ impl RangeDecoration {
         self.color
     }
 
+    pub(crate) fn set_range(&mut self, range: Range<usize>) {
+        self.range = range;
+    }
+
     #[must_use]
     pub fn with_style(mut self, style: RangeDecorationStyle) -> Self {
         self.style = style;
@@ -134,6 +138,10 @@ impl TextDecoration {
     #[must_use]
     pub fn style(&self) -> &HighlightStyle {
         &self.style
+    }
+
+    pub(crate) fn set_range(&mut self, range: Range<usize>) {
+        self.range = range;
     }
 }
 

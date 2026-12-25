@@ -1,19 +1,16 @@
 //! 独立编辑器输入层：键盘命令、鼠标选区、滚动与 IME/剪贴板处理。
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use gpui::{
     Bounds, ClipboardItem, Context, EntityInputHandler, KeyDownEvent, MouseDownEvent,
     MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollEvent, UTF16Selection, Window,
 };
-use qraft_editor::{
-    Position as ModelPosition, Selection, TextModel,
-    indentation::{dedent_for_closing, indent_for_new_line},
-    selection::{clamp_position, move_left, move_right, move_vertical, word_boundary},
-};
+use qraft_editor::{Position as ModelPosition, Selection, TextModel, selection::word_boundary};
 
 use super::model::{column_at_visible, visible_column};
-use super::{CodeEditorState, InputEvent, command_for_keystroke};
+use super::{CodeEditorState, InputEvent, MultiCursorModifier, command_for_keystroke};
 
 /// 处理非文本按键；字符输入走平台 `EntityInputHandler::replace_text_in_range`。
 pub(crate) fn handle_key_down(
@@ -39,8 +36,27 @@ pub(crate) fn handle_key_down(
     }
 
     if key == "escape" {
+        state.clear_hover(cx);
         if state.completion.is_some() {
             state.close_completion(cx);
+            state.end_snippet();
+            state.ime_marked = None;
+            cx.notify();
+            return;
+        }
+        if state.cursor_model_op(cx, |model| {
+            model.remove_secondary_cursors();
+        }) {
+            return;
+        }
+        if state.ghost_text.is_some() {
+            state.clear_ghost_text(cx);
+            return;
+        }
+        if state.cursor_model_op(cx, |model| {
+            model.cancel_selection();
+        }) {
+            return;
         }
         state.end_snippet();
         state.ime_marked = None;
@@ -108,13 +124,11 @@ pub(crate) fn handle_key_down(
                 return;
             }
             ("home", _) => {
-                let pos = ModelPosition::default();
-                apply_movement(state, |_s, _p| pos, shift, cx);
+                state.cursor_model_op(cx, |model| model.move_to_document_edge(false, shift));
                 return;
             }
             ("end", _) => {
-                let last = state.model.borrow().text.document().last_position();
-                apply_movement(state, |_s, _p| last, shift, cx);
+                state.cursor_model_op(cx, |model| model.move_to_document_edge(true, shift));
                 return;
             }
             ("/", _) if state.editable() => {
@@ -125,13 +139,18 @@ pub(crate) fn handle_key_down(
         }
     }
     if alt && cmd {
+        let classifier = qraft_editor::WordClassifier::default();
         match key {
-            "arrowup" | "up" => {
-                add_vertical_cursor(state, false, cx);
+            "arrowleft" | "left" => {
+                state.cursor_model_op(cx, |model| {
+                    model.move_word_part(&classifier, false, shift);
+                });
                 return;
             }
-            "arrowdown" | "down" => {
-                add_vertical_cursor(state, true, cx);
+            "arrowright" | "right" => {
+                state.cursor_model_op(cx, |model| {
+                    model.move_word_part(&classifier, true, shift);
+                });
                 return;
             }
             _ => {}
@@ -162,82 +181,61 @@ pub(crate) fn handle_key_down(
 
     match key {
         "left" | "arrowleft" => {
-            let by_word = cmd;
-            apply_movement(
-                state,
-                |document, position| {
-                    if by_word {
-                        word_boundary(document, position, false)
-                    } else {
-                        move_left(document, position)
-                    }
-                },
-                shift,
-                cx,
-            );
+            if cmd {
+                let classifier = qraft_editor::WordClassifier::default();
+                state.cursor_model_op(cx, |model| {
+                    model.move_word(
+                        &classifier,
+                        qraft_editor::WordNavigation::WordStartFast,
+                        false,
+                        shift,
+                    );
+                });
+            } else {
+                state.cursor_model_op(cx, |model| model.move_horizontally(false, shift));
+            }
             return;
         }
         "right" | "arrowright" => {
-            let by_word = cmd;
-            apply_movement(
-                state,
-                |document, position| {
-                    if by_word {
-                        word_boundary(document, position, true)
-                    } else {
-                        move_right(document, position)
-                    }
-                },
-                shift,
-                cx,
-            );
+            if cmd {
+                let classifier = qraft_editor::WordClassifier::default();
+                state.cursor_model_op(cx, |model| {
+                    model.move_word(
+                        &classifier,
+                        qraft_editor::WordNavigation::WordEnd,
+                        true,
+                        shift,
+                    );
+                });
+            } else {
+                state.cursor_model_op(cx, |model| model.move_horizontally(true, shift));
+            }
             return;
         }
         "up" | "arrowup" => {
-            apply_movement(state, |d, p| move_vertical(d, p, false), shift, cx);
+            state.cursor_model_op(cx, |model| model.move_vertically(false, shift, 1));
             return;
         }
         "down" | "arrowdown" => {
-            apply_movement(state, |d, p| move_vertical(d, p, true), shift, cx);
+            state.cursor_model_op(cx, |model| model.move_vertically(true, shift, 1));
             return;
         }
         "home" => {
-            apply_movement(state, |_d, p| ModelPosition::new(p.line, 0), shift, cx);
+            state.cursor_model_op(cx, |model| model.move_to_line_edge(false, shift));
             return;
         }
         "end" => {
-            apply_movement(
-                state,
-                |d, p| ModelPosition::new(p.line, d.line_len(p.line)),
-                shift,
-                cx,
-            );
+            state.cursor_model_op(cx, |model| model.move_to_line_edge(true, shift));
             return;
         }
         "pageup" => {
             let page = page_lines(state);
-            apply_movement(
-                state,
-                |d, p| {
-                    let line = p.line.saturating_sub(page);
-                    clamp_position(d, ModelPosition::new(line, p.column))
-                },
-                shift,
-                cx,
-            );
+            state.cursor_model_op(cx, |model| model.move_vertically(false, shift, page));
             return;
         }
         "pagedown" => {
             let page = page_lines(state);
-            apply_movement(
-                state,
-                |d, p| {
-                    let line = (p.line + page).min(d.line_count().saturating_sub(1));
-                    clamp_position(d, ModelPosition::new(line, p.column))
-                },
-                shift,
-                cx,
-            );
+            state.cursor_model_op(cx, |model| model.move_vertically(true, shift, page));
             return;
         }
         "backspace" => {
@@ -281,9 +279,9 @@ pub(crate) fn handle_key_down(
                     return;
                 }
                 if state.editable() {
-                    indent_lines(state, cx, false);
+                    state.model_op(cx, |model| model.indent_lines(true));
                 }
-            } else if state.snippet_next() {
+            } else if state.accept_ghost_text(cx) || state.snippet_next() {
                 reveal_caret(state, cx);
                 cx.notify();
             } else if state.editable() {
@@ -390,7 +388,7 @@ pub(crate) fn reveal_caret(state: &mut CodeEditorState, cx: &mut Context<CodeEdi
     let head = state.primary_selection().head;
     let view_line = state.view_line_for_position(head);
     let line_height = state.frame.line_height;
-    let top = line_height * view_line as f32;
+    let top = line_height * view_line as f32 + px(state.view_zones.offset_before_line(head.line));
     let height = state.frame.viewport.height;
     if top < state.scroll_top {
         state.scroll_top = top;
@@ -445,54 +443,11 @@ pub(crate) fn insert_newline(
     _shift: bool,
     cx: &mut Context<CodeEditorState>,
 ) {
-    let indentation = state.model.borrow().text.indentation();
-    if state.selections.len() == 1 {
-        let selection = state.primary_selection();
-        let start = selection.start();
-        let end = selection.end();
-        if start.line == end.line {
-            let line = state.model.line(start.line);
-            let prefix: String = line.chars().take(start.column).collect();
-            let suffix: String = line.chars().skip(end.column).collect();
-            let trimmed = prefix.trim_end();
-            if let (Some(open), Some(close)) = (trimmed.chars().last(), suffix.chars().next())
-                && matching_closing(open) == Some(close)
-            {
-                let base: String = line
-                    .chars()
-                    .take_while(|ch| *ch == ' ' || *ch == '\t')
-                    .collect();
-                let inner = format!("{base}{}", indentation.unit());
-                let inserted = format!(
-                    "
-{inner}
-{base}"
-                );
-                let caret = ModelPosition::new(start.line + 1, inner.chars().count());
-                edit_with(state, cx, |model| {
-                    model.apply_edits_selecting(
-                        vec![qraft_editor::Replace::new(start, end, inserted)],
-                        vec![Selection::caret(caret)],
-                    );
-                });
-                reveal_caret(state, cx);
-                return;
-            }
-        }
+    if !state.editable() {
+        return;
     }
-    let mut texts = Vec::with_capacity(state.selections.len());
-    for selection in &state.selections {
-        let line = state.model.line(selection.head.line);
-        let prefix: String = line.chars().take(selection.head.column).collect();
-        let indent = if prefix.trim_end().ends_with(['}', ']', ')']) {
-            dedent_for_closing(&prefix, indentation).unwrap_or_default()
-        } else {
-            indent_for_new_line(&prefix, indentation)
-        };
-        texts.push(format!("\n{indent}"));
-    }
-    edit_with(state, cx, |model| {
-        model.insert_per_selection(&texts);
+    state.model_op(cx, |model| {
+        model.insert_newline_auto(qraft_editor::AutoIndentStrategy::Full)
     });
     reveal_caret(state, cx);
 }
@@ -505,7 +460,7 @@ fn insert_tab(state: &mut CodeEditorState, cx: &mut Context<CodeEditorState>) {
         .iter()
         .any(|selection| selection.start().line != selection.end().line);
     if multiline {
-        indent_lines(state, cx, true);
+        state.model_op(cx, |model| model.indent_lines(false));
         return;
     }
     let texts = vec![unit; state.selections.len()];
@@ -661,7 +616,11 @@ fn position_for_point(state: &CodeEditorState, point: Point<Pixels>) -> ModelPos
     let text_y = f32::from(point.y - frame.text_origin.y + state.scroll_top);
     let line_height = f32::from(frame.line_height).max(1.0);
     let char_width = f32::from(frame.char_width).max(1.0);
-    let view_line = (text_y / line_height).floor().max(0.0) as usize;
+    let view_line = if state.view_zones.zones().is_empty() {
+        (text_y / line_height).floor().max(0.0) as usize
+    } else {
+        state.view_zones.view_line_at(text_y, line_height)
+    };
     let target_col = (text_x / char_width).floor().max(0.0) as usize;
     let tab_size = state.model.tab_size();
     if state.soft_wrap {
@@ -686,6 +645,140 @@ fn position_for_point(state: &CodeEditorState, point: Point<Pixels>) -> ModelPos
     ModelPosition::new(model_line, column)
 }
 
+fn compute_selection(start: (ModelPosition, ModelPosition), head: ModelPosition) -> Selection {
+    if start.0 != start.1 && head <= start.0 {
+        Selection {
+            anchor: start.1,
+            head,
+        }
+    } else {
+        Selection {
+            anchor: start.0,
+            head,
+        }
+    }
+}
+
+fn line_selection(
+    state: &CodeEditorState,
+    line: usize,
+) -> ((ModelPosition, ModelPosition), ModelPosition) {
+    let inner = state.model.borrow();
+    let document = inner.text.document();
+    let line = line.min(document.line_count().saturating_sub(1));
+    let end = if line + 1 < document.line_count() {
+        ModelPosition::new(line + 1, 0)
+    } else {
+        ModelPosition::new(line, document.line_len(line))
+    };
+    ((ModelPosition::new(line, 0), end), end)
+}
+
+fn word_selection(
+    state: &CodeEditorState,
+    selection_start: Option<(ModelPosition, ModelPosition)>,
+    position: ModelPosition,
+) -> ((ModelPosition, ModelPosition), ModelPosition) {
+    let classifier = qraft_editor::WordClassifier::default();
+    let inner = state.model.borrow();
+    qraft_editor::word_operations::word(
+        &classifier,
+        inner.text.document().lines(),
+        selection_start,
+        position,
+    )
+}
+
+fn visible_column_for_point(state: &CodeEditorState, point: Point<Pixels>) -> usize {
+    let frame = state.frame;
+    let text_x = f32::from(point.x - frame.text_origin.x + state.scroll_left).max(0.0);
+    let char_width = f32::from(frame.char_width).max(1.0);
+    (text_x / char_width).floor() as usize
+}
+
+/// 鼠标松开：清除所有拖拽选区状态。
+pub(crate) fn clear_mouse_drag(state: &mut CodeEditorState) {
+    state.drag_anchor = None;
+    state.word_select_start = None;
+    state.line_select_start = None;
+    state.column_anchor = None;
+    state.drag_text_selection = None;
+    state.drag_text_origin = None;
+    state.drag_text_moved = false;
+    state.gutter_select_start = None;
+}
+
+/// 行号槽按下：普通点击选中整行，Shift 从当前选区扩到该行，Alt 追加整行选区。
+pub(crate) fn handle_gutter_mouse_down(
+    state: &mut CodeEditorState,
+    line: usize,
+    event: &MouseDownEvent,
+    window: &mut Window,
+    cx: &mut Context<CodeEditorState>,
+) {
+    state.focus_handle.focus(window, cx);
+    clear_mouse_drag(state);
+    let modifiers = event.modifiers;
+    if modifiers.alt {
+        let ((start, end), _) = line_selection(state, line);
+        state.cursor_model_op(cx, |model| {
+            let mut selections = model.selections().to_vec();
+            selections.push(Selection {
+                anchor: start,
+                head: end,
+            });
+            model.set_selections(selections);
+        });
+        state.gutter_select_start = Some(line);
+        return;
+    }
+    apply_gutter_line_range(state, line, modifiers.shift, cx);
+    state.gutter_select_start = Some(line);
+}
+
+fn apply_gutter_line_range(
+    state: &mut CodeEditorState,
+    line: usize,
+    extend: bool,
+    cx: &mut Context<CodeEditorState>,
+) {
+    let ((start, end), _) = line_selection(state, line);
+    let selection = if extend {
+        let primary = state.primary_selection();
+        if line < primary.start().line {
+            Selection {
+                anchor: primary.end(),
+                head: start,
+            }
+        } else {
+            Selection {
+                anchor: primary.start(),
+                head: end,
+            }
+        }
+    } else {
+        Selection {
+            anchor: start,
+            head: end,
+        }
+    };
+    state.cursor_model_op(cx, |model| {
+        model.set_selections(vec![selection]);
+    });
+}
+
+/// 指针所在且唯一包含它的非空选区（用于开始拖放）。
+fn dragged_selection_at(state: &CodeEditorState, position: ModelPosition) -> Option<Selection> {
+    let mut containing = state.selections.iter().filter(|selection| {
+        !selection.is_empty() && qraft_editor::drag_drop::contains(**selection, position)
+    });
+    let first = containing.next().copied()?;
+    if containing.next().is_some() {
+        return None;
+    }
+    Some(first)
+}
+
 pub(crate) fn handle_mouse_down(
     state: &mut CodeEditorState,
     event: &MouseDownEvent,
@@ -693,82 +786,214 @@ pub(crate) fn handle_mouse_down(
     cx: &mut Context<CodeEditorState>,
 ) {
     state.focus_handle.focus(window, cx);
+    state.end_middle_scroll(cx);
     if state.find.open && state.find.input_focused {
         state.set_find_input_focused(false, cx);
     }
     let position = position_for_point(state, event.position);
+    let visible = visible_column_for_point(state, event.position);
     let modifiers = event.modifiers;
-    let extend = modifiers.shift;
-    let add_cursor = modifiers.control || modifiers.platform;
+    let shift = modifiers.shift;
+    let alt = modifiers.alt;
+    let ctrl = modifiers.control || modifiers.platform;
+    clear_mouse_drag(state);
 
-    if modifiers.alt {
-        state.column_anchor = Some(position);
-        state.selections = vec![Selection::caret(position)];
-        cx.notify();
+    // `editor.multiCursorModifier` 默认 alt：Alt+点击增删光标，Shift+Alt 点击/拖拽列选择。
+    let multi = match state.multi_cursor_modifier {
+        MultiCursorModifier::Alt => alt,
+        MultiCursorModifier::CtrlCmd => ctrl,
+    };
+    if multi && event.click_count < 4 {
+        if event.click_count == 1 && ctrl && state.multi_cursor_modifier == MultiCursorModifier::Alt
+        {
+            return;
+        }
+        if event.click_count == 2 {
+            let existing = state.selections.last().copied();
+            let start = existing
+                .filter(|selection| !selection.is_empty())
+                .map(|selection| (selection.anchor, selection.anchor));
+            let (range, head) = word_selection(state, start, position);
+            let selection = compute_selection(range, head);
+            state.cursor_model_op(cx, |model| {
+                let mut selections = model.selections().to_vec();
+                if let Some(slot) = selections.last_mut() {
+                    *slot = selection;
+                }
+                model.set_selections(selections);
+            });
+            return;
+        }
+        if event.click_count == 3 {
+            let (range, head) = line_selection(state, position.line);
+            let selection = compute_selection(range, head);
+            state.cursor_model_op(cx, |model| {
+                let mut selections = model.selections().to_vec();
+                if let Some(slot) = selections.last_mut() {
+                    *slot = selection;
+                }
+                model.set_selections(selections);
+            });
+            return;
+        }
+        if shift {
+            state.column_anchor = Some(position);
+            state.cursor_model_op(cx, |model| {
+                model.column_select_to_pointer(position.line, visible, true);
+            });
+            return;
+        }
+        state.cursor_model_op(cx, |model| model.toggle_cursor(position));
         return;
     }
-    state.column_anchor = None;
 
-    if event.click_count >= 3 {
-        // 三击选中整行。
-        let line_len = state.model.borrow().text.document().line_len(position.line);
-        let selection = Selection {
-            anchor: ModelPosition::new(position.line, 0),
-            head: ModelPosition::new(position.line, line_len),
-        };
-        state.selections = vec![selection];
-    } else if event.click_count == 2 {
-        // 双击选中单词/相邻字符。
-        let selection = {
-            let inner = state.model.borrow();
-            match inner.text.document().word_at(position) {
-                Some(range) => Selection {
-                    anchor: ModelPosition::new(position.line, range.start),
-                    head: ModelPosition::new(position.line, range.end),
-                },
-                None => Selection::caret(position),
+    match event.click_count {
+        4.. => {
+            state.cursor_model_op(cx, |model| model.select_all());
+        }
+        3 => {
+            let (range, head) = line_selection(state, position.line);
+            let selection = compute_selection(range, head);
+            state.line_select_start = Some((range, selection));
+            state.cursor_model_op(cx, |model| model.set_selections(vec![selection]));
+        }
+        2 => {
+            let primary = state.primary_selection();
+            let start = shift.then_some((primary.anchor, primary.anchor));
+            let (range, head) = word_selection(state, start, position);
+            let selection = compute_selection(range, head);
+            state.word_select_start = Some((range, selection));
+            state.cursor_model_op(cx, |model| model.set_selections(vec![selection]));
+        }
+        _ if shift => {
+            let anchor = state.primary_selection().anchor;
+            state.drag_anchor = Some(anchor);
+            state.cursor_model_op(cx, |model| {
+                model.set_selections(vec![Selection {
+                    anchor,
+                    head: position,
+                }]);
+            });
+        }
+        _ => {
+            if state.drag_and_drop
+                && let Some(selection) = dragged_selection_at(state, position)
+            {
+                state.drag_text_selection = Some(selection);
+                state.drag_text_origin = Some(position);
+                state.drag_text_moved = false;
+                return;
             }
-        };
-        state.selections = vec![selection];
-    } else if add_cursor {
-        state.selections.push(Selection::caret(position));
-    } else if extend {
-        let anchor = state.primary_selection().anchor;
-        state.selections = vec![Selection {
-            anchor,
-            head: position,
-        }];
-    } else {
-        state.selections = vec![Selection::caret(position)];
+            state.drag_anchor = Some(position);
+            state.cursor_model_op(cx, |model| {
+                model.set_selections(vec![Selection::caret(position)]);
+            });
+        }
     }
-    state.drag_anchor = Some(state.primary_selection().anchor);
-    cx.notify();
+}
+
+/// 鼠标松开：完成文本拖放，或把选区上的点击折叠为光标。
+pub(crate) fn handle_mouse_up(
+    state: &mut CodeEditorState,
+    event: &gpui::MouseUpEvent,
+    cx: &mut Context<CodeEditorState>,
+) {
+    if state.gutter_select_start.is_some() {
+        clear_mouse_drag(state);
+        return;
+    }
+    if let Some(dragged) = state.drag_text_selection.take() {
+        let target = position_for_point(state, event.position);
+        let copy = event.modifiers.control || event.modifiers.platform;
+        if state.drag_text_moved {
+            if state.model_op(cx, |model| model.drop_dragged_text(dragged, target, copy)) {
+                reveal_caret(state, cx);
+            }
+        } else {
+            state.cursor_model_op(cx, |model| {
+                model.release_press_on_selection(target, event.modifiers.shift);
+            });
+        }
+        state.drag_text_origin = None;
+        state.drag_text_moved = false;
+        return;
+    }
+    clear_mouse_drag(state);
 }
 
 pub(crate) fn handle_mouse_move(
     state: &mut CodeEditorState,
     event: &MouseMoveEvent,
+    window: &mut Window,
     cx: &mut Context<CodeEditorState>,
 ) {
+    if state.middle_scroll.is_some() {
+        state.update_middle_scroll_mouse(event.position);
+        if event.pressed_button != Some(gpui::MouseButton::Left) {
+            return;
+        }
+    }
     if event.pressed_button != Some(gpui::MouseButton::Left) {
+        let position = position_for_point(state, event.position);
+        state.request_hover_at(position, window, cx);
         return;
     }
     let position = position_for_point(state, event.position);
+    if state.gutter_select_start.is_some() {
+        apply_gutter_line_range(state, position.line, true, cx);
+        return;
+    }
+    if state.drag_text_selection.is_some() {
+        if state.drag_text_origin != Some(position) {
+            state.drag_text_moved = true;
+        }
+        return;
+    }
     if state.column_anchor.is_some() {
-        state.update_column_selection(position);
+        let visible = visible_column_for_point(state, event.position);
+        state.cursor_model_op(cx, |model| {
+            model.column_select_to_pointer(position.line, visible, true);
+        });
         reveal_caret(state, cx);
-        cx.notify();
+        return;
+    }
+    if let Some((start, made)) = state.word_select_start
+        && state.primary_selection() == made
+    {
+        let (range, head) = word_selection(state, Some(start), position);
+        let selection = compute_selection(range, head);
+        state.cursor_model_op(cx, |model| model.set_selections(vec![selection]));
+        reveal_caret(state, cx);
+        return;
+    }
+    if let Some((start, made)) = state.line_select_start
+        && state.primary_selection() == made
+    {
+        let head = if position.line < start.0.line {
+            ModelPosition::new(position.line, 0)
+        } else if position.line + 1 < state.model.line_count() {
+            ModelPosition::new(position.line + 1, 0)
+        } else {
+            ModelPosition::new(
+                position.line,
+                state.model.line(position.line).chars().count(),
+            )
+        };
+        let selection = compute_selection(start, head);
+        state.cursor_model_op(cx, |model| model.set_selections(vec![selection]));
+        reveal_caret(state, cx);
         return;
     }
     let Some(anchor) = state.drag_anchor else {
         return;
     };
-    if let Some(primary) = state.selections.first_mut() {
-        primary.anchor = anchor;
-        primary.head = position;
-    }
+    state.cursor_model_op(cx, |model| {
+        model.set_selections(vec![Selection {
+            anchor,
+            head: position,
+        }]);
+    });
     reveal_caret(state, cx);
-    cx.notify();
 }
 
 pub(crate) fn handle_scroll(
@@ -778,22 +1003,40 @@ pub(crate) fn handle_scroll(
 ) {
     let line_height = f32::from(state.frame.line_height).max(1.0);
     let viewport_height = f32::from(state.frame.viewport.height);
+    let modifiers = event.modifiers;
+    if state.mouse_wheel_zoom {
+        let (delta_y, physical) = match event.delta {
+            ScrollDelta::Pixels(delta) => (f32::from(delta.y) / 100.0, false),
+            ScrollDelta::Lines(delta) => {
+                let whole_notch = delta.y.abs() >= 1.0 && delta.y.fract() == 0.0;
+                (delta.y, whole_notch)
+            }
+            ScrollDelta::Pages(delta) => (delta.y * 10.0, false),
+        };
+        if state.zoom_wheel(
+            delta_y,
+            physical,
+            modifiers.control || modifiers.platform,
+            std::time::Instant::now(),
+            cx,
+        ) {
+            return;
+        }
+    }
     let (dy, dx) = match event.delta {
         ScrollDelta::Pixels(delta) => (f32::from(delta.y), f32::from(delta.x)),
         ScrollDelta::Lines(delta) => (delta.y * line_height, delta.x * line_height),
         ScrollDelta::Pages(delta) => (delta.y * viewport_height, delta.x * viewport_height),
     };
-    let modifiers = event.modifiers;
     let fast = modifiers.shift;
     let scale = if fast { 4.0 } else { 1.0 };
-    state.scroll_top = px((f32::from(state.scroll_top) - dy * scale).max(0.0));
-    if state.soft_wrap {
-        state.scroll_left = px(0.);
+    let target_top = (f32::from(state.scroll_top) - dy * scale).max(0.0);
+    let target_left = if state.soft_wrap {
+        0.0
     } else {
-        state.scroll_left = px((f32::from(state.scroll_left) - dx * scale).max(0.0));
-    }
-    state.clamp_scroll();
-    cx.notify();
+        (f32::from(state.scroll_left) - dx * scale).max(0.0)
+    };
+    state.scroll_to_smooth(target_top, target_left, cx);
 }
 
 // ============================================================
@@ -974,128 +1217,56 @@ fn try_auto_close(
     if chars.next().is_some() {
         return false;
     }
-    let pairs = auto_close_pairs(state);
-    if pairs.is_empty() {
+    let language = state.model.borrow().text.document().language.clone();
+    let pairs = qraft_editor::CharacterPairs::for_language(&language);
+    if pairs.pairs.is_empty() {
         return false;
     }
-
-    if state.selections.len() > 1 {
-        if state
-            .selections
-            .iter()
-            .any(|selection| !selection.is_empty())
-        {
-            return false;
-        }
-        let mut head_positions = Vec::with_capacity(state.selections.len());
-        for selection in &state.selections {
-            let head = selection.head;
-            let line = state.model.line(head.line);
-            let next = line.chars().nth(head.column);
-            head_positions.push((head, next));
-        }
-        if let Some((_, close, _)) = pairs
-            .iter()
-            .find(|(open, close, _)| *open == ch && *close == ch)
-            .or_else(|| pairs.iter().find(|(_, close, _)| *close == ch))
-            && head_positions.iter().all(|(_, next)| *next == Some(*close))
-        {
-            let close = *close;
-            for (head, _) in &mut head_positions {
-                let line = state.model.line(head.line);
-                if line.chars().nth(head.column) == Some(close) {
-                    head.column += 1;
-                }
-            }
-            state.selections = head_positions
-                .into_iter()
-                .map(|(head, _)| Selection::caret(head))
-                .collect();
-            cx.notify();
-            return true;
-        }
-        let Some((open, close, quote)) = pairs.iter().find(|(open, _, _)| *open == ch).copied()
-        else {
-            return false;
-        };
-        if !head_positions
-            .iter()
-            .all(|(_, next)| auto_close_before_allowed(quote, *next))
-        {
-            return false;
-        }
-        let pair = format!("{open}{close}");
-        let texts = vec![pair; state.selections.len()];
-        edit_with(state, cx, |model| {
-            model.insert_per_selection(&texts);
-        });
-        for selection in &mut state.selections {
-            if selection.head.column > 0 {
-                selection.head.column -= 1;
-                selection.anchor = selection.head;
-            }
-        }
-        cx.notify();
-        return true;
-    }
-
-    let selection = state.primary_selection();
-    let head = selection.head;
-    let line = state.model.line(head.line);
-    let next = line.chars().nth(head.column);
-
-    if selection.is_empty()
-        && let Some((_, close, _)) = pairs.iter().find(|(_, close, _)| *close == ch)
-        && next == Some(*close)
+    let options = qraft_editor::AutoClosingOptions::default();
+    if state
+        .selections
+        .iter()
+        .any(|selection| !selection.is_empty())
     {
-        let mut caret = head;
-        caret.column += 1;
-        state.selections = vec![Selection::caret(caret)];
-        cx.notify();
-        return true;
+        let changed = state.model_op(cx, |model| model.surround_selection(ch, &options, &pairs));
+        if changed {
+            reveal_caret(state, cx);
+        }
+        return changed;
     }
-
-    let Some((open, close, quote)) = pairs.iter().find(|(open, _, _)| *open == ch).copied() else {
-        return false;
-    };
-
-    if !selection.is_empty() {
-        let start = selection.start();
-        let end = selection.end();
-        let shifted_start = ModelPosition::new(start.line, start.column + 1);
-        let shifted_end = if end.line == start.line {
-            ModelPosition::new(end.line, end.column + 1)
-        } else {
-            end
-        };
-        let open_text = open.to_string();
-        let close_text = close.to_string();
-        edit_with(state, cx, |model| {
-            model.apply_edits_selecting(
-                vec![
-                    qraft_editor::Replace::new(start, start, open_text),
-                    qraft_editor::Replace::new(end, end, close_text),
-                ],
-                vec![Selection {
-                    anchor: shifted_start,
-                    head: shifted_end,
-                }],
-            );
-        });
+    let mut tokens = HashMap::new();
+    for selection in &state.selections {
+        let position = selection.head;
+        if position.column > 0 {
+            let class = match state
+                .model
+                .token_kind_at(position.line, position.column - 1)
+            {
+                qraft_editor::TokenKind::String => qraft_editor::AutoClosingTokenClass::String,
+                qraft_editor::TokenKind::Comment => qraft_editor::AutoClosingTokenClass::Comment,
+                _ => qraft_editor::AutoClosingTokenClass::Other,
+            };
+            tokens.insert((position.line, position.column - 1), class);
+        }
+    }
+    if state.cursor_model_op(cx, |model| {
+        model.auto_closing_overtype(ch, &options, &pairs);
+    }) {
         reveal_caret(state, cx);
         return true;
     }
-
-    if !auto_close_before_allowed(quote, next) {
-        return false;
+    let changed = state.model_op(cx, |model| {
+        model.auto_closing_open_type(ch, &options, &pairs, |position| {
+            tokens
+                .get(&(position.line, position.column))
+                .copied()
+                .unwrap_or(qraft_editor::AutoClosingTokenClass::Other)
+        })
+    });
+    if changed {
+        reveal_caret(state, cx);
     }
-    let inserted = format!("{open}{close}");
-    edit_with(state, cx, |model| model.insert(&inserted));
-    let mut caret = head;
-    caret.column += 1;
-    state.selections = vec![Selection::caret(caret)];
-    cx.notify();
-    true
+    changed
 }
 
 /// 光标位于空括号/引号对中间时，Backspace 一次删除成对字符。
@@ -1103,50 +1274,10 @@ pub(crate) fn try_delete_pair(
     state: &mut CodeEditorState,
     cx: &mut Context<CodeEditorState>,
 ) -> bool {
-    if !state.editable() || state.selections.is_empty() {
+    if !state.editable() {
         return false;
     }
-    if state
-        .selections
-        .iter()
-        .any(|selection| !selection.is_empty())
-    {
-        return false;
-    }
-    let pairs = auto_close_pairs(state);
-    let mut edits = Vec::with_capacity(state.selections.len());
-    for selection in &state.selections {
-        let head = selection.head;
-        if head.column == 0 {
-            return false;
-        }
-        let line = state.model.line(head.line);
-        let chars: Vec<char> = line.chars().collect();
-        let Some(previous) = head.column.checked_sub(1).and_then(|col| chars.get(col)) else {
-            return false;
-        };
-        let Some(next) = chars.get(head.column) else {
-            return false;
-        };
-        if !pairs
-            .iter()
-            .any(|(open, close, _)| open == previous && close == next)
-        {
-            return false;
-        }
-        edits.push(qraft_editor::Replace::new(
-            ModelPosition::new(head.line, head.column - 1),
-            ModelPosition::new(head.line, head.column + 1),
-            String::new(),
-        ));
-    }
-    if edits.is_empty() {
-        return false;
-    }
-    edit_with(state, cx, |model| {
-        model.apply_edits(edits);
-    });
-    true
+    state.model_op(cx, TextModel::delete_auto_closed_pair)
 }
 
 impl EntityInputHandler for CodeEditorState {
@@ -1211,6 +1342,19 @@ impl EntityInputHandler for CodeEditorState {
             reveal_caret(self, cx);
             return;
         }
+        if range.is_none()
+            && matches!(text, "}" | "]" | ")")
+            && self.editable()
+            && self.selections.len() == 1
+            && self.primary_selection().is_empty()
+        {
+            let head = self.primary_selection().head;
+            let line = self.model.line(head.line);
+            let prefix: String = line.chars().take(head.column).collect();
+            if !prefix.is_empty() && prefix.chars().all(|ch| ch == ' ' || ch == '\t') {
+                self.model_op(cx, |model| model.dedent_current_line());
+            }
+        }
         self.replace_utf16_range(range, text, false, None, cx);
         if text.chars().count() == 1 {
             self.request_completion(text, window, cx);
@@ -1251,7 +1395,10 @@ impl EntityInputHandler for CodeEditorState {
         let end_vis = visible_column(&line, end.column, tab_size);
         let view_line = self.folding.view_line(start.line);
         let left = frame.text_origin.x + frame.char_width * start_vis as f32 - self.scroll_left;
-        let top = frame.text_origin.y + frame.line_height * view_line as f32 - self.scroll_top;
+        let top = frame.text_origin.y
+            + frame.line_height * view_line as f32
+            + px(self.view_zones.offset_before_line(start.line))
+            - self.scroll_top;
         let width = if end.line == start.line {
             frame.char_width * end_vis.saturating_sub(start_vis) as f32
         } else {

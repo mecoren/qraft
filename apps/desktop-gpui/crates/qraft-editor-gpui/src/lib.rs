@@ -45,12 +45,15 @@ mod command;
 mod find;
 mod find_view;
 mod input;
+mod middle_scroll;
 pub mod model;
 mod overlays;
 mod render;
+mod smooth_scroll;
 mod syntax;
 mod tabs;
 mod types;
+mod zoom;
 
 use std::cell::{Ref, RefCell};
 use std::collections::hash_map::DefaultHasher;
@@ -64,10 +67,13 @@ use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Hsla, IntoElement,
     Pixels, Point, RenderOnce, Size, StyleRefinement, Styled, Task, Window, px, size,
 };
-use lsp_types::{CompletionContext, CompletionItem, CompletionResponse, CompletionTriggerKind};
+use lsp_types::{
+    CompletionContext, CompletionItem, CompletionResponse, CompletionTriggerKind, Hover,
+    HoverContents, MarkedString,
+};
 use qraft_editor::{
-    FoldRange as ModelFoldRange, FoldingModel, InjectedText, InjectedTextSet,
-    Position as ModelPosition, Selection, SnippetSession, TextModel, column_selections,
+    CursorHistory, FoldRange as ModelFoldRange, FoldingModel, InjectedText, InjectedTextSet,
+    Position as ModelPosition, Selection, SnippetSession, TextModel, WrappingIndent,
     expand_snippet,
 };
 
@@ -135,14 +141,16 @@ pub(crate) struct WrapRow {
     pub(crate) start_col: usize,
     pub(crate) end_col: usize,
     pub(crate) first: bool,
+    /// 续行缩进列数（`WrappingIndent`）。
+    pub(crate) indent_cols: usize,
 }
 
 #[derive(Default)]
 struct WrapCache {
-    key: (u32, usize, usize, bool, u64),
+    key: (u32, usize, usize, bool, u64, u8),
     rows: Vec<WrapRow>,
     /// 折行计算只依赖的行宽/缩进/开关；变化时清空逐行缓存。
-    metrics: (usize, usize, bool),
+    metrics: (usize, usize, bool, WrappingIndent),
     /// 每个模型行的折行结果缓存（行文本 + 段范围），未变行不重算。
     lines: Vec<(String, Vec<Range<usize>>)>,
 }
@@ -154,17 +162,97 @@ pub(crate) struct SelectionHighlightCache {
     ranges: Rc<Vec<Range<usize>>>,
 }
 
+/// 光标绘制样式（对齐 `editor.cursorStyle`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CursorStyle {
+    #[default]
+    Line,
+    Block,
+    Underline,
+    LineThin,
+    BlockOutline,
+    UnderlineThin,
+}
+
+impl CursorStyle {
+    #[must_use]
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value {
+            Some("block") => Self::Block,
+            Some("underline") => Self::Underline,
+            Some("line-thin") => Self::LineThin,
+            Some("block-outline") => Self::BlockOutline,
+            Some("underline-thin") => Self::UnderlineThin,
+            _ => Self::Line,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_block(self) -> bool {
+        matches!(self, Self::Block | Self::BlockOutline)
+    }
+
+    #[must_use]
+    pub const fn is_underline(self) -> bool {
+        matches!(self, Self::Underline | Self::UnderlineThin)
+    }
+
+    #[must_use]
+    pub const fn is_thin(self) -> bool {
+        matches!(self, Self::LineThin | Self::UnderlineThin)
+    }
+}
+
+/// 空白字符可视化模式（对齐 `editor.renderWhitespace`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WhitespaceMode {
+    #[default]
+    None,
+    Boundary,
+    Selection,
+    Trailing,
+    All,
+}
+
+impl WhitespaceMode {
+    #[must_use]
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value {
+            Some("boundary") => Self::Boundary,
+            Some("selection") => Self::Selection,
+            Some("trailing") => Self::Trailing,
+            Some("all") => Self::All,
+            _ => Self::None,
+        }
+    }
+}
+
 /// 编辑器视图选项集合；对应 Monaco 的 `IEditorOptions` 常用子集。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EditorOptions {
     pub line_numbers: bool,
     pub soft_wrap: bool,
+    pub wrapping_indent: WrappingIndent,
     pub indent_guides: bool,
     pub minimap: bool,
     pub sticky_scroll: bool,
     pub scrollbars: bool,
     pub render_whitespace: bool,
+    pub whitespace_mode: WhitespaceMode,
     pub selection_highlight: bool,
+    pub cursor_style: CursorStyle,
+    pub rounded_selection: bool,
+    pub highlight_active_indent_guide: bool,
+    pub line_height_ratio: f32,
+    pub mouse_wheel_zoom: bool,
+    pub smooth_scrolling: bool,
+    pub semantic_highlighting: bool,
+    pub unicode_highlight: bool,
+    pub scroll_on_middle_click: bool,
+    pub multi_cursor_modifier: MultiCursorModifier,
+    pub drag_and_drop: bool,
+    pub selection_highlight_max_length: usize,
+    pub scroll_beyond_last_line: bool,
     pub single_line: bool,
     pub read_only: bool,
 }
@@ -174,16 +262,84 @@ impl Default for EditorOptions {
         Self {
             line_numbers: true,
             soft_wrap: false,
+            wrapping_indent: WrappingIndent::Same,
             indent_guides: true,
             minimap: false,
             sticky_scroll: false,
             scrollbars: true,
             render_whitespace: false,
+            whitespace_mode: WhitespaceMode::None,
             selection_highlight: true,
+            cursor_style: CursorStyle::Line,
+            rounded_selection: true,
+            highlight_active_indent_guide: true,
+            line_height_ratio: 1.5,
+            mouse_wheel_zoom: false,
+            smooth_scrolling: false,
+            semantic_highlighting: true,
+            unicode_highlight: true,
+            scroll_on_middle_click: false,
+            multi_cursor_modifier: MultiCursorModifier::Alt,
+            drag_and_drop: true,
+            selection_highlight_max_length: 200,
+            scroll_beyond_last_line: true,
             single_line: false,
             read_only: false,
         }
     }
+}
+
+/// 诊断严重级别。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiagnosticSeverity {
+    Error,
+    Warning,
+    Information,
+    Hint,
+}
+
+/// 一条诊断（字节范围 + 严重级别 + 文案），宿主可注入后在编辑器中显示下划线。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub range: Range<usize>,
+    pub severity: DiagnosticSeverity,
+    pub message: String,
+}
+
+/// hover 浮层状态。
+pub(crate) struct HoverPopup {
+    pub(crate) text: String,
+    pub(crate) line: usize,
+    pub(crate) column: usize,
+}
+
+/// 内联幽灵文本（inline completion 建议），在光标处半透明绘制。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GhostText {
+    pub line: usize,
+    pub column: usize,
+    pub text: String,
+}
+
+/// 多光标修饰键（`editor.multiCursorModifier`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MultiCursorModifier {
+    #[default]
+    Alt,
+    CtrlCmd,
+}
+
+/// 长任务进度条状态（延迟显示；只由最新 reporter 隐藏）。
+struct EditorProgress {
+    shown_at: std::time::Instant,
+    reporter: u64,
+}
+
+/// 语义高亮 token（字节范围 + 词法类别），由宿主语言服务注入。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SemanticToken {
+    pub range: Range<usize>,
+    pub kind: qraft_editor::TokenKind,
 }
 
 /// 可复用编辑器状态。
@@ -192,10 +348,13 @@ pub struct CodeEditorState {
     pub(crate) model: EditorModel,
     /// 每个视图自己的选区；索引 0 为主光标。
     pub(crate) selections: Vec<Selection>,
+    /// 不改变文本的光标移动历史（Ctrl+U）。
+    pub(crate) cursor_history: CursorHistory,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) placeholder: gpui::SharedString,
     pub(crate) line_numbers: bool,
     pub(crate) soft_wrap: bool,
+    pub(crate) wrapping_indent: WrappingIndent,
     pub(crate) indent_guides: bool,
     pub(crate) read_only: bool,
     pub(crate) disabled: bool,
@@ -213,8 +372,17 @@ pub struct CodeEditorState {
     pub(crate) ime_marked: Option<Range<usize>>,
     /// 鼠标拖拽选区时的锚点（主光标）。
     pub(crate) drag_anchor: Option<ModelPosition>,
-    /// Alt 列选择拖拽锚点。
+    /// 双击/三击后拖拽扩选记录：(起始词/行范围, 当时生成的选区)。
+    pub(crate) word_select_start: Option<((ModelPosition, ModelPosition), Selection)>,
+    pub(crate) line_select_start: Option<((ModelPosition, ModelPosition), Selection)>,
+    /// Shift+Alt 列选择拖拽标记（值为当前指针位置）。
     pub(crate) column_anchor: Option<ModelPosition>,
+    /// 选中文本内部按下后等待拖放的候选选区。
+    pub(crate) drag_text_selection: Option<Selection>,
+    pub(crate) drag_text_origin: Option<ModelPosition>,
+    pub(crate) drag_text_moved: bool,
+    /// 行号槽拖拽选行的起始行。
+    pub(crate) gutter_select_start: Option<usize>,
     /// 当前片段的 tab stop 会话。
     pub(crate) snippet_session: Option<SnippetSession>,
     /// 按行保存的注入文本（inlay hint / 幽灵文本）。
@@ -225,6 +393,21 @@ pub struct CodeEditorState {
     pub(crate) single_line: bool,
     /// 补全弹层；`None` 表示未展开。
     pub(crate) completion: Option<CompletionPopup>,
+    /// hover 浮层与最近一次 hover 请求位置。
+    pub(crate) hover: Option<HoverPopup>,
+    hover_position: Option<ModelPosition>,
+    hover_task: Option<Task<()>>,
+    /// 内联幽灵文本（inline completion 建议）。
+    pub(crate) ghost_text: Option<GhostText>,
+    /// 宿主注入的诊断标记。
+    pub(crate) diagnostics: Vec<Diagnostic>,
+    /// 宿主注入的语义高亮 token。
+    pub(crate) semantic_tokens: Vec<SemanticToken>,
+    pub(crate) semantic_highlighting: bool,
+    pub(crate) unicode_highlights: Vec<Range<usize>>,
+    pub(crate) unicode_highlight: bool,
+    /// 视图已同步到的模型版本，用于共享模型多视图按编辑日志移动光标。
+    pub(crate) seen_version: u32,
     /// 内置查找/替换栏状态。
     pub(crate) find: find::FindState,
     /// Smart select 扩选栈。
@@ -237,6 +420,28 @@ pub struct CodeEditorState {
     pub(crate) show_scrollbars: bool,
     /// 是否把空格/制表符显示为可见符号。
     pub(crate) render_whitespace: bool,
+    pub(crate) whitespace_mode: WhitespaceMode,
+    pub(crate) cursor_style: CursorStyle,
+    pub(crate) rounded_selection: bool,
+    pub(crate) highlight_active_indent_guide: bool,
+    pub(crate) line_height_ratio: f32,
+    pub(crate) mouse_wheel_zoom: bool,
+    pub(crate) column_selection_mode: bool,
+    pub(crate) zoom: zoom::EditorZoom,
+    pub(crate) smooth_scrolling: bool,
+    smooth_scroll_task: Option<Task<()>>,
+    pub(crate) scroll_on_middle_click: bool,
+    pub(crate) multi_cursor_modifier: MultiCursorModifier,
+    pub(crate) drag_and_drop: bool,
+    pub(crate) selection_highlight_max_length: usize,
+    pub(crate) scroll_beyond_last_line: bool,
+    pub(crate) middle_scroll: Option<middle_scroll::MiddleScroll>,
+    middle_scroll_task: Option<Task<()>>,
+    progress: Option<EditorProgress>,
+    next_progress_reporter: u64,
+    progress_task: Option<Task<()>>,
+    /// 行间视图空白区（view zones）。
+    pub(crate) view_zones: qraft_editor::ViewZones,
     /// 是否自动高亮与当前选区相同的其余文本（Monaco `selectionHighlight`）。
     pub(crate) selection_highlight: bool,
     selection_highlights: RefCell<SelectionHighlightCache>,
@@ -245,6 +450,7 @@ pub struct CodeEditorState {
     /// 已同步到本视图的模型折叠代次。
     folding_generation: u64,
     wrap_cache: RefCell<WrapCache>,
+    max_line_columns_cache: RefCell<Option<(u32, usize, usize)>>,
 }
 
 impl EventEmitter<InputEvent> for CodeEditorState {}
@@ -261,6 +467,7 @@ impl CodeEditorState {
     pub fn from_model(model: EditorModel, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut folding = FoldingModel::default();
         let folding_generation;
+        let seen_version;
         {
             let inner = model.borrow();
             folding.update(
@@ -268,15 +475,18 @@ impl CodeEditorState {
                 inner.text.document().line_count(),
             );
             folding_generation = inner.text.folding_generation();
+            seen_version = inner.text.version();
         }
         model.register_view(cx.weak_entity());
         Self {
             model,
             selections: vec![Selection::caret(ModelPosition::default())],
+            cursor_history: CursorHistory::default(),
             focus_handle: cx.focus_handle(),
             placeholder: gpui::SharedString::default(),
             line_numbers: true,
             soft_wrap: false,
+            wrapping_indent: WrappingIndent::Same,
             indent_guides: true,
             read_only: false,
             disabled: false,
@@ -291,23 +501,61 @@ impl CodeEditorState {
             next_decoration_id: 0,
             ime_marked: None,
             drag_anchor: None,
+            word_select_start: None,
+            line_select_start: None,
             column_anchor: None,
+            drag_text_selection: None,
+            drag_text_origin: None,
+            drag_text_moved: false,
+            gutter_select_start: None,
             snippet_session: None,
             injected_by_line: BTreeMap::new(),
             measured: false,
             single_line: false,
             completion: None,
+            hover: None,
+            hover_position: None,
+            hover_task: None,
+            ghost_text: None,
+            diagnostics: Vec::new(),
+            semantic_tokens: Vec::new(),
+            semantic_highlighting: true,
+            unicode_highlights: Vec::new(),
+            unicode_highlight: true,
+            seen_version,
             find: find::FindState::default(),
             smart_select: None,
             show_minimap: false,
             sticky_scroll: false,
             show_scrollbars: true,
             render_whitespace: false,
+            whitespace_mode: WhitespaceMode::None,
+            cursor_style: CursorStyle::Line,
+            rounded_selection: true,
+            highlight_active_indent_guide: true,
+            line_height_ratio: 1.5,
+            mouse_wheel_zoom: false,
+            column_selection_mode: false,
+            zoom: zoom::EditorZoom::default(),
+            smooth_scrolling: false,
+            smooth_scroll_task: None,
+            scroll_on_middle_click: false,
+            multi_cursor_modifier: MultiCursorModifier::Alt,
+            drag_and_drop: true,
+            selection_highlight_max_length: 200,
+            scroll_beyond_last_line: true,
+            middle_scroll: None,
+            middle_scroll_task: None,
+            progress: None,
+            next_progress_reporter: 0,
+            progress_task: None,
+            view_zones: qraft_editor::ViewZones::default(),
             selection_highlight: true,
             selection_highlights: RefCell::new(SelectionHighlightCache::default()),
             tokenize_inflight: None,
             folding_generation,
             wrap_cache: RefCell::new(WrapCache::default()),
+            max_line_columns_cache: RefCell::new(None),
         }
     }
 
@@ -359,12 +607,27 @@ impl CodeEditorState {
         EditorOptions {
             line_numbers: self.line_numbers,
             soft_wrap: self.soft_wrap,
+            wrapping_indent: self.wrapping_indent,
             indent_guides: self.indent_guides,
             minimap: self.show_minimap,
             sticky_scroll: self.sticky_scroll,
             scrollbars: self.show_scrollbars,
             render_whitespace: self.render_whitespace,
+            whitespace_mode: self.whitespace_mode,
             selection_highlight: self.selection_highlight,
+            cursor_style: self.cursor_style,
+            rounded_selection: self.rounded_selection,
+            highlight_active_indent_guide: self.highlight_active_indent_guide,
+            line_height_ratio: self.line_height_ratio,
+            mouse_wheel_zoom: self.mouse_wheel_zoom,
+            smooth_scrolling: self.smooth_scrolling,
+            semantic_highlighting: self.semantic_highlighting,
+            unicode_highlight: self.unicode_highlight,
+            scroll_on_middle_click: self.scroll_on_middle_click,
+            multi_cursor_modifier: self.multi_cursor_modifier,
+            drag_and_drop: self.drag_and_drop,
+            selection_highlight_max_length: self.selection_highlight_max_length,
+            scroll_beyond_last_line: self.scroll_beyond_last_line,
             single_line: self.single_line,
             read_only: self.read_only,
         }
@@ -374,12 +637,31 @@ impl CodeEditorState {
     pub fn set_options(&mut self, options: EditorOptions, cx: &mut Context<Self>) {
         self.line_numbers = options.line_numbers;
         self.soft_wrap = options.soft_wrap;
+        self.wrapping_indent = options.wrapping_indent;
         self.indent_guides = options.indent_guides;
         self.show_minimap = options.minimap;
         self.sticky_scroll = options.sticky_scroll;
         self.show_scrollbars = options.scrollbars;
         self.render_whitespace = options.render_whitespace;
+        self.whitespace_mode = options.whitespace_mode;
         self.selection_highlight = options.selection_highlight;
+        self.cursor_style = options.cursor_style;
+        self.rounded_selection = options.rounded_selection;
+        self.highlight_active_indent_guide = options.highlight_active_indent_guide;
+        self.line_height_ratio = if options.line_height_ratio > 0.0 {
+            options.line_height_ratio
+        } else {
+            1.5
+        };
+        self.mouse_wheel_zoom = options.mouse_wheel_zoom;
+        self.smooth_scrolling = options.smooth_scrolling;
+        self.semantic_highlighting = options.semantic_highlighting;
+        self.unicode_highlight = options.unicode_highlight;
+        self.scroll_on_middle_click = options.scroll_on_middle_click;
+        self.multi_cursor_modifier = options.multi_cursor_modifier;
+        self.drag_and_drop = options.drag_and_drop;
+        self.selection_highlight_max_length = options.selection_highlight_max_length;
+        self.scroll_beyond_last_line = options.scroll_beyond_last_line;
         self.single_line = options.single_line;
         self.read_only = options.read_only;
         if self.soft_wrap {
@@ -422,7 +704,9 @@ impl CodeEditorState {
         inner.text.document_mut().eol = eol;
         inner.text.reset(text);
         inner.tokens = syntax::SyntaxCache::default();
+        let version = inner.text.version();
         drop(inner);
+        self.seen_version = version;
         self.selections = vec![Selection::caret(ModelPosition::default())];
         self.scroll_top = px(0.);
         self.scroll_left = px(0.);
@@ -510,6 +794,57 @@ impl CodeEditorState {
         self.edit_text(cx, |model| model.insert(text.as_ref()));
     }
 
+    /// 复制当前选区/空光标整行（对齐 `getPlainTextToCopy`）。
+    pub fn clipboard_copy_text(
+        &mut self,
+        empty_selection_clipboard: bool,
+    ) -> qraft_editor::CopiedText {
+        let mut inner = self.model.borrow_mut();
+        inner.text.set_selections_for_edit(self.selections.clone());
+        inner.text.copy_text(empty_selection_clipboard)
+    }
+
+    /// 粘贴文本：列块粘贴、多光标分发、自动缩进与普通粘贴。
+    pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        if self.read_only || self.disabled {
+            return false;
+        }
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        let is_column = {
+            let mut inner = self.model.borrow_mut();
+            inner.text.set_selections_for_edit(self.selections.clone());
+            inner.text.is_column_selection()
+        };
+        let changed = if is_column && normalized.contains('\n') {
+            let tab_size = self.model.tab_size();
+            self.model_op(cx, |model| {
+                model.paste_column_block(&normalized, tab_size, false)
+            })
+        } else if self.selections.len() > 1 {
+            let lines: Vec<String> = normalized.split('\n').map(str::to_string).collect();
+            if lines.len() == self.selections.len() {
+                self.model_op(cx, |model| model.insert_per_selection(&lines))
+            } else {
+                self.model_op(cx, |model| {
+                    model
+                        .paste_with_auto_indent(&normalized, qraft_editor::AutoIndentStrategy::Full)
+                })
+            }
+        } else if self.single_line && normalized.contains('\n') {
+            let filtered = normalized.replace(['\n', '\r'], "");
+            self.insert_text(&filtered, cx);
+            true
+        } else {
+            self.model_op(cx, |model| {
+                model.paste_with_auto_indent(&normalized, qraft_editor::AutoIndentStrategy::Full)
+            })
+        };
+        if changed {
+            input::reveal_caret(self, cx);
+        }
+        changed
+    }
+
     /// 在当前选区插入文本（可撤销）。
     pub fn insert_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if self.read_only || self.disabled {
@@ -554,7 +889,7 @@ impl CodeEditorState {
         }
         let (before, changed) = {
             let mut inner = self.model.borrow_mut();
-            inner.text.set_selections(self.selections.clone());
+            inner.text.set_selections_for_edit(self.selections.clone());
             let changed = inner.text.undo();
             (inner.text.selections().to_vec(), changed)
         };
@@ -570,7 +905,7 @@ impl CodeEditorState {
         }
         let (after, changed) = {
             let mut inner = self.model.borrow_mut();
-            inner.text.set_selections(self.selections.clone());
+            inner.text.set_selections_for_edit(self.selections.clone());
             let changed = inner.text.redo();
             (inner.text.selections().to_vec(), changed)
         };
@@ -583,12 +918,62 @@ impl CodeEditorState {
     fn edit_text(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut TextModel)) {
         let selections = {
             let mut inner = self.model.borrow_mut();
-            inner.text.set_selections(self.selections.clone());
+            inner.text.set_selections_for_edit(self.selections.clone());
             edit(&mut inner.text);
             inner.text.selections().to_vec()
         };
         self.selections = selections;
         self.after_model_changed(cx, true);
+    }
+
+    /// 光标撤销（Ctrl+U）：回到上一次只移动光标前的选区。
+    pub fn cursor_undo(&mut self, cx: &mut Context<Self>) -> bool {
+        let current = self.selections.clone();
+        let Some(previous) = self.cursor_history.undo(current) else {
+            return false;
+        };
+        self.selections = previous;
+        self.normalize_state_selections();
+        input::reveal_caret(self, cx);
+        cx.notify();
+        true
+    }
+
+    /// 光标重做（Ctrl+Shift+U）。
+    pub fn cursor_redo(&mut self, cx: &mut Context<Self>) -> bool {
+        let current = self.selections.clone();
+        let Some(next) = self.cursor_history.redo(current) else {
+            return false;
+        };
+        self.selections = next;
+        self.normalize_state_selections();
+        input::reveal_caret(self, cx);
+        cx.notify();
+        true
+    }
+
+    /// 在模型上执行光标命令并把结果同步回视图，同时记录光标撤销历史。
+    pub(crate) fn cursor_model_op(
+        &mut self,
+        cx: &mut Context<Self>,
+        op: impl FnOnce(&mut TextModel),
+    ) -> bool {
+        let before = self.selections.clone();
+        let after = {
+            let mut inner = self.model.borrow_mut();
+            inner.text.set_selections_for_edit(before.clone());
+            op(&mut inner.text);
+            inner.text.selections().to_vec()
+        };
+        if after == before {
+            return false;
+        }
+        self.cursor_history.record(before);
+        self.selections = after;
+        self.normalize_state_selections();
+        input::reveal_caret(self, cx);
+        cx.notify();
+        true
     }
 
     /// 在模型上执行返回是否变更的操作，并同步选区与视图。
@@ -602,7 +987,7 @@ impl CodeEditorState {
         }
         let (changed, selections) = {
             let mut inner = self.model.borrow_mut();
-            inner.text.set_selections(self.selections.clone());
+            inner.text.set_selections_for_edit(self.selections.clone());
             let changed = op(&mut inner.text);
             (changed, inner.text.selections().to_vec())
         };
@@ -676,7 +1061,208 @@ impl CodeEditorState {
         .detach();
     }
 
+    /// 按模型编辑日志把本视图选区移动到新版本（其他视图编辑后的同步）。
+    pub(crate) fn sync_view_with_model(&mut self) {
+        let (version, edits, byte_edits, byte_len) = {
+            let inner = self.model.borrow();
+            let version = inner.text.version();
+            let edits = inner
+                .text
+                .edits_since(self.seen_version)
+                .map(|edits| edits.collect::<Vec<_>>());
+            let byte_edits = inner
+                .text
+                .byte_edits_since(self.seen_version)
+                .map(|edits| edits.collect::<Vec<_>>());
+            let byte_len = inner.text.document().byte_len();
+            (version, edits, byte_edits, byte_len)
+        };
+        if version == self.seen_version {
+            return;
+        }
+        if let Some(edits) = &edits {
+            let mut selections = self.selections.clone();
+            for &(start, end, new_end) in edits {
+                for selection in &mut selections {
+                    selection.anchor =
+                        qraft_editor::tracked(selection.anchor, start, end, new_end, false);
+                    selection.head =
+                        qraft_editor::tracked(selection.head, start, end, new_end, false);
+                }
+            }
+            self.selections = selections;
+        }
+        self.track_injected_texts(edits.as_deref());
+        self.track_view_zones(edits.as_deref());
+        self.track_decorations_with_edits(byte_edits.as_deref(), byte_len);
+        self.clamp_selections();
+        self.seen_version = version;
+    }
+
+    /// 按编辑日志移动按行存储的注入文本；日志不可用时仅夹到文档边界。
+    fn track_injected_texts(
+        &mut self,
+        edits: Option<&[(ModelPosition, ModelPosition, ModelPosition)]>,
+    ) {
+        if self.injected_by_line.is_empty() {
+            return;
+        }
+        let mut moved = Vec::new();
+        for set in self.injected_by_line.values() {
+            for injected in set.entries() {
+                let mut position = ModelPosition::new(injected.line, injected.column);
+                if let Some(edits) = edits {
+                    for &(start, end, new_end) in edits {
+                        position = qraft_editor::tracked(position, start, end, new_end, false);
+                    }
+                }
+                let mut injected = injected.clone();
+                injected.line = position.line;
+                injected.column = position.column;
+                moved.push(injected);
+            }
+        }
+        let line_lengths: Vec<usize> = {
+            let inner = self.model.borrow();
+            inner
+                .text
+                .document()
+                .lines()
+                .iter()
+                .map(|line| line.chars().count())
+                .collect()
+        };
+        self.injected_by_line.clear();
+        let last_line = line_lengths.len().saturating_sub(1);
+        for mut injected in moved {
+            let line = injected.line.min(last_line);
+            let max_column = line_lengths.get(line).copied().unwrap_or(0);
+            injected.line = line;
+            injected.column = injected.column.min(max_column);
+            self.injected_by_line
+                .entry(line)
+                .or_default()
+                .push(injected);
+        }
+    }
+
+    /// 按编辑日志移动视图空白区锚点。
+    fn track_view_zones(
+        &mut self,
+        edits: Option<&[(ModelPosition, ModelPosition, ModelPosition)]>,
+    ) {
+        if let Some(edits) = edits {
+            for &(start, end, new_end) in edits {
+                self.view_zones.track_edit(start, end, new_end);
+            }
+        }
+    }
+
+    /// 添加行后视图空白区（`after_line` 为 `None` 时位于第一行之上）。
+    pub fn add_view_zone(
+        &mut self,
+        after_line: Option<usize>,
+        height: f32,
+        cx: &mut Context<Self>,
+    ) -> u32 {
+        let id = self
+            .view_zones
+            .add(after_line.map(|line| ModelPosition::new(line, 0)), height);
+        self.clamp_scroll();
+        cx.notify();
+        id
+    }
+
+    /// 在指定行上方添加视图空白区。
+    pub fn add_view_zone_before(
+        &mut self,
+        line: usize,
+        height: f32,
+        cx: &mut Context<Self>,
+    ) -> u32 {
+        let id = self.view_zones.add_before(line, height);
+        self.clamp_scroll();
+        cx.notify();
+        id
+    }
+
+    /// 移除视图空白区。
+    pub fn remove_view_zone(&mut self, id: u32, cx: &mut Context<Self>) {
+        self.view_zones.remove(id);
+        self.clamp_scroll();
+        cx.notify();
+    }
+
+    /// 当前视图空白区。
+    #[must_use]
+    pub fn view_zones(&self) -> &[qraft_editor::ViewZone] {
+        self.view_zones.zones()
+    }
+
+    /// 按字节编辑日志移动范围/文本装饰与匹配高亮；无日志时仅夹到文档边界。
+    fn track_decorations_with_edits(
+        &mut self,
+        edits: Option<&[(usize, usize, usize)]>,
+        byte_len: usize,
+    ) {
+        let track = |range: &Range<usize>| {
+            let mut start = range.start.min(byte_len);
+            let mut end = range.end.min(byte_len);
+            if let Some(edits) = edits {
+                for &(edit_start, edit_end, new_end) in edits {
+                    start = qraft_editor::track_offset(start, edit_start, edit_end, new_end, true);
+                    end = qraft_editor::track_offset(end, edit_start, edit_end, new_end, false);
+                }
+            }
+            start = start.min(byte_len);
+            end = end.min(byte_len);
+            if start > end {
+                start = end;
+            }
+            start..end
+        };
+        for decorations in self.range_decorations.values_mut() {
+            for decoration in decorations {
+                let range = track(decoration.range());
+                decoration.set_range(range);
+            }
+        }
+        for decorations in self.text_decorations.values_mut() {
+            for decoration in decorations {
+                let range = track(decoration.range());
+                decoration.set_range(range);
+            }
+        }
+        for (range, _) in &mut self.match_highlights {
+            *range = track(range);
+        }
+        for token in &mut self.semantic_tokens {
+            token.range = track(&token.range);
+        }
+        for range in &mut self.unicode_highlights {
+            *range = track(range);
+        }
+    }
+
     fn after_model_changed(&mut self, cx: &mut Context<Self>, emit_change: bool) {
+        self.cursor_history.clear();
+        self.ghost_text = None;
+        {
+            let inner = self.model.borrow();
+            let byte_edits = inner
+                .text
+                .byte_edits_since(self.seen_version)
+                .map(|edits| edits.collect::<Vec<_>>());
+            let position_edits = inner
+                .text
+                .edits_since(self.seen_version)
+                .map(|edits| edits.collect::<Vec<_>>());
+            let byte_len = inner.text.document().byte_len();
+            drop(inner);
+            self.track_injected_texts(position_edits.as_deref());
+            self.track_view_zones(position_edits.as_deref());
+            self.track_decorations_with_edits(byte_edits.as_deref(), byte_len);
+        }
         self.refresh_folding();
         self.smart_select = None;
         if self.find.open {
@@ -690,7 +1276,9 @@ impl CodeEditorState {
                 continue;
             }
             let _ = view.update(cx, |state, cx| {
-                state.clamp_selections();
+                state.cursor_history.clear();
+                state.ghost_text = None;
+                state.sync_view_with_model();
                 state.refresh_folding();
                 state.smart_select = None;
                 if state.find.open {
@@ -705,6 +1293,7 @@ impl CodeEditorState {
         if emit_change {
             cx.emit(InputEvent::Change);
         }
+        self.seen_version = self.model.version();
         self.maybe_schedule_tokenize(cx);
         cx.notify();
     }
@@ -722,7 +1311,8 @@ impl CodeEditorState {
                 continue;
             }
             let _ = view.update(cx, |state, cx| {
-                state.clamp_selections();
+                state.sync_view_with_model();
+                state.ghost_text = None;
                 state.refresh_folding();
                 if emit_change {
                     cx.emit(InputEvent::Change);
@@ -892,6 +1482,12 @@ impl CodeEditorState {
         cx.notify();
     }
 
+    /// 设置软换行续行缩进（`editor.wrappingIndent`）。
+    pub fn set_wrapping_indent(&mut self, indent: WrappingIndent, cx: &mut Context<Self>) {
+        self.wrapping_indent = indent;
+        cx.notify();
+    }
+
     pub fn set_indent_guides(&mut self, show: bool, _window: &mut Window, cx: &mut Context<Self>) {
         self.indent_guides = show;
         cx.notify();
@@ -914,7 +1510,247 @@ impl CodeEditorState {
 
     pub fn set_render_whitespace(&mut self, show: bool, cx: &mut Context<Self>) {
         self.render_whitespace = show;
+        self.whitespace_mode = if show {
+            WhitespaceMode::All
+        } else {
+            WhitespaceMode::None
+        };
         cx.notify();
+    }
+
+    /// 设置空白字符可视化模式（`none` / `boundary` / `selection` / `trailing` / `all`）。
+    pub fn set_whitespace_mode(&mut self, mode: WhitespaceMode, cx: &mut Context<Self>) {
+        self.whitespace_mode = mode;
+        self.render_whitespace = mode != WhitespaceMode::None;
+        cx.notify();
+    }
+
+    pub fn set_cursor_style(&mut self, style: CursorStyle, cx: &mut Context<Self>) {
+        self.cursor_style = style;
+        cx.notify();
+    }
+
+    pub fn set_rounded_selection(&mut self, rounded: bool, cx: &mut Context<Self>) {
+        self.rounded_selection = rounded;
+        cx.notify();
+    }
+
+    pub fn set_line_height_ratio(&mut self, ratio: f32, cx: &mut Context<Self>) {
+        if ratio > 0.0 && ratio.is_finite() {
+            self.line_height_ratio = ratio;
+            self.clamp_scroll();
+            cx.notify();
+        }
+    }
+
+    /// 是否启用 Ctrl+滚轮缩放（`editor.mouseWheelZoom`）。
+    pub fn set_mouse_wheel_zoom(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.mouse_wheel_zoom = enabled;
+        cx.notify();
+    }
+
+    /// 是否启用平滑滚动（`editor.smoothScrolling`）。
+    pub fn set_smooth_scrolling(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.smooth_scrolling = enabled;
+        if !enabled {
+            self.smooth_scroll_task = None;
+        }
+        cx.notify();
+    }
+
+    /// 设置多光标修饰键（`editor.multiCursorModifier`）。
+    pub fn set_multi_cursor_modifier(
+        &mut self,
+        modifier: MultiCursorModifier,
+        cx: &mut Context<Self>,
+    ) {
+        self.multi_cursor_modifier = modifier;
+        cx.notify();
+    }
+
+    /// 是否允许拖动选中文本（`editor.dragAndDrop`）。
+    pub fn set_drag_and_drop(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.drag_and_drop = enabled;
+        cx.notify();
+    }
+
+    /// 选区同词高亮的最大选区长度（`editor.selectionHighlightMaxLength`）。
+    pub fn set_selection_highlight_max_length(&mut self, length: usize, cx: &mut Context<Self>) {
+        self.selection_highlight_max_length = length;
+        cx.notify();
+    }
+
+    /// 是否允许滚动越过最后一行（`editor.scrollBeyondLastLine`）。
+    pub fn set_scroll_beyond_last_line(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.scroll_beyond_last_line = enabled;
+        self.clamp_scroll();
+        cx.notify();
+    }
+
+    /// 是否启用中键自动滚动（`editor.scrollOnMiddleClick`）。
+    pub fn set_scroll_on_middle_click(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.scroll_on_middle_click = enabled;
+        if !enabled {
+            self.end_middle_scroll(cx);
+        }
+        cx.notify();
+    }
+
+    /// 中键按下：启动滚动会话并每 16ms 推进一帧。
+    pub(crate) fn start_middle_scroll(
+        &mut self,
+        origin: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.scroll_on_middle_click {
+            return false;
+        }
+        self.middle_scroll = Some(middle_scroll::MiddleScroll::new(origin));
+        self.middle_scroll_task = Some(cx.spawn(async move |weak, async_cx| {
+            loop {
+                async_cx
+                    .background_executor()
+                    .timer(std::time::Duration::from_millis(16))
+                    .await;
+                let keep = weak
+                    .update(async_cx, |state, cx| {
+                        let Some(session) = state.middle_scroll.as_mut() else {
+                            return false;
+                        };
+                        let (dx, dy) = session.frame_delta();
+                        if dx != 0. || dy != 0. {
+                            let top = (f32::from(state.scroll_top) + dy).max(0.0);
+                            let left = if state.soft_wrap {
+                                0.0
+                            } else {
+                                (f32::from(state.scroll_left) + dx).max(0.0)
+                            };
+                            state.scroll_top = px(top);
+                            state.scroll_left = px(left);
+                            state.clamp_scroll();
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        }));
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn update_middle_scroll_mouse(&mut self, position: Point<Pixels>) {
+        if let Some(session) = self.middle_scroll.as_mut() {
+            session.set_mouse(position);
+        }
+    }
+
+    pub(crate) fn end_middle_scroll(&mut self, cx: &mut Context<Self>) {
+        if self.middle_scroll.take().is_some() {
+            self.middle_scroll_task = None;
+            cx.notify();
+        }
+    }
+
+    /// 显示编辑器顶部进度条；`delay` 后可见，返回 reporter 标识供 [`Self::hide_progress`] 使用。
+    pub fn show_progress(&mut self, delay: std::time::Duration, cx: &mut Context<Self>) -> u64 {
+        self.next_progress_reporter = self.next_progress_reporter.wrapping_add(1).max(1);
+        let reporter = self.next_progress_reporter;
+        let now = std::time::Instant::now();
+        let shown_at = match self.progress.as_ref() {
+            Some(progress) if progress.shown_at <= now => progress.shown_at,
+            _ => now + delay,
+        };
+        self.progress = Some(EditorProgress { shown_at, reporter });
+        if shown_at > now {
+            let wait = shown_at.saturating_duration_since(now);
+            self.progress_task = Some(cx.spawn(async move |weak, async_cx| {
+                async_cx.background_executor().timer(wait).await;
+                let _ = weak.update(async_cx, |_state, cx| cx.notify());
+            }));
+        } else {
+            self.progress_task = None;
+        }
+        cx.notify();
+        reporter
+    }
+
+    /// 结束进度条；仅当前最新 reporter 生效。
+    pub fn hide_progress(&mut self, reporter: u64, cx: &mut Context<Self>) {
+        if self
+            .progress
+            .as_ref()
+            .is_some_and(|progress| progress.reporter == reporter)
+        {
+            self.progress = None;
+            self.progress_task = None;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn progress_visible(&self) -> bool {
+        self.progress
+            .as_ref()
+            .is_some_and(|progress| progress.shown_at <= std::time::Instant::now())
+    }
+
+    /// 当前缩放级别（-5..20）。
+    #[must_use]
+    pub fn zoom_level(&self) -> f32 {
+        self.zoom.level()
+    }
+
+    /// 字号与行高的缩放因子。
+    #[must_use]
+    pub fn zoom_multiplier(&self) -> f32 {
+        self.zoom.multiplier()
+    }
+
+    /// 设置缩放级别；返回是否变化。
+    pub fn set_zoom_level(&mut self, level: f32, cx: &mut Context<Self>) -> bool {
+        let changed = self.zoom.set_level(level);
+        if changed {
+            self.clamp_scroll();
+            cx.notify();
+        }
+        changed
+    }
+
+    /// 放大一级（Ctrl+=）。
+    pub fn zoom_in(&mut self, cx: &mut Context<Self>) -> bool {
+        self.set_zoom_level(self.zoom.level() + 1., cx)
+    }
+
+    /// 缩小一级（Ctrl+-）。
+    pub fn zoom_out(&mut self, cx: &mut Context<Self>) -> bool {
+        self.set_zoom_level(self.zoom.level() - 1., cx)
+    }
+
+    /// 重置缩放（Ctrl+0）。
+    pub fn reset_zoom(&mut self, cx: &mut Context<Self>) -> bool {
+        self.set_zoom_level(0., cx)
+    }
+
+    /// 处理滚轮缩放事件；返回是否已缩放（缩放时调用方跳过滚动）。
+    pub(crate) fn zoom_wheel(
+        &mut self,
+        delta_y: f32,
+        physical_wheel: bool,
+        has_zoom_modifiers: bool,
+        now: std::time::Instant,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let zoomed = self
+            .zoom
+            .wheel(delta_y, physical_wheel, has_zoom_modifiers, now);
+        if zoomed {
+            self.clamp_scroll();
+            cx.notify();
+        }
+        zoomed
     }
 
     pub fn set_highlighter(&mut self, name: impl Into<gpui::SharedString>, cx: &mut Context<Self>) {
@@ -973,8 +1809,91 @@ impl CodeEditorState {
 
     pub(crate) fn max_scroll_top(&self) -> Pixels {
         let rows = self.view_line_count() as f32;
-        let total = self.frame.line_height * rows;
-        (total - self.frame.viewport.height).max(px(0.))
+        let lines = self.frame.line_height * rows + px(self.view_zones.total_height());
+        let content = if self.scroll_beyond_last_line {
+            let extra = (self.frame.viewport.height - self.frame.line_height).max(px(0.));
+            self.frame.viewport.height.max(lines + extra)
+        } else {
+            lines
+        };
+        (content - self.frame.viewport.height).max(px(0.))
+    }
+
+    pub(crate) fn max_scroll_left(&self) -> Pixels {
+        if self.soft_wrap {
+            return px(0.);
+        }
+        let content = self.frame.char_width * self.max_line_columns() as f32;
+        (content - self.frame.viewport.width).max(px(0.))
+    }
+
+    /// 滚动到目标位置；启用平滑滚动时启动动画，否则立即生效。
+    pub(crate) fn scroll_to_smooth(&mut self, top: f32, left: f32, cx: &mut Context<Self>) {
+        let top = top.clamp(0.0, f32::from(self.max_scroll_top()));
+        let left = left.clamp(0.0, f32::from(self.max_scroll_left()));
+        if !self.smooth_scrolling {
+            self.smooth_scroll_task = None;
+            self.scroll_top = px(top);
+            self.scroll_left = px(left);
+            self.clamp_scroll();
+            cx.notify();
+            return;
+        }
+        let from = (f32::from(self.scroll_top), f32::from(self.scroll_left));
+        let viewport = (
+            f32::from(self.frame.viewport.height).max(1.0),
+            f32::from(self.frame.viewport.width).max(1.0),
+        );
+        let animation = smooth_scroll::SmoothScroll::start(
+            from,
+            (top, left),
+            viewport,
+            std::time::Instant::now(),
+        );
+        self.smooth_scroll_task = Some(cx.spawn(async move |weak, async_cx| {
+            loop {
+                async_cx
+                    .background_executor()
+                    .timer(std::time::Duration::from_millis(16))
+                    .await;
+                let (top, left, done) = animation.tick(std::time::Instant::now());
+                let updated = weak.update(async_cx, |state, cx| {
+                    state.scroll_top = px(top);
+                    state.scroll_left = px(left);
+                    cx.notify();
+                });
+                if updated.is_err() || done {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// 缓存文档最大显示列数，用于水平滚动条。
+    pub(crate) fn max_line_columns(&self) -> usize {
+        let (version, tab_size) = {
+            let inner = self.model.borrow();
+            (inner.text.version(), inner.tab_size)
+        };
+        if let Some((cached_version, cached_tab, columns)) = *self.max_line_columns_cache.borrow()
+            && cached_version == version
+            && cached_tab == tab_size
+        {
+            return columns;
+        }
+        let columns = {
+            let inner = self.model.borrow();
+            inner
+                .text
+                .document()
+                .lines()
+                .iter()
+                .map(|line| qraft_editor::line_visible_column(line, line.chars().count(), tab_size))
+                .max()
+                .unwrap_or(0)
+        };
+        *self.max_line_columns_cache.borrow_mut() = Some((version, tab_size, columns));
+        columns
     }
 
     pub(crate) fn width_cols(&self) -> usize {
@@ -1004,13 +1923,20 @@ impl CodeEditorState {
         let fold_sig = fold_hash.finish();
         let version = self.model.version();
         let tab_size = self.model.tab_size();
-        let key = (version, tab_size, width_cols, self.soft_wrap, fold_sig);
+        let key = (
+            version,
+            tab_size,
+            width_cols,
+            self.soft_wrap,
+            fold_sig,
+            self.wrapping_indent as u8,
+        );
         {
             let mut cache = self.wrap_cache.borrow_mut();
             if cache.key != key {
                 let inner = self.model.borrow();
                 let document = inner.text.document();
-                let metrics = (tab_size, width_cols, self.soft_wrap);
+                let metrics = (tab_size, width_cols, self.soft_wrap, self.wrapping_indent);
                 if cache.metrics != metrics {
                     cache.metrics = metrics;
                     cache.lines.clear();
@@ -1023,12 +1949,15 @@ impl CodeEditorState {
                     for view_line in 0..self.folding.view_line_count() {
                         let model_line = self.folding.model_line(view_line);
                         let text = document.line(model_line);
+                        let cont = self.wrapping_indent.continuation_columns(tab_size, text);
                         let segments = {
                             let entry = &mut cache.lines[model_line];
                             if entry.0 != text || entry.1.is_empty() {
                                 entry.0.clear();
                                 entry.0.push_str(text);
-                                entry.1 = qraft_editor::wrap_line(text, width_cols, tab_size);
+                                entry.1 = qraft_editor::wrap_line_with_indent(
+                                    text, width_cols, tab_size, cont,
+                                );
                             }
                             entry.1.clone()
                         };
@@ -1038,6 +1967,7 @@ impl CodeEditorState {
                                 start_col: range.start,
                                 end_col: range.end,
                                 first: index == 0,
+                                indent_cols: if index == 0 { 0 } else { cont },
                             });
                         }
                     }
@@ -1049,6 +1979,7 @@ impl CodeEditorState {
                             start_col: 0,
                             end_col: document.line_len(model_line),
                             first: true,
+                            indent_cols: 0,
                         });
                     }
                 }
@@ -1114,7 +2045,8 @@ impl CodeEditorState {
     }
 
     pub(crate) fn scroll_to_line(&mut self, line: usize) {
-        let top = self.frame.line_height * line as f32;
+        let top =
+            self.frame.line_height * line as f32 + px(self.view_zones.offset_before_line(line));
         let height = self.frame.viewport.height;
         if top < self.scroll_top {
             self.scroll_top = top;
@@ -1389,12 +2321,208 @@ impl CodeEditorState {
         let Some(anchor) = self.column_anchor else {
             return;
         };
-        let inner = self.model.borrow();
-        let selections = column_selections(inner.text.document(), anchor, to, inner.tab_size);
-        drop(inner);
+        let (tab_size, from_line, to_line) = {
+            let inner = self.model.borrow();
+            let line_count = inner.text.document().line_count();
+            (
+                inner.tab_size,
+                anchor.line.min(line_count.saturating_sub(1)),
+                to.line.min(line_count.saturating_sub(1)),
+            )
+        };
+        let (from_visible, to_visible) = {
+            let inner = self.model.borrow();
+            let document = inner.text.document();
+            (
+                qraft_editor::cursor::visible_column_from_column(
+                    document.line(from_line),
+                    anchor.column,
+                    tab_size,
+                ),
+                qraft_editor::cursor::visible_column_from_column(
+                    document.line(to_line),
+                    to.column,
+                    tab_size,
+                ),
+            )
+        };
+        let data = qraft_editor::ColumnSelectData {
+            from_line,
+            from_visible,
+            to_line,
+            to_visible,
+        };
+        let selections = {
+            let mut inner = self.model.borrow_mut();
+            inner.text.set_selections_for_edit(self.selections.clone());
+            inner.text.column_select(data);
+            inner.text.selections().to_vec()
+        };
         if !selections.is_empty() {
             self.selections = selections;
+            self.normalize_state_selections();
         }
+    }
+
+    /// 设置诊断标记（字节范围）。
+    pub fn set_diagnostics(&mut self, diagnostics: Vec<Diagnostic>, cx: &mut Context<Self>) {
+        self.diagnostics = diagnostics;
+        cx.notify();
+    }
+
+    /// 当前诊断列表。
+    #[must_use]
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+
+    /// 设置语义高亮 token（字节范围）。
+    pub fn set_semantic_tokens(&mut self, tokens: Vec<SemanticToken>, cx: &mut Context<Self>) {
+        self.semantic_tokens = tokens;
+        cx.notify();
+    }
+
+    /// 当前语义高亮 token。
+    #[must_use]
+    pub fn semantic_tokens(&self) -> &[SemanticToken] {
+        &self.semantic_tokens
+    }
+
+    /// 清除语义高亮 token。
+    pub fn clear_semantic_tokens(&mut self, cx: &mut Context<Self>) {
+        if !self.semantic_tokens.is_empty() {
+            self.semantic_tokens.clear();
+            cx.notify();
+        }
+    }
+
+    /// 设置 Unicode 警告高亮（易混淆/不可见字符的字节范围）。
+    pub fn set_unicode_highlights(&mut self, ranges: Vec<Range<usize>>, cx: &mut Context<Self>) {
+        self.unicode_highlights = ranges;
+        cx.notify();
+    }
+
+    /// 当前 Unicode 警告高亮范围。
+    #[must_use]
+    pub fn unicode_highlights(&self) -> &[Range<usize>] {
+        &self.unicode_highlights
+    }
+
+    /// 是否显示 Unicode 警告高亮（`editor.unicodeHighlight`）。
+    pub fn set_unicode_highlight(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.unicode_highlight = enabled;
+        cx.notify();
+    }
+
+    /// 请求光标所在位置的 hover（由 `lsp.hover_provider` 提供）。
+    pub fn request_hover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let position = self.primary_selection().head;
+        self.request_hover_at(position, window, cx);
+    }
+
+    /// 请求指定位置的 hover。
+    pub fn request_hover_at(
+        &mut self,
+        position: ModelPosition,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(provider) = self.lsp.hover_provider.clone() else {
+            if self.hover.take().is_some() {
+                cx.notify();
+            }
+            return;
+        };
+        if self.hover_position == Some(position) {
+            return;
+        }
+        self.hover_position = Some(position);
+        let offset = {
+            let inner = self.model.borrow();
+            let document = inner.text.document();
+            document.position_to_byte_with_eol(position, inner.text.eol())
+        };
+        let full = self.model.value();
+        let rope = Rope::from(full.as_ref());
+        let task = provider.hover(&rope, offset, window, cx);
+        let weak = cx.weak_entity();
+        self.hover_task = Some(cx.spawn(async move |_, async_cx| {
+            let result = task.await;
+            let _ = weak.update(async_cx, |state, cx| {
+                let Ok(hover) = result else {
+                    state.hover = None;
+                    cx.notify();
+                    return;
+                };
+                state.hover = hover.map(|hover| HoverPopup {
+                    text: hover_text(&hover),
+                    line: position.line,
+                    column: position.column,
+                });
+                cx.notify();
+            });
+        }));
+    }
+
+    /// 关闭 hover 浮层。
+    pub fn clear_hover(&mut self, cx: &mut Context<Self>) {
+        self.hover_position = None;
+        if self.hover.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// 在指定位置设置内联幽灵文本（inline completion 建议）；空文本等同清除。
+    pub fn set_ghost_text_at(
+        &mut self,
+        position: ModelPosition,
+        text: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let text = text.into();
+        self.ghost_text = (!text.is_empty()).then_some(GhostText {
+            line: position.line,
+            column: position.column,
+            text,
+        });
+        cx.notify();
+    }
+
+    /// 在主光标位置设置幽灵文本。
+    pub fn set_ghost_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        let position = self.primary_selection().head;
+        self.set_ghost_text_at(position, text, cx);
+    }
+
+    /// 当前幽灵文本。
+    #[must_use]
+    pub fn ghost_text(&self) -> Option<&GhostText> {
+        self.ghost_text.as_ref()
+    }
+
+    /// 清除幽灵文本。
+    pub fn clear_ghost_text(&mut self, cx: &mut Context<Self>) {
+        if self.ghost_text.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// 接受幽灵文本：仅在主光标为空选区且仍位于建议位置时插入。
+    pub fn accept_ghost_text(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.read_only || self.disabled {
+            return false;
+        }
+        let Some(ghost) = self.ghost_text.clone() else {
+            return false;
+        };
+        let primary = self.primary_selection();
+        let position = ModelPosition::new(ghost.line, ghost.column);
+        if !primary.is_empty() || primary.head != position {
+            self.clear_ghost_text(cx);
+            return false;
+        }
+        self.edit_text(cx, |model| model.insert(&ghost.text));
+        true
     }
 
     // ============================================================
@@ -1564,7 +2692,9 @@ impl CodeEditorState {
                     .skip(start.column)
                     .take(end.column.saturating_sub(start.column))
                     .collect();
-                if !needle.trim().is_empty() && needle.chars().count() <= 200 {
+                if !needle.trim().is_empty()
+                    && needle.chars().count() <= self.selection_highlight_max_length
+                {
                     let options = qraft_editor::FindOptions {
                         case_sensitive: true,
                         whole_word: false,
@@ -1756,6 +2886,28 @@ pub fn apply_fold_candidates(
 #[must_use]
 pub fn detect_indentation(text: &str) -> Option<qraft_editor::Indentation> {
     qraft_editor::detect_indentation(text)
+}
+
+fn marked_string_text(value: &MarkedString) -> String {
+    match value {
+        MarkedString::String(text) => text.clone(),
+        MarkedString::LanguageString(value) => value.value.clone(),
+    }
+}
+
+fn hover_text(hover: &Hover) -> String {
+    match &hover.contents {
+        HoverContents::Scalar(value) => marked_string_text(value),
+        HoverContents::Array(values) => values
+            .iter()
+            .map(marked_string_text)
+            .collect::<Vec<_>>()
+            .join(
+                "
+",
+            ),
+        HoverContents::Markup(markup) => markup.value.clone(),
+    }
 }
 
 fn char_to_byte_offset(text: &str, char_index: usize) -> usize {
@@ -1981,16 +3133,6 @@ one"
                 state.replace_text_in_range(None, "(", window, cx);
                 assert_eq!(state.value().as_ref(), "(a");
 
-                state.set_value("(\"\")", window, cx);
-                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 2)), cx);
-                assert!(super::input::try_delete_pair(state, cx));
-                assert_eq!(state.value().as_ref(), "()");
-
-                state.set_value("()", window, cx);
-                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 1)), cx);
-                assert!(super::input::try_delete_pair(state, cx));
-                assert_eq!(state.value().as_ref(), "");
-
                 state.set_value("", window, cx);
                 state.set_selection_raw(Selection::caret(ModelPosition::new(0, 0)), cx);
                 state.replace_text_in_range(None, "(", window, cx);
@@ -1998,6 +3140,11 @@ one"
                 state.replace_text_in_range(None, "\"", window, cx);
                 assert_eq!(state.value().as_ref(), "(\"\")");
                 assert_eq!(state.cursor_position().character, 2);
+                assert!(super::input::try_delete_pair(state, cx));
+                assert_eq!(state.value().as_ref(), "()");
+                assert_eq!(state.cursor_position().character, 1);
+                assert!(super::input::try_delete_pair(state, cx));
+                assert_eq!(state.value().as_ref(), "");
 
                 state.set_value("foo bar foo baz foo", window, cx);
                 state.set_selection_raw(
@@ -2106,6 +3253,334 @@ def", window, cx,
             window.draw(cx).clear(cx);
             let value = state.read(cx).value();
             assert_eq!(value.as_ref(), "aXfn name()bc");
+        });
+    }
+
+    #[gpui::test]
+    fn decorations_follow_edits_in_self_and_other_views(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let _window = cx.open_window(size(px(480.), px(320.)), |window, cx| {
+            let model = EditorModel::new("abc", "rust");
+            let left = cx.new(|cx| CodeEditorState::from_model(model.clone(), window, cx));
+            let right = cx.new(|cx| CodeEditorState::from_model(model, window, cx));
+            left.update(cx, |state, cx| {
+                state.create_range_decorations_collection(vec![RangeDecoration::new(1..2)], cx);
+                state.create_decorations_collection(
+                    vec![TextDecoration::new(1..2, gpui::HighlightStyle::default())],
+                    cx,
+                );
+            });
+            right.update(cx, |state, cx| {
+                state.create_range_decorations_collection(vec![RangeDecoration::new(1..2)], cx);
+                state.set_injected_texts(vec![qraft_editor::InjectedText::new(0, 1, "hint")], cx);
+                state.set_semantic_tokens(
+                    vec![SemanticToken {
+                        range: 1..2,
+                        kind: qraft_editor::TokenKind::Function,
+                    }],
+                    cx,
+                );
+            });
+            left.update(cx, |state, cx| {
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 1)), cx);
+                state.insert_text("X", cx);
+            });
+            let left_state = left.read(cx);
+            assert_eq!(left_state.value().as_ref(), "aXbc");
+            assert_eq!(left_state.all_range_decorations()[0].range(), &(1..3));
+            assert_eq!(left_state.all_text_decorations()[0].range(), &(1..3));
+            let right_state = right.read(cx);
+            assert_eq!(right_state.all_range_decorations()[0].range(), &(1..3));
+            let injected = &right_state.injected_by_line[&0].entries()[0];
+            assert_eq!((injected.line, injected.column), (0, 2));
+            assert_eq!(right_state.semantic_tokens()[0].range, 1..3);
+            left.update(cx, |state, cx| {
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 0)), cx);
+                state.insert_text("\n", cx);
+            });
+            let injected = &right.read(cx).injected_by_line[&1].entries()[0];
+            assert_eq!((injected.line, injected.column), (1, 2));
+            gpui::base::Root::new(
+                cx.new(|_| EditorHost {
+                    state: left.clone(),
+                }),
+                window,
+                cx,
+            )
+        });
+    }
+
+    #[gpui::test]
+    fn cursor_ops_history_multicursor_and_column_commands(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let _window = cx.open_window(size(px(360.), px(220.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value(
+                    "alpha beta
+ab
+alpha beta",
+                    window,
+                    cx,
+                );
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 5)), cx);
+                state.cursor_model_op(cx, |model| model.move_vertically(true, false, 1));
+                assert_eq!(
+                    state.primary_selection().head,
+                    ModelPosition::new(1, 2),
+                    "short line keeps the desired column"
+                );
+                state.cursor_model_op(cx, |model| model.move_vertically(true, false, 1));
+                assert_eq!(
+                    state.primary_selection().head,
+                    ModelPosition::new(2, 5),
+                    "next move restores the desired column"
+                );
+                assert!(state.cursor_undo(cx));
+                assert_eq!(state.primary_selection().head, ModelPosition::new(1, 2));
+                assert!(state.cursor_redo(cx));
+                assert_eq!(state.primary_selection().head, ModelPosition::new(2, 5));
+
+                // 智能 Home / End 与 Ctrl+Home / Ctrl+End。
+                state.set_value(
+                    "    let x = 1;
+  tail",
+                    window,
+                    cx,
+                );
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 12)), cx);
+                state.cursor_model_op(cx, |model| model.move_to_line_edge(false, false));
+                assert_eq!(state.primary_selection().head, ModelPosition::new(0, 4));
+                state.cursor_model_op(cx, |model| model.move_to_line_edge(false, false));
+                assert_eq!(state.primary_selection().head, ModelPosition::new(0, 0));
+                state.cursor_model_op(cx, |model| model.move_to_document_edge(false, false));
+                state.cursor_model_op(cx, |model| model.move_to_document_edge(true, false));
+                assert_eq!(state.primary_selection().head, ModelPosition::new(1, 6));
+
+                // Ctrl+Alt+Up/Down 添加光标、轮换主光标与 Escape 收敛。
+                state.set_value(
+                    "alpha beta
+ab
+alpha beta",
+                    window,
+                    cx,
+                );
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 3)), cx);
+                assert!(state.execute(EditorCommand::AddCursorBelow, window, cx));
+                assert_eq!(state.selections.len(), 2);
+                assert_eq!(
+                    state.selections[1],
+                    Selection::caret(ModelPosition::new(1, 2))
+                );
+                assert!(state.execute(EditorCommand::FocusNextCursor, window, cx));
+                assert_eq!(state.primary_selection().head, ModelPosition::new(1, 2));
+                assert!(state.execute(EditorCommand::RemoveSecondaryCursors, window, cx));
+                assert_eq!(state.selections.len(), 1);
+                state.set_selection_raw(
+                    Selection {
+                        anchor: ModelPosition::new(0, 0),
+                        head: ModelPosition::new(0, 3),
+                    },
+                    cx,
+                );
+                assert!(state.execute(EditorCommand::CancelSelection, window, cx));
+                assert_eq!(
+                    state.primary_selection(),
+                    Selection::caret(ModelPosition::new(0, 3))
+                );
+
+                // Ctrl+Shift+Alt 列选择。
+                state.set_value(
+                    "abcdef
+ab
+abcdef",
+                    window,
+                    cx,
+                );
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 1)), cx);
+                assert!(state.execute(EditorCommand::ColumnSelectRight, window, cx));
+                assert!(state.execute(EditorCommand::ColumnSelectRight, window, cx));
+                assert!(state.execute(EditorCommand::ColumnSelectDown, window, cx));
+                assert_eq!(state.selections.len(), 2);
+                assert_eq!(
+                    state.selections[1],
+                    Selection {
+                        anchor: ModelPosition::new(1, 1),
+                        head: ModelPosition::new(1, 2),
+                    }
+                );
+
+                // 连续输入合并为一步撤销（模型层 EditKind 分组在 GPUI 编辑路径生效）。
+                let extra = cx.new(|cx| CodeEditorState::new(window, cx));
+                extra.update(cx, |state, cx| {
+                    state.set_value("", window, cx);
+                    state.insert_text("a", cx);
+                    state.insert_text("b", cx);
+                    state.insert_text("c", cx);
+                    assert_eq!(state.value().as_ref(), "abc");
+                    state.undo(cx);
+                    assert_eq!(state.value().as_ref(), "");
+                    state.redo(cx);
+                    assert_eq!(state.value().as_ref(), "abc");
+                });
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+    }
+
+    struct TestHoverProvider;
+
+    impl gpui::component::input::HoverProvider for TestHoverProvider {
+        fn hover(
+            &self,
+            _text: &Rope,
+            _offset: usize,
+            _window: &mut Window,
+            _cx: &mut gpui::App,
+        ) -> Task<anyhow::Result<Option<Hover>>> {
+            Task::ready(Ok(Some(Hover {
+                contents: HoverContents::Markup(lsp_types::MarkupContent {
+                    kind: lsp_types::MarkupKind::Markdown,
+                    value: "**word**".to_string(),
+                }),
+                range: None,
+            })))
+        }
+    }
+
+    #[gpui::test]
+    fn hover_popup_and_ghost_text_accept(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let handle = cx.open_window(size(px(480.), px(320.)), move |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value("fn main() {}", window, cx);
+                state.lsp_mut().hover_provider = Some(Rc::new(TestHoverProvider));
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 3)), cx);
+                state.request_hover(window, cx);
+            });
+            *slot.borrow_mut() = Some(state.clone());
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let state = state_slot.borrow().clone().expect("state");
+        cx.run_until_parked();
+        let _ = cx.update_window(any, |_, window, cx| {
+            let hover = state
+                .read(cx)
+                .hover
+                .as_ref()
+                .map(|hover| hover.text.clone())
+                .expect("hover popup");
+            assert!(hover.contains("word"));
+            state.update(cx, |state, cx| {
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 12)), cx);
+                state.set_ghost_text(" // done", cx);
+                assert_eq!(
+                    state.ghost_text().map(|ghost| ghost.text.as_str()),
+                    Some(" // done")
+                );
+                assert!(state.accept_ghost_text(cx));
+                assert_eq!(state.value().as_ref(), "fn main() {} // done");
+                assert!(state.ghost_text().is_none());
+            });
+            let _ = window;
+        });
+    }
+
+    #[gpui::test]
+    fn view_zones_add_track_and_extend_scroll(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let _window = cx.open_window(size(px(480.), px(320.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value("a\nb\nc\nd", window, cx);
+                state.frame.viewport = size(px(80.), px(40.));
+                let before = state.max_scroll_top();
+                let id = state.add_view_zone(Some(1), 40.0, cx);
+                assert_eq!(state.view_zones().len(), 1);
+                assert_eq!(
+                    state.max_scroll_top(),
+                    before + px(40.0),
+                    "view zone 应扩展滚动范围"
+                );
+                assert_eq!(state.view_zones.offset_before_line(3), 40.0);
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 0)), cx);
+                state.insert_text("\n", cx);
+                assert_eq!(
+                    state.view_zones()[0].anchor,
+                    Some(ModelPosition::new(2, 0)),
+                    "view zone 锚点随换行下移"
+                );
+                state.remove_view_zone(id, cx);
+                assert_eq!(state.view_zones().len(), 0);
+                assert_eq!(
+                    state.max_scroll_top(),
+                    before + state.frame.line_height,
+                    "移除后仅剩新增一行的滚动高度"
+                );
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+    }
+
+    #[gpui::test]
+    fn progress_indicator_lifecycle(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let _window = cx.open_window(size(px(480.), px(320.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                assert!(!state.progress_visible());
+                let first = state.show_progress(std::time::Duration::ZERO, cx);
+                assert!(state.progress_visible());
+                let second = state.show_progress(std::time::Duration::ZERO, cx);
+                assert_ne!(first, second);
+                state.hide_progress(first, cx);
+                assert!(state.progress_visible(), "旧 reporter 不应隐藏最新进度");
+                state.hide_progress(second, cx);
+                assert!(!state.progress_visible());
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+    }
+
+    #[gpui::test]
+    fn selection_anchor_commands(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let _window = cx.open_window(size(px(480.), px(320.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value(
+                    "hello
+world",
+                    window,
+                    cx,
+                );
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 2)), cx);
+                assert!(state.execute(EditorCommand::SetSelectionAnchor, window, cx));
+                state.set_selection_raw(Selection::caret(ModelPosition::new(1, 3)), cx);
+                assert!(state.execute(EditorCommand::GoToSelectionAnchor, window, cx));
+                assert_eq!(
+                    state.primary_selection(),
+                    Selection::caret(ModelPosition::new(0, 2))
+                );
+                state.set_selection_raw(Selection::caret(ModelPosition::new(1, 3)), cx);
+                assert!(state.execute(EditorCommand::SelectFromAnchorToCursor, window, cx));
+                assert_eq!(
+                    state.primary_selection(),
+                    Selection {
+                        anchor: ModelPosition::new(0, 2),
+                        head: ModelPosition::new(1, 3),
+                    }
+                );
+                assert_eq!(state.model.borrow().text.selection_anchor(), None);
+                assert!(state.execute(EditorCommand::SetSelectionAnchor, window, cx));
+                assert!(state.execute(EditorCommand::CancelSelectionAnchor, window, cx));
+                assert_eq!(state.model.borrow().text.selection_anchor(), None);
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
         });
     }
 }

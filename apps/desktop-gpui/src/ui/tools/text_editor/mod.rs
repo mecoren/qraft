@@ -27,7 +27,6 @@ mod render;
 mod tree;
 
 use std::cell::{Cell, RefCell};
-#[cfg(test)]
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -57,8 +56,9 @@ use qraft_runtime::store::file_history::FileHistoryStore;
 use large_file::LargeFileState;
 use model::{
     Eol, IndentStyle, LocationEntry, LocationHistory, MAX_EDIT_BYTES, WORKSPACE_MAX_CHARS,
-    WorkspaceFile, WorkspaceTab, convert_eol, convert_indent_to_spaces, convert_indent_to_tabs,
-    detect_indent, highlight_language, infer_language_from_path, trim_trailing_whitespace,
+    WorkspaceFile, WorkspaceTab, WorkspaceViewState, convert_eol,
+    convert_indent_to_spaces, convert_indent_to_tabs, detect_indent, highlight_language,
+    infer_language_from_path, trim_trailing_whitespace,
 };
 use tree::FolderTree;
 
@@ -2250,8 +2250,36 @@ impl TextEditorView {
         }
     }
 
+    /// 把分析缓存中的诊断换算为字节范围并注入编辑器组件（用于下划线与概览标记）。
+    fn refresh_tab_diagnostics(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.tab(id) else {
+            return;
+        };
+        let Some(editor) = tab.editor.clone() else {
+            return;
+        };
+        let diagnostics = tab.cached_diagnostics(&editor, cx);
+        let content = tab.content(cx);
+        let language = tab.language.clone();
+        let converted = editor_diagnostics(&content, &diagnostics);
+        let semantic = editor_semantic_tokens(&content, &language);
+        let unicode = editor_unicode_highlights(&content);
+        editor.update(cx, |state, cx| {
+            if state.diagnostics() != converted.as_slice() {
+                state.set_diagnostics(converted, cx);
+            }
+            if state.semantic_tokens() != semantic.as_slice() {
+                state.set_semantic_tokens(semantic, cx);
+            }
+            if state.unicode_highlights() != unicode.as_slice() {
+                state.set_unicode_highlights(unicode, cx);
+            }
+        });
+    }
+
     /// 按当前文本重算某个 Tab 的括号配对着色装饰集合。
     fn refresh_tab_bracket_colors(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        self.refresh_tab_diagnostics(id, cx);
         let Some(tab) = self.tab(id) else {
             return;
         };
@@ -3094,6 +3122,25 @@ impl TextEditorView {
                 cx,
             );
             let sub = Self::subscribe_editor(&editor, id, cx);
+            if let Some(view_state) = saved.view_state {
+                let anchor = qraft_editor::Position::new(
+                    usize::try_from(view_state.anchor_line).unwrap_or(usize::MAX),
+                    usize::try_from(view_state.anchor_column).unwrap_or(usize::MAX),
+                );
+                let head = qraft_editor::Position::new(
+                    usize::try_from(view_state.head_line).unwrap_or(usize::MAX),
+                    usize::try_from(view_state.head_column).unwrap_or(usize::MAX),
+                );
+                editor.update(cx, |state, cx| {
+                    state.set_selection_raw(
+                        qraft_editor::Selection { anchor, head },
+                        cx,
+                    );
+                    if view_state.scroll_top.is_finite() {
+                        state.set_scroll_y_f64(view_state.scroll_top.max(0.0), cx);
+                    }
+                });
+            }
             self.tabs.push(EditorTab {
                 id,
                 path: file_path,
@@ -3131,6 +3178,17 @@ impl TextEditorView {
         let mut tabs = Vec::with_capacity(self.tabs.len());
         for tab in &self.tabs {
             let content: String = tab.content(cx).chars().take(WORKSPACE_MAX_CHARS).collect();
+            let view_state = tab.editor.as_ref().map(|editor| {
+                let state = editor.read(cx);
+                let selection = state.primary_selection();
+                WorkspaceViewState {
+                    anchor_line: u32::try_from(selection.anchor.line).unwrap_or(u32::MAX),
+                    anchor_column: u32::try_from(selection.anchor.column).unwrap_or(u32::MAX),
+                    head_line: u32::try_from(selection.head.line).unwrap_or(u32::MAX),
+                    head_column: u32::try_from(selection.head.column).unwrap_or(u32::MAX),
+                    scroll_top: (-state.scroll_y_f64()).max(0.0),
+                }
+            });
             tabs.push(WorkspaceTab {
                 path: tab.path.as_ref().map(|path| path.to_string_lossy().into_owned()),
                 draft: content,
@@ -3144,6 +3202,7 @@ impl TextEditorView {
                 indent: tab.indent_override,
                 encoding: Some(tab.encoding.clone()),
                 large_file: tab.is_large(),
+                view_state,
             });
         }
         let state = WorkspaceFile {
@@ -3311,6 +3370,7 @@ impl TextEditorView {
             tab.language_auto = language.is_none();
             tab.analysis.get_mut().dirty = true;
         }
+        self.refresh_tab_diagnostics(id, cx);
         self.workspace_dirty = true;
         self.picker = None;
         cx.notify();
@@ -4367,6 +4427,136 @@ impl TextEditorView {
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         render::render(self, lang, window, cx)
     }
+}
+
+/// 把语言服务诊断（0 基行列）换算为编辑器字节范围与严重级别。
+fn editor_diagnostics(
+    content: &str,
+    diagnostics: &[crate::logic::lang_service::Diagnostic],
+) -> Vec<qraft_editor_gpui::Diagnostic> {
+    use crate::logic::lang_service::DiagnosticSeverity as AppSeverity;
+    use qraft_editor_gpui::{Diagnostic as EditorDiagnostic, DiagnosticSeverity as EditorSeverity};
+
+    let document = qraft_editor::TextDocument::from_text(content);
+    let eol = document.eol;
+    let line_count = document.line_count().max(1);
+    let byte_len = document.byte_len();
+    diagnostics
+        .iter()
+        .filter_map(|diagnostic| {
+            let line = diagnostic.line.min(line_count - 1);
+            let line_len = document.line_len(line);
+            let mut column = diagnostic.column.min(line_len);
+            let mut end_column = column.saturating_add(1).min(line_len);
+            if end_column <= column && column > 0 {
+                column -= 1;
+                end_column = column + 1;
+            }
+            if end_column <= column {
+                return None;
+            }
+            let start = document.position_to_byte_with_eol(
+                qraft_editor::Position::new(line, column),
+                eol,
+            );
+            let end = document
+                .position_to_byte_with_eol(
+                    qraft_editor::Position::new(line, end_column),
+                    eol,
+                )
+                .min(byte_len);
+            let severity = match diagnostic.severity {
+                AppSeverity::Error => EditorSeverity::Error,
+                AppSeverity::Warning => EditorSeverity::Warning,
+            };
+            (end > start).then(|| EditorDiagnostic {
+                range: start..end,
+                severity,
+                message: diagnostic.message.clone(),
+            })
+        })
+        .collect()
+}
+
+/// 用内建文档符号生成语义高亮 token（函数/类型/常量/变量/键）。
+fn editor_semantic_tokens(
+    content: &str,
+    language: &str,
+) -> Vec<qraft_editor_gpui::SemanticToken> {
+    use crate::logic::lang_service::SymbolKind;
+    use qraft_editor::TokenKind;
+    use qraft_editor_gpui::SemanticToken;
+
+    let document = qraft_editor::TextDocument::from_text(content);
+    let eol = document.eol;
+    let line_count = document.line_count().max(1);
+    let byte_len = document.byte_len();
+    crate::logic::lang_service::document_symbols(content, Some(language))
+        .into_iter()
+        .filter_map(|symbol| {
+            let line = symbol.line.saturating_sub(1);
+            if line >= line_count {
+                return None;
+            }
+            let line_len = document.line_len(line);
+            let column = symbol.column.saturating_sub(1).min(line_len);
+            let end_column = column
+                .saturating_add(symbol.name.chars().count())
+                .min(line_len);
+            if end_column <= column {
+                return None;
+            }
+            let start = document.position_to_byte_with_eol(
+                qraft_editor::Position::new(line, column),
+                eol,
+            );
+            let end = document
+                .position_to_byte_with_eol(
+                    qraft_editor::Position::new(line, end_column),
+                    eol,
+                )
+                .min(byte_len);
+            if end <= start {
+                return None;
+            }
+            let kind = match symbol.kind {
+                SymbolKind::Function => TokenKind::Function,
+                SymbolKind::Type | SymbolKind::Module | SymbolKind::Heading => TokenKind::Type,
+                SymbolKind::Constant => TokenKind::Constant,
+                SymbolKind::Variable => TokenKind::Variable,
+                SymbolKind::Key => TokenKind::Attribute,
+            };
+            Some(SemanticToken {
+                range: start..end,
+                kind,
+            })
+        })
+        .collect()
+}
+
+/// 计算易混淆/不可见 Unicode 字符的字节高亮范围。
+fn editor_unicode_highlights(content: &str) -> Vec<Range<usize>> {
+    if content.len() > model::EDITOR_ANALYSIS_MAX_BYTES {
+        return Vec::new();
+    }
+    let document = qraft_editor::TextDocument::from_text(content);
+    let eol = document.eol;
+    let options = qraft_editor::unicode_highlighter::UnicodeHighlighterOptions {
+        ambiguous_characters: true,
+        invisible_characters: true,
+        ..Default::default()
+    };
+    let highlights =
+        qraft_editor::unicode_highlighter::compute_unicode_highlights(&document.lines, 0, &options);
+    highlights
+        .ranges
+        .into_iter()
+        .filter_map(|(start, end)| {
+            let start = document.position_to_byte_with_eol(start, eol);
+            let end = document.position_to_byte_with_eol(end, eol);
+            (end > start).then_some(start..end)
+        })
+        .collect()
 }
 
 /// 括号配对着色：按嵌套深度循环 6 种在明暗主题下都可辨的颜色。

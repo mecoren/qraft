@@ -7,6 +7,10 @@
 
 use std::ops::Range;
 
+#[path = "snippet_transform.rs"]
+mod snippet_transform;
+pub use snippet_transform::Transform;
+
 /// 一次片段解析结果；范围单位为字符（char）下标。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnippetText {
@@ -17,6 +21,8 @@ pub struct SnippetText {
     pub stops: Vec<(u32, Range<usize>)>,
     /// 选项占位符的可选值。
     pub choices: Vec<(u32, Vec<String>)>,
+    /// 占位符/变量的正则变换，按序号记录。
+    pub transforms: Vec<(u32, Transform)>,
 }
 
 struct Parser<'a> {
@@ -25,6 +31,7 @@ struct Parser<'a> {
     out: String,
     stops: Vec<(u32, Range<usize>)>,
     choices: Vec<(u32, Vec<String>)>,
+    transforms: Vec<(u32, Transform)>,
     variable: &'a dyn Fn(&str) -> Option<String>,
 }
 
@@ -36,6 +43,7 @@ impl<'a> Parser<'a> {
             out: String::new(),
             stops: Vec::new(),
             choices: Vec::new(),
+            transforms: Vec::new(),
             variable,
         }
     }
@@ -113,6 +121,15 @@ impl<'a> Parser<'a> {
                     Some('}') => {
                         self.pos += 1;
                     }
+                    Some('/') => {
+                        self.pos += 1;
+                        let Some(transform) = snippet_transform::parse(&self.chars, &mut self.pos)
+                        else {
+                            self.pos = saved;
+                            return false;
+                        };
+                        self.transforms.push((index, transform));
+                    }
                     _ => {
                         self.pos = saved;
                         return false;
@@ -145,6 +162,19 @@ impl<'a> Parser<'a> {
                     let default_text: String = self.out.chars().skip(default_start).collect();
                     self.replace_last(default_start, &name);
                     let _ = default_text;
+                }
+                Some('/') => {
+                    self.pos += 1;
+                    let Some(transform) = snippet_transform::parse(&self.chars, &mut self.pos)
+                    else {
+                        self.pos = saved;
+                        return false;
+                    };
+                    let value = (self.variable)(&name).unwrap_or_default();
+                    self.out.push_str(&transform.resolve(&value));
+                    let end = self.out.chars().count();
+                    self.stops.push((0, end..end));
+                    self.transforms.push((0, transform));
                 }
                 Some('}') => {
                     self.pos += 1;
@@ -223,6 +253,7 @@ pub fn expand(template: &str, variable: impl Fn(&str) -> Option<String>) -> Snip
         selection,
         stops: parser.stops,
         choices: parser.choices,
+        transforms: parser.transforms,
     }
 }
 
@@ -335,5 +366,15 @@ mod tests {
         assert_eq!(session.previous_stop(), Some(12..13));
         assert_eq!(session.previous_stop(), Some(10..11));
         assert_eq!(session.previous_stop(), None);
+    }
+
+    #[test]
+    fn variable_transform_resolves_at_expansion() {
+        let snippet = expand_with(
+            "${TM_FILENAME/(.*)\\.rs$/${1:/upcase}/}",
+            &[("TM_FILENAME", "app.rs")],
+        );
+        assert_eq!(snippet.text, "APP");
+        assert_eq!(snippet.transforms.len(), 1);
     }
 }

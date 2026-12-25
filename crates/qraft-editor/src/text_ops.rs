@@ -5,7 +5,8 @@
 
 use crate::document::TextDocument;
 use crate::edit::{Replace, TextModel};
-use crate::selection::{Position, Selection, clamp_position, move_left, move_right};
+use crate::selection::{Position, Selection};
+use crate::word_operations::{self, WordClassifier, WordNavigation};
 
 /// 大小写/命名风格转换（对齐 rscode `linesOperations` 的 CaseTransform 子集）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +62,16 @@ impl TextModel {
         true
     }
 
+    /// 在文档末尾补一个行尾符；选区保持不变。
+    pub fn insert_final_new_line(&mut self) -> bool {
+        let last = self.document.line_count().saturating_sub(1);
+        let end = Position::new(last, self.document.line_len(last));
+        let eol = self.document.eol.as_str().to_string();
+        let selections = self.selections.clone();
+        let applied = self.apply_edits_selecting(vec![Replace::new(end, end, eol)], selections);
+        !applied.is_empty()
+    }
+
     /// 向下复制选中行（没有选中内容时复制当前行），选区落到新副本并返回 `true`。
     pub fn duplicate_lines(&mut self) -> bool {
         let spans = merged_line_spans(self.document(), self.selections());
@@ -84,33 +95,7 @@ impl TextModel {
 
     /// 删除选中行（没有选中内容时删除光标所在行），返回是否发生变更。
     pub fn delete_lines(&mut self) -> bool {
-        let spans = merged_line_spans(self.document(), self.selections());
-        let Some((first, last)) = spans.first().copied() else {
-            return false;
-        };
-        let line_count = self.document().line_count();
-        let (start, end) = if last + 1 < line_count {
-            (Position::new(first, 0), Position::new(last + 1, 0))
-        } else if first > 0 {
-            (
-                Position::new(first - 1, self.document().line_len(first - 1)),
-                Position::new(last, self.document().line_len(last)),
-            )
-        } else {
-            (
-                Position::default(),
-                Position::new(last, self.document().line_len(last)),
-            )
-        };
-        let target_line = first.min(line_count.saturating_sub(1));
-        self.apply_edits_selecting(
-            vec![Replace::new(start, end, String::new())],
-            vec![Selection::caret(clamp_position(
-                self.document(),
-                Position::new(target_line, 0),
-            ))],
-        );
-        true
+        crate::line_ops::delete_lines_multi(self)
     }
 
     /// 把当前行与下一行合并（去掉换行，按需保留一个空格）。
@@ -152,22 +137,26 @@ impl TextModel {
 
     /// 按词删除光标左侧内容（Ctrl+Backspace）；多光标各自生效。
     pub fn delete_word_left(&mut self) -> bool {
-        let edits: Vec<Replace> = self
-            .selections()
-            .iter()
-            .filter_map(|selection| {
-                if selection.is_empty() {
-                    let start = word_delete_left(self.document(), selection.head);
-                    (start != selection.head)
-                        .then(|| Replace::new(start, selection.head, String::new()))
-                } else {
-                    Some(Replace::new(
-                        selection.start(),
-                        selection.end(),
-                        String::new(),
-                    ))
-                }
-            })
+        let classifier = WordClassifier::default();
+        let ranges: Vec<(Position, Position)> = {
+            let document = self.document();
+            self.selections()
+                .iter()
+                .filter_map(|selection| {
+                    word_operations::delete_word_left_range(
+                        &classifier,
+                        &document.lines,
+                        *selection,
+                        WordNavigation::WordStart,
+                        true,
+                    )
+                })
+                .collect()
+        };
+        let edits: Vec<Replace> = ranges
+            .into_iter()
+            .filter(|(start, end)| start < end)
+            .map(|(start, end)| Replace::new(start, end, String::new()))
             .collect();
         if edits.is_empty() {
             return false;
@@ -178,22 +167,26 @@ impl TextModel {
 
     /// 按词删除光标右侧内容（Ctrl+Delete）。
     pub fn delete_word_right(&mut self) -> bool {
-        let edits: Vec<Replace> = self
-            .selections()
-            .iter()
-            .filter_map(|selection| {
-                if selection.is_empty() {
-                    let end = word_delete_right(self.document(), selection.head);
-                    (end != selection.head)
-                        .then(|| Replace::new(selection.head, end, String::new()))
-                } else {
-                    Some(Replace::new(
-                        selection.start(),
-                        selection.end(),
-                        String::new(),
-                    ))
-                }
-            })
+        let classifier = WordClassifier::default();
+        let ranges: Vec<(Position, Position)> = {
+            let document = self.document();
+            self.selections()
+                .iter()
+                .filter_map(|selection| {
+                    word_operations::delete_word_right_range(
+                        &classifier,
+                        &document.lines,
+                        *selection,
+                        WordNavigation::WordEnd,
+                        true,
+                    )
+                })
+                .collect()
+        };
+        let edits: Vec<Replace> = ranges
+            .into_iter()
+            .filter(|(start, end)| start < end)
+            .map(|(start, end)| Replace::new(start, end, String::new()))
             .collect();
         if edits.is_empty() {
             return false;
@@ -202,22 +195,33 @@ impl TextModel {
         true
     }
 
-    /// 对非空选区应用大小写/命名风格转换。
+    /// 对选区应用大小写/命名风格转换；空选区转换光标所在词（对齐上游 `AbstractCaseAction`）。
     pub fn transform_case(&mut self, transform: CaseTransform) -> bool {
         let document = self.document();
-        let mut edits: Vec<Replace> = self
-            .selections()
-            .iter()
-            .filter(|selection| !selection.is_empty())
-            .map(|selection| {
-                let text = text_between(document, selection.start(), selection.end());
-                Replace::new(
-                    selection.start(),
-                    selection.end(),
-                    transform_text(&text, transform),
+        let classifier = WordClassifier::default();
+        let mut edits: Vec<Replace> = Vec::new();
+        for selection in self.selections() {
+            let (start, end) = if selection.is_empty() {
+                let Some(range) = word_operations::word_at_position(
+                    &classifier,
+                    document.line(selection.head.line),
+                    selection.head.column,
+                ) else {
+                    continue;
+                };
+                (
+                    Position::new(selection.head.line, range.start),
+                    Position::new(selection.head.line, range.end),
                 )
-            })
-            .collect();
+            } else {
+                (selection.start(), selection.end())
+            };
+            let text = text_between(document, start, end);
+            let transformed = transform_text(&text, transform);
+            if transformed != text {
+                edits.push(Replace::new(start, end, transformed));
+            }
+        }
         if edits.is_empty() {
             return false;
         }
@@ -309,132 +313,125 @@ fn text_between(document: &TextDocument, start: Position, end: Position) -> Stri
 /// 光标左侧一次按词删除的起点。
 #[must_use]
 pub fn word_delete_left(document: &TextDocument, position: Position) -> Position {
-    let chars: Vec<char> = document.line(position.line).chars().collect();
-    let mut column = position.column.min(chars.len());
-    let is_space = |c: char| c.is_whitespace();
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
-    while column > 0 && is_space(chars[column - 1]) {
-        column -= 1;
-    }
-    while column > 0 && is_word(chars[column - 1]) {
-        column -= 1;
-    }
-    if column == position.column && position.column > 0 {
-        column = column.saturating_sub(1);
-    }
-    if column == 0 && position.column == 0 && position.line > 0 {
-        return Position::new(position.line - 1, document.line_len(position.line - 1));
-    }
-    Position::new(position.line, column)
+    let classifier = WordClassifier::default();
+    word_operations::delete_word_left_range(
+        &classifier,
+        &document.lines,
+        Selection::caret(position),
+        WordNavigation::WordStart,
+        true,
+    )
+    .map_or(position, |(start, _)| start)
 }
 
 /// 光标右侧一次按词删除的终点。
 #[must_use]
 pub fn word_delete_right(document: &TextDocument, position: Position) -> Position {
-    let chars: Vec<char> = document.line(position.line).chars().collect();
-    let mut column = position.column.min(chars.len());
-    if column >= chars.len() {
-        if position.line + 1 < document.line_count() {
-            return Position::new(position.line + 1, 0);
-        }
-        return position;
-    }
-    let is_space = |c: char| c.is_whitespace();
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
-    while column < chars.len() && is_space(chars[column]) {
-        column += 1;
-    }
-    while column < chars.len() && is_word(chars[column]) {
-        column += 1;
-    }
-    if column == position.column {
-        column = (column + 1).min(chars.len());
-    }
-    let _ = (move_left, move_right);
-    Position::new(position.line, column)
+    let classifier = WordClassifier::default();
+    word_operations::delete_word_right_range(
+        &classifier,
+        &document.lines,
+        Selection::caret(position),
+        WordNavigation::WordEnd,
+        true,
+    )
+    .map_or(position, |(_, end)| end)
 }
 
-/// 应用大小写/命名转换。
+/// 应用大小写/命名转换（对齐 rscode `lines_operations.rs` 的 `modify_case`）。
 #[must_use]
+#[allow(clippy::expect_used, clippy::missing_panics_doc)]
 pub fn transform_text(text: &str, transform: CaseTransform) -> String {
+    use std::sync::LazyLock;
+    static TITLE_BOUNDARY: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?m)(^|[^\p{L}\p{N}']|((^|\P{L})'))\p{L}").expect("valid")
+    });
+    static CASE_BOUNDARY: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(\p{Ll})(\p{Lu})").expect("valid"));
+    static SNAKE_SINGLE_LETTERS: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(\p{Lu}|\p{N})(\p{Lu})(\p{Ll})").expect("valid"));
+    static KEBAB_SINGLE_LETTERS: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(\p{Lu}|\p{N})(\p{Lu}\p{Ll})").expect("valid"));
+    static UNDERSCORE_BOUNDARY: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(\S)(_)(\S)").expect("valid"));
+    static SINGLE_LINE_WORD_BOUNDARY: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"[_\s-]+").expect("valid"));
+    static MULTI_LINE_WORD_BOUNDARY: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"[_-]+").expect("valid"));
+    static VALID_WORD_START: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?m)^(\p{Lu}[^\p{Lu}])").expect("valid"));
+    static PASCAL_WORD_BOUNDARY: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"[_ \t-]").expect("valid"));
+    static UPPER_CASE_WORD: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?m)^\p{Lu}+$").expect("valid"));
     match transform {
         CaseTransform::Upper => text.to_uppercase(),
         CaseTransform::Lower => text.to_lowercase(),
-        CaseTransform::Title => title_case(text),
-        CaseTransform::Snake => words(text).join("_").to_lowercase(),
-        CaseTransform::Kebab => words(text).join("-").to_lowercase(),
+        CaseTransform::Title => TITLE_BOUNDARY
+            .replace_all(&text.to_lowercase(), |captures: &regex::Captures| {
+                captures[0].to_uppercase()
+            })
+            .into_owned(),
+        CaseTransform::Snake => {
+            let text = CASE_BOUNDARY.replace_all(text, "${1}_${2}");
+            SNAKE_SINGLE_LETTERS
+                .replace_all(&text, "${1}_${2}${3}")
+                .to_lowercase()
+        }
         CaseTransform::Camel => {
-            let parts = words(text);
-            let mut out = String::new();
-            if let Some((first, rest)) = parts.split_first() {
-                out.push_str(&first.to_lowercase());
-                for part in rest {
-                    out.push_str(&capitalize(part));
+            let boundary = if text.contains(['\r', '\n']) {
+                &MULTI_LINE_WORD_BOUNDARY
+            } else {
+                &SINGLE_LINE_WORD_BOUNDARY
+            };
+            let mut words = boundary.split(text);
+            let first = words.next().expect("split gives a first piece");
+            let mut camel = VALID_WORD_START
+                .replace_all(first, |captures: &regex::Captures| {
+                    captures[0].to_lowercase()
+                })
+                .into_owned();
+            for word in words {
+                camel.push_str(&upper_first(word));
+            }
+            camel
+        }
+        CaseTransform::Pascal => {
+            let mut pascal = String::new();
+            for piece in text.split_inclusive('.') {
+                for word in PASCAL_WORD_BOUNDARY.split(piece) {
+                    let normalized = upper_first(word);
+                    let all_caps =
+                        normalized.chars().count() > 1 && UPPER_CASE_WORD.is_match(&normalized);
+                    if all_caps {
+                        let mut chars = normalized.chars();
+                        if let Some(first) = chars.next() {
+                            pascal.push(first);
+                            pascal.push_str(&chars.as_str().to_lowercase());
+                        }
+                    } else {
+                        pascal.push_str(&normalized);
+                    }
                 }
             }
-            out
+            pascal
         }
-        CaseTransform::Pascal => words(text)
-            .iter()
-            .map(|part| capitalize(part))
-            .collect::<String>(),
+        CaseTransform::Kebab => {
+            let text = UNDERSCORE_BOUNDARY.replace_all(text, "${1}-${3}");
+            let text = CASE_BOUNDARY.replace_all(&text, "${1}-${2}");
+            KEBAB_SINGLE_LETTERS
+                .replace_all(&text, "${1}-${2}")
+                .to_lowercase()
+        }
     }
 }
 
-fn title_case(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut new_word = true;
-    for ch in text.chars() {
-        if ch.is_alphanumeric() {
-            if new_word {
-                out.extend(ch.to_uppercase());
-            } else {
-                out.extend(ch.to_lowercase());
-            }
-            new_word = false;
-        } else {
-            out.push(ch);
-            new_word = true;
-        }
-    }
-    out
-}
-
-fn capitalize(word: &str) -> String {
+fn upper_first(word: &str) -> String {
     let mut chars = word.chars();
-    let Some(first) = chars.next() else {
-        return String::new();
-    };
-    let mut out: String = first.to_uppercase().collect();
-    out.push_str(&chars.as_str().to_lowercase());
-    out
-}
-
-/// 拆分为标识符单词：下划线、连字符、空白与驼峰边界都作为分隔。
-fn words(text: &str) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut current = String::new();
-    let chars: Vec<char> = text.chars().collect();
-    for (index, &ch) in chars.iter().enumerate() {
-        if ch.is_whitespace() || ch == '_' || ch == '-' {
-            if !current.is_empty() {
-                parts.push(std::mem::take(&mut current));
-            }
-            continue;
-        }
-        if ch.is_uppercase()
-            && !current.is_empty()
-            && chars.get(index + 1).is_some_and(|next| next.is_lowercase())
-            && current.chars().last().is_some_and(char::is_lowercase)
-        {
-            parts.push(std::mem::take(&mut current));
-        }
-        current.push(ch);
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
     }
-    if !current.is_empty() {
-        parts.push(current);
-    }
-    parts
 }
 
 #[cfg(test)]

@@ -71,6 +71,15 @@ impl Default for Indentation {
     }
 }
 
+/// 自动缩进语言规则（`indentationRules` 的常用子集）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IndentationRules {
+    pub increase_pattern: Option<String>,
+    pub decrease_pattern: Option<String>,
+    pub indent_next_line_pattern: Option<String>,
+    pub unindented_line_pattern: Option<String>,
+}
+
 /// 一种语言的编辑规则。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LanguageConfig {
@@ -81,6 +90,8 @@ pub struct LanguageConfig {
     pub block_comment: Option<(String, String)>,
     /// 括号配对，用于匹配高亮与自动闭合。
     pub bracket_pairs: Vec<BracketPair>,
+    /// 自动缩进正则规则。
+    pub indentation: IndentationRules,
 }
 
 impl LanguageConfig {
@@ -92,6 +103,7 @@ impl LanguageConfig {
             line_comment: None,
             block_comment: None,
             bracket_pairs: Vec::new(),
+            indentation: IndentationRules::default(),
         }
     }
 
@@ -118,6 +130,7 @@ impl LanguageConfig {
                 line_comment: None,
                 block_comment: None,
                 bracket_pairs: Vec::new(),
+                indentation: IndentationRules::default(),
             };
         }
         let (line, block, brackets): Rule = match id.to_ascii_lowercase().as_str() {
@@ -140,6 +153,36 @@ impl LanguageConfig {
         } else {
             brackets
         };
+        let lower = id.to_ascii_lowercase();
+        let indentation = match lower.as_str() {
+            "python" | "py" | "python3" => IndentationRules {
+                increase_pattern: Some(r":\s*$".to_string()),
+                decrease_pattern: Some(
+                    r"^\s*(elif|else|except|finally|case|default)\b".to_string(),
+                ),
+                indent_next_line_pattern: None,
+                unindented_line_pattern: None,
+            },
+            "yaml" | "yml" => IndentationRules {
+                increase_pattern: Some(r"(:\s*|-\s*)$".to_string()),
+                decrease_pattern: None,
+                indent_next_line_pattern: None,
+                unindented_line_pattern: None,
+            },
+            "shell" | "bash" | "sh" | "zsh" => IndentationRules {
+                increase_pattern: Some(r"(\bdo|\bthen|\belse|\{)\s*$".to_string()),
+                decrease_pattern: Some(r"^\s*(fi|done|esac|elif|else)\b".to_string()),
+                indent_next_line_pattern: None,
+                unindented_line_pattern: None,
+            },
+            "ruby" | "rb" => IndentationRules {
+                increase_pattern: Some(r"(\bdo|\bthen|\belse|\belsif|\bwhen|\{)\s*$".to_string()),
+                decrease_pattern: Some(r"^\s*(end|else|elsif|when|rescue|ensure)\b".to_string()),
+                indent_next_line_pattern: None,
+                unindented_line_pattern: None,
+            },
+            _ => IndentationRules::default(),
+        };
 
         Self {
             id: id.to_string(),
@@ -149,6 +192,7 @@ impl LanguageConfig {
                 .iter()
                 .map(|&(open, close)| BracketPair::new(open, close))
                 .collect(),
+            indentation,
         }
     }
 }

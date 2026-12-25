@@ -937,7 +937,7 @@ fn diagnose_markdown(text: &str) -> Vec<Diagnostic> {
     let mut open: Option<(usize, char, usize)> = None;
     for (index, raw) in text.lines().enumerate() {
         let trimmed = raw.trim_start();
-        let column = raw.chars().count() - trimmed.chars().count() + 1;
+        let column = raw.chars().count() - trimmed.chars().count();
         let Some(first) = trimmed.chars().next() else {
             continue;
         };
@@ -946,7 +946,7 @@ fn diagnose_markdown(text: &str) -> Vec<Diagnostic> {
         }
         match open {
             Some((_, marker, _)) if marker == first => open = None,
-            None => open = Some((index + 1, first, column)),
+            None => open = Some((index, first, column)),
             _ => {}
         }
     }
@@ -969,8 +969,8 @@ pub fn diagnostics(text: &str, language: Option<&str>) -> Vec<Diagnostic> {
         "json" => match serde_json::from_str::<serde_json::Value>(text) {
             Ok(_) => Vec::new(),
             Err(error) => vec![Diagnostic {
-                line: error.line().max(1),
-                column: error.column().max(1),
+                line: error.line().saturating_sub(1),
+                column: error.column().saturating_sub(1),
                 message: format!("JSON: {error}"),
                 severity: DiagnosticSeverity::Error,
             }],

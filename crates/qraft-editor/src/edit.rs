@@ -6,16 +6,13 @@
 
 use std::ops::Range;
 
-use crate::comments::toggle_line_comments as toggle_comments_text;
+use crate::auto_closing::AutoClosedAction;
 use crate::config::{Eol, Indentation};
+use crate::cursor_ops::ColumnSelectData;
 use crate::document::TextDocument;
 use crate::folding::{FoldingModel, compute_fold_ranges};
-use crate::indentation::{
-    convert_indentation as convert_text_indentation, guess_indentation, trim_trailing_whitespace,
-};
-use crate::search::{
-    FindMatch, FindOptions, find_matches, replace_all_with as replace_all_matches_with,
-};
+use crate::indentation::{convert_line_indentation, guess_indentation};
+use crate::search::{FindMatch, FindOptions, find_matches, replace_all_edits};
 use crate::selection::{Position, Selection, clamp_position, normalize_selections};
 
 /// 一次替换操作：字符位置范围 + 新文本。
@@ -45,30 +42,85 @@ pub struct AppliedChange {
     pub inserted: String,
 }
 
+/// 最近一次编辑的类型；决定连续操作能否合并进同一步撤销（对齐上游 `EditOperationType`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EditKind {
+    #[default]
+    Other,
+    DeletingLeft,
+    DeletingRight,
+    TypingOther,
+    TypingFirstSpace,
+    TypingConsecutiveSpace,
+}
+
+impl EditKind {
+    fn is_typing(self) -> bool {
+        matches!(
+            self,
+            Self::TypingOther | Self::TypingFirstSpace | Self::TypingConsecutiveSpace
+        )
+    }
+
+    fn is_space(self) -> bool {
+        matches!(self, Self::TypingFirstSpace | Self::TypingConsecutiveSpace)
+    }
+
+    /// 两次操作之间是否必须开启新的撤销组（`shouldPushStackElementBetween`）。
+    #[must_use]
+    pub fn stop_between(previous: Self, next: Self) -> bool {
+        if previous.is_typing() && !next.is_typing() {
+            return true;
+        }
+        if previous == Self::TypingFirstSpace {
+            return false;
+        }
+        previous != next && !(previous.is_space() && next.is_space())
+    }
+}
+
+/// 最多保留的编辑日志条数（`MAX_LOGGED_EDITS`），供其他视图同步光标与折叠。
+pub const MAX_LOGGED_EDITS: usize = 1000;
+
 #[derive(Clone, Debug)]
 struct UndoEntry {
     changes: Vec<AppliedChange>,
     before: Vec<Selection>,
     after: Vec<Selection>,
-    /// 连续单字符输入可合并进同一步撤销。
-    coalesce: bool,
+    before_alternative: u32,
+    after_alternative: u32,
 }
 
 /// 编辑器文档模型。
 #[derive(Clone, Debug)]
 pub struct TextModel {
-    document: TextDocument,
+    pub(crate) document: TextDocument,
     version: u32,
-    saved_version: u32,
-    selections: Vec<Selection>,
-    last_added_selection: usize,
+    /// 替代版本号：撤销回到已保存版本时恢复，用于判断 dirty（`alternativeVersionId`）。
+    alternative_version: u32,
+    saved_alternative_version: u32,
+    pub(crate) selections: Vec<Selection>,
+    pub(crate) last_added_selection: usize,
     undo_stack: Vec<UndoEntry>,
     redo_stack: Vec<UndoEntry>,
-    folding: FoldingModel,
+    pub(crate) folding: FoldingModel,
+    /// 每个光标上下移动时保留的目标列（anchor, head）。
+    pub(crate) leftovers: Vec<(isize, isize)>,
+    /// 最近一次列选择数据及其生成的选区。
+    pub(crate) column_select: Option<(ColumnSelectData, Vec<Selection>)>,
     /// 最近一次编辑触及的首行；供语法缓存做增量失效。
     last_edit_line: usize,
     /// 折叠区间代次：仅在折叠结构真正变化时递增。
     folding_generation: u64,
+    pub(crate) last_edit_kind: EditKind,
+    /// 最近替换日志：(应用前版本, start, end, new_end, 起始行编辑前长度)。
+    edits: Vec<(u32, Position, Position, Position, usize)>,
+    /// 字节偏移替换日志：(应用前版本, start_byte, end_byte, new_end_byte)，供装饰等字节区间跟踪。
+    byte_edits: Vec<(u32, usize, usize, usize)>,
+    /// 自动闭合插入的闭符号记录。
+    pub(crate) auto_closed: Vec<AutoClosedAction>,
+    /// 选区锚点（`anchorSelect`）；随编辑跟踪。
+    pub(crate) selection_anchor: Option<Position>,
 }
 
 impl Default for TextModel {
@@ -86,14 +138,22 @@ impl TextModel {
         Self {
             document,
             version: 1,
-            saved_version: 1,
+            alternative_version: 1,
+            saved_alternative_version: 1,
             selections: vec![Selection::caret(Position::default())],
             last_added_selection: 0,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             folding,
+            leftovers: Vec::new(),
+            column_select: None,
             last_edit_line: 0,
             folding_generation: 1,
+            last_edit_kind: EditKind::Other,
+            edits: Vec::new(),
+            byte_edits: Vec::new(),
+            auto_closed: Vec::new(),
+            selection_anchor: None,
         }
     }
 
@@ -110,14 +170,22 @@ impl TextModel {
         Self {
             document,
             version: 1,
-            saved_version: 1,
+            alternative_version: 1,
+            saved_alternative_version: 1,
             selections: vec![Selection::caret(Position::default())],
             last_added_selection: 0,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             folding,
+            leftovers: Vec::new(),
+            column_select: None,
             last_edit_line: 0,
             folding_generation: 1,
+            last_edit_kind: EditKind::Other,
+            edits: Vec::new(),
+            byte_edits: Vec::new(),
+            auto_closed: Vec::new(),
+            selection_anchor: None,
         }
     }
 
@@ -148,11 +216,71 @@ impl TextModel {
 
     #[must_use]
     pub fn is_dirty(&self) -> bool {
-        self.version != self.saved_version
+        self.alternative_version != self.saved_alternative_version
     }
 
     pub fn mark_saved(&mut self) {
-        self.saved_version = self.version;
+        self.saved_alternative_version = self.alternative_version;
+        self.last_edit_kind = EditKind::Other;
+    }
+
+    /// 当前替代版本号（`getAlternativeVersionId`）。
+    #[must_use]
+    pub fn alternative_version_id(&self) -> u32 {
+        self.alternative_version
+    }
+
+    /// 把给定替代版本标记为已保存版本。
+    pub fn mark_saved_at(&mut self, alternative_version_id: u32) {
+        self.saved_alternative_version = alternative_version_id;
+        self.last_edit_kind = EditKind::Other;
+    }
+
+    /// 最近编辑类型。
+    #[must_use]
+    pub fn last_edit_kind(&self) -> EditKind {
+        self.last_edit_kind
+    }
+
+    /// 自 `version` 以来的替换日志，按顺序给出 (start, end, new_end)；日志已覆盖不到时返回 `None`。
+    #[must_use]
+    pub fn edits_since(
+        &self,
+        version: u32,
+    ) -> Option<impl Iterator<Item = (Position, Position, Position)> + '_> {
+        let logged = version == self.version
+            || self.edits.first().is_some_and(|(first, ..)| {
+                *first < version || *first == version && self.edits.len() < MAX_LOGGED_EDITS
+            });
+        logged.then(|| {
+            self.edits
+                .iter()
+                .filter(move |(edit_version, ..)| *edit_version >= version)
+                .map(|&(_, start, end, new_end, _)| (start, end, new_end))
+        })
+    }
+
+    /// 自 `version` 以来的字节偏移替换日志，按顺序给出 (start_byte, end_byte, new_end_byte)；日志已覆盖不到时返回 `None`。
+    #[must_use]
+    pub fn byte_edits_since(
+        &self,
+        version: u32,
+    ) -> Option<impl Iterator<Item = (usize, usize, usize)> + '_> {
+        let logged = version == self.version
+            || self.byte_edits.first().is_some_and(|(first, ..)| {
+                *first < version || *first == version && self.byte_edits.len() < MAX_LOGGED_EDITS
+            });
+        logged.then(|| {
+            self.byte_edits
+                .iter()
+                .filter(move |(edit_version, ..)| *edit_version >= version)
+                .map(|&(_, start, end, new_end)| (start, end, new_end))
+        })
+    }
+
+    pub fn clear_edit_log(&mut self) {
+        self.edits.clear();
+        self.byte_edits.clear();
     }
 
     #[must_use]
@@ -165,6 +293,8 @@ impl TextModel {
         if self.document.eol != eol {
             self.document.eol = eol;
             self.version = self.version.wrapping_add(1);
+            self.alternative_version = self.alternative_version.wrapping_add(1);
+            self.last_edit_kind = EditKind::Other;
         }
     }
 
@@ -209,9 +339,15 @@ impl TextModel {
         let eol = self.document.eol;
         self.document = TextDocument::with_config(text, language, indentation, Some(eol));
         self.version = self.version.wrapping_add(1);
-        self.saved_version = self.version;
+        self.alternative_version = self.alternative_version.wrapping_add(1);
+        self.saved_alternative_version = self.alternative_version;
         self.undo_stack.clear();
         self.redo_stack.clear();
+        self.edits.clear();
+        self.auto_closed.clear();
+        self.last_edit_kind = EditKind::Other;
+        self.leftovers.clear();
+        self.column_select = None;
         self.selections = vec![Selection::caret(self.document.last_position())];
         self.last_added_selection = 0;
         self.folding = initial_folding(&self.document);
@@ -230,7 +366,12 @@ impl TextModel {
         let (changes, _) = self.apply_batch(vec![(start, end, text.to_string())], true);
         if let Some(change) = changes.last() {
             let caret = end_of(change.start, &change.inserted);
-            self.finish_edit(changes, before, vec![Selection::caret(caret)], false);
+            self.finish_edit(
+                changes,
+                before,
+                vec![Selection::caret(caret)],
+                EditKind::Other,
+            );
         }
     }
 
@@ -247,19 +388,16 @@ impl TextModel {
             .unwrap_or_else(|| Selection::caret(Position::default()))
     }
 
+    /// 编辑前从视图同步选区：不改变最近编辑类型，保持连续输入合并撤销。
+    pub fn set_selections_for_edit(&mut self, selections: Vec<Selection>) {
+        self.apply_selections(selections);
+    }
+
     /// 设置选区并归一化重叠。
-    pub fn set_selections(&mut self, mut selections: Vec<Selection>) {
-        if selections.is_empty() {
-            selections.push(Selection::caret(Position::default()));
-        }
-        for selection in &mut selections {
-            selection.anchor = clamp_position(&self.document, selection.anchor);
-            selection.head = clamp_position(&self.document, selection.head);
-        }
-        let mut last_added = selections.len().saturating_sub(1);
-        normalize_selections(&mut selections, &mut last_added);
-        self.last_added_selection = last_added.min(selections.len() - 1);
-        self.selections = selections;
+    pub fn set_selections(&mut self, selections: Vec<Selection>) {
+        self.apply_selections(selections);
+        self.leftovers.clear();
+        self.last_edit_kind = EditKind::Other;
     }
 
     /// 设置单个光标/选区。
@@ -278,11 +416,24 @@ impl TextModel {
             .map(|selection| (selection.start(), selection.end(), text.to_string()))
             .collect();
         let (changes, after) = self.apply_batch(edits, true);
-        let coalesce = before.iter().all(Selection::is_empty)
-            && text.chars().count() == 1
-            && !text.contains('\n')
-            && !text.contains('\r');
-        self.finish_edit(changes, before, after, coalesce);
+        let kind = match text.chars().next() {
+            Some(' ') if before.iter().all(Selection::is_empty) && text.chars().count() == 1 => {
+                if self.last_edit_kind.is_space() {
+                    EditKind::TypingConsecutiveSpace
+                } else {
+                    EditKind::TypingFirstSpace
+                }
+            }
+            Some(_)
+                if before.iter().all(Selection::is_empty)
+                    && text.chars().count() == 1
+                    && !text.contains(['\n', '\r']) =>
+            {
+                EditKind::TypingOther
+            }
+            _ => EditKind::Other,
+        };
+        self.finish_edit(changes, before, after, kind);
     }
 
     /// 在每个选区位置插入各自不同的文本（如回车缩进、多光标片段）。
@@ -305,7 +456,7 @@ impl TextModel {
             return false;
         }
         let (changes, after) = self.apply_batch(edits, true);
-        self.finish_edit(changes, before, after, false);
+        self.finish_edit(changes, before, after, EditKind::Other);
         true
     }
 
@@ -320,22 +471,20 @@ impl TextModel {
     /// 删除当前所有选区；没有选区时删除光标前一个字符。
     pub fn backspace(&mut self) {
         let before = self.selections.clone();
+        let indentation = self.document.indentation;
         let edits: Vec<_> = before
             .iter()
             .filter_map(|selection| {
-                if selection.is_empty() {
-                    let start = super::selection::move_left(&self.document, selection.head);
-                    (start != selection.head).then(|| (start, selection.head, String::new()))
-                } else {
-                    Some((selection.start(), selection.end(), String::new()))
-                }
+                let (start, end) =
+                    crate::cursor::delete_left_range(&self.document.lines, *selection, indentation);
+                (start != end).then(|| (start, end, String::new()))
             })
             .collect();
         if edits.is_empty() {
             return;
         }
         let (changes, after) = self.apply_batch(edits, false);
-        self.finish_edit(changes, before, after, false);
+        self.finish_edit(changes, before, after, EditKind::DeletingLeft);
     }
 
     /// 删除当前所有选区；没有选区时删除光标后一个字符。
@@ -344,19 +493,16 @@ impl TextModel {
         let edits: Vec<_> = before
             .iter()
             .filter_map(|selection| {
-                if selection.is_empty() {
-                    let end = super::selection::move_right(&self.document, selection.head);
-                    (end != selection.head).then(|| (selection.head, end, String::new()))
-                } else {
-                    Some((selection.start(), selection.end(), String::new()))
-                }
+                let (start, end) =
+                    crate::cursor::delete_right_range(&self.document.lines, *selection);
+                (start != end).then(|| (start, end, String::new()))
             })
             .collect();
         if edits.is_empty() {
             return;
         }
         let (changes, after) = self.apply_batch(edits, false);
-        self.finish_edit(changes, before, after, false);
+        self.finish_edit(changes, before, after, EditKind::DeletingRight);
     }
 
     /// 批量替换原始坐标中的范围；返回变更记录与逐个编辑后的光标位置。
@@ -421,11 +567,15 @@ impl TextModel {
         let end = clamp_position(&self.document, end.max(start));
         let normalized = normalize_text(text);
         let removed = text_between(&self.document, start, end);
+        let eol = self.document.eol;
+        let start_byte = self.document.position_to_byte_with_eol(start, eol);
+        let end_byte = self.document.position_to_byte_with_eol(end, eol);
 
-        let start_byte = TextDocument::char_to_byte(self.document.line(start.line), start.column);
-        let end_byte = TextDocument::char_to_byte(self.document.line(end.line), end.column);
-        let prefix = self.document.line(start.line)[..start_byte].to_string();
-        let suffix = self.document.line(end.line)[end_byte..].to_string();
+        let start_byte_in_line =
+            TextDocument::char_to_byte(self.document.line(start.line), start.column);
+        let end_byte_in_line = TextDocument::char_to_byte(self.document.line(end.line), end.column);
+        let prefix = self.document.line(start.line)[..start_byte_in_line].to_string();
+        let suffix = self.document.line(end.line)[end_byte_in_line..].to_string();
         let parts: Vec<&str> = normalized.split('\n').collect();
         let mut replacement: Vec<String> = Vec::new();
         if start.line == end.line {
@@ -443,6 +593,9 @@ impl TextModel {
             let last = parts.last().copied().unwrap_or_default();
             replacement.push(format!("{last}{suffix}"));
         }
+        let shifted_anchor = self.selection_anchor.map(|anchor| {
+            crate::anchor_select::anchor_after_edit(anchor, &self.document, start, end, &normalized)
+        });
         self.document
             .lines
             .splice(start.line..=end.line, replacement);
@@ -450,8 +603,24 @@ impl TextModel {
             self.document.lines.push(String::new());
         }
         self.document.invalidate_line_index();
-        self.version = self.version.wrapping_add(1);
         let _ = self.document.line_count();
+        self.selection_anchor = shifted_anchor.map(|anchor| clamp_position(&self.document, anchor));
+        let start_line_len = self.document.lines[start.line].chars().count();
+        let new_end = end_of(start, &normalized);
+        let new_end_position = clamp_position(&self.document, new_end);
+        let new_end_byte = self
+            .document
+            .position_to_byte_with_eol(new_end_position, eol);
+        self.edits
+            .push((self.version, start, end, new_end, start_line_len));
+        if self.edits.len() > MAX_LOGGED_EDITS {
+            self.edits.remove(0);
+        }
+        self.byte_edits
+            .push((self.version, start_byte, end_byte, new_end_byte));
+        if self.byte_edits.len() > MAX_LOGGED_EDITS {
+            self.byte_edits.remove(0);
+        }
 
         // 起点列可能在新行中仍然有效；插入文本从该点开始。
         AppliedChange {
@@ -466,17 +635,23 @@ impl TextModel {
         changes: Vec<AppliedChange>,
         before: Vec<Selection>,
         after: Vec<Selection>,
-        coalesce: bool,
+        kind: EditKind,
     ) {
         if changes.is_empty() {
             return;
         }
+        let previous_kind = self.last_edit_kind;
+        self.last_edit_kind = kind;
         self.last_edit_line = changes
             .iter()
             .map(|change| change.start.line)
             .min()
             .unwrap_or(0);
         self.redo_stack.clear();
+        let before_alternative = self.alternative_version;
+        let after_alternative = before_alternative.wrapping_add(1);
+        self.alternative_version = after_alternative;
+        self.version = self.version.wrapping_add(1);
         let affects_folding = changes.iter().any(|change| {
             change
                 .removed
@@ -487,20 +662,23 @@ impl TextModel {
                     .chars()
                     .any(|ch| matches!(ch, '\n' | '\r' | '\t' | ' ' | '#'))
         });
-        let merged = coalesce
+        let merge_kind = matches!(
+            kind,
+            EditKind::TypingOther
+                | EditKind::TypingFirstSpace
+                | EditKind::TypingConsecutiveSpace
+                | EditKind::DeletingLeft
+                | EditKind::DeletingRight
+        );
+        let merged = merge_kind
             && changes.len() == 1
+            && !EditKind::stop_between(previous_kind, kind)
             && self.undo_stack.last_mut().is_some_and(|last| {
-                if !last.coalesce || last.changes.len() != 1 {
+                if last.changes.len() != 1 || !merge_change(&mut last.changes[0], &changes[0]) {
                     return false;
                 }
-                let new_change = &changes[0];
-                let last_change = &mut last.changes[0];
-                let ends_at = end_of(last_change.start, &last_change.inserted);
-                if !new_change.removed.is_empty() || new_change.start != ends_at {
-                    return false;
-                }
-                last_change.inserted.push_str(&new_change.inserted);
                 last.after = after.clone();
+                last.after_alternative = after_alternative;
                 true
             });
         if !merged {
@@ -508,13 +686,31 @@ impl TextModel {
                 changes,
                 before,
                 after: after.clone(),
-                coalesce,
+                before_alternative,
+                after_alternative,
             });
         }
-        self.set_selections(after);
+        self.apply_selections(after);
+        self.leftovers.clear();
+        self.column_select = None;
         if affects_folding {
             self.refresh_folding();
         }
+    }
+
+    /// 归一化并写入选区；不改变最近编辑类型。
+    pub(crate) fn apply_selections(&mut self, mut selections: Vec<Selection>) {
+        if selections.is_empty() {
+            selections.push(Selection::caret(Position::default()));
+        }
+        for selection in &mut selections {
+            selection.anchor = clamp_position(&self.document, selection.anchor);
+            selection.head = clamp_position(&self.document, selection.head);
+        }
+        let mut last_added = selections.len().saturating_sub(1);
+        normalize_selections(&mut selections, &mut last_added);
+        self.last_added_selection = last_added.min(selections.len() - 1);
+        self.selections = selections;
     }
 
     /// 批量应用不重叠的替换（按 start 排序），返回应用的变更。
@@ -528,7 +724,7 @@ impl TextModel {
             .map(|edit| (edit.start, edit.end, edit.text))
             .collect();
         let (applied, after) = self.apply_batch(input, true);
-        self.finish_edit(applied.clone(), before, after, false);
+        self.finish_edit(applied.clone(), before, after, EditKind::Other);
         applied
     }
 
@@ -547,7 +743,36 @@ impl TextModel {
             .map(|edit| (edit.start, edit.end, edit.text))
             .collect();
         let (applied, _) = self.apply_batch(input, true);
-        self.finish_edit(applied.clone(), before, selections, false);
+        self.finish_edit(applied.clone(), before, selections, EditKind::Other);
+        applied
+    }
+
+    /// 按编辑后的字符偏移指定选区（供块注释等跨光标映射使用）。
+    pub fn apply_edits_with_offsets(
+        &mut self,
+        edits: Vec<Replace>,
+        selection_offsets: Vec<(usize, usize)>,
+    ) -> Vec<AppliedChange> {
+        if edits.is_empty() {
+            return Vec::new();
+        }
+        let before = self.selections.clone();
+        let input = edits
+            .into_iter()
+            .map(|edit| (edit.start, edit.end, edit.text))
+            .collect();
+        let (applied, _) = self.apply_batch(input, true);
+        if applied.is_empty() {
+            return applied;
+        }
+        let selections = selection_offsets
+            .into_iter()
+            .map(|(anchor, head)| Selection {
+                anchor: self.document.offset_to_position(anchor),
+                head: self.document.offset_to_position(head),
+            })
+            .collect();
+        self.finish_edit(applied.clone(), before, selections, EditKind::Other);
         applied
     }
 
@@ -566,13 +791,19 @@ impl TextModel {
             let end = end_of(change.start, &change.inserted);
             self.apply_replacement(change.start, end, &change.removed);
         }
+        self.version = self.version.wrapping_add(1);
+        self.alternative_version = entry.before_alternative;
+        self.last_edit_kind = EditKind::Other;
         self.redo_stack.push(UndoEntry {
             changes: entry.changes,
             before: entry.before.clone(),
             after: entry.after.clone(),
-            coalesce: false,
+            before_alternative: entry.before_alternative,
+            after_alternative: entry.after_alternative,
         });
-        self.set_selections(entry.before);
+        self.apply_selections(entry.before);
+        self.leftovers.clear();
+        self.column_select = None;
         self.refresh_folding();
         true
     }
@@ -592,13 +823,19 @@ impl TextModel {
             let end = end_of(change.start, &change.removed);
             self.apply_replacement(change.start, end, &change.inserted);
         }
+        self.version = self.version.wrapping_add(1);
+        self.alternative_version = entry.after_alternative;
+        self.last_edit_kind = EditKind::Other;
         self.undo_stack.push(UndoEntry {
             changes: entry.changes,
             before: entry.before.clone(),
             after: entry.after.clone(),
-            coalesce: false,
+            before_alternative: entry.before_alternative,
+            after_alternative: entry.after_alternative,
         });
-        self.set_selections(entry.after);
+        self.apply_selections(entry.after);
+        self.leftovers.clear();
+        self.column_select = None;
         self.refresh_folding();
         true
     }
@@ -647,9 +884,12 @@ impl TextModel {
         self.replace_all_with(query, replacement, options, false)
     }
 
-    /// 用给定文本替换全文并作为一步可撤销编辑写回（保留撤销栈）。
+    /// 用给定文本替换全文并作为一步可撤销编辑写回（保留撤销栈与尽量保持选区）。
     pub fn replace_text_preserving_history(&mut self, text: &str) {
-        self.set_text_preserve_history(text);
+        let edits = text_diff_edits(&self.document, text);
+        if !edits.is_empty() {
+            self.apply_edits_tracked(edits);
+        }
     }
 
     /// 替换全部匹配，支持保留匹配文本的大小写。
@@ -663,57 +903,105 @@ impl TextModel {
         options: FindOptions,
         preserve_case: bool,
     ) -> Result<usize, String> {
-        let (replaced, count) =
-            replace_all_matches_with(&self.document, query, replacement, options, preserve_case)?;
+        let replacements =
+            replace_all_edits(&self.document, query, replacement, options, preserve_case)?;
+        let count = replacements.len();
         if count > 0 {
-            self.set_text_preserve_history(&replaced);
+            let edits = replacements
+                .into_iter()
+                .map(|(range, text)| Replace::new(range.start, range.end, text))
+                .collect();
+            self.apply_edits_tracked(edits);
         }
         Ok(count)
     }
 
-    fn set_text_preserve_history(&mut self, text: &str) {
-        let start = Position::default();
-        let end = self.document.last_position();
-        let selection = self.primary_selection();
-        let change = self.apply_replacement(start, end, text);
-        let after = vec![Selection::caret(clamp_position(
-            &self.document,
-            end_of(change.start, &change.inserted),
-        ))];
-        self.finish_edit(vec![change], vec![selection], after, false);
+    /// 批量应用替换并让当前选区随编辑移动（用于注释、缩进转换、替换全部等整文改写）。
+    pub fn apply_edits_tracked(&mut self, edits: Vec<Replace>) -> Vec<AppliedChange> {
+        if edits.is_empty() {
+            return Vec::new();
+        }
+        let before = self.selections.clone();
+        let document = &self.document;
+        let mut offsets: Vec<(usize, usize, usize)> = edits
+            .iter()
+            .map(|edit| {
+                let start = document.position_to_offset(clamp_position(document, edit.start));
+                let end = document.position_to_offset(clamp_position(document, edit.end));
+                let text = normalize_text(&edit.text);
+                (start, end.max(start), text.chars().count())
+            })
+            .collect();
+        offsets.sort_by_key(|(start, end, _)| (*start, *end));
+        let mapped: Vec<(usize, usize)> = before
+            .iter()
+            .map(|selection| {
+                let stick = selection.is_empty();
+                let anchor =
+                    document.position_to_offset(clamp_position(document, selection.anchor));
+                let head = document.position_to_offset(clamp_position(document, selection.head));
+                (
+                    map_offset(anchor, &offsets, stick),
+                    map_offset(head, &offsets, stick),
+                )
+            })
+            .collect();
+        let input = edits
+            .into_iter()
+            .map(|edit| (edit.start, edit.end, edit.text))
+            .collect();
+        let (applied, _) = self.apply_batch(input, true);
+        if applied.is_empty() {
+            return applied;
+        }
+        let after: Vec<Selection> = mapped
+            .iter()
+            .map(|&(anchor, head)| Selection {
+                anchor: self.document.offset_to_position(anchor),
+                head: self.document.offset_to_position(head),
+            })
+            .collect();
+        self.finish_edit(applied.clone(), before, after, EditKind::Other);
+        applied
     }
 
     /// 缩进在空格/Tab 间转换。
     pub fn convert_indentation(&mut self, to_spaces: bool) {
-        let text = self.document.text_lf();
-        let converted =
-            convert_text_indentation(&text, to_spaces, self.document.indentation.tab_size.max(1));
+        let tab_size = self.document.indentation.tab_size.max(1);
+        let new_lines: Vec<String> = self
+            .document
+            .lines
+            .iter()
+            .map(|line| convert_line_indentation(line, to_spaces, tab_size))
+            .collect();
+        let edits = line_diff_edits(&self.document.lines, &new_lines);
         self.document.indentation.insert_spaces = to_spaces;
-        if converted != text {
-            self.set_text_preserve_history(&converted);
+        if !edits.is_empty() {
+            self.apply_edits_tracked(edits);
         }
     }
 
     /// 删除尾随空白。
     pub fn trim_trailing_whitespace(&mut self) {
-        let text = self.document.text_lf();
-        let trimmed = trim_trailing_whitespace(&text);
-        if trimmed != text {
-            self.set_text_preserve_history(&trimmed);
-        }
-    }
-
-    /// 切换主选区所在行的注释。
-    pub fn toggle_line_comment(&mut self) {
-        let text = self.document.text_lf();
-        let toggled = toggle_comments_text(
-            &text,
-            self.primary_selection(),
-            &self.document.language,
-            self.document.indentation,
-        );
-        if toggled != text {
-            self.set_text_preserve_history(&toggled);
+        let edits: Vec<Replace> = self
+            .document
+            .lines
+            .iter()
+            .enumerate()
+            .filter_map(|(line, text)| {
+                let len = text.trim_end_matches([' ', '\t']).chars().count();
+                let total = text.chars().count();
+                (len < total).then(|| {
+                    Replace::new(
+                        Position::new(line, len),
+                        Position::new(line, total),
+                        String::new(),
+                    )
+                })
+            })
+            .collect();
+        if !edits.is_empty() {
+            self.apply_edits_tracked(edits);
         }
     }
 
@@ -738,6 +1026,150 @@ fn initial_folding(document: &TextDocument) -> FoldingModel {
 
 fn normalize_text(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// 尝试把新变更合并进上一条同日 UndoEntry 的变更记录。
+fn merge_change(old: &mut AppliedChange, new: &AppliedChange) -> bool {
+    if old.removed.is_empty()
+        && !old.inserted.is_empty()
+        && new.removed.is_empty()
+        && !new.inserted.is_empty()
+    {
+        if new.start != end_of(old.start, &old.inserted) {
+            return false;
+        }
+        old.inserted.push_str(&new.inserted);
+        return true;
+    }
+    if old.inserted.is_empty()
+        && new.inserted.is_empty()
+        && !old.removed.is_empty()
+        && !new.removed.is_empty()
+    {
+        if new.start == old.start {
+            old.removed.push_str(&new.removed);
+            return true;
+        }
+        if end_of(new.start, &new.removed) == old.start {
+            old.start = new.start;
+            let mut combined = new.removed.clone();
+            combined.push_str(&old.removed);
+            old.removed = combined;
+            return true;
+        }
+    }
+    false
+}
+
+/// 把单个 edit 之内的偏移映射到编辑后的偏移；`start..end` 被替换为以 `new_end` 结尾的文本，
+/// `stick_to_previous` 决定插入点边界归属。
+#[must_use]
+pub fn track_offset(
+    offset: usize,
+    start: usize,
+    end: usize,
+    new_end: usize,
+    stick_to_previous: bool,
+) -> usize {
+    let new_len = new_end.saturating_sub(start);
+    map_offset(offset, &[(start, end, new_len)], stick_to_previous)
+}
+
+/// 把原文档中的字符偏移映射到编辑后的字符偏移。
+pub(crate) fn map_offset(
+    offset: usize,
+    edits: &[(usize, usize, usize)],
+    stick_to_previous: bool,
+) -> usize {
+    let mut delta: isize = 0;
+    for &(start, end, new_len) in edits {
+        if offset < start {
+            break;
+        }
+        if offset == start && start == end && stick_to_previous {
+            break;
+        }
+        if offset <= end {
+            let mapped = start as isize + delta + new_len as isize;
+            return usize::try_from(mapped).unwrap_or(0);
+        }
+        delta += new_len as isize - (end as isize - start as isize);
+    }
+    usize::try_from(offset as isize + delta).unwrap_or(0)
+}
+
+/// 两段行数相同的文本之间的按行最小替换。
+fn line_diff_edits(old: &[String], new: &[String]) -> Vec<Replace> {
+    if old.len() != new.len() {
+        return Vec::new();
+    }
+    let mut edits = Vec::new();
+    for (line, (old_line, new_line)) in old.iter().zip(new).enumerate() {
+        if old_line == new_line {
+            continue;
+        }
+        let old_chars: Vec<char> = old_line.chars().collect();
+        let new_chars: Vec<char> = new_line.chars().collect();
+        let prefix = old_chars
+            .iter()
+            .zip(&new_chars)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let max_suffix = old_chars.len().min(new_chars.len()).saturating_sub(prefix);
+        let suffix = old_chars
+            .iter()
+            .rev()
+            .zip(new_chars.iter().rev())
+            .take(max_suffix)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let old_end = old_chars.len() - suffix;
+        let new_end = new_chars.len() - suffix;
+        let replacement: String = new_chars[prefix..new_end].iter().collect();
+        if old_end != prefix || !replacement.is_empty() {
+            edits.push(Replace::new(
+                Position::new(line, prefix),
+                Position::new(line, old_end),
+                replacement,
+            ));
+        }
+    }
+    edits
+}
+
+/// 任意两段文本之间的最小替换：行数相同时按行比较，否则按公共前后缀做一次整文替换。
+fn text_diff_edits(document: &TextDocument, new_text: &str) -> Vec<Replace> {
+    let new_norm = normalize_text(new_text);
+    let new_lines: Vec<String> = new_norm.split('\n').map(str::to_string).collect();
+    if new_lines.len() == document.lines.len() {
+        return line_diff_edits(&document.lines, &new_lines);
+    }
+    let old_chars: Vec<char> = document.text_lf().chars().collect();
+    let new_chars: Vec<char> = new_norm.chars().collect();
+    let prefix = old_chars
+        .iter()
+        .zip(&new_chars)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let max_suffix = old_chars.len().min(new_chars.len()).saturating_sub(prefix);
+    let suffix = old_chars
+        .iter()
+        .rev()
+        .zip(new_chars.iter().rev())
+        .take(max_suffix)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let old_end = old_chars.len() - suffix;
+    let new_end = new_chars.len() - suffix;
+    if prefix == old_end && new_end == prefix {
+        return Vec::new();
+    }
+    let replacement: String = new_chars[prefix..new_end].iter().collect();
+    vec![Replace::new(
+        document.offset_to_position(prefix),
+        document.offset_to_position(old_end),
+        replacement,
+    )]
 }
 
 /// 一段文本结束时（`start` 之后）的位置。
@@ -902,5 +1334,139 @@ mod tests {
         assert_eq!(model.text(), "if a {\n    x();  \n}");
         model.trim_trailing_whitespace();
         assert_eq!(model.text(), "if a {\n    x();\n}");
+    }
+
+    #[test]
+    fn undo_back_to_saved_state_is_clean() {
+        let mut model = TextModel::new("");
+        model.insert("a");
+        assert!(model.is_dirty());
+        model.mark_saved();
+        assert!(!model.is_dirty());
+        model.insert("b");
+        assert!(model.is_dirty());
+        assert!(model.undo());
+        assert!(!model.is_dirty(), "undo back to the saved text is clean");
+        assert!(model.redo());
+        assert!(model.is_dirty());
+    }
+
+    #[test]
+    fn typing_grouping_stops_at_spaces_and_deletes_group() {
+        let mut model = TextModel::new("");
+        for ch in ["a", "b", " ", " ", "c"] {
+            model.insert(ch);
+        }
+        assert!(model.undo());
+        assert_eq!(model.text(), "ab  ");
+        assert!(model.undo());
+        assert_eq!(model.text(), "ab");
+        assert!(model.undo());
+        assert_eq!(model.text(), "");
+
+        let mut model = TextModel::new("abc");
+        model.set_selection(Selection::caret(Position::new(0, 3)));
+        model.backspace();
+        model.backspace();
+        assert_eq!(model.text(), "a");
+        assert!(model.undo());
+        assert_eq!(model.text(), "abc", "consecutive backspaces undo together");
+
+        let mut model = TextModel::new("abc");
+        model.set_selection(Selection::caret(Position::new(0, 0)));
+        model.delete_forward();
+        model.delete_forward();
+        assert_eq!(model.text(), "c");
+        assert!(model.undo());
+        assert_eq!(model.text(), "abc");
+    }
+
+    #[test]
+    fn rewrites_keep_selections_instead_of_jumping_to_end() {
+        let mut model = TextModel::with_config(
+            "fn a() {\n    x;\n}",
+            crate::config::LanguageConfig::for_id("rust"),
+            Indentation::default(),
+            None,
+        );
+        model.set_selection(Selection::caret(Position::new(1, 6)));
+        model.toggle_line_comment();
+        assert_eq!(model.document().line(1), "    // x;");
+        assert_eq!(model.primary_selection().head, Position::new(1, 9));
+        assert!(model.undo());
+        assert_eq!(model.primary_selection().head, Position::new(1, 6));
+
+        let mut model = TextModel::new("    x");
+        model.set_selection(Selection::caret(Position::new(0, 5)));
+        model.convert_indentation(false);
+        assert_eq!(model.text(), "\tx");
+        assert_eq!(model.primary_selection().head, Position::new(0, 2));
+
+        let mut model = TextModel::new("ab   ");
+        model.set_selection(Selection::caret(Position::new(0, 1)));
+        model.trim_trailing_whitespace();
+        assert_eq!(model.text(), "ab");
+        assert_eq!(model.primary_selection().head, Position::new(0, 1));
+    }
+
+    #[test]
+    fn replace_all_maps_selections_through_each_match() {
+        let mut model = TextModel::new("foo\nfoo\nbar");
+        model.set_selection(Selection::caret(Position::new(2, 1)));
+        let count = model
+            .replace_all(
+                "foo",
+                "barbar",
+                FindOptions {
+                    case_sensitive: true,
+                    whole_word: false,
+                    regex: false,
+                },
+            )
+            .unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(model.text(), "barbar\nbarbar\nbar");
+        assert_eq!(model.primary_selection().head, Position::new(2, 1));
+        assert!(model.undo());
+        assert_eq!(model.text(), "foo\nfoo\nbar");
+        assert_eq!(model.primary_selection().head, Position::new(2, 1));
+    }
+
+    #[test]
+    fn byte_edit_log_tracks_offsets_like_decorations() {
+        let mut model = TextModel::new("abc");
+        let seen = model.version();
+        assert!(model.byte_edits_since(seen).unwrap().next().is_none());
+        model.set_selection(Selection::caret(Position::new(0, 1)));
+        model.insert("X");
+        let edits: Vec<_> = model.byte_edits_since(seen).unwrap().collect();
+        assert_eq!(edits, vec![(1, 1, 2)]);
+        assert_eq!(track_offset(1, 1, 1, 2, true), 1);
+        assert_eq!(track_offset(1, 1, 1, 2, false), 2);
+        assert_eq!(track_offset(2, 1, 1, 2, false), 3);
+    }
+
+    #[test]
+    fn edit_log_records_replacements_and_version_bumps_once_per_edit() {
+        let mut model = TextModel::new("hello");
+        let seen = model.version();
+        model.set_selection(Selection::caret(Position::new(0, 5)));
+        model.insert(" world");
+        assert_eq!(model.version(), seen + 1);
+        let logged: Vec<_> = model.edits_since(seen).unwrap().collect();
+        assert_eq!(
+            logged,
+            vec![(
+                Position::new(0, 5),
+                Position::new(0, 5),
+                Position::new(0, 11)
+            )]
+        );
+        model.apply_edits(vec![
+            Replace::new(Position::new(0, 0), Position::new(0, 1), "H"),
+            Replace::new(Position::new(0, 6), Position::new(0, 11), "Q"),
+        ]);
+        assert_eq!(model.version(), seen + 2);
+        assert_eq!(model.text(), "Hello Q");
     }
 }

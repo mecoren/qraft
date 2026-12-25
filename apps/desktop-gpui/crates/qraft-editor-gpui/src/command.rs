@@ -5,31 +5,79 @@
 
 use gpui::{ClipboardItem, Context, Keystroke, Window};
 use qraft_editor::search::{FindOptions, find_matches};
-use qraft_editor::smart_select::word_range_at;
 use qraft_editor::{CaseTransform, Position as ModelPosition, Selection, TextModel};
 
-use super::CodeEditorState;
+use super::{CodeEditorState, MultiCursorModifier, WhitespaceMode};
 
 /// 编辑器命令。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditorCommand {
     Undo,
     Redo,
+    CursorUndo,
+    CursorRedo,
     SelectAll,
     Copy,
     Cut,
     Paste,
     DeleteWordLeft,
     DeleteWordRight,
+    DeleteInsideWord,
+    DeleteWordPartLeft,
+    DeleteWordPartRight,
+    DeleteAllLeft,
+    DeleteAllRight,
     MoveLinesUp,
     MoveLinesDown,
+    MoveSelectedTextLeft,
+    MoveSelectedTextRight,
     DuplicateLines,
     DeleteLines,
     JoinLines,
+    CopyLinesUp,
+    CopyLinesDown,
+    DuplicateSelection,
+    SortLinesAscending,
+    SortLinesDescending,
+    DeleteDuplicateLines,
+    ReverseLines,
+    InsertLineBefore,
+    InsertLineAfter,
+    InsertFinalNewLine,
+    Transpose,
+    TransposeLetters,
+    InPlaceReplaceUp,
+    InPlaceReplaceDown,
+    IndentLines,
+    OutdentLines,
+    ToggleColumnSelection,
+    ToggleMultiCursorModifier,
+    ToggleMinimap,
+    ToggleRenderWhitespace,
+    JumpToBracket,
+    SelectToBracket,
+    SelectInsideBrackets,
+    RemoveBrackets,
     ToggleLineComment,
+    AddCommentLine,
+    RemoveCommentLine,
+    BlockComment,
+    ReindentLines,
+    ReindentSelectedLines,
+    ExpandLineSelection,
     SelectLine,
     AddCursorAbove,
     AddCursorBelow,
+    AddCursorToTop,
+    AddCursorToBottom,
+    FocusNextCursor,
+    FocusPreviousCursor,
+    RemoveSecondaryCursors,
+    CancelSelection,
+    ColumnSelectUp,
+    ColumnSelectDown,
+    ColumnSelectLeft,
+    ColumnSelectRight,
     SelectNextOccurrence,
     SelectAllOccurrences,
     ExpandSelection,
@@ -51,6 +99,13 @@ pub enum EditorCommand {
     FindPrevious,
     CloseFind,
     RemoveUnusualLineTerminators,
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
+    SetSelectionAnchor,
+    GoToSelectionAnchor,
+    SelectFromAnchorToCursor,
+    CancelSelectionAnchor,
 }
 
 /// 根据按键解析命令；不认识的按键返回 `None`，交给文本输入处理。
@@ -68,25 +123,42 @@ pub fn command_for_keystroke(keystroke: &Keystroke) -> Option<EditorCommand> {
         ("f3", _, false, _) => Some(EditorCommand::FindNext),
         ("d", true, false, false) => Some(EditorCommand::SelectNextOccurrence),
         ("l", true, true, false) => Some(EditorCommand::SelectAllOccurrences),
-        ("l", true, false, false) => Some(EditorCommand::SelectLine),
+        ("l", true, false, false) => Some(EditorCommand::ExpandLineSelection),
+        ("enter" | "return", true, false, false) => Some(EditorCommand::InsertLineAfter),
+        ("enter" | "return", true, true, false) => Some(EditorCommand::InsertLineBefore),
+        ("a", false, true, true) => Some(EditorCommand::BlockComment),
         ("k", true, true, false) => Some(EditorCommand::DeleteLines),
         ("/", true, _, _) => Some(EditorCommand::ToggleLineComment),
         ("z", false, _, true) => Some(EditorCommand::ToggleWordWrap),
         ("z", true, false, false) => Some(EditorCommand::Undo),
         ("z", true, true, false) | ("y", true, false, false) => Some(EditorCommand::Redo),
+        ("u", true, false, false) => Some(EditorCommand::CursorUndo),
+        ("u", true, true, false) => Some(EditorCommand::CursorRedo),
         ("a", true, false, false) => Some(EditorCommand::SelectAll),
         ("c", true, false, false) => Some(EditorCommand::Copy),
         ("x", true, false, false) => Some(EditorCommand::Cut),
         ("v", true, false, false) => Some(EditorCommand::Paste),
         ("backspace", true, false, false) => Some(EditorCommand::DeleteWordLeft),
         ("delete", true, false, false) => Some(EditorCommand::DeleteWordRight),
+        ("backspace", true, false, true) => Some(EditorCommand::DeleteWordPartLeft),
+        ("delete", true, false, true) => Some(EditorCommand::DeleteWordPartRight),
+        ("arrowup" | "up", true, true, true) => Some(EditorCommand::ColumnSelectUp),
+        ("arrowdown" | "down", true, true, true) => Some(EditorCommand::ColumnSelectDown),
+        ("arrowleft" | "left", true, true, true) => Some(EditorCommand::ColumnSelectLeft),
+        ("arrowright" | "right", true, true, true) => Some(EditorCommand::ColumnSelectRight),
         ("arrowup" | "up", false, false, true) => Some(EditorCommand::MoveLinesUp),
         ("arrowdown" | "down", false, false, true) => Some(EditorCommand::MoveLinesDown),
-        ("arrowdown" | "down", false, true, true) => Some(EditorCommand::DuplicateLines),
+        ("arrowup" | "up", false, true, true) => Some(EditorCommand::CopyLinesUp),
+        ("arrowdown" | "down", false, true, true) => Some(EditorCommand::CopyLinesDown),
         ("arrowup" | "up", true, false, true) => Some(EditorCommand::AddCursorAbove),
         ("arrowdown" | "down", true, false, true) => Some(EditorCommand::AddCursorBelow),
         ("arrowright" | "right", false, true, true) => Some(EditorCommand::ExpandSelection),
         ("arrowleft" | "left", false, true, true) => Some(EditorCommand::ShrinkSelection),
+        ("=" | "+", true, false, false) => Some(EditorCommand::ZoomIn),
+        ("-" | "_", true, false, false) => Some(EditorCommand::ZoomOut),
+        ("0", true, false, false) => Some(EditorCommand::ResetZoom),
+        ("\\", true, true, false) => Some(EditorCommand::JumpToBracket),
+        ("\\", true, true, true) => Some(EditorCommand::SelectToBracket),
         _ => None,
     }
 }
@@ -115,6 +187,8 @@ impl CodeEditorState {
                 self.redo(cx);
                 true
             }
+            EditorCommand::CursorUndo => self.cursor_undo(cx),
+            EditorCommand::CursorRedo => self.cursor_redo(cx),
             EditorCommand::SelectAll => {
                 self.select_all(cx);
                 true
@@ -127,22 +201,201 @@ impl CodeEditorState {
             EditorCommand::Paste => self.paste_clipboard(cx),
             EditorCommand::DeleteWordLeft => self.model_path(|m| m.delete_word_left(), cx),
             EditorCommand::DeleteWordRight => self.model_path(|m| m.delete_word_right(), cx),
+            EditorCommand::DeleteInsideWord => self.model_path(|m| m.delete_inside_word(false), cx),
+            EditorCommand::DeleteWordPartLeft => self.model_path(|m| m.delete_word_part_left(), cx),
+            EditorCommand::DeleteWordPartRight => {
+                self.model_path(|m| m.delete_word_part_right(), cx)
+            }
+            EditorCommand::DeleteAllLeft => self.model_path(|m| m.delete_all_left(), cx),
+            EditorCommand::DeleteAllRight => self.model_path(|m| m.delete_all_right(), cx),
             EditorCommand::MoveLinesUp => self.model_path(|m| m.move_lines(false), cx),
             EditorCommand::MoveLinesDown => self.model_path(|m| m.move_lines(true), cx),
+            EditorCommand::MoveSelectedTextLeft => {
+                self.model_path(|m| m.move_selected_text(true), cx)
+            }
+            EditorCommand::MoveSelectedTextRight => {
+                self.model_path(|m| m.move_selected_text(false), cx)
+            }
             EditorCommand::DuplicateLines => self.model_path(TextModel::duplicate_lines, cx),
             EditorCommand::DeleteLines => self.model_path(TextModel::delete_lines, cx),
             EditorCommand::JoinLines => self.model_path(TextModel::join_lines, cx),
+            EditorCommand::CopyLinesUp => self.model_path(|m| m.copy_lines(false), cx),
+            EditorCommand::CopyLinesDown => self.model_path(|m| m.copy_lines(true), cx),
+            EditorCommand::DuplicateSelection => {
+                self.model_path(TextModel::duplicate_selection, cx)
+            }
+            EditorCommand::SortLinesAscending => self.model_path(|m| m.sort_lines(false), cx),
+            EditorCommand::SortLinesDescending => self.model_path(|m| m.sort_lines(true), cx),
+            EditorCommand::DeleteDuplicateLines => {
+                self.model_path(TextModel::delete_duplicate_lines, cx)
+            }
+            EditorCommand::ReverseLines => self.model_path(TextModel::reverse_lines, cx),
+            EditorCommand::InsertLineBefore => self.model_path(TextModel::insert_line_before, cx),
+            EditorCommand::InsertLineAfter => self.model_path(TextModel::insert_line_after, cx),
+            EditorCommand::InsertFinalNewLine => {
+                self.model_path(TextModel::insert_final_new_line, cx)
+            }
+            EditorCommand::Transpose => self.model_path(TextModel::transpose, cx),
+            EditorCommand::TransposeLetters => self.model_path(TextModel::transpose_letters, cx),
+            EditorCommand::InPlaceReplaceUp => self.model_path(|m| m.in_place_replace(false), cx),
+            EditorCommand::InPlaceReplaceDown => self.model_path(|m| m.in_place_replace(true), cx),
+            EditorCommand::IndentLines => self.model_path(|m| m.indent_lines(false), cx),
+            EditorCommand::OutdentLines => self.model_path(|m| m.indent_lines(true), cx),
+            EditorCommand::ToggleColumnSelection => {
+                let on = !self.column_selection_mode;
+                self.column_selection_mode = on;
+                self.cursor_model_op(cx, |model| {
+                    model.column_selection_mode_changed(on);
+                });
+                cx.notify();
+                true
+            }
+            EditorCommand::ToggleMultiCursorModifier => {
+                let next = match self.multi_cursor_modifier {
+                    MultiCursorModifier::Alt => MultiCursorModifier::CtrlCmd,
+                    MultiCursorModifier::CtrlCmd => MultiCursorModifier::Alt,
+                };
+                self.set_multi_cursor_modifier(next, cx);
+                true
+            }
+            EditorCommand::ToggleMinimap => {
+                self.show_minimap = !self.show_minimap;
+                cx.notify();
+                true
+            }
+            EditorCommand::ToggleRenderWhitespace => {
+                let next = if self.whitespace_mode == WhitespaceMode::None {
+                    WhitespaceMode::All
+                } else {
+                    WhitespaceMode::None
+                };
+                self.set_whitespace_mode(next, cx);
+                true
+            }
+            EditorCommand::JumpToBracket => {
+                self.cursor_model_op(cx, |model| {
+                    model.jump_to_bracket();
+                });
+                true
+            }
+            EditorCommand::SelectToBracket => {
+                self.cursor_model_op(cx, |model| {
+                    model.select_to_bracket(true);
+                });
+                true
+            }
+            EditorCommand::SelectInsideBrackets => {
+                self.cursor_model_op(cx, |model| {
+                    model.select_to_bracket(false);
+                });
+                true
+            }
+            EditorCommand::RemoveBrackets => self.model_path(TextModel::remove_brackets, cx),
             EditorCommand::ToggleLineComment => self.toggle_comment(cx),
+            EditorCommand::AddCommentLine => self.model_path(
+                |m| m.comment_lines(qraft_editor::LineCommentKind::ForceAdd, true, true),
+                cx,
+            ),
+            EditorCommand::RemoveCommentLine => self.model_path(
+                |m| m.comment_lines(qraft_editor::LineCommentKind::ForceRemove, true, true),
+                cx,
+            ),
+            EditorCommand::BlockComment => self.model_path(|m| m.block_comment(true), cx),
+            EditorCommand::ReindentLines => {
+                let lines = self.model.line_count();
+                self.model_path(
+                    |m| {
+                        m.reindent_lines(
+                            0,
+                            lines.saturating_sub(1),
+                            qraft_editor::AutoIndentStrategy::Full,
+                        )
+                    },
+                    cx,
+                )
+            }
+            EditorCommand::ReindentSelectedLines => self.model_path(
+                |m| m.reindent_selected_lines(qraft_editor::AutoIndentStrategy::Full),
+                cx,
+            ),
+            EditorCommand::ExpandLineSelection => {
+                self.cursor_model_op(cx, |model| model.expand_line_selection());
+                true
+            }
             EditorCommand::SelectLine => {
                 self.select_lines(cx);
                 true
             }
             EditorCommand::AddCursorAbove => {
-                super::input::add_vertical_cursor(self, false, cx);
+                self.cursor_model_op(cx, |model| {
+                    model.insert_cursors_vertically(false);
+                });
                 true
             }
             EditorCommand::AddCursorBelow => {
-                super::input::add_vertical_cursor(self, true, cx);
+                self.cursor_model_op(cx, |model| {
+                    model.insert_cursors_vertically(true);
+                });
+                true
+            }
+            EditorCommand::AddCursorToTop => {
+                self.cursor_model_op(cx, |model| {
+                    model.add_cursors_to_edge(false);
+                });
+                true
+            }
+            EditorCommand::AddCursorToBottom => {
+                self.cursor_model_op(cx, |model| {
+                    model.add_cursors_to_edge(true);
+                });
+                true
+            }
+            EditorCommand::FocusNextCursor => {
+                self.cursor_model_op(cx, |model| {
+                    model.focus_next_cursor(true);
+                });
+                true
+            }
+            EditorCommand::FocusPreviousCursor => {
+                self.cursor_model_op(cx, |model| {
+                    model.focus_next_cursor(false);
+                });
+                true
+            }
+            EditorCommand::RemoveSecondaryCursors => {
+                self.cursor_model_op(cx, |model| {
+                    model.remove_secondary_cursors();
+                });
+                true
+            }
+            EditorCommand::CancelSelection => {
+                self.cursor_model_op(cx, |model| {
+                    model.cancel_selection();
+                });
+                true
+            }
+            EditorCommand::ColumnSelectUp => {
+                self.cursor_model_op(cx, |model| {
+                    model.column_select_vertically(false, 1);
+                });
+                true
+            }
+            EditorCommand::ColumnSelectDown => {
+                self.cursor_model_op(cx, |model| {
+                    model.column_select_vertically(true, 1);
+                });
+                true
+            }
+            EditorCommand::ColumnSelectLeft => {
+                self.cursor_model_op(cx, |model| {
+                    model.column_select_horizontally(false);
+                });
+                true
+            }
+            EditorCommand::ColumnSelectRight => {
+                self.cursor_model_op(cx, |model| {
+                    model.column_select_horizontally(true);
+                });
                 true
             }
             EditorCommand::SelectNextOccurrence => {
@@ -220,6 +473,31 @@ impl CodeEditorState {
                 true
             }
             EditorCommand::RemoveUnusualLineTerminators => self.remove_unusual_line_terminators(cx),
+            EditorCommand::ZoomIn => self.zoom_in(cx),
+            EditorCommand::ZoomOut => self.zoom_out(cx),
+            EditorCommand::ResetZoom => self.reset_zoom(cx),
+            EditorCommand::SetSelectionAnchor => {
+                let selections = self.selections.clone();
+                let mut inner = self.model.borrow_mut();
+                inner.text.set_selections_for_edit(selections);
+                inner.text.set_selection_anchor();
+                drop(inner);
+                cx.notify();
+                true
+            }
+            EditorCommand::GoToSelectionAnchor => {
+                self.cursor_model_op(cx, |model| model.go_to_selection_anchor());
+                true
+            }
+            EditorCommand::SelectFromAnchorToCursor => {
+                self.cursor_model_op(cx, |model| model.select_from_anchor_to_cursor());
+                true
+            }
+            EditorCommand::CancelSelectionAnchor => {
+                self.model.borrow_mut().text.clear_selection_anchor();
+                cx.notify();
+                true
+            }
         }
     }
 
@@ -232,9 +510,9 @@ impl CodeEditorState {
     }
 
     fn copy_selections(&mut self, cx: &mut Context<Self>) {
-        let text = self.selections_clipboard_text();
-        if !text.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let copied = self.clipboard_copy_text(true);
+        if !copied.text.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(copied.text));
         }
     }
 
@@ -242,15 +520,24 @@ impl CodeEditorState {
         if !self.editable() {
             return false;
         }
-        self.copy_selections(cx);
-        self.model_path(
-            |model| {
-                let before = model.text_lf();
-                model.backspace();
-                model.text_lf() != before
-            },
-            cx,
-        )
+        let copied = self.clipboard_copy_text(true);
+        if copied.text.is_empty() {
+            return false;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(copied.text));
+        let all_empty = self.selections.iter().all(Selection::is_empty);
+        if all_empty {
+            self.model_path(TextModel::delete_lines, cx)
+        } else {
+            self.model_path(
+                |model| {
+                    let before = model.text_lf();
+                    model.backspace();
+                    model.text_lf() != before
+                },
+                cx,
+            )
+        }
     }
 
     fn paste_clipboard(&mut self, cx: &mut Context<Self>) -> bool {
@@ -260,20 +547,7 @@ impl CodeEditorState {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return false;
         };
-        let texts: Vec<String> = text
-            .split('\n')
-            .map(|line| line.trim_end_matches('\r').to_string())
-            .collect();
-        let changed = if self.selections.len() > 1 && texts.len() == self.selections.len() {
-            self.model_op(cx, |model| model.insert_per_selection(&texts))
-        } else {
-            self.insert_text(&text, cx);
-            true
-        };
-        if changed {
-            self.reveal_caret_now(cx);
-        }
-        changed
+        self.paste_text(&text, cx)
     }
 
     fn selections_clipboard_text(&self) -> String {
@@ -335,7 +609,7 @@ impl CodeEditorState {
         let (query, already_selected) = if selection.is_empty() {
             let word = {
                 let inner = self.model.borrow();
-                word_range_at(inner.text.document(), selection.head)
+                word_selection_at(inner.text.document(), selection.head)
             };
             let Some(word) = word else {
                 return;
@@ -400,7 +674,7 @@ impl CodeEditorState {
         if selection.is_empty() {
             let word = {
                 let inner = self.model.borrow();
-                word_range_at(inner.text.document(), selection.head)
+                word_selection_at(inner.text.document(), selection.head)
             };
             let Some(word) = word else {
                 return;
@@ -499,6 +773,19 @@ impl CodeEditorState {
     }
 }
 
+fn word_selection_at(
+    document: &qraft_editor::TextDocument,
+    position: ModelPosition,
+) -> Option<Selection> {
+    let classifier = qraft_editor::WordClassifier::default();
+    qraft_editor::word_at_position(&classifier, document.line(position.line), position.column).map(
+        |range| Selection {
+            anchor: ModelPosition::new(position.line, range.start),
+            head: ModelPosition::new(position.line, range.end),
+        },
+    )
+}
+
 fn char_to_byte(text: &str, char_index: usize) -> usize {
     text.char_indices()
         .nth(char_index)
@@ -526,5 +813,32 @@ mod tests {
         );
         let f3 = Keystroke::parse("f3").unwrap();
         assert_eq!(command_for_keystroke(&f3), Some(EditorCommand::FindNext));
+        let ctrl_u = Keystroke::parse("ctrl-u").unwrap();
+        assert_eq!(
+            command_for_keystroke(&ctrl_u),
+            Some(EditorCommand::CursorUndo)
+        );
+        let column_down = Keystroke::parse("ctrl-shift-alt-down").unwrap();
+        assert_eq!(
+            command_for_keystroke(&column_down),
+            Some(EditorCommand::ColumnSelectDown)
+        );
+        let delete_part = Keystroke::parse("ctrl-alt-backspace").unwrap();
+        assert_eq!(
+            command_for_keystroke(&delete_part),
+            Some(EditorCommand::DeleteWordPartLeft)
+        );
+        let zoom_in = Keystroke::parse("ctrl-=").unwrap();
+        assert_eq!(command_for_keystroke(&zoom_in), Some(EditorCommand::ZoomIn));
+        let zoom_out = Keystroke::parse("ctrl--").unwrap();
+        assert_eq!(
+            command_for_keystroke(&zoom_out),
+            Some(EditorCommand::ZoomOut)
+        );
+        let zoom_reset = Keystroke::parse("ctrl-0").unwrap();
+        assert_eq!(
+            command_for_keystroke(&zoom_reset),
+            Some(EditorCommand::ResetZoom)
+        );
     }
 }

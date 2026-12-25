@@ -30,12 +30,7 @@ fn compile_pattern(query: &str, options: FindOptions) -> Result<regex::Regex, St
     let pattern = if options.regex {
         query.to_string()
     } else {
-        let escaped = regex::escape(query);
-        if options.whole_word {
-            format!(r"\b{escaped}\b")
-        } else {
-            escaped
-        }
+        regex::escape(query)
     };
     regex::RegexBuilder::new(&pattern)
         .case_insensitive(!options.case_sensitive)
@@ -43,7 +38,67 @@ fn compile_pattern(query: &str, options: FindOptions) -> Result<regex::Regex, St
         .map_err(|error| error.to_string())
 }
 
-/// 在纯文本中查找全部匹配的字节区间（不做行尾归一化，字节偏移与原文一致）。
+/// 全词匹配校验：匹配两端必须不是词字符（或匹配本身以分隔符开头/结尾）。
+fn is_regular(separators: &str, c: char) -> bool {
+    !separators.contains(c) && !matches!(c, ' ' | '\t' | '\r' | '\n')
+}
+
+fn is_valid_match(separators: &str, text: &str, start: usize, end: usize) -> bool {
+    let (before, matched, after) = (&text[..start], &text[start..end], &text[end..]);
+    if matched.is_empty() {
+        return true;
+    }
+    let left = before.chars().next_back().is_none_or(|c| {
+        !is_regular(separators, c)
+            || matched
+                .chars()
+                .next()
+                .is_some_and(|c| !is_regular(separators, c))
+    });
+    let right = after.chars().next().is_none_or(|c| {
+        !is_regular(separators, c)
+            || matched
+                .chars()
+                .next_back()
+                .is_some_and(|c| !is_regular(separators, c))
+    });
+    left && right
+}
+
+fn valid_for(options: FindOptions, separators: &str, text: &str, start: usize, end: usize) -> bool {
+    !options.whole_word || is_valid_match(separators, text, start, end)
+}
+
+/// 在纯文本中查找全部匹配的字节区间；`word_separators` 为 `editor.wordSeparators`。
+///
+/// # Errors
+/// 正则在 [`FindOptions::regex`] 为真且语法非法时返回错误文案。
+pub fn find_byte_ranges_with(
+    text: &str,
+    query: &str,
+    options: FindOptions,
+    word_separators: &str,
+) -> Result<Vec<Range<usize>>, String> {
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pattern = compile_pattern(query, options)?;
+    Ok(pattern
+        .find_iter(text)
+        .filter(|matched| {
+            valid_for(
+                options,
+                word_separators,
+                text,
+                matched.start(),
+                matched.end(),
+            )
+        })
+        .map(|matched| matched.range())
+        .collect())
+}
+
+/// 在纯文本中查找全部匹配的字节区间（使用默认词分隔符）。
 ///
 /// # Errors
 /// 正则在 [`FindOptions::regex`] 为真且语法非法时返回错误文案。
@@ -52,14 +107,12 @@ pub fn find_byte_ranges(
     query: &str,
     options: FindOptions,
 ) -> Result<Vec<Range<usize>>, String> {
-    if query.is_empty() {
-        return Ok(Vec::new());
-    }
-    let pattern = compile_pattern(query, options)?;
-    Ok(pattern
-        .find_iter(text)
-        .map(|matched| matched.range())
-        .collect())
+    find_byte_ranges_with(
+        text,
+        query,
+        options,
+        crate::word_operations::DEFAULT_WORD_SEPARATORS,
+    )
 }
 
 /// 在文档中查找全部匹配；`query` 为空返回空列表。
@@ -71,7 +124,26 @@ pub fn find_matches(
     query: &str,
     options: FindOptions,
 ) -> Result<Vec<FindMatch>, String> {
-    find_matches_limited(document, query, options, usize::MAX)
+    find_matches_limited_with(
+        document,
+        query,
+        options,
+        usize::MAX,
+        crate::word_operations::DEFAULT_WORD_SEPARATORS,
+    )
+}
+
+/// 带 `editor.wordSeparators` 的完整查找。
+///
+/// # Errors
+/// 正则在 [`FindOptions::regex`] 为真且语法非法时返回错误文案。
+pub fn find_matches_with(
+    document: &TextDocument,
+    query: &str,
+    options: FindOptions,
+    word_separators: &str,
+) -> Result<Vec<FindMatch>, String> {
+    find_matches_limited_with(document, query, options, usize::MAX, word_separators)
 }
 
 /// 在文档中查找匹配，最多返回 `limit` 条（用于查找浮层限制装饰数量）。
@@ -84,6 +156,26 @@ pub fn find_matches_limited(
     options: FindOptions,
     limit: usize,
 ) -> Result<Vec<FindMatch>, String> {
+    find_matches_limited_with(
+        document,
+        query,
+        options,
+        limit,
+        crate::word_operations::DEFAULT_WORD_SEPARATORS,
+    )
+}
+
+/// 带词分隔符与上限的查找。
+///
+/// # Errors
+/// 正则在 [`FindOptions::regex`] 为真且语法非法时返回错误文案。
+pub fn find_matches_limited_with(
+    document: &TextDocument,
+    query: &str,
+    options: FindOptions,
+    limit: usize,
+    word_separators: &str,
+) -> Result<Vec<FindMatch>, String> {
     if query.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
@@ -91,6 +183,15 @@ pub fn find_matches_limited(
     let text = document.text_lf();
     let mut matches = Vec::new();
     for matched in pattern.find_iter(&text) {
+        if !valid_for(
+            options,
+            word_separators,
+            &text,
+            matched.start(),
+            matched.end(),
+        ) {
+            continue;
+        }
         matches.push(FindMatch {
             start: document.byte_offset_to_position(matched.start()),
             end: document.byte_offset_to_position(matched.end()),
@@ -171,6 +272,28 @@ pub fn replace_all_text(
     options: FindOptions,
     preserve_case: bool,
 ) -> Result<(String, usize), String> {
+    replace_all_text_with(
+        text,
+        query,
+        replacement,
+        options,
+        preserve_case,
+        crate::word_operations::DEFAULT_WORD_SEPARATORS,
+    )
+}
+
+/// 带词分隔符的整段文本替换。
+///
+/// # Errors
+/// 正则非法时返回错误文案。
+pub fn replace_all_text_with(
+    text: &str,
+    query: &str,
+    replacement: &str,
+    options: FindOptions,
+    preserve_case: bool,
+    word_separators: &str,
+) -> Result<(String, usize), String> {
     if query.is_empty() {
         return Ok((text.to_string(), 0));
     }
@@ -183,6 +306,9 @@ pub fn replace_all_text(
         let Some(found) = caps.get(0) else {
             continue;
         };
+        if !valid_for(options, word_separators, text, found.start(), found.end()) {
+            continue;
+        }
         out.push_str(&text[cursor..found.start()]);
         let (numbered, named) = capture_values(&pattern, &caps);
         out.push_str(&parsed.build(found.as_str(), &numbered, &named, preserve_case));
@@ -191,6 +317,66 @@ pub fn replace_all_text(
     }
     out.push_str(&text[cursor..]);
     Ok((out, count))
+}
+
+/// 计算全部匹配的替换编辑：每个匹配的位置区间与替换后的文本。
+///
+/// 返回按文档顺序排列、互不重叠的编辑列表，供模型按编辑应用并跟踪选区。
+///
+/// # Errors
+/// 正则非法时返回错误文案。
+pub fn replace_all_edits(
+    document: &TextDocument,
+    query: &str,
+    replacement: &str,
+    options: FindOptions,
+    preserve_case: bool,
+) -> Result<Vec<(Range<Position>, String)>, String> {
+    replace_all_edits_with(
+        document,
+        query,
+        replacement,
+        options,
+        preserve_case,
+        crate::word_operations::DEFAULT_WORD_SEPARATORS,
+    )
+}
+
+/// 带词分隔符的全部匹配替换编辑。
+///
+/// # Errors
+/// 正则非法时返回错误文案。
+pub fn replace_all_edits_with(
+    document: &TextDocument,
+    query: &str,
+    replacement: &str,
+    options: FindOptions,
+    preserve_case: bool,
+    word_separators: &str,
+) -> Result<Vec<(Range<Position>, String)>, String> {
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let text = document.text_lf();
+    let pattern = compile_pattern(query, options)?;
+    let parsed = ReplacePattern::parse(replacement);
+    let mut edits = Vec::new();
+    for caps in pattern.captures_iter(&text) {
+        let Some(found) = caps.get(0) else {
+            continue;
+        };
+        if !valid_for(options, word_separators, &text, found.start(), found.end()) {
+            continue;
+        }
+        let (numbered, named) = capture_values(&pattern, &caps);
+        let replaced = parsed.build(found.as_str(), &numbered, &named, preserve_case);
+        edits.push((
+            document.byte_offset_to_position(found.start())
+                ..document.byte_offset_to_position(found.end()),
+            replaced,
+        ));
+    }
+    Ok(edits)
 }
 
 /// 计算指定字节区间上一次匹配的替换文本（用于单个替换）。
@@ -386,5 +572,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(expanded, "value -> name");
+    }
+
+    #[test]
+    fn regex_whole_word_validates_with_word_separators() {
+        let document = TextDocument::from_text("foo food foo.");
+        let options = FindOptions {
+            case_sensitive: true,
+            whole_word: true,
+            regex: true,
+        };
+        let matches = find_matches(&document, "foo", options).unwrap();
+        assert_eq!(matches.len(), 2);
+        assert_eq!(matches[0].start, Position::new(0, 0));
+        assert_eq!(matches[1].start, Position::new(0, 9));
+        let custom = find_matches_with(&document, "foo", options, "-").unwrap();
+        assert_eq!(
+            custom.len(),
+            1,
+            "'.' is a word character under custom separators"
+        );
     }
 }

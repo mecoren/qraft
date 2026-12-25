@@ -1412,8 +1412,8 @@ fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
         format!(
             "{} diagnostics · line {}:{} {}",
             diagnostics.len(),
-            first.line,
-            first.column,
+            first.line + 1,
+            first.column + 1,
             first.message
         )
     });

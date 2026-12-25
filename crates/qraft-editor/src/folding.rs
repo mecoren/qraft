@@ -6,6 +6,8 @@
 
 use std::ops::Range;
 
+use crate::selection::{Position, Selection};
+
 /// 折叠来源。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FoldSource {
@@ -222,8 +224,21 @@ pub struct FoldingModel {
 }
 
 impl FoldingModel {
-    /// 用新的区间集合替换现有区间，保留仍然存在的区间折叠状态。
+    /// 用新的区间集合替换现有区间，保留相同区间的折叠状态与手动来源。
     pub fn update(&mut self, ranges: Vec<FoldRange>, line_count: usize) {
+        let previous = self.regions.ranges().to_vec();
+        let mut ranges = ranges;
+        for range in &mut ranges {
+            if let Some(old) = previous
+                .iter()
+                .find(|old| old.start == range.start && old.end == range.end)
+            {
+                range.collapsed = old.collapsed;
+                if old.source == FoldSource::UserDefined {
+                    range.source = old.source;
+                }
+            }
+        }
         self.regions = FoldingRegions::new(ranges);
         self.line_count = line_count;
     }
@@ -262,7 +277,7 @@ impl FoldingModel {
     }
 
     /// 折叠隐藏的模型行区间（合并相互覆盖的折叠）。
-    fn hidden_ranges(&self) -> Vec<Range<usize>> {
+    pub fn hidden_ranges(&self) -> Vec<Range<usize>> {
         let mut ranges: Vec<Range<usize>> = Vec::new();
         for range in self.regions.ranges() {
             if range.collapsed && range.end > range.start {
@@ -346,6 +361,578 @@ impl FoldingModel {
             .iter()
             .position(|range| range.start == line)
     }
+}
+
+/// 持久化的折叠区间记忆（0 基行号）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineMemento {
+    pub start: usize,
+    pub end: usize,
+    pub checksum: Option<u32>,
+    pub collapsed: Option<bool>,
+    pub source: Option<FoldSource>,
+}
+
+/// 折叠控件的三种显示状态。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FoldDecoration {
+    Expanded,
+    Collapsed,
+    Hidden,
+}
+
+fn lines_checksum(lines: &[String], start: usize, end: usize) -> u32 {
+    let mut hash: u32 = 0;
+    for line in lines.iter().take(end).skip(start) {
+        for unit in line.encode_utf16() {
+            hash = hash
+                .wrapping_shl(5)
+                .wrapping_sub(hash)
+                .wrapping_add(u32::from(unit));
+        }
+    }
+    hash
+}
+
+/// `intervalTree.ts nodeAcceptEdit`：位置 marker 在 start..end 被替换为结束于 new_end 的文本后的新位置。
+#[must_use]
+pub fn tracked(
+    marker: Position,
+    start: Position,
+    end: Position,
+    new_end: Position,
+    stick_to_previous: bool,
+) -> Position {
+    if marker < start || (marker == start && (start != end || stick_to_previous)) {
+        return marker;
+    }
+    if marker <= end {
+        return new_end;
+    }
+    if marker.line == end.line {
+        return Position::new(new_end.line, new_end.column + marker.column - end.column);
+    }
+    Position::new(marker.line + new_end.line - end.line, marker.column)
+}
+
+impl FoldingModel {
+    /// `toggleCollapseState`：每个区间翻转一次。
+    pub fn toggle_collapse_state(&mut self, mut regions: Vec<usize>) {
+        regions.sort_unstable();
+        regions.dedup();
+        for index in regions {
+            if index < self.regions.len() {
+                let collapsed = self.regions.is_collapsed(index);
+                self.regions.set_collapsed(index, !collapsed);
+            }
+        }
+    }
+
+    /// `setHiddenAreas` 的折叠侧等价物（其它来源的隐藏区域暂不支持）。
+    #[must_use]
+    pub fn has_hidden(&self) -> bool {
+        !self.hidden_ranges().is_empty()
+    }
+
+    /// `update` 的上游版本：保留已折叠与手动区间，并让选区所在的折叠区间展开。
+    pub fn update_regions(
+        &mut self,
+        new_regions: FoldingRegions,
+        line_count: usize,
+        selection: Option<&[usize]>,
+    ) {
+        let current: Vec<FoldRange> = self
+            .regions
+            .ranges()
+            .iter()
+            .filter(|range| range.collapsed || range.source == FoldSource::UserDefined)
+            .cloned()
+            .collect();
+        let merged = FoldingRegions::sanitize_and_merge(
+            new_regions.ranges(),
+            &current,
+            line_count.saturating_sub(1),
+            selection,
+        );
+        self.regions = FoldingRegions::new(merged);
+        self.line_count = line_count;
+    }
+
+    /// `removeManualRanges`：移除与选区相交的手动折叠区间。
+    pub fn remove_manual_ranges(&mut self, selections: &[Selection]) {
+        let keep = |range: &FoldRange| {
+            range.source != FoldSource::UserDefined
+                || !selections.iter().any(|selection| {
+                    let start = selection.start().line;
+                    let end = selection.end().line;
+                    !(start > range.end || range.start > end)
+                })
+        };
+        let kept: Vec<FoldRange> = self
+            .regions
+            .ranges()
+            .iter()
+            .filter(|range| keep(range))
+            .cloned()
+            .collect();
+        self.regions = FoldingRegions::new(kept);
+    }
+
+    /// `getMemento`：保存已折叠与手动区间。
+    #[must_use]
+    pub fn get_memento(&self, lines: &[String]) -> Option<Vec<LineMemento>> {
+        let mut result = Vec::new();
+        for range in self.regions.ranges() {
+            if range.source == FoldSource::Provider && !range.collapsed {
+                continue;
+            }
+            if range.start >= range.end || range.end >= lines.len() {
+                continue;
+            }
+            result.push(LineMemento {
+                start: range.start,
+                end: range.end,
+                checksum: Some(lines_checksum(lines, range.start, range.end + 1)),
+                collapsed: Some(range.collapsed),
+                source: Some(range.source),
+            });
+        }
+        (!result.is_empty()).then_some(result)
+    }
+
+    /// `applyMemento`：恢复校验和仍匹配的折叠区间。
+    pub fn apply_memento(&mut self, lines: &[String], state: &[LineMemento]) {
+        let mut restore = Vec::new();
+        for memento in state {
+            if memento.start >= memento.end || memento.end >= lines.len() {
+                continue;
+            }
+            if memento.checksum.is_none_or(|checksum| {
+                checksum == lines_checksum(lines, memento.start, memento.end + 1)
+            }) {
+                restore.push(FoldRange {
+                    start: memento.start,
+                    end: memento.end,
+                    kind: None,
+                    collapsed: memento.collapsed.unwrap_or(true),
+                    source: memento.source.unwrap_or_default(),
+                });
+            }
+        }
+        let merged = FoldingRegions::sanitize_and_merge(
+            self.regions.ranges(),
+            &restore,
+            lines.len().saturating_sub(1),
+            None,
+        );
+        self.regions = FoldingRegions::new(merged);
+    }
+
+    #[must_use]
+    pub fn region_at_line(&self, line: usize) -> Option<usize> {
+        self.regions.find_range(line)
+    }
+
+    /// `getAllRegionsAtLine`：包含 `line` 的区间，按由内到外排列。
+    pub fn all_regions_at_line(
+        &self,
+        line: usize,
+        filter: impl Fn(&FoldRange, usize) -> bool,
+    ) -> Vec<usize> {
+        let mut result = Vec::new();
+        let mut index = self.regions.find_range(line);
+        let mut level = 1;
+        while let Some(current) = index {
+            if filter(self.regions.get(current), level) {
+                result.push(current);
+            }
+            level += 1;
+            index = self.regions.parent(current);
+        }
+        result
+    }
+
+    /// `getRegionsInside`：`region` 内部（`None` 为全部）满足过滤器的区间与层级。
+    pub fn regions_inside(
+        &self,
+        region: Option<usize>,
+        filter: impl Fn(&FoldRange, usize) -> bool,
+    ) -> Vec<usize> {
+        let first = region.map_or(0, |region| region + 1);
+        let end = region.map_or(usize::MAX, |region| self.regions.get(region).end);
+        let mut result = Vec::new();
+        let mut stack: Vec<usize> = Vec::new();
+        for index in first..self.regions.len() {
+            let current = self.regions.get(index);
+            if current.start >= end {
+                break;
+            }
+            while stack
+                .last()
+                .is_some_and(|&last| !current.contained_by(self.regions.get(last)))
+            {
+                stack.pop();
+            }
+            stack.push(index);
+            if filter(current, stack.len()) {
+                result.push(index);
+            }
+        }
+        result
+    }
+
+    /// 每个区间的折叠控件状态（`decorations()`）。
+    #[must_use]
+    pub fn decorations(&self) -> Vec<FoldDecoration> {
+        let mut last_hidden_line: Option<usize> = None;
+        let mut result = Vec::with_capacity(self.regions.len());
+        for range in self.regions.ranges() {
+            let state = if last_hidden_line.is_some_and(|last| range.end <= last) {
+                FoldDecoration::Hidden
+            } else if range.collapsed {
+                FoldDecoration::Collapsed
+            } else {
+                FoldDecoration::Expanded
+            };
+            result.push(state);
+            if range.collapsed && last_hidden_line.is_none_or(|last| range.end > last) {
+                last_hidden_line = Some(range.end);
+            }
+        }
+        result
+    }
+
+    /// `adjustSelections`：落在隐藏行的选区终点移到折叠起始行行尾。
+    pub fn adjust_selections(&self, lines: &[String], selections: &mut [Selection]) -> bool {
+        let hidden = self.hidden_ranges();
+        let mut changed = false;
+        for selection in selections.iter_mut() {
+            let (start, end) = (selection.start(), selection.end());
+            let adjust = |position: Position| {
+                hidden_range(&hidden, position.line).map(|range| {
+                    let line = range.start.saturating_sub(1);
+                    Position::new(line, lines.get(line).map_or(0, |line| line.chars().count()))
+                })
+            };
+            let new_start = adjust(start).unwrap_or(start);
+            let new_end = adjust(end).unwrap_or(end);
+            if (new_start, new_end) != (start, end) {
+                changed = true;
+                *selection = if selection.anchor <= selection.head {
+                    Selection {
+                        anchor: new_start,
+                        head: new_end,
+                    }
+                } else {
+                    Selection {
+                        anchor: new_end,
+                        head: new_start,
+                    }
+                };
+            }
+        }
+        changed
+    }
+
+    /// 编辑后移动各折叠区间（`accept_edit`，0 基行号）。
+    pub fn accept_edit(
+        &mut self,
+        start: Position,
+        end: Position,
+        new_end: Position,
+        start_line_len: usize,
+    ) {
+        if self.regions.is_empty() {
+            return;
+        }
+        let line_end = |line: usize| {
+            Position::new(
+                line,
+                if line == start.line {
+                    start_line_len
+                } else if line == end.line {
+                    end.column
+                } else {
+                    0
+                },
+            )
+        };
+        let mut hidden_until: Option<usize> = None;
+        let mut ranges = self.regions.ranges().to_vec();
+        for range in &mut ranges {
+            let is_hidden = hidden_until.is_some_and(|last| range.end <= last);
+            if range.collapsed && hidden_until.is_none_or(|last| range.end > last) {
+                hidden_until = Some(range.end);
+            }
+            let grows = !is_hidden && (range.collapsed || range.source != FoldSource::Provider);
+            range.start = tracked(line_end(range.start), start, end, new_end, grows).line;
+            range.end = tracked(line_end(range.end), start, end, new_end, !grows).line;
+        }
+        self.regions = FoldingRegions::new(ranges);
+    }
+}
+
+/// `toggleCollapseState(foldingModel, levels, lineNumbers)`。
+pub fn toggle_collapse_state(model: &mut FoldingModel, levels: usize, lines: &[usize]) {
+    let mut to_toggle = Vec::new();
+    for &line in lines {
+        let Some(region) = model.region_at_line(line) else {
+            continue;
+        };
+        let collapse = !model.regions.is_collapsed(region);
+        to_toggle.push(region);
+        if levels > 1 {
+            to_toggle.extend(model.regions_inside(Some(region), |range, level| {
+                range.collapsed != collapse && level < levels
+            }));
+        }
+    }
+    model.toggle_collapse_state(to_toggle);
+}
+
+/// `setCollapseStateLevelsDown`：选区行所在区间及其内部最多 `levels` 层。
+pub fn set_collapse_state_levels_down(
+    model: &mut FoldingModel,
+    collapse: bool,
+    levels: usize,
+    lines: Option<&[usize]>,
+) {
+    let mut to_toggle = Vec::new();
+    match lines.filter(|lines| !lines.is_empty()) {
+        Some(lines) => {
+            for &line in lines {
+                let Some(region) = model.region_at_line(line) else {
+                    continue;
+                };
+                if model.regions.is_collapsed(region) != collapse {
+                    to_toggle.push(region);
+                }
+                if levels > 1 {
+                    to_toggle.extend(model.regions_inside(Some(region), |range, level| {
+                        range.collapsed != collapse && level < levels
+                    }));
+                }
+            }
+        }
+        None => to_toggle.extend(model.regions_inside(None, |range, level| {
+            range.collapsed != collapse && level < levels
+        })),
+    }
+    model.toggle_collapse_state(to_toggle);
+}
+
+/// `setCollapseStateLevelsUp`：选区行周围向外最多 `levels` 层。
+pub fn set_collapse_state_levels_up(
+    model: &mut FoldingModel,
+    collapse: bool,
+    levels: usize,
+    lines: &[usize],
+) {
+    let mut to_toggle = Vec::new();
+    for &line in lines {
+        to_toggle.extend(model.all_regions_at_line(line, |range, level| {
+            range.collapsed != collapse && level <= levels
+        }));
+    }
+    model.toggle_collapse_state(to_toggle);
+}
+
+/// `setCollapseStateUp`：包含选区行的最内层区间。
+pub fn set_collapse_state_up(model: &mut FoldingModel, collapse: bool, lines: &[usize]) {
+    let mut to_toggle = Vec::new();
+    for &line in lines {
+        to_toggle.extend(
+            model
+                .all_regions_at_line(line, |range, _| range.collapsed != collapse)
+                .first()
+                .copied(),
+        );
+    }
+    model.toggle_collapse_state(to_toggle);
+}
+
+/// `setCollapseStateAtLevel`。
+pub fn set_collapse_state_at_level(
+    model: &mut FoldingModel,
+    fold_level: usize,
+    collapse: bool,
+    blocked_lines: &[usize],
+) {
+    let to_toggle = model.regions_inside(None, |range, level| {
+        level == fold_level
+            && range.collapsed != collapse
+            && !blocked_lines
+                .iter()
+                .any(|&line| range.start <= line && line <= range.end)
+    });
+    model.toggle_collapse_state(to_toggle);
+}
+
+/// `setCollapseStateForRest`。
+pub fn set_collapse_state_for_rest(
+    model: &mut FoldingModel,
+    collapse: bool,
+    blocked_lines: &[usize],
+) {
+    let mut filtered: Vec<FoldRange> = Vec::new();
+    for &line in blocked_lines {
+        if let Some(&region) = model.all_regions_at_line(line, |_, _| true).first() {
+            filtered.push(model.regions.get(region).clone());
+        }
+    }
+    let to_toggle = model.regions_inside(None, |range, _| {
+        range.collapsed != collapse
+            && filtered
+                .iter()
+                .all(|blocked| !blocked.contained_by(range) && !range.contained_by(blocked))
+    });
+    model.toggle_collapse_state(to_toggle);
+}
+
+/// `setCollapseStateForType`。
+pub fn set_collapse_state_for_type(model: &mut FoldingModel, kind: &str, collapse: bool) {
+    let mut to_toggle = Vec::new();
+    for (index, range) in model.regions.ranges().iter().enumerate().rev() {
+        if range.collapsed != collapse && range.kind.as_deref() == Some(kind) {
+            to_toggle.push(index);
+        }
+    }
+    model.toggle_collapse_state(to_toggle);
+}
+
+/// `getParentFoldLine`。
+#[must_use]
+pub fn parent_fold_line(line: usize, model: &FoldingModel) -> Option<usize> {
+    let region = model.regions.find_range(line)?;
+    let start = model.regions.get(region).start;
+    if line != start {
+        return Some(start);
+    }
+    model
+        .regions
+        .parent(region)
+        .map(|parent| model.regions.get(parent).start)
+}
+
+/// `getPreviousFoldLine`。
+#[must_use]
+pub fn previous_fold_line(line: usize, model: &FoldingModel) -> Option<usize> {
+    let regions = &model.regions;
+    match model
+        .regions
+        .find_range(line)
+        .filter(|&region| regions.get(region).start == line)
+    {
+        Some(mut region) => {
+            let expected_parent = regions.parent(region);
+            while region > 0 {
+                region -= 1;
+                if let Some(parent) = expected_parent
+                    && regions.get(region).start <= regions.get(parent).start
+                {
+                    return None;
+                }
+                if regions.parent(region) == expected_parent {
+                    return Some(regions.get(region).start);
+                }
+            }
+            None
+        }
+        None => regions
+            .ranges()
+            .iter()
+            .rev()
+            .map(|range| range.start)
+            .find(|&start| start < line),
+    }
+}
+
+/// `getNextFoldLine`。
+#[must_use]
+pub fn next_fold_line(line: usize, model: &FoldingModel) -> Option<usize> {
+    let regions = &model.regions;
+    match model
+        .regions
+        .find_range(line)
+        .filter(|&region| regions.get(region).start == line)
+    {
+        Some(mut region) => {
+            let expected_parent = regions.parent(region);
+            let max_line = match expected_parent {
+                Some(parent) => regions.get(parent).end,
+                None => regions.get(regions.len().saturating_sub(1)).end,
+            };
+            while region + 1 < regions.len() {
+                region += 1;
+                if regions.get(region).start >= max_line {
+                    return None;
+                }
+                if regions.parent(region) == expected_parent {
+                    return Some(regions.get(region).start);
+                }
+            }
+            None
+        }
+        None => regions
+            .ranges()
+            .iter()
+            .map(|range| range.start)
+            .find(|&start| start > line),
+    }
+}
+
+/// 包含 0 基 `line` 的隐藏区间（`intervalTree` 查询）。
+#[must_use]
+pub fn hidden_range(hidden: &[Range<usize>], line: usize) -> Option<&Range<usize>> {
+    let index = hidden
+        .partition_point(|range| range.start <= line)
+        .checked_sub(1)?;
+    hidden.get(index).filter(|range| line < range.end)
+}
+
+/// 视图上 `line` 之后（`down`）或之前一行，跳过隐藏行；越过文档边界返回 `None`。
+#[must_use]
+pub fn shown_neighbour(
+    line_count: usize,
+    hidden: &[Range<usize>],
+    line: usize,
+    down: bool,
+) -> Option<usize> {
+    if down {
+        let next = line + 1;
+        let next = hidden_range(hidden, next).map_or(next, |range| range.end);
+        return (next < line_count).then_some(next);
+    }
+    let previous = line.checked_sub(1)?;
+    match hidden_range(hidden, previous) {
+        Some(range) => range.start.checked_sub(1),
+        None => Some(previous),
+    }
+}
+
+/// 光标落在隐藏行时，移动到视图折叠处之前或之后的可见位置。
+#[must_use]
+pub fn shown_position(
+    lines: &[String],
+    hidden: &[Range<usize>],
+    position: Position,
+    forward: bool,
+) -> Position {
+    let Some(range) = hidden_range(hidden, position.line) else {
+        return position;
+    };
+    if (forward || range.start == 0) && range.end < lines.len() {
+        return Position::new(range.end, 0);
+    }
+    let line = range.start - 1;
+    Position::new(line, lines[line].chars().count())
+}
+
+/// 文档最后一行可见行号。
+#[must_use]
+pub fn last_shown_line(line_count: usize, hidden: &[Range<usize>]) -> usize {
+    let last = line_count.saturating_sub(1);
+    hidden_range(hidden, last).map_or(last, |range| range.start.saturating_sub(1))
 }
 
 /// 按缩进与 `#region` 标记计算折叠区间（0 基闭区间）。
@@ -526,5 +1113,78 @@ mod tests {
         assert_eq!(result[0].kind.as_deref(), Some("A"));
         assert_eq!(result[1].kind.as_deref(), Some("C"));
         assert!(result[1].collapsed);
+    }
+
+    #[test]
+    fn memento_round_trip_restores_collapsed_regions() {
+        let lines: Vec<String> = ["a", "b", "c", "d", "e"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let mut model = FoldingModel::default();
+        model.update(
+            vec![FoldRange {
+                collapsed: true,
+                ..FoldRange::new(1, 3)
+            }],
+            5,
+        );
+        let memento = model.get_memento(&lines).expect("collapsed region saved");
+        let mut restored = FoldingModel::default();
+        restored.update(vec![FoldRange::new(1, 3)], 5);
+        restored.apply_memento(&lines, &memento);
+        assert!(restored.regions.is_collapsed(0));
+        assert_eq!(restored.hidden_ranges(), vec![2..4]);
+    }
+
+    #[test]
+    fn collapse_commands_cover_levels_type_and_navigation() {
+        let mut model = FoldingModel::default();
+        model.update(
+            vec![
+                FoldRange {
+                    kind: Some("region".to_string()),
+                    ..FoldRange::new(0, 3)
+                },
+                FoldRange::new(1, 2),
+                FoldRange::new(4, 5),
+            ],
+            6,
+        );
+        set_collapse_state_up(&mut model, true, &[1]);
+        assert!(model.regions.is_collapsed(1));
+        assert!(!model.regions.is_collapsed(0));
+        set_collapse_state_levels_down(&mut model, true, usize::MAX, None);
+        assert!(model.regions.is_collapsed(0));
+        model.expand_all();
+        set_collapse_state_for_type(&mut model, "region", true);
+        assert!(model.regions.is_collapsed(0));
+        assert!(!model.regions.is_collapsed(1));
+        assert_eq!(parent_fold_line(1, &model), Some(0));
+        assert_eq!(next_fold_line(0, &model), Some(4));
+        assert_eq!(previous_fold_line(4, &model), Some(0));
+        assert_eq!(model.decorations()[1], FoldDecoration::Hidden);
+    }
+
+    #[test]
+    fn update_preserves_collapsed_state_and_accept_edit_moves_regions() {
+        let mut model = FoldingModel::default();
+        model.update(
+            vec![FoldRange {
+                collapsed: true,
+                ..FoldRange::new(1, 3)
+            }],
+            5,
+        );
+        model.update(vec![FoldRange::new(1, 3), FoldRange::new(0, 4)], 5);
+        assert!(model.regions.is_collapsed(0));
+        model.accept_edit(
+            Position::new(0, 0),
+            Position::new(0, 0),
+            Position::new(1, 0),
+            1,
+        );
+        assert_eq!(model.regions.get(0).start, 2);
+        assert_eq!(model.regions.get(0).end, 4);
     }
 }

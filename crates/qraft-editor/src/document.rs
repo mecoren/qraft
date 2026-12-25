@@ -200,6 +200,15 @@ impl TextDocument {
         }
     }
 
+    /// 全文按当前行尾拼接后的字节长度。
+    #[must_use]
+    pub fn byte_len(&self) -> usize {
+        let mut total = self.lines.iter().map(String::len).sum::<usize>();
+        let eol_len = self.eol.as_str().len();
+        total += eol_len * self.lines.len().saturating_sub(1);
+        total
+    }
+
     /// 字符列转该行的字节偏移。
     #[must_use]
     pub fn char_to_byte(line: &str, column: usize) -> usize {

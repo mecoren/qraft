@@ -27,6 +27,9 @@ pub(super) fn render(
         return div().into_any_element();
     };
     let (left_title, right_title) = view.compare_titles(compare_id);
+    let Some((left_id, right_id)) = view.compare_ids(compare_id) else {
+        return div().into_any_element();
+    };
     let mut toolbar = div()
         .flex()
         .h(px(26.))
@@ -44,12 +47,34 @@ pub(super) fn render(
                 .text_color(theme.muted_foreground),
         )
         .child(
-            div()
-                .min_w(px(80.))
-                .max_w(px(240.))
-                .truncate()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .child(format!("{left_title} ⟷ {right_title}")),
+            Button::new("compare-open-left")
+                .small()
+                .ghost()
+                .label(left_title)
+                .tooltip(i18n::t(lang, "tools.text_compare.original_title"))
+                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.select_tab_id(left_id, window, cx);
+                    }
+                })),
+        )
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path("chevron-right"))
+                .size(px(10.))
+                .text_color(theme.muted_foreground),
+        )
+        .child(
+            Button::new("compare-open-right")
+                .small()
+                .ghost()
+                .label(right_title)
+                .tooltip(i18n::t(lang, "tools.text_compare.modified_title"))
+                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.select_tab_id(right_id, window, cx);
+                    }
+                })),
         );
     if let Some(diff) = view.compare_diff.as_ref() {
         toolbar = toolbar.child(
