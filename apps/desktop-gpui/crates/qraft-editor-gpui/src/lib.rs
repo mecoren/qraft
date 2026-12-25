@@ -3895,4 +3895,99 @@ world",
         });
         let _ = window;
     }
+
+    #[gpui::test]
+    fn folding_commands_cover_markers_comments_levels_and_selection(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let window = cx.open_window(size(px(480.), px(320.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_language_name("rust", cx);
+                state.set_value(
+                    "fn main() {\n    let x = 1;\n    let y = 2;\n}\n/* block\n * comment\n */\n// #region Demo\nfn demo() {\n    let z = 3;\n}\n// #endregion\n",
+                    window,
+                    cx,
+                );
+                state.set_selection_raw(Selection::caret(ModelPosition::new(1, 4)), cx);
+                assert!(state.execute(EditorCommand::FoldAllExcept, window, cx));
+                let region = state
+                    .folding
+                    .regions
+                    .ranges()
+                    .iter()
+                    .position(|range| range.kind.as_deref() == Some("region"))
+                    .expect("region range");
+                assert!(state.folding.is_collapsed(region));
+                assert!(
+                    state
+                        .folding
+                        .regions
+                        .ranges()
+                        .iter()
+                        .filter(|range| range.start <= 1 && 1 <= range.end)
+                        .all(|range| !range.collapsed)
+                );
+
+                assert!(state.execute(EditorCommand::UnfoldAllMarkerRegions, window, cx));
+                assert!(state.execute(EditorCommand::FoldAllMarkerRegions, window, cx));
+                assert!(state.folding.is_collapsed(region));
+                assert!(state.execute(EditorCommand::UnfoldAllMarkerRegions, window, cx));
+
+                assert!(state.execute(EditorCommand::FoldAllBlockComments, window, cx));
+                let comment = state
+                    .folding
+                    .regions
+                    .ranges()
+                    .iter()
+                    .position(|range| range.kind.as_deref() == Some("comment"))
+                    .expect("comment range");
+                assert!(state.folding.is_collapsed(comment));
+
+                assert!(state.execute(EditorCommand::UnfoldAll, window, cx));
+                assert!(state.execute(EditorCommand::FoldLevel(1), window, cx));
+                assert!(state.folding.regions.ranges().iter().any(|range| range.collapsed));
+                assert!(!state.execute(EditorCommand::FoldLevel(0), window, cx));
+
+                assert!(state.execute(EditorCommand::UnfoldAll, window, cx));
+                state.set_selection_raw(
+                    Selection {
+                        anchor: ModelPosition::new(9, 0),
+                        head: ModelPosition::new(10, 1),
+                    },
+                    cx,
+                );
+                assert!(state.execute(
+                    EditorCommand::CreateFoldingRangeFromSelection,
+                    window,
+                    cx
+                ));
+                {
+                    let manual = state
+                        .folding
+                        .regions
+                        .ranges()
+                        .iter()
+                        .find(|range| range.start == 9 && range.end == 10)
+                        .expect("manual range");
+                    assert_eq!(manual.source, qraft_editor::FoldSource::UserDefined);
+                    assert!(manual.collapsed);
+                }
+                assert_eq!(
+                    state.primary_selection(),
+                    Selection::caret(ModelPosition::new(9, 0))
+                );
+                assert!(state.execute(EditorCommand::RemoveManualFoldingRanges, window, cx));
+                assert!(
+                    state
+                        .folding
+                        .regions
+                        .ranges()
+                        .iter()
+                        .all(|range| range.source != qraft_editor::FoldSource::UserDefined)
+                );
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let _ = window;
+    }
 }
