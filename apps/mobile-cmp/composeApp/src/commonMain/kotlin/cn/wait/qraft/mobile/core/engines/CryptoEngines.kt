@@ -73,6 +73,16 @@ fun hmacFormatted(algorithm: String, key: String, text: String, format: Int = 0,
 fun crc32Hex(text: String): String =
     PlatformCrypto.crc32(text.encodeToByteArray()).toString(16).padStart(8, '0')
 
+/** 计算一段字节的 MD5 / SHA 族 / BLAKE3 / CRC32 摘要行，文本输入与文件输入共用同一口径。 */
+fun hashRows(data: ByteArray, uppercase: Boolean = false): List<Pair<String, String>> {
+    val algorithms = listOf("MD5", "SHA-1", "SHA-256", "SHA-384", "SHA-512")
+    return algorithms.map { algorithm ->
+        val hex = bytesToHex(PlatformCrypto.digest(algorithm, data))
+        algorithm to if (uppercase) hex.uppercase() else hex
+    } + ("BLAKE3" to bytesToHex(Blake3.hash(data)).let { if (uppercase) it.uppercase() else it }) +
+        ("CRC32" to PlatformCrypto.crc32(data).toString(16).padStart(8, '0').let { if (uppercase) it.uppercase() else it })
+}
+
 /** RFC 4648 Base32，用于 OTP 密钥。 */
 object Base32 {
     private const val ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"

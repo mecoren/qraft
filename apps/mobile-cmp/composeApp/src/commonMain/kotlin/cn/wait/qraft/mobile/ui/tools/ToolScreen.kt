@@ -38,6 +38,7 @@ import cn.wait.qraft.mobile.ui.components.QraftTopBar
 import cn.wait.qraft.mobile.ui.components.SmallPill
 import cn.wait.qraft.mobile.ui.components.ToolGlyph
 import cn.wait.qraft.mobile.ui.theme.Linear
+import cn.wait.qraft.mobile.ui.theme.categoryAccent
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -69,6 +70,7 @@ fun ToolScreen(state: QraftState, strings: Strings, toolId: String) {
         return
     }
     val favorite = tool.id in state.favorites
+    val accent = categoryAccent(tool.category)
     val favoriteTint by animateColorAsState(
         targetValue = if (favorite) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onBackground,
         label = "favorite-tint",
@@ -120,7 +122,7 @@ fun ToolScreen(state: QraftState, strings: Strings, toolId: String) {
                             Text(
                                 text = strings.label(tool.category),
                                 style = Linear.MetaSmall,
-                                color = Linear.AccentInk,
+                                color = accent.ink,
                             )
                             Text(
                                 text = tool.description(state.settings.language),
@@ -138,7 +140,7 @@ fun ToolScreen(state: QraftState, strings: Strings, toolId: String) {
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        SmallPill(strings.label(tool.category))
+                        SmallPill(strings.label(tool.category), color = accent.ink)
                         if (tool.id == "ip_parser") {
                             SmallPill(strings.t("按需联网", "On-demand network"))
                         } else {

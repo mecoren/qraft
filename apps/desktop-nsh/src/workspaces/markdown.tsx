@@ -26,6 +26,7 @@ import {
 
 import * as api from "../api";
 import type { CatalogEntry } from "../api";
+import { showEditorContextMenu } from "../editor-context-menu";
 import { pick, t } from "../i18n";
 import {
   markdownAssetVersion,
@@ -1497,7 +1498,25 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
                     />
                   </View>
                 </If>
-                <View class="flex-1 min-h-0 w-full" testID="markdown-source">
+                <View
+                  class="flex-1 min-h-0 w-full"
+                  testID="markdown-source"
+                  onContextMenu={(event: { pagePosition: { x: number; y: number } }) => {
+                    showEditorContextMenu({
+                      x: event.pagePosition.x,
+                      y: event.pagePosition.y,
+                      onFind: shortcutMarkdownToggleFind,
+                      onFindSelection: () => {
+                        void (async () => {
+                          const selected = await markdownEditor()?.selectedText();
+                          if (!selected || !selected.trim()) return;
+                          mdFindOpen.set(true);
+                          mdFindQuery.set(selected);
+                        })();
+                      },
+                    });
+                  }}
+                >
                   <Editor
                     ref={editorRef}
                     language="markdown"
@@ -1512,6 +1531,11 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
                         : undefined
                     }
                     onChange={({ value }) => updateActiveContent(value)}
+                    onFindWithSelection={({ query }) => {
+                      if (!query) return;
+                      mdFindOpen.set(true);
+                      mdFindQuery.set(query);
+                    }}
                     onPaste={(event) => {
                       if (event.files.some((file) => file.type.startsWith("image/"))) {
                         void insertPastedMarkdownImages(event.files);

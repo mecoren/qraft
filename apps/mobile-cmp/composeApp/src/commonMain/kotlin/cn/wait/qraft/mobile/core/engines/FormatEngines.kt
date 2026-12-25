@@ -36,6 +36,13 @@ object JsonTools {
         return json.parseToJsonElement(text)
     }
 
+    private val prettyPrinters: Array<Json> = Array(8) { index ->
+        Json {
+            prettyPrint = true
+            prettyPrintIndent = " ".repeat(index + 1)
+        }
+    }
+
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     fun format(
         text: String,
@@ -46,11 +53,7 @@ object JsonTools {
         var element = parse(text)
         val mode = sortMode ?: if (sortKeys) JsonSortMode.Alpha else null
         if (mode != null) element = sortWithMode(element, mode)
-        val pretty = Json {
-            prettyPrint = true
-            prettyPrintIndent = " ".repeat(indent.coerceIn(1, 8))
-        }
-        return pretty.encodeToString(JsonElement.serializer(), element)
+        return prettyPrinters[indent.coerceIn(1, 8) - 1].encodeToString(JsonElement.serializer(), element)
     }
 
     fun minify(text: String): String =

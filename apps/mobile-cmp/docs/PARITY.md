@@ -8,11 +8,11 @@
 
 | 工具 | 状态 | 移动端实现 | 与桌面端差异 |
 | --- | --- | --- | --- |
-| base64_codec | ✅ | 文本编解码、URL 安全、补齐、Hex 输出；拒绝非法长度 | 不含文件选择/二进制预览（文件能力走图像/编辑器） |
+| base64_codec | ✅ | 文本编解码、URL 安全、补齐、Hex 输出；拒绝非法长度；支持从文件编码（≤8 MiB）与解码结果另存为文件 | 不含二进制内联预览（大文件走另存文件） |
 | certificate_decoder | ✅ | X.509 PEM/Base64、多证书与 PKCS#7；主体/签发者/有效期/序列号/签名算法/公钥/指纹、SAN、KeyUsage、CA、证书链数量 | 不含完整 ASN.1 文本导出与扩展 KeyUsage/EKU 详情 |
 | public_key_decoder | ✅ | X.509 SPKI、PKCS#8、PKCS#1 RSA、EC SEC1、口令加密 PKCS#8 与传统加密 PEM 私钥 | 不含 RSA 模数/指数展开与椭圆曲线点十六进制详情 |
 | gzip_codec | ✅ | 文本 ↔ GZip(Base64) | 不含文件压缩/保存流程 |
-| html_codec | ✅ | 命名/数字实体编解码；支持“非 ASCII 转十六进制实体”档位 | 实体表较桌面端精简 |
+| html_codec | ✅ | 命名/数字实体编解码；约 190 个 HTML4/HTML5 常用命名实体（Latin-1、排版、箭头、数学、希腊字母）；支持“非 ASCII 转十六进制实体”档位 | 未收录全部 HTML5 历史别名 |
 | jwt_parser | ✅ | 解码、HS256/384/512、RS256/384/512、ES256/384/512、EdDSA（Ed25519/Ed448）签名/校验（PEM 密钥、ECDSA DER↔R‖S），alg 严格检查与 iat/nbf/exp 状态 | — |
 | basic_auth_generator | ✅ | 生成/解码 Authorization，大小写不敏感前缀与原始 `user:pass` 兼容 | — |
 | aes_crypto | ✅ | AES-256-GCM + PBKDF2-HMAC-SHA256 / 原始密钥；与桌面 WebCrypto 信封互通 | — |
@@ -33,7 +33,7 @@
 
 | 工具 | 状态 | 移动端实现 | 差异 |
 | --- | --- | --- | --- |
-| hash_calculator | ✅ | MD5/SHA-1/256/384/512/BLAKE3/CRC32，大小写一致 | 不含文件哈希 |
+| hash_calculator | ✅ | MD5/SHA-1/256/384/512/BLAKE3/CRC32，大小写一致；支持选择文件计算哈希（≤32 MiB） | — |
 | hmac_generator | ✅ | SHA-1/224/256/384/512，Hex（可选大写）/Base64/Base64URL 输出 | — |
 | lorem_ipsum | ✅ | 段落/句数/经典开头 | — |
 | password_generator | ✅ | 长度、字符集、排除易混淆、按实际字符集计算强度，选项变化自动刷新 | — |

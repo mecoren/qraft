@@ -2,7 +2,9 @@ package cn.wait.qraft.mobile.ui.home
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +37,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -81,11 +84,14 @@ import cn.wait.qraft.mobile.ui.components.QraftToolbarIconButton
 import cn.wait.qraft.mobile.ui.components.QraftTopBar
 import cn.wait.qraft.mobile.ui.components.ToolGlyph
 import cn.wait.qraft.mobile.ui.components.qraftClickable
+import cn.wait.qraft.mobile.ui.components.qraftPressScale
 import cn.wait.qraft.mobile.ui.components.qraftSelectable
 import cn.wait.qraft.mobile.ui.components.rememberQraftBarBackdrop
 import cn.wait.qraft.mobile.ui.settings.SettingsContent
+import cn.wait.qraft.mobile.ui.theme.CategoryAccent
 import cn.wait.qraft.mobile.ui.theme.Linear
 import cn.wait.qraft.mobile.ui.theme.LocalAppSettings
+import cn.wait.qraft.mobile.ui.theme.categoryAccent
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -243,16 +249,16 @@ private fun BrowseTab(
                 }
             }
             if (showFavorites) {
-                item {
+                item(key = "favorites-heading") {
                     SectionHeading(
                         title = strings.t("收藏", "Favorites"),
                         count = favorites.size.toString(),
-                        modifier = Modifier.padding(top = 18.dp),
+                        modifier = Modifier.padding(top = 18.dp).animateItem(),
                     )
                 }
-                item {
+                item(key = "favorites-card") {
                     QraftCard(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().animateItem(),
                         contentPadding = PaddingValues(vertical = 4.dp),
                     ) {
                         favorites.forEachIndexed { index, tool ->
@@ -282,16 +288,16 @@ private fun BrowseTab(
                     }
                 }
             } else if (state.query.isNotBlank()) {
-                item {
+                item(key = "search-heading") {
                     SectionHeading(
                         title = strings.t("搜索结果", "Results"),
                         count = filtered.size.toString(),
-                        modifier = Modifier.padding(top = 18.dp),
+                        modifier = Modifier.padding(top = 18.dp).animateItem(),
                     )
                 }
-                item {
+                item(key = "search-results") {
                     if (filtered.isEmpty()) {
-                        QraftCard(Modifier.fillMaxWidth()) {
+                        QraftCard(Modifier.fillMaxWidth().animateItem()) {
                             EmptyState(
                                 icon = QIconKind.Search,
                                 title = strings.t("没有找到工具", "No tools found"),
@@ -300,7 +306,7 @@ private fun BrowseTab(
                         }
                     } else {
                         QraftCard(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().animateItem(),
                             contentPadding = PaddingValues(vertical = 4.dp),
                         ) {
                             filtered.forEachIndexed { index, tool ->
@@ -323,12 +329,13 @@ private fun BrowseTab(
                         SectionHeading(
                             title = strings.label(categoryItem),
                             count = tools.size.toString(),
-                            modifier = Modifier.padding(top = 18.dp),
+                            accent = categoryAccent(categoryItem),
+                            modifier = Modifier.padding(top = 18.dp).animateItem(),
                         )
                     }
                     item(key = "card-${categoryItem.key}") {
                         QraftCard(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().animateItem(),
                             contentPadding = PaddingValues(vertical = 4.dp),
                         ) {
                             tools.forEachIndexed { index, tool ->
@@ -349,29 +356,40 @@ private fun BrowseTab(
     }
 }
 
-/** 46dp 搜索胶囊：surfaceContainerHigh 底、无描边，输入控件使用 Miuix 原生 TextField。 */
+/** 46dp 搜索胶囊：surfaceContainerHigh 底、无描边，聚焦时淡主色底 + 主色描边反馈；输入控件使用 Miuix 原生 TextField。 */
 @Composable
 private fun SearchField(state: QraftState, strings: Strings) {
     val language = state.settings.language
     val focusManager = LocalFocusManager.current
     val searchDescription = strings.t("搜索工具", "Search tools")
+    var focused by remember { mutableStateOf(false) }
+    val capsuleColor by animateColorAsState(
+        targetValue = if (focused) Linear.AccentSoft else Linear.Surface2,
+        label = "search-bg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) Linear.Accent.copy(alpha = 0.45f) else Color.Transparent,
+        label = "search-border",
+    )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(46.dp)
             .clip(Linear.CapsuleShape)
-            .background(Linear.Surface2)
+            .background(capsuleColor)
+            .border(1.dp, borderColor, Linear.CapsuleShape)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        QIcon(QIconKind.Search, Linear.Ink3, size = 20.dp)
+        QIcon(QIconKind.Search, if (focused) Linear.AccentInk else Linear.Ink3, size = 20.dp)
         TextField(
             value = state.query,
             onValueChange = { state.query = it },
             modifier = Modifier
                 .weight(1f)
+                .onFocusChanged { focused = it.isFocused }
                 .semantics { contentDescription = searchDescription },
             insideMargin = DpSize(0.dp, 0.dp),
             colors = TextFieldDefaults.textFieldColors(
@@ -431,6 +449,7 @@ private fun CategoryFilter(state: QraftState, strings: Strings) {
             FilterChip(
                 text = strings.label(category),
                 selected = state.selectedCategory == category,
+                accent = categoryAccent(category),
                 onClick = { state.selectedCategory = category },
             )
         }
@@ -438,21 +457,33 @@ private fun CategoryFilter(state: QraftState, strings: Strings) {
 }
 
 @Composable
-private fun FilterChip(text: String, selected: Boolean, onClick: () -> Unit) {
+private fun FilterChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    accent: CategoryAccent? = null,
+) {
     val background by animateColorAsState(
-        targetValue = if (selected) Linear.AccentSoft else Linear.Surface2.copy(alpha = 0.72f),
+        targetValue = if (selected) accent?.soft ?: Linear.AccentSoft else Linear.Surface2.copy(alpha = 0.72f),
         label = "filter-bg",
     )
     val textColor by animateColorAsState(
-        targetValue = if (selected) Linear.AccentInk else Linear.Ink2,
+        targetValue = if (selected) accent?.ink ?: Linear.AccentInk else Linear.Ink2,
         label = "filter-text",
     )
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .height(36.dp)
+            .qraftPressScale(interactionSource, pressedScale = 0.95f)
             .clip(Linear.CapsuleShape)
             .background(background)
-            .qraftSelectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .qraftSelectable(
+                selected = selected,
+                role = Role.RadioButton,
+                interactionSource = interactionSource,
+                onClick = onClick,
+            )
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -465,18 +496,27 @@ private fun FilterChip(text: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** 分组标题：18sp 粗体 + 右侧计数，留白分隔而非色带。 */
+/** 分组标题：18sp 粗体 + 可选分类识别色条 + 右侧计数，留白分隔而非色带。 */
 @Composable
 private fun SectionHeading(
     title: String,
     count: String?,
     modifier: Modifier = Modifier,
+    accent: CategoryAccent? = null,
 ) {
     Row(
         modifier = modifier.fillMaxWidth().padding(bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (accent != null) {
+            Box(
+                modifier = Modifier
+                    .size(width = 4.dp, height = 16.dp)
+                    .clip(Linear.CapsuleShape)
+                    .background(accent.ink),
+            )
+        }
         Text(
             text = title,
             style = Linear.Title.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
