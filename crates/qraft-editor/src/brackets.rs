@@ -81,6 +81,26 @@ pub fn matching_bracket(
     None
 }
 
+/// 多行括号对的垂直引导列（0 基可视列）。
+///
+/// 取开括号与闭括号位置的可视列较小值，全角字符与 Tab 由
+/// [`crate::line_visible_column`] 换算；同一行或反序返回 `None`。
+#[must_use]
+pub fn bracket_guide_column(
+    document: &TextDocument,
+    pair: BracketMatch,
+    tab_size: usize,
+) -> Option<usize> {
+    if pair.open.line >= pair.close.line {
+        return None;
+    }
+    let open_column =
+        crate::line_visible_column(document.line(pair.open.line), pair.open.column, tab_size);
+    let close_column =
+        crate::line_visible_column(document.line(pair.close.line), pair.close.column, tab_size);
+    Some(open_column.min(close_column))
+}
+
 fn first_char(text: &str) -> Option<char> {
     text.chars().next()
 }
@@ -363,6 +383,29 @@ mod tests {
         let document = TextDocument::from_text(&text);
         let pairs = LanguageConfig::for_id("rust").bracket_pairs;
         assert!(matching_bracket(&document, Position::new(0, 0), &pairs).is_none());
+    }
+
+    #[test]
+    fn guide_column_follows_visual_columns_and_rejects_same_line_pairs() {
+        let document = TextDocument::from_text("fn main() {\n\tif 汉 {\n\t}\n}");
+        let outer = BracketMatch {
+            open: Position::new(0, 10),
+            close: Position::new(3, 0),
+        };
+        assert_eq!(bracket_guide_column(&document, outer, 4), Some(0));
+
+        let inner = BracketMatch {
+            open: Position::new(1, 6),
+            close: Position::new(2, 1),
+        };
+        // open 前缀 "\tif 汉 " 可视列 10，close 前缀 "\t" 可视列 4。
+        assert_eq!(bracket_guide_column(&document, inner, 4), Some(4));
+
+        let same_line = BracketMatch {
+            open: Position::new(0, 10),
+            close: Position::new(0, 10),
+        };
+        assert_eq!(bracket_guide_column(&document, same_line, 4), None);
     }
 
     #[test]

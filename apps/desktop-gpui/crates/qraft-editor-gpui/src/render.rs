@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::component::ActiveTheme as _;
 use gpui::component::StyledExt as _;
@@ -153,13 +154,18 @@ pub(crate) fn render_editor(
                 .collect()
         }
     };
-    let (bracket_pair, active_indent, indent_size) = {
+    let (bracket_pair, active_indent, indent_size, tab_size) = {
         let state = state_entity.read(cx);
         let bracket_pair = state.bracket_match();
         let (levels, indent_size) = state.indent_levels();
         let active_indent =
             qraft_editor::active_indent_guide(&levels, state.primary_selection().head.line);
-        (bracket_pair, active_indent, indent_size)
+        (
+            bracket_pair,
+            active_indent,
+            indent_size,
+            state.model.tab_size(),
+        )
     };
     let overlays = prepare_overlays(&state_entity, cx, &row_specs, &theme);
     let no_prepared: &[PreparedRange] = &[];
@@ -187,6 +193,7 @@ pub(crate) fn render_editor(
             bracket_pair,
             active_indent.clone(),
             indent_size,
+            tab_size,
             RowOverlaysRef {
                 decorations: overlays
                     .decorations
@@ -953,12 +960,12 @@ fn render_row(
     bracket_pair: Option<qraft_editor::BracketMatch>,
     active_indent: (std::ops::RangeInclusive<usize>, usize),
     indent_size: usize,
+    tab_size: usize,
     overlays: RowOverlaysRef<'_>,
     focused: bool,
 ) -> AnyElement {
     let state = state_entity.read(cx);
     let model = state.model.clone();
-    let tab_size = model.tab_size();
     let model_line = row.model_line;
     let raw_model_line = model.line(model_line);
     let raw_len = raw_model_line.chars().count();
@@ -1491,11 +1498,14 @@ fn render_row(
         }
     }
 
-    // 语法高亮 run（裁剪到当前折行段）。
-    let tokens = if injected.is_some() {
-        super::syntax::tokenize_display_line(&geometry.expanded, &model.syntax())
+    // 语法高亮 run（裁剪到当前折行段）；非注入行复用共享 token 缓存，避免每帧复制。
+    let tokens: Rc<qraft_editor::LineTokens> = if injected.is_some() {
+        Rc::new(super::syntax::tokenize_display_line(
+            &geometry.expanded,
+            &model.syntax(),
+        ))
     } else {
-        model.line_tokens(model_line)
+        model.line_tokens_shared(model_line)
     };
     let mut runs: Vec<(Range<usize>, HighlightStyle)> = tokens
         .tokens

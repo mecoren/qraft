@@ -3,6 +3,7 @@
 //! 直接使用 Syntect 解析作用域栈并映射为 [`TokenKind`]，渲染层再把类别映射到
 //! 当前主题色，不依赖 gpui-base 的 `InputHighlighter`。
 
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use qraft_editor::{LineTokens, Token, TokenKind};
@@ -189,7 +190,7 @@ pub struct SyntaxCache {
     tab_size: usize,
     parse: Option<ParseState>,
     stack: ScopeStack,
-    lines: Vec<LineTokens>,
+    lines: Vec<Rc<LineTokens>>,
     checkpoints: Vec<(usize, ParseState, ScopeStack)>,
 }
 
@@ -246,9 +247,9 @@ impl SyntaxCache {
         }
     }
 
-    /// 获取指定行 token；版本变化时按 `change_line_hint` 增量失效。
+    /// 获取指定行 token（共享 `Rc`）；版本变化时按 `change_line_hint` 增量失效。
     #[allow(clippy::too_many_arguments)]
-    pub fn line(
+    pub fn line_shared(
         &mut self,
         version: u32,
         language: &str,
@@ -257,7 +258,7 @@ impl SyntaxCache {
         line: usize,
         change_line_hint: usize,
         expand_tabs: impl Fn(&str) -> String,
-    ) -> LineTokens {
+    ) -> Rc<LineTokens> {
         if self.language != language || self.tab_size != tab_size {
             self.reset(version, language, tab_size);
         } else if self.version != version {
@@ -283,12 +284,37 @@ impl SyntaxCache {
             } else {
                 LineTokens::plain(expanded.len())
             };
-            self.lines.push(tokens);
+            self.lines.push(Rc::new(tokens));
         }
         self.lines.get(line).cloned().unwrap_or_else(|| {
             let expanded = expand_tabs(lines.get(line).map_or("", String::as_str));
-            LineTokens::plain(expanded.len())
+            Rc::new(LineTokens::plain(expanded.len()))
         })
+    }
+
+    /// 获取指定行 token 的副本；渲染热路径应改用 [`Self::line_shared`]。
+    #[allow(clippy::too_many_arguments)]
+    pub fn line(
+        &mut self,
+        version: u32,
+        language: &str,
+        tab_size: usize,
+        lines: &[String],
+        line: usize,
+        change_line_hint: usize,
+        expand_tabs: impl Fn(&str) -> String,
+    ) -> LineTokens {
+        self.line_shared(
+            version,
+            language,
+            tab_size,
+            lines,
+            line,
+            change_line_hint,
+            expand_tabs,
+        )
+        .as_ref()
+        .clone()
     }
 
     /// 当前已缓存的 token 行数。
@@ -314,7 +340,7 @@ impl SyntaxCache {
         self.version = version;
         self.language = language.to_string();
         self.tab_size = tab_size;
-        self.lines = doc.tokens;
+        self.lines = doc.tokens.into_iter().map(Rc::new).collect();
         self.checkpoints = doc.checkpoints;
         self.parse = doc.parse;
         self.stack = doc.stack;
@@ -458,6 +484,50 @@ mod tests {
         assert_eq!(cache.cached_lines(), 126);
         let _ = cache.line(2, "rust", 4, &edited, 129, 120, |line| line.to_string());
         assert_eq!(cache.cached_lines(), 130);
+    }
+
+    #[test]
+    fn shared_tokens_keep_pointer_until_edit() {
+        let mut cache = SyntaxCache::default();
+        let lines = vec!["fn main() {}".to_string()];
+        let first = cache.line_shared(1, "rust", 4, &lines, 0, 0, |line| line.to_string());
+        let second = cache.line_shared(1, "rust", 4, &lines, 0, 0, |line| line.to_string());
+        assert!(Rc::ptr_eq(&first, &second));
+        let changed = cache.line_shared(2, "rust", 4, &lines, 0, 0, |line| line.to_string());
+        assert!(!Rc::ptr_eq(&first, &changed));
+    }
+
+    #[test]
+    #[ignore = "性能探针，手动运行"]
+    #[allow(clippy::print_stdout)]
+    fn token_cache_clone_vs_shared_benchmark() {
+        let mut cache = SyntaxCache::default();
+        let lines: Vec<String> = (0..50)
+            .map(|i| format!("let value_{i} = compute({i}, \"text\");"))
+            .collect();
+        for line in 0..50 {
+            let _ = cache.line_shared(1, "rust", 4, &lines, line, 0, |l| l.to_string());
+        }
+        let start = std::time::Instant::now();
+        for _ in 0..1_000 {
+            for line in 0..50 {
+                let cloned = cache.line(1, "rust", 4, &lines, line, 0, |l| l.to_string());
+                std::hint::black_box(cloned);
+            }
+        }
+        let clone_time = start.elapsed();
+        let start = std::time::Instant::now();
+        for _ in 0..1_000 {
+            for line in 0..50 {
+                let shared = cache.line_shared(1, "rust", 4, &lines, line, 0, |l| l.to_string());
+                std::hint::black_box(shared);
+            }
+        }
+        let shared_time = start.elapsed();
+        println!(
+            "line_tokens 50 rows x1000 frames: clone={clone_time:?}, shared={shared_time:?}, speedup={:.1}x",
+            clone_time.as_secs_f64() / shared_time.as_secs_f64().max(1e-9)
+        );
     }
 
     #[test]
