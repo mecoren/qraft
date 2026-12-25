@@ -102,3 +102,9 @@
 
 - `EditorCommand` 新增 `AddSelectionToPreviousFindMatch`、`MoveSelectionToNextFindMatch`、`MoveSelectionToPreviousFindMatch`、`SelectHighlights`；执行逻辑补齐反向查找回绕、把主选区移动到上/下一个匹配（空选区先扩为所在单词）、`SelectHighlights` 复用全选同词匹配。命令变体 109 → 113。
 - 新增 GPUI 用例 `find_match_multicursor_commands_add_previous_move_and_select_highlights`；`qraft-editor-gpui` **43 passed / 1 ignored**，`desktop-gpui` **714 passed**，fmt/clippy 通过；提交 `f504fd07` → merge `ad415001`。
+
+
+## 12. 后续补强：工作区视图状态持久化折叠区间（2026-12-26）
+
+- `CodeEditorState` 新增 `collapsed_folds` / `set_collapsed_folds`（按 `(start, end)` 匹配恢复折叠并展开其余）；文本编辑器工作区 `WorkspaceViewState` 新增向后兼容的 `folds` 字段（旧文件缺省为空），保存时记录已折叠区间、恢复时先设置选区与折叠再恢复滚动。
+- 测试：`workspace_view_state_roundtrips_and_old_files_default_none` 覆盖 folds 往返与旧 JSON 缺省；`collapsed_folds_round_trip_through_workspace_state` 覆盖组件恢复与未知区间不误折。`qraft-editor-gpui` **44 passed / 1 ignored**，`desktop-gpui` **714 passed**，fmt/clippy 通过；提交 `29a7bb03` → merge `19c3e57f`。
