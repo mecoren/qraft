@@ -1523,29 +1523,30 @@ fn render_row(
         }
     }
 
-    // 颜色字面量色块（`editor.colorDecorators`）。
+    // 颜色字面量色条（`editor.colorDecorators`）：画在行底，避免覆盖字面量字形。
     if state.color_decorators && injected.is_none() {
         for decorator in qraft_editor::color_decorators(raw_line) {
-            if decorator.range.start < raw_seg_start || decorator.range.start >= raw_seg_end {
+            let start = decorator.range.start.max(raw_seg_start);
+            let end = decorator.range.end.min(raw_seg_end);
+            if start >= end {
                 continue;
             }
-            let left = geometry.x(decorator.range.start, char_width, scroll_left);
+            let left = geometry.x(start, char_width, scroll_left);
+            let width = geometry.width(start, end, char_width);
             children.push(
                 div()
                     .absolute()
                     .left(left + px(1.))
-                    .top(line_height * 0.5 - px(5.))
-                    .w(px(10.))
-                    .h(px(10.))
-                    .rounded(px(2.))
+                    .top(line_height - px(3.))
+                    .w((width - px(2.)).max(px(2.)))
+                    .h(px(2.))
+                    .rounded(px(1.))
                     .bg(gpui::Hsla::from(gpui::Rgba {
                         r: decorator.color.r,
                         g: decorator.color.g,
                         b: decorator.color.b,
                         a: decorator.color.a,
                     }))
-                    .border_1()
-                    .border_color(theme.border)
                     .into_any_element(),
             );
         }
