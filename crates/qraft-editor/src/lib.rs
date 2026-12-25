@@ -54,6 +54,8 @@ pub mod in_place_replace;
 pub mod indentation;
 pub mod injected;
 pub mod line_ops;
+pub mod marker_decorations;
+pub mod markers;
 pub mod minimap;
 pub mod replace;
 pub mod sanitize;
@@ -117,6 +119,11 @@ pub use indentation::{
     trim_trailing_whitespace,
 };
 pub use injected::{CursorStops, InjectedText, InjectedTextSet, LineLayout};
+pub use marker_decorations::{
+    MAX_MARKER_DECORATIONS, MarkerDecoration, decoration_range, track_markers, update_markers,
+    validate as validate_marker_position,
+};
+pub use markers::{Marker, MarkerStatistics};
 pub use minimap::{
     MinimapLayout, MinimapLayoutInfo, MinimapOptions, MinimapSampling, MinimapSide, MinimapSize,
 };
