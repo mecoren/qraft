@@ -66,7 +66,7 @@ use std::rc::Rc;
 use gpui::component::input::{FoldRange, Lsp, Rope, TabSize};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Hsla, IntoElement,
-    Pixels, Point, RenderOnce, Size, StyleRefinement, Styled, Task, Window, px, size,
+    Pixels, Point, RenderOnce, Size, StyleRefinement, Styled, Subscription, Task, Window, px, size,
 };
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionResponse, CompletionTriggerKind, Hover,
@@ -372,6 +372,10 @@ pub struct CodeEditorState {
     /// 不改变文本的光标移动历史（Ctrl+U）。
     pub(crate) cursor_history: CursorHistory,
     pub(crate) focus_handle: FocusHandle,
+    /// 编辑器是否聚焦；光标动画任务只在此状态运行。
+    cursor_blink_focused: bool,
+    /// 焦点订阅（失焦停闪烁、聚焦重启），随状态存活。
+    _focus_subscriptions: Vec<Subscription>,
     pub(crate) placeholder: gpui::SharedString,
     pub(crate) line_numbers: bool,
     pub(crate) soft_wrap: bool,
@@ -503,7 +507,7 @@ impl CodeEditorState {
 
     /// 绑定一个共享模型（Monaco 式多视图）。
     #[must_use]
-    pub fn from_model(model: EditorModel, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn from_model(model: EditorModel, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut folding = FoldingModel::default();
         let folding_generation;
         let seen_version;
@@ -517,11 +521,13 @@ impl CodeEditorState {
             seen_version = inner.text.version();
         }
         model.register_view(cx.weak_entity());
-        Self {
+        let mut state = Self {
             model,
             selections: vec![Selection::caret(ModelPosition::default())],
             cursor_history: CursorHistory::default(),
             focus_handle: cx.focus_handle(),
+            cursor_blink_focused: false,
+            _focus_subscriptions: Vec::new(),
             placeholder: gpui::SharedString::default(),
             line_numbers: true,
             soft_wrap: false,
@@ -606,7 +612,25 @@ impl CodeEditorState {
             folding_generation,
             wrap_cache: RefCell::new(WrapCache::default()),
             max_line_columns_cache: RefCell::new(None),
-        }
+        };
+        let focus_in = cx.on_focus_in(&state.focus_handle, window, |state, _window, cx| {
+            if !state.cursor_blink_focused {
+                state.cursor_blink_focused = true;
+                state.restart_cursor_blink(cx);
+                cx.notify();
+            }
+        });
+        let focus_out =
+            cx.on_focus_out(&state.focus_handle, window, |state, _event, _window, cx| {
+                if state.cursor_blink_focused {
+                    state.cursor_blink_focused = false;
+                    state.cursor_blink_task = None;
+                    state.cursor_blink_hidden = false;
+                    cx.notify();
+                }
+            });
+        state._focus_subscriptions = vec![focus_in, focus_out];
+        state
     }
 
     /// 返回底层共享模型句柄。
@@ -1733,6 +1757,15 @@ impl CodeEditorState {
     pub(crate) fn restart_cursor_blink(&mut self, cx: &mut Context<Self>) {
         self.cursor_blink_started = std::time::Instant::now();
         self.cursor_blink_hidden = false;
+        if !cursor_blink::should_animate_cursor(
+            self.cursor_blinking,
+            self.cursor_blink_focused,
+            self.read_only,
+            self.disabled,
+        ) {
+            self.cursor_blink_task = None;
+            return;
+        }
         let weak = cx.weak_entity();
         self.cursor_blink_task = match self.cursor_blinking {
             CursorBlinkStyle::Blink => Some(cx.spawn(async move |_, async_cx| {
@@ -1744,8 +1777,12 @@ impl CodeEditorState {
                     let keep = weak
                         .update(async_cx, |state, cx| {
                             if state.cursor_blinking != CursorBlinkStyle::Blink
-                                || state.read_only
-                                || state.disabled
+                                || !cursor_blink::should_animate_cursor(
+                                    state.cursor_blinking,
+                                    state.cursor_blink_focused,
+                                    state.read_only,
+                                    state.disabled,
+                                )
                             {
                                 return false;
                             }
@@ -1768,8 +1805,12 @@ impl CodeEditorState {
                     let keep = weak
                         .update(async_cx, |state, cx| {
                             if !state.cursor_blinking.is_animated()
-                                || state.read_only
-                                || state.disabled
+                                || !cursor_blink::should_animate_cursor(
+                                    state.cursor_blinking,
+                                    state.cursor_blink_focused,
+                                    state.read_only,
+                                    state.disabled,
+                                )
                             {
                                 return false;
                             }
@@ -2412,6 +2453,49 @@ impl CodeEditorState {
         let line = usize::try_from(position.line).unwrap_or(usize::MAX);
         if let Some(index) = self.folding.regions.find_range(line) {
             self.folding.set_collapsed(index, false);
+            self.clamp_scroll();
+            cx.notify();
+        }
+    }
+
+    /// 当前已折叠的区间（0 基闭区间），供工作区视图状态持久化。
+    #[must_use]
+    pub fn collapsed_folds(&self) -> Vec<(usize, usize)> {
+        self.folding
+            .regions
+            .ranges()
+            .iter()
+            .filter(|range| range.collapsed)
+            .map(|range| (range.start, range.end))
+            .collect()
+    }
+
+    /// 按保存的区间恢复折叠状态：只折叠与 `folds` 中 `(start, end)` 匹配的区间，其余展开。
+    pub fn set_collapsed_folds(&mut self, folds: &[(usize, usize)], cx: &mut Context<Self>) {
+        let targets: Vec<(usize, bool)> = self
+            .folding
+            .regions
+            .ranges()
+            .iter()
+            .enumerate()
+            .map(|(index, range)| {
+                (
+                    index,
+                    folds
+                        .iter()
+                        .any(|&(start, end)| start == range.start && end == range.end),
+                )
+            })
+            .collect();
+        let mut changed = false;
+        for (index, collapsed) in targets {
+            if self.folding.regions.is_collapsed(index) != collapsed {
+                self.folding.set_collapsed(index, collapsed);
+                changed = true;
+            }
+        }
+        if changed {
+            self.clamp_selections();
             self.clamp_scroll();
             cx.notify();
         }
@@ -3859,6 +3943,83 @@ world",
             });
             gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
         });
+    }
+
+    #[gpui::test]
+    fn find_match_multicursor_commands_add_previous_move_and_select_highlights(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui::init);
+        let window = cx.open_window(size(px(420.), px(240.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value("foo bar foo baz foo\n", window, cx);
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 1)), cx);
+                assert!(state.execute(EditorCommand::MoveSelectionToNextFindMatch, window, cx));
+                assert_eq!(
+                    state.primary_selection(),
+                    Selection {
+                        anchor: ModelPosition::new(0, 0),
+                        head: ModelPosition::new(0, 3),
+                    }
+                );
+                assert!(state.execute(EditorCommand::MoveSelectionToNextFindMatch, window, cx));
+                assert_eq!(
+                    state.primary_selection(),
+                    Selection {
+                        anchor: ModelPosition::new(0, 8),
+                        head: ModelPosition::new(0, 11),
+                    }
+                );
+                assert!(state.execute(EditorCommand::MoveSelectionToPreviousFindMatch, window, cx));
+                assert_eq!(
+                    state.primary_selection(),
+                    Selection {
+                        anchor: ModelPosition::new(0, 0),
+                        head: ModelPosition::new(0, 3),
+                    }
+                );
+                assert!(state.execute(EditorCommand::AddSelectionToPreviousFindMatch, window, cx));
+                assert_eq!(state.selections.len(), 2);
+                assert!(state.selections.contains(&Selection {
+                    anchor: ModelPosition::new(0, 16),
+                    head: ModelPosition::new(0, 19),
+                }));
+                assert!(state.execute(EditorCommand::SelectHighlights, window, cx));
+                assert_eq!(state.selections.len(), 3);
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let _ = window;
+    }
+
+    #[gpui::test]
+    fn collapsed_folds_round_trip_through_workspace_state(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let window = cx.open_window(size(px(420.), px(240.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_language_name("rust", cx);
+                state.set_value(
+                    "fn main() {
+    let x = 1;
+    let y = 2;
+}
+",
+                    window,
+                    cx,
+                );
+                assert_eq!(state.collapsed_folds().len(), 0);
+                let fold = (0, 2);
+                state.set_collapsed_folds(&[fold], cx);
+                assert_eq!(state.collapsed_folds(), vec![fold]);
+                // 未知区间不会误折叠任何既有区间。
+                state.set_collapsed_folds(&[(9, 12)], cx);
+                assert_eq!(state.collapsed_folds().len(), 0);
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let _ = window;
     }
 
     #[gpui::test]

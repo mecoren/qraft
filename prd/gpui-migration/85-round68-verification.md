@@ -73,3 +73,38 @@
 - `SyntaxCache` 缓存改为 `Vec<Rc<LineTokens>>`，新增 `line_shared`；`EditorModel::line_tokens_shared` 在渲染每行时返回共享句柄，`render_row` 不再每帧复制整份 `LineTokens`（原 `line_tokens` 每次克隆 token 列表并分配），并复用渲染前计算的 `tab_size`。
 - 新增测试：`shared_tokens_keep_pointer_until_edit`（同版本同行为同一 `Rc`，编辑后换新）；`qraft-editor-gpui` **39 passed / 1 ignored**，`desktop-gpui` **714 passed**，`qraft-editor-gpui` clippy/fmt、`desktop-gpui` fmt 通过。
 - 另附 `token_cache_clone_vs_shared_benchmark`（`#[ignore]`，release GPUI 构建较重，未在本轮采集数值；优化为结构性零拷贝，由 `Rc::ptr_eq` 测试保证）。
+
+
+## 7. 后续补强：问题标记装饰模型（2026-12-26）
+
+- 新增 `markers.rs`（`Marker`/`MarkerStatistics`、严重级别与 tag 常量、`Marker::new` 位置修正、`to_data` 往返）与 `marker_decorations.rs`（`MarkerDecoration`、`update_markers` 按 `Arc` 身份增量更新、`track_markers` 按 `NeverGrowsWhenTypingAtEdges` 跟踪、`decoration_range` 的 hint/空范围扩词/整行/UTF-16 校验、`validate`），与 rscode `markers.rs` / `editor/marker_decorations.rs` 对齐。
+- `qraft-editor` **247 passed / 1 ignored**；fmt/clippy 通过；`main` 已合并（提交 `bb7aeee5` → merge `23bc7437`）。GPUI 视图渲染路径暂未接线（留待并行 UI 批次）。
+
+
+## 8. 后续补强：折叠控件点击与选区折叠模型（2026-12-26）
+
+- `FoldingModel` 新增 `click_fold_control`（折叠图标 / 折叠行尾点击；`surrounding` Alt 切换同级区间、`recursive` Shift 递归切换内部同状态区间）、`fold_selection_ranges`（跨行选区生成折叠的手动区间并返回光标位置）、`last_shown_position`（文档视图中最后可见行行尾），对齐 rscode `folding_controller.rs`。
+- `qraft-editor` **250 passed / 1 ignored**；fmt/clippy 通过；提交 `c4aff4ec` → merge `5298f5cb`。
+
+
+## 9. 后续补强：折叠槽修饰键点击接线（2026-12-26）
+
+- 编辑器行号槽折叠图标点击改为调用 `FoldingModel::click_fold_control`：普通点击切换当前折叠，Alt 切换同级折叠区间，Shift 递归切换内部同状态区间；未命中折叠控件时回退既有 `set_folded`。`qraft-editor-gpui` **41 passed / 1 ignored**（含并行会话新增用例），fmt 通过；提交 `fc72c79e` → merge `887175da`。
+
+
+## 10. 后续补强：诊断行标记与行号槽指示（2026-12-26）
+
+- 渲染层新增 `diagnostic_line_severities`（把诊断的字节范围换算为逐行最严重级别，跨行展开上限 500 行），行号槽按级别显示 4px 色点（error/warning/info/hint）；`render_row` 对诊断覆盖行绘制 8% 透明度整行弱背景，保留既有行内下划线。
+- `qraft-editor-gpui` **42 passed / 1 ignored**；clippy/fmt 通过；提交 `4f67d296` → merge `7454aedd`。
+
+
+## 11. 后续补强：查找匹配多光标命令（2026-12-26）
+
+- `EditorCommand` 新增 `AddSelectionToPreviousFindMatch`、`MoveSelectionToNextFindMatch`、`MoveSelectionToPreviousFindMatch`、`SelectHighlights`；执行逻辑补齐反向查找回绕、把主选区移动到上/下一个匹配（空选区先扩为所在单词）、`SelectHighlights` 复用全选同词匹配。命令变体 109 → 113。
+- 新增 GPUI 用例 `find_match_multicursor_commands_add_previous_move_and_select_highlights`；`qraft-editor-gpui` **43 passed / 1 ignored**，`desktop-gpui` **714 passed**，fmt/clippy 通过；提交 `f504fd07` → merge `ad415001`。
+
+
+## 12. 后续补强：工作区视图状态持久化折叠区间（2026-12-26）
+
+- `CodeEditorState` 新增 `collapsed_folds` / `set_collapsed_folds`（按 `(start, end)` 匹配恢复折叠并展开其余）；文本编辑器工作区 `WorkspaceViewState` 新增向后兼容的 `folds` 字段（旧文件缺省为空），保存时记录已折叠区间、恢复时先设置选区与折叠再恢复滚动。
+- 测试：`workspace_view_state_roundtrips_and_old_files_default_none` 覆盖 folds 往返与旧 JSON 缺省；`collapsed_folds_round_trip_through_workspace_state` 覆盖组件恢复与未知区间不误折。`qraft-editor-gpui` **44 passed / 1 ignored**，`desktop-gpui` **714 passed**，fmt/clippy 通过；提交 `29a7bb03` → merge `19c3e57f`。

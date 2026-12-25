@@ -48,6 +48,17 @@ pub(crate) struct CursorLook {
     pub(crate) scale_y: f32,
 }
 
+/// 光标动画任务是否应运行：仅聚焦、可编辑且非 solid 样式时运行，
+/// 失焦后不再周期唤醒后台定时器与 `cx.notify()`。
+pub(crate) const fn should_animate_cursor(
+    style: CursorBlinkStyle,
+    focused: bool,
+    read_only: bool,
+    disabled: bool,
+) -> bool {
+    focused && !read_only && !disabled && !matches!(style, CursorBlinkStyle::Solid)
+}
+
 pub(crate) const SOLID: CursorLook = CursorLook {
     opacity: 1.0,
     scale_y: 1.0,
@@ -148,5 +159,39 @@ mod tests {
         assert_eq!(Style::from_setting(Some("expand")), Style::Expand);
         assert_eq!(Style::from_setting(Some("solid")), Style::Solid);
         assert_eq!(Style::from_setting(None), Style::Blink);
+    }
+
+    #[test]
+    fn animation_task_stops_when_unfocused_or_solid() {
+        assert!(super::should_animate_cursor(
+            Style::Blink,
+            true,
+            false,
+            false
+        ));
+        assert!(!super::should_animate_cursor(
+            Style::Blink,
+            false,
+            false,
+            false
+        ));
+        assert!(!super::should_animate_cursor(
+            Style::Solid,
+            true,
+            false,
+            false
+        ));
+        assert!(!super::should_animate_cursor(
+            Style::Smooth,
+            true,
+            true,
+            false
+        ));
+        assert!(!super::should_animate_cursor(
+            Style::Smooth,
+            true,
+            false,
+            true
+        ));
     }
 }

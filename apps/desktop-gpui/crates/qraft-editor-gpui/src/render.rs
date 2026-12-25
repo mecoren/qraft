@@ -20,9 +20,45 @@ use qraft_editor::{Position as ModelPosition, Selection, TokenKind};
 use super::model::{expand_tabs, visible_column};
 use super::types::RangeDecorationStyle;
 use super::{
-    CodeEditor, CodeEditorState, CursorStyle, DiagnosticSeverity, EditorFrame, WhitespaceMode,
-    WrapRow, input,
+    CodeEditor, CodeEditorState, CursorStyle, Diagnostic, DiagnosticSeverity, EditorFrame,
+    WhitespaceMode, WrapRow, input,
 };
+
+/// 诊断严重级别排序：数值越小越严重（error < warning < info < hint）。
+fn severity_rank(severity: DiagnosticSeverity) -> u8 {
+    match severity {
+        DiagnosticSeverity::Error => 0,
+        DiagnosticSeverity::Warning => 1,
+        DiagnosticSeverity::Information => 2,
+        DiagnosticSeverity::Hint => 3,
+    }
+}
+
+/// 每条被诊断覆盖的模型行 → 最严重级别；跨行诊断逐行展开并设上限防止异常范围。
+fn diagnostic_line_severities(
+    diagnostics: &[Diagnostic],
+    document: &qraft_editor::TextDocument,
+) -> HashMap<usize, u8> {
+    let mut lines = HashMap::new();
+    for diagnostic in diagnostics {
+        let start = document.byte_offset_to_position_with_eol(diagnostic.range.start, document.eol);
+        let end = document
+            .byte_offset_to_position_with_eol(diagnostic.range.end, document.eol)
+            .max(start);
+        let rank = severity_rank(diagnostic.severity);
+        let last_line = end
+            .line
+            .min(document.line_count().saturating_sub(1))
+            .min(start.line.saturating_add(500));
+        for line in start.line..=last_line {
+            lines
+                .entry(line)
+                .and_modify(|existing: &mut u8| *existing = (*existing).min(rank))
+                .or_insert(rank);
+        }
+    }
+    lines
+}
 
 /// 当前匹配括号对的跨行垂直引导（0 基可视列）。
 #[derive(Clone, Copy)]
@@ -816,6 +852,14 @@ fn render_gutter(
     let state = state_entity.read(cx);
     let primary_line = state.primary_selection().head.line;
     let border = cx.theme().border;
+    let danger = cx.theme().danger;
+    let warning = cx.theme().warning;
+    let information = cx.theme().primary;
+    let hint = cx.theme().muted_foreground;
+    let severities = {
+        let inner = state.model.borrow();
+        diagnostic_line_severities(&state.diagnostics, inner.text.document())
+    };
     let mut rows = Vec::with_capacity(specs.len());
     for (offset, row) in specs.iter().enumerate() {
         let view_line = first_row + offset;
@@ -838,6 +882,23 @@ fn render_gutter(
         } else {
             String::new()
         };
+        let severity_dot: AnyElement = match severities.get(&row.model_line) {
+            Some(&rank) => {
+                let color = match rank {
+                    0 => danger,
+                    1 => warning,
+                    2 => information,
+                    _ => hint,
+                };
+                div()
+                    .w(px(4.))
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(color)
+                    .into_any_element()
+            }
+            None => div().w(px(4.)).h(px(4.)).into_any_element(),
+        };
         let marker: AnyElement = if fold_index.is_some() {
             let entity = state_entity.clone();
             let model_line = row.model_line;
@@ -849,10 +910,22 @@ fn render_gutter(
                 .w(px(12.))
                 .text_center()
                 .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, move |_, _window, cx| {
+                .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
                     cx.stop_propagation();
                     entity.update(cx, |state, cx| {
-                        state.set_folded(model_line, !collapsed, cx);
+                        let handled = state.folding.click_fold_control(
+                            model_line,
+                            true,
+                            event.modifiers.alt,
+                            event.modifiers.shift,
+                        );
+                        if handled {
+                            state.clamp_selections();
+                            state.clamp_scroll();
+                            cx.notify();
+                        } else {
+                            state.set_folded(model_line, !collapsed, cx);
+                        }
                     });
                 })
                 .child(fold_marker)
@@ -886,6 +959,7 @@ fn render_gutter(
                     });
                 })
                 .child(marker)
+                .child(severity_dot)
                 .child(number)
                 .into_any_element(),
         );
@@ -1060,6 +1134,22 @@ fn render_row(
                 .top_0()
                 .h(line_height)
                 .bg(current_line_color)
+                .into_any_element(),
+        );
+    }
+    // 问题诊断整行弱背景：有诊断覆盖该行的行块。
+    if let Some(diagnostic) = overlays.diagnostics.first()
+        && model_line >= diagnostic.start.line
+        && model_line <= diagnostic.end.line
+    {
+        children.push(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top_0()
+                .h(line_height)
+                .bg(diagnostic.color.opacity(0.08))
                 .into_any_element(),
         );
     }
@@ -1433,29 +1523,30 @@ fn render_row(
         }
     }
 
-    // 颜色字面量色块（`editor.colorDecorators`）。
+    // 颜色字面量色条（`editor.colorDecorators`）：画在行底，避免覆盖字面量字形。
     if state.color_decorators && injected.is_none() {
         for decorator in qraft_editor::color_decorators(raw_line) {
-            if decorator.range.start < raw_seg_start || decorator.range.start >= raw_seg_end {
+            let start = decorator.range.start.max(raw_seg_start);
+            let end = decorator.range.end.min(raw_seg_end);
+            if start >= end {
                 continue;
             }
-            let left = geometry.x(decorator.range.start, char_width, scroll_left);
+            let left = geometry.x(start, char_width, scroll_left);
+            let width = geometry.width(start, end, char_width);
             children.push(
                 div()
                     .absolute()
                     .left(left + px(1.))
-                    .top(line_height * 0.5 - px(5.))
-                    .w(px(10.))
-                    .h(px(10.))
-                    .rounded(px(2.))
+                    .top(line_height - px(3.))
+                    .w((width - px(2.)).max(px(2.)))
+                    .h(px(2.))
+                    .rounded(px(1.))
                     .bg(gpui::Hsla::from(gpui::Rgba {
                         r: decorator.color.r,
                         g: decorator.color.g,
                         b: decorator.color.b,
                         a: decorator.color.a,
                     }))
-                    .border_1()
-                    .border_color(theme.border)
                     .into_any_element(),
             );
         }
@@ -2071,5 +2162,30 @@ mod tests {
         assert_eq!(geometry.seg_start_byte, 0);
         assert_eq!(geometry.seg_end_byte, 5);
         assert_eq!(geometry.x(2, px(8.), px(0.)), px(32.));
+    }
+
+    #[test]
+    fn diagnostics_map_to_lines_with_strongest_severity() {
+        let document = qraft_editor::TextDocument::from_text("abc\ndef\nghi");
+        let diagnostic = |range: Range<usize>, severity| Diagnostic {
+            range,
+            severity,
+            message: String::new(),
+        };
+        let map = diagnostic_line_severities(
+            &[
+                diagnostic(4..6, DiagnosticSeverity::Warning),
+                diagnostic(0..9, DiagnosticSeverity::Error),
+            ],
+            &document,
+        );
+        assert_eq!(map.get(&0), Some(&0));
+        assert_eq!(map.get(&1), Some(&0));
+        assert_eq!(map.get(&2), Some(&0));
+        let only_line_one =
+            diagnostic_line_severities(&[diagnostic(4..6, DiagnosticSeverity::Warning)], &document);
+        assert_eq!(only_line_one.get(&1), Some(&1));
+        assert_eq!(only_line_one.get(&0), None);
+        assert_eq!(only_line_one.get(&2), None);
     }
 }
