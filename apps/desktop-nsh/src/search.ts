@@ -12,7 +12,7 @@ import {
   search as catalogSearch,
   tools as catalogTools,
 } from "./catalog";
-import { pick, t } from "./i18n";
+import { lang, pick, t } from "./i18n";
 
 export interface FeatureHit {
   key: string;
@@ -581,8 +581,22 @@ function settingLabel(entry: SettingEntry): string {
   return pick(entry.labelZh ?? "", entry.labelEn ?? entry.labelZh ?? "");
 }
 
+let featureResultsCache: {
+  query: string;
+  lang: string;
+  result: FeatureHit[];
+} | null = null;
+
 /** 功能搜索结果：工具 → 工具区块 → 设置字段 → 页面（带查询时按匹配过滤）。 */
 export function featureResults(query: string): FeatureHit[] {
+  const currentLang = lang();
+  if (
+    featureResultsCache &&
+    featureResultsCache.query === query &&
+    featureResultsCache.lang === currentLang
+  ) {
+    return featureResultsCache.result;
+  }
   const trimmed = query.trim();
 
   const tools: FeatureHit[] = catalogSearch(trimmed).map((entry) => {
@@ -670,8 +684,12 @@ export function featureResults(query: string): FeatureHit[] {
       page: item.page,
     }));
 
-  if (trimmed === "") return [...settings, ...pageHits, ...tools].slice(0, 40);
-  return [...tools, ...toolSections, ...settings, ...pageHits].slice(0, 40);
+  const result =
+    trimmed === ""
+      ? [...settings, ...pageHits, ...tools].slice(0, 40)
+      : [...tools, ...toolSections, ...settings, ...pageHits].slice(0, 40);
+  featureResultsCache = { query, lang: currentLang, result };
+  return result;
 }
 
 /** 取某条命中对应的 locale 名称（预留：命令面板若有工具跳转）。 */

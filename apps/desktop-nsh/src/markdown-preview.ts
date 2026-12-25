@@ -5,7 +5,13 @@ import { signal } from "nsh";
 import * as api from "./api";
 
 const mermaidCache = signal<Record<string, string>>({});
+const mermaidVersion = signal(0);
 const mermaidPending = new Set<string>();
+
+/** Mermaid 渲染缓存版本：异步 SVG 落地后自增，供外部预览缓存失效。 */
+export function mermaidCacheVersion(): number {
+  return mermaidVersion();
+}
 
 /** 把 ```mermaid / ~~~mermaid 围栏替换为已渲染的 SVG 图片；未命中时后台渲染并触发重绘。 */
 export function preprocessMermaid(source: string, dark: boolean): string {
@@ -56,6 +62,7 @@ export function preprocessMermaid(source: string, dark: boolean): string {
           mermaidPending.delete(key);
           if (rendered) {
             mermaidCache.set({ ...mermaidCache(), [key]: rendered });
+            mermaidVersion.set(mermaidVersion() + 1);
           }
         })
         .catch(() => {

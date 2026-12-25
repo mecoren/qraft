@@ -26,7 +26,7 @@ import type { CatalogEntry } from "../api";
 import { showEditorContextMenu } from "../editor-context-menu";
 import { pick, t, tFmt } from "../i18n";
 import { markdownAssetVersion, resolveMarkdownAssetsSync } from "../markdown-assets";
-import { preprocessMermaid } from "../markdown-preview";
+import { mermaidCacheVersion, preprocessMermaid } from "../markdown-preview";
 import { shell, toast, toastError } from "../state";
 import { FolderTreeSection } from "./editor-folder";
 import {
@@ -1797,11 +1797,32 @@ async function copyActiveEditor(): Promise<void> {
   }
 }
 
-/** 编辑器内 Markdown 预览源：去 front matter、Mermaid 转图、mdasset 资产解析。 */
+let markdownPreviewCache: {
+  content: string;
+  dark: boolean;
+  assets: number;
+  mermaid: number;
+  source: string;
+} | null = null;
+
+/** 编辑器内 Markdown 预览源：去 front matter、Mermaid 转图、mdasset 资产解析（按输入与缓存版本复用）。 */
 function editorMarkdownPreviewSource(content: string): string {
-  markdownAssetVersion();
+  const dark = colorScheme() === "dark";
+  const assets = markdownAssetVersion();
+  const mermaid = mermaidCacheVersion();
+  if (
+    markdownPreviewCache &&
+    markdownPreviewCache.content === content &&
+    markdownPreviewCache.dark === dark &&
+    markdownPreviewCache.assets === assets &&
+    markdownPreviewCache.mermaid === mermaid
+  ) {
+    return markdownPreviewCache.source;
+  }
   const body = parseFrontMatter(content).body;
-  return resolveMarkdownAssetsSync(preprocessMermaid(body, colorScheme() === "dark"));
+  const source = resolveMarkdownAssetsSync(preprocessMermaid(body, dark));
+  markdownPreviewCache = { content, dark, assets, mermaid, source };
+  return source;
 }
 
 /** 复制编辑器当前 Markdown 预览对应的 HTML 文档。 */
