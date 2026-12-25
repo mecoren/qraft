@@ -390,6 +390,12 @@ export function flushEditorWorkspace(): Promise<void> {
 
 let hydrateStarted = false;
 
+/** 主窗在 popout 关闭后按持久化快照重新水合编辑器工作区（无本地改动时生效）。 */
+export async function reloadEditorWorkspace(): Promise<void> {
+  hydrateStarted = false;
+  await ensureHydrated();
+}
+
 /**
  * 恢复被备份剥离内容的有路径标签：按磁盘重读内容与 mtime，避免显示空文档或保存截断前缀。
  * 仅在用户仍未改动该标签时生效。

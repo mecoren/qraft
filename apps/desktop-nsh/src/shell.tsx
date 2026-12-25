@@ -10,6 +10,7 @@ import { ClipboardDetectBar } from "./clipboard-bar";
 import { pick, t } from "./i18n";
 import { OverlayLayer } from "./overlays";
 import { ExtensionsPage, HistoryPage } from "./pages";
+import { flushToolWorkspace, rehydrateToolWorkspace } from "./popout-sync";
 import {
   applyEnvRoute,
   handleDrop,
@@ -253,17 +254,28 @@ export function registerShortcuts(): void {
   });
 }
 
+const popoutCloseBound = new Set<string>();
+
 function openPopoutWindow(toolId: string): void {
   const entry = find(toolId);
   if (!entry || entry.special) return;
+  const id = `tool:${toolId}`;
   const [width, height] = popoutSize(entry);
   try {
     const win = Window.open(() => <PopoutRoot toolId={toolId} />, {
-      id: `tool:${toolId}`,
+      id,
       title: `${displayName(entry)} · Qraft`,
       defaultSize: { width, height },
       minSize: { width: 420, height: 320 },
+      closeOnPress: false,
     });
+    if (win && !popoutCloseBound.has(id)) {
+      popoutCloseBound.add(id);
+      win.on("close", () => {
+        popoutCloseBound.delete(id);
+        void rehydrateToolWorkspace(toolId).catch(() => {});
+      });
+    }
     win?.focus();
   } catch (error) {
     toastError(error);
@@ -305,6 +317,29 @@ function ErrorFallback(props: { error: unknown; reset: () => void }) {
 function PopoutRoot(props: { toolId: string }) {
   registerShortcuts();
   setupCrossWindowSync();
+  effect(() => {
+    const win = currentWindow();
+    let closing = false;
+    const offClose = win.on("closePress", () => {
+      if (closing) return;
+      closing = true;
+      void (async () => {
+        try {
+          await flushToolWorkspace(props.toolId);
+        } catch {
+          /* 冲刷失败不阻塞窗口关闭 */
+        }
+        win.close();
+      })();
+    });
+    const offQuit = Application.on("quit", async () => {
+      await flushToolWorkspace(props.toolId).catch(() => {});
+    });
+    return () => {
+      offClose();
+      offQuit();
+    };
+  });
   return (
     <ErrorBoundary fallback={(error, reset) => <ErrorFallback error={error} reset={reset} />}>
       <View
@@ -378,8 +413,12 @@ function setupPopoutHandling(): void {
   effect(() => {
     const request = popoutRequest();
     if (!request) return;
-    popoutRequest.set(null);
-    openPopoutWindow(request);
+    // 窗口打开会写窗口列表信号，放到 effect 外执行避免在追踪阶段写信号。
+    const timer = setTimeout(() => {
+      if (popoutRequest() === request) popoutRequest.set(null);
+      openPopoutWindow(request);
+    }, 0);
+    return () => clearTimeout(timer);
   });
 }
 

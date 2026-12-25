@@ -359,6 +359,17 @@ async function ensureCompareHydrated(): Promise<void> {
   }
 }
 
+/** 关闭 popout 前冲刷防抖中的文档状态。 */
+export async function flushTextCompareWorkspace(): Promise<void> {
+  await persistCompareDocsNow();
+}
+
+/** 主窗在 popout 关闭后按持久化快照重新水合文档（无本地改动时生效）。 */
+export async function reloadTextCompareWorkspace(): Promise<void> {
+  compareHydrateStarted = false;
+  await ensureCompareHydrated();
+}
+
 /** 写入当前文档单侧内容并派生标题 / 防抖持久化。 */
 function setActiveCompareSide(side: "left" | "right", next: string): void {
   if (side === "left") leftSig.set(next);
