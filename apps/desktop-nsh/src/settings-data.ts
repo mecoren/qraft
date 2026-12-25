@@ -207,7 +207,7 @@ export const COMPONENT_GROUPS: ComponentGroup[] = [
       {
         name: "Native Shell TSX runtime (nsh)",
         license: "Apache-2.0",
-        version: "0.11.0 (b57d470 nightly)",
+        version: "0.11.0 (d5c9c3c nightly)",
         description: "TSX runtime, native host and bundler; no WebView",
         homepage: "https://nsh.dev",
         repo: "https://github.com/longbridge/nsh",
@@ -215,7 +215,7 @@ export const COMPONENT_GROUPS: ComponentGroup[] = [
       {
         name: "nsh/base (nsh Kit)",
         license: "Apache-2.0",
-        version: "0.11.0 (b57d470 nightly)",
+        version: "0.11.0 (d5c9c3c nightly)",
         description: "Editor, RichEditor, DiffView, TextView, List and dialog widgets",
         homepage: "https://nsh.dev/elements",
         repo: "https://github.com/longbridge/nsh",
@@ -242,7 +242,7 @@ export const COMPONENT_GROUPS: ComponentGroup[] = [
       {
         name: "nsh-core / nsh-base / nsh-platform-windows",
         license: "Apache-2.0",
-        version: "0.11.0 (b57d470 nightly)",
+        version: "0.11.0 (d5c9c3c nightly)",
         description: "Native module macros, widgets and Win32 platform layer",
         homepage: "https://nsh.dev",
         repo: "https://github.com/longbridge/nsh",
