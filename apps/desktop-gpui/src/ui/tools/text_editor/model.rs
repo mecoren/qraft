@@ -914,8 +914,16 @@ pub struct WorkspaceFile {
     pub sidebar_width: f32,
 }
 
-/// 重启后恢复的编辑器视图状态（游标与滚动位置）。
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+/// 持久化的折叠区间（0 基闭区间）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceFold {
+    pub start: u32,
+    pub end: u32,
+}
+
+/// 重启后恢复的编辑器视图状态（游标、滚动位置与折叠区间）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceViewState {
     #[serde(default)]
@@ -929,6 +937,9 @@ pub struct WorkspaceViewState {
     /// 纵向滚动偏移（向下为正）。
     #[serde(default)]
     pub scroll_top: f64,
+    /// 折叠区间（旧工作区文件缺省为空）。
+    #[serde(default)]
+    pub folds: Vec<WorkspaceFold>,
 }
 
 /// 工作区里的单个 Tab（草稿最多 200k 字符）。
@@ -1333,6 +1344,7 @@ mod tests {
                     head_line: 3,
                     head_column: 4,
                     scroll_top: 120.5,
+                    folds: vec![WorkspaceFold { start: 1, end: 3 }],
                 }),
                 ..WorkspaceTab::default()
             }],
@@ -1340,7 +1352,7 @@ mod tests {
         };
         let json = serde_json::to_string(&state).expect("serialize");
         let parsed: WorkspaceFile = serde_json::from_str(&json).expect("parse");
-        let view = parsed.tabs[0].view_state.expect("view state");
+        let view = parsed.tabs[0].view_state.as_ref().expect("view state");
         assert_eq!(
             (
                 view.anchor_line,
@@ -1351,6 +1363,14 @@ mod tests {
             ),
             (1, 2, 3, 4, 120.5)
         );
+        assert_eq!(view.folds, [WorkspaceFold { start: 1, end: 3 }]);
+        // 旧版 viewState 没有 folds 字段时缺省为空。
+        let legacy: WorkspaceFile = serde_json::from_str(
+            r#"{"tabs":[{"draft":"x","viewState":{"anchorLine":1,"anchorColumn":2,"headLine":3,"headColumn":4,"scrollTop":0}}],"active":0,"folders":[],"expandedDirs":[]}"#,
+        )
+        .expect("legacy workspace json");
+        let legacy_view = legacy.tabs[0].view_state.as_ref().expect("legacy view state");
+        assert_eq!(legacy_view.folds.len(), 0);
     }
 
     #[test]

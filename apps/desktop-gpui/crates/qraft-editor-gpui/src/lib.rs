@@ -2458,6 +2458,49 @@ impl CodeEditorState {
         }
     }
 
+    /// 当前已折叠的区间（0 基闭区间），供工作区视图状态持久化。
+    #[must_use]
+    pub fn collapsed_folds(&self) -> Vec<(usize, usize)> {
+        self.folding
+            .regions
+            .ranges()
+            .iter()
+            .filter(|range| range.collapsed)
+            .map(|range| (range.start, range.end))
+            .collect()
+    }
+
+    /// 按保存的区间恢复折叠状态：只折叠与 `folds` 中 `(start, end)` 匹配的区间，其余展开。
+    pub fn set_collapsed_folds(&mut self, folds: &[(usize, usize)], cx: &mut Context<Self>) {
+        let targets: Vec<(usize, bool)> = self
+            .folding
+            .regions
+            .ranges()
+            .iter()
+            .enumerate()
+            .map(|(index, range)| {
+                (
+                    index,
+                    folds
+                        .iter()
+                        .any(|&(start, end)| start == range.start && end == range.end),
+                )
+            })
+            .collect();
+        let mut changed = false;
+        for (index, collapsed) in targets {
+            if self.folding.regions.is_collapsed(index) != collapsed {
+                self.folding.set_collapsed(index, collapsed);
+                changed = true;
+            }
+        }
+        if changed {
+            self.clamp_selections();
+            self.clamp_scroll();
+            cx.notify();
+        }
+    }
+
     #[must_use]
     pub fn fold_candidates(&self) -> Vec<FoldRange> {
         self.folding
@@ -3944,6 +3987,35 @@ world",
                 }));
                 assert!(state.execute(EditorCommand::SelectHighlights, window, cx));
                 assert_eq!(state.selections.len(), 3);
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let _ = window;
+    }
+
+    #[gpui::test]
+    fn collapsed_folds_round_trip_through_workspace_state(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let window = cx.open_window(size(px(420.), px(240.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_language_name("rust", cx);
+                state.set_value(
+                    "fn main() {
+    let x = 1;
+    let y = 2;
+}
+",
+                    window,
+                    cx,
+                );
+                assert_eq!(state.collapsed_folds().len(), 0);
+                let fold = (0, 2);
+                state.set_collapsed_folds(&[fold], cx);
+                assert_eq!(state.collapsed_folds(), vec![fold]);
+                // 未知区间不会误折叠任何既有区间。
+                state.set_collapsed_folds(&[(9, 12)], cx);
+                assert_eq!(state.collapsed_folds().len(), 0);
             });
             gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
         });
