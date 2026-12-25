@@ -121,3 +121,11 @@
 
 - `EditorModel` 新增 `line_shared`：按文档版本缓存模型行 `SharedString`（版本变化清空），`render_row` 不再逐帧每行 `line().to_string()` 分配；`row_geometry` 接受 `impl Into<SharedString>` 复用缓存句柄（无 Tab 行零拷贝）。
 - 测试：`line_shared_caches_rows_per_version`；`qraft-editor-gpui` **47 passed / 1 ignored**，`desktop-gpui` **714 passed**，fmt/clippy 通过；提交 `2ed7bc3b` → merge `8eec1b69`。
+
+
+## 15. 最终收口（2026-12-26）
+
+- 规模：`qraft-editor` 模型 **22,263 行 / 250 测试**（rscode 模型 31,886 行的 69.8%）；`qraft-editor-gpui` **13,968 行 / 48 测试**（47 passed + 1 ignored 探针）；命令变体 113；`desktop-gpui` 全量 **714 passed**。
+- 追加切面（P6–P13）：共享语法 token `Rc` 缓存、问题标记装饰模型（`markers` / `marker_decorations`）、折叠控件点击与选区折叠模型、诊断行标记与行号槽、查找匹配多光标命令、工作区折叠状态持久化、富装饰视图接入（整行/范围背景 + `after` 内容盒）、行文本 `SharedString` 版本缓存。
+- 最终门禁：根 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 全通过（`qraft-core` 262 / `qraft-editor` 250 + 1 ignored / `qraft-runtime` 83 / `qraft-tauri` 85 及集成测试）；`apps/desktop-gpui` fmt/clippy/test 通过（714 passed）；parity 20/20、i18n、capability ledger（108 行 104/4/0 = 3.7%）、tools 46/46 通过。
+- 结论：核心模型与组件能力已按 `84-round68-rscode-editor-alignment.md` 对齐并补齐大量 UI/命令/性能切面；剩余清单（扩展宿主、完整 LSP controller、diff/merge 编辑器族、富装饰 `before` 内联偏移、光标位置插值、minimap 字形渲染等）为架构边界或需跨壳层改造的后续项，详见 §4 与各追加节。
