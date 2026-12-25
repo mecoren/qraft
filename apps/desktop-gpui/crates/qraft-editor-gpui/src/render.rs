@@ -849,10 +849,22 @@ fn render_gutter(
                 .w(px(12.))
                 .text_center()
                 .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, move |_, _window, cx| {
+                .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
                     cx.stop_propagation();
                     entity.update(cx, |state, cx| {
-                        state.set_folded(model_line, !collapsed, cx);
+                        let handled = state.folding.click_fold_control(
+                            model_line,
+                            true,
+                            event.modifiers.alt,
+                            event.modifiers.shift,
+                        );
+                        if handled {
+                            state.clamp_selections();
+                            state.clamp_scroll();
+                            cx.notify();
+                        } else {
+                            state.set_folded(model_line, !collapsed, cx);
+                        }
                     });
                 })
                 .child(fold_marker)
