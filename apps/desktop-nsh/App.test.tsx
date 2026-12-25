@@ -970,6 +970,8 @@ test("editor markdown preview renders mermaid and strips front matter", async ()
     { timeout: 15000 },
   );
   expect(app.texts("id:editor-md-preview-content").join("\n").includes("title: Hidden")).toBe(false);
+  await app.press("id:editor-md-preview-copy");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("已复制")));
   await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
 });
 
