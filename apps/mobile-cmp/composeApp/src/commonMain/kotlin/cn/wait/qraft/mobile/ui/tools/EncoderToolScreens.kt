@@ -27,7 +27,9 @@ import cn.wait.qraft.mobile.core.engines.TimestampEngine
 import cn.wait.qraft.mobile.core.engines.bytesToHex
 import cn.wait.qraft.mobile.core.engines.nowMillis
 import cn.wait.qraft.mobile.ui.components.OptionChips
+import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.components.Switch
+import cn.wait.qraft.mobile.ui.theme.Linear
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,10 +42,31 @@ fun Base64ToolScreen() {
     var urlSafe by remember { mutableStateOf(false) }
     var padding by remember { mutableStateOf(true) }
     var textOutput by remember { mutableStateOf(true) }
-    val result = remember(input, direction, urlSafe, padding, textOutput) {
+    var pickedFile by remember { mutableStateOf<PickedFileData?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val readFailedText = tr("读取失败", "Read failed")
+    val savedText = tr("已保存解码文件", "Decoded file saved")
+    val cancelledText = tr("已取消保存", "Save cancelled")
+    val openFile = rememberFilePicker(
+        maxBytes = 8L * 1024 * 1024,
+        onError = { message = it.message ?: readFailedText },
+    ) { file ->
+        if (file != null) {
+            pickedFile = file
+            message = null
+        }
+    }
+    val saver = rememberTextSaver { ok ->
+        message = if (ok) savedText else cancelledText
+    }
+    val decodedBytes = remember(input, direction, urlSafe) {
+        if (direction == 1) runCatching { Base64Codec.decode(input, urlSafe) }.getOrNull() else null
+    }
+    val result = remember(input, direction, urlSafe, padding, textOutput, pickedFile) {
         runCatching {
             if (direction == 0) {
-                Base64Codec.encode(input.encodeToByteArray(), urlSafe, padding)
+                val data = pickedFile?.bytes ?: input.encodeToByteArray()
+                Base64Codec.encode(data, urlSafe, padding)
             } else {
                 val bytes = Base64Codec.decode(input, urlSafe)
                 if (textOutput) bytes.decodeToString(throwOnInvalidSequence = false) else bytesToHex(bytes, " ")
@@ -70,15 +93,48 @@ fun Base64ToolScreen() {
             }
         }
     }
-    EditorPanel(
-        title = if (direction == 0) tr("原文", "Plain text") else tr("Base64", "Base64"),
-        value = input,
-        onValueChange = { input = it },
-        placeholder = if (direction == 0) tr("输入要编码的文本", "Text to encode") else tr("粘贴 Base64", "Paste Base64"),
-        actions = {
-            if (input.isNotEmpty()) ClearAction { input = "" }
-        },
-    )
+    ToolActionRow {
+        if (direction == 0) {
+            ActionChip(text = tr("从文件编码", "Encode file"), onClick = { openFile() })
+            if (pickedFile != null) {
+                ActionChip(text = tr("移除文件", "Remove file"), onClick = { pickedFile = null })
+            }
+        } else {
+            val bytes = decodedBytes
+            if (bytes != null && bytes.isNotEmpty()) {
+                ActionChip(
+                    text = tr("保存为文件", "Save as file"),
+                    onClick = { saver.saveBytes("decoded.bin", "application/octet-stream", bytes) },
+                )
+            }
+        }
+    }
+    message?.let {
+        Text(it, style = Linear.Caption, color = Linear.AccentInk, modifier = Modifier.padding(bottom = 8.dp))
+    }
+    val file = pickedFile
+    if (direction == 0 && file != null) {
+        QraftCard(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(file.name, style = Linear.BodyMedium, color = Linear.Ink, maxLines = 1)
+                Text(
+                    tr("${formatByteSize(file.bytes.size)} · 文件内容编码", "${formatByteSize(file.bytes.size)} · file encoding"),
+                    style = Linear.Caption,
+                    color = Linear.Ink3,
+                )
+            }
+        }
+    } else {
+        EditorPanel(
+            title = if (direction == 0) tr("原文", "Plain text") else tr("Base64", "Base64"),
+            value = input,
+            onValueChange = { input = it },
+            placeholder = if (direction == 0) tr("输入要编码的文本", "Text to encode") else tr("粘贴 Base64", "Paste Base64"),
+            actions = {
+                if (input.isNotEmpty()) ClearAction { input = "" }
+            },
+        )
+    }
     Spacer12()
     val output = result.getOrNull().orEmpty()
     EditorPanel(

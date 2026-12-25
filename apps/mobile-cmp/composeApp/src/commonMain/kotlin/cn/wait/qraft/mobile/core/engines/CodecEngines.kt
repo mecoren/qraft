@@ -95,10 +95,57 @@ object Base64Codec {
 object HtmlCodec {
     private val entityPattern = Regex("&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);")
     private val named = mapOf(
+        // XML / 基础
         "amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'",
-        "nbsp" to "\u00A0", "copy" to "©", "reg" to "®", "hellip" to "…",
-        "mdash" to "—", "ndash" to "–", "laquo" to "«", "raquo" to "»",
-        "times" to "×", "divide" to "÷", "plusmn" to "±",
+        // Latin-1 与常用标点
+        "nbsp" to "\u00A0", "iexcl" to "\u00A1", "cent" to "\u00A2", "pound" to "\u00A3",
+        "curren" to "\u00A4", "yen" to "\u00A5", "brvbar" to "\u00A6", "sect" to "\u00A7",
+        "uml" to "\u00A8", "copy" to "\u00A9", "ordf" to "\u00AA", "laquo" to "\u00AB",
+        "not" to "\u00AC", "shy" to "\u00AD", "reg" to "\u00AE", "macr" to "\u00AF",
+        "deg" to "\u00B0", "plusmn" to "\u00B1", "sup2" to "\u00B2", "sup3" to "\u00B3",
+        "acute" to "\u00B4", "micro" to "\u00B5", "para" to "\u00B6", "middot" to "\u00B7",
+        "cedil" to "\u00B8", "sup1" to "\u00B9", "ordm" to "\u00BA", "raquo" to "\u00BB",
+        "frac14" to "\u00BC", "frac12" to "\u00BD", "frac34" to "\u00BE", "iquest" to "\u00BF",
+        "times" to "\u00D7", "divide" to "\u00F7",
+        // 货币、排版与箭头
+        "euro" to "\u20AC", "trade" to "\u2122", "hellip" to "\u2026", "mdash" to "\u2014",
+        "ndash" to "\u2013", "lsquo" to "\u2018", "rsquo" to "\u2019", "sbquo" to "\u201A",
+        "ldquo" to "\u201C", "rdquo" to "\u201D", "bdquo" to "\u201E", "dagger" to "\u2020",
+        "Dagger" to "\u2021", "bull" to "\u2022", "permil" to "\u2030", "prime" to "\u2032",
+        "Prime" to "\u2033", "lsaquo" to "\u2039", "rsaquo" to "\u203A", "frasl" to "\u2044",
+        "ensp" to "\u2002", "emsp" to "\u2003", "thinsp" to "\u2009", "zwnj" to "\u200C",
+        "zwj" to "\u200D", "lrm" to "\u200E", "rlm" to "\u200F",
+        "larr" to "\u2190", "uarr" to "\u2191", "rarr" to "\u2192", "darr" to "\u2193",
+        "harr" to "\u2194", "crarr" to "\u21B5", "lArr" to "\u21D0", "uArr" to "\u21D1",
+        "rArr" to "\u21D2", "dArr" to "\u21D3", "hArr" to "\u21D4",
+        // 数学与符号
+        "forall" to "\u2200", "part" to "\u2202", "exist" to "\u2203", "empty" to "\u2205",
+        "nabla" to "\u2207", "isin" to "\u2208", "notin" to "\u2209", "ni" to "\u220B",
+        "prod" to "\u220F", "sum" to "\u2211", "minus" to "\u2212", "lowast" to "\u2217",
+        "radic" to "\u221A", "prop" to "\u221D", "infin" to "\u221E", "ang" to "\u2220",
+        "and" to "\u2227", "or" to "\u2228", "cap" to "\u2229", "cup" to "\u222A",
+        "int" to "\u222B", "there4" to "\u2234", "sim" to "\u223C", "cong" to "\u2245",
+        "asymp" to "\u2248", "ne" to "\u2260", "equiv" to "\u2261", "le" to "\u2264",
+        "ge" to "\u2265", "sub" to "\u2282", "sup" to "\u2283", "nsub" to "\u2284",
+        "sube" to "\u2286", "supe" to "\u2287", "oplus" to "\u2295", "otimes" to "\u2297",
+        "perp" to "\u22A5", "sdot" to "\u22C5", "lceil" to "\u2308", "rceil" to "\u2309",
+        "lfloor" to "\u230A", "rfloor" to "\u230B", "lang" to "\u2329", "rang" to "\u232A",
+        "loz" to "\u25CA", "spades" to "\u2660", "clubs" to "\u2663", "hearts" to "\u2665",
+        "diams" to "\u2666",
+        // 希腊字母
+        "Alpha" to "\u0391", "Beta" to "\u0392", "Gamma" to "\u0393", "Delta" to "\u0394",
+        "Epsilon" to "\u0395", "Zeta" to "\u0396", "Eta" to "\u0397", "Theta" to "\u0398",
+        "Iota" to "\u0399", "Kappa" to "\u039A", "Lambda" to "\u039B", "Mu" to "\u039C",
+        "Nu" to "\u039D", "Xi" to "\u039E", "Omicron" to "\u039F", "Pi" to "\u03A0",
+        "Rho" to "\u03A1", "Sigma" to "\u03A3", "Tau" to "\u03A4", "Upsilon" to "\u03A5",
+        "Phi" to "\u03A6", "Chi" to "\u03A7", "Psi" to "\u03A8", "Omega" to "\u03A9",
+        "alpha" to "\u03B1", "beta" to "\u03B2", "gamma" to "\u03B3", "delta" to "\u03B4",
+        "epsilon" to "\u03B5", "zeta" to "\u03B6", "eta" to "\u03B7", "theta" to "\u03B8",
+        "iota" to "\u03B9", "kappa" to "\u03BA", "lambda" to "\u03BB", "mu" to "\u03BC",
+        "nu" to "\u03BD", "xi" to "\u03BE", "omicron" to "\u03BF", "pi" to "\u03C0",
+        "rho" to "\u03C1", "sigmaf" to "\u03C2", "sigma" to "\u03C3", "tau" to "\u03C4",
+        "upsilon" to "\u03C5", "phi" to "\u03C6", "chi" to "\u03C7", "psi" to "\u03C8",
+        "omega" to "\u03C9",
     )
 
     /** [allNonAscii] 为 true 时把 U+007F 以上的字符编码为十六进制实体（对应桌面端全部非 ASCII 档位）。 */

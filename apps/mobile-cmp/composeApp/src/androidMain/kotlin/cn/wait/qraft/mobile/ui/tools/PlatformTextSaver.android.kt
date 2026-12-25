@@ -23,3 +23,15 @@ actual fun rememberTextOpener(
         onOpened(file.name, file.bytes.decodeToString(throwOnInvalidSequence = false))
     }
 }
+
+@Composable
+actual fun rememberFilePicker(
+    onError: (Throwable) -> Unit,
+    maxBytes: Long,
+    onPicked: (PickedFileData?) -> Unit,
+): () -> Unit = rememberOpenFile(
+    onError = onError,
+    maxBytes = maxBytes,
+) { file ->
+    onPicked(file?.let { PickedFileData(name = it.name, bytes = it.bytes, mime = it.mime) })
+}
