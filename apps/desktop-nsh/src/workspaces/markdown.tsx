@@ -299,6 +299,12 @@ export async function flushMarkdownWorkspace(): Promise<void> {
 
 let hydrateStarted = false;
 
+/** 主窗在 popout 关闭后按持久化快照重新水合 Markdown 文档（无本地改动时生效）。 */
+export async function reloadMarkdownWorkspace(): Promise<void> {
+  hydrateStarted = false;
+  await ensureHydrated();
+}
+
 async function ensureHydrated(): Promise<void> {
   if (hydrateStarted) return;
   hydrateStarted = true;

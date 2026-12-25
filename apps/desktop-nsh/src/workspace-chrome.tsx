@@ -56,6 +56,7 @@ export function ToolHeader(props: { entry: CatalogEntry; extra?: JSX.Element }) 
             tooltip={<Tip text={t("在新窗口打开")} />}
             onPress={() => requestPopout(entry.id)}
             class="size-[30px] h-[30px] w-[30px]"
+            testID="tool-popout"
           >
             <Icon name="external-link" size={16} />
           </Btn>
