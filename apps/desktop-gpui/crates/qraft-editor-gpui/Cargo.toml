@@ -14,6 +14,7 @@ qraft-editor = { path = "../../../../crates/qraft-editor" }
 anyhow = "1"
 syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
 lsp-types = { version = "0.97", features = ["proposed"] }
+serde_json = "1"
 
 [dev-dependencies]
 gpui = { package = "gpui-kit", version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "syntect", "x11", "web-threads", "test-support"] }

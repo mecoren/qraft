@@ -34,6 +34,21 @@ fn severity_rank(severity: DiagnosticSeverity) -> u8 {
     }
 }
 
+/// 把 CSS 颜色值解析为主题可用的 `Hsla`；`Theme` 引用留待宿主主题解析。
+fn resolve_css_color(value: &qraft_editor::CssValue) -> Option<Hsla> {
+    match value {
+        qraft_editor::CssValue::Css(css) => qraft_editor::css_color(css).map(|color| {
+            Hsla::from(gpui::Rgba {
+                r: color.r,
+                g: color.g,
+                b: color.b,
+                a: color.a,
+            })
+        }),
+        qraft_editor::CssValue::Theme(_) => None,
+    }
+}
+
 /// 每条被诊断覆盖的模型行 → 最严重级别；跨行诊断逐行展开并设上限防止异常范围。
 fn diagnostic_line_severities(
     diagnostics: &[Diagnostic],
@@ -1154,6 +1169,51 @@ fn render_row(
         );
     }
 
+    // 富装饰背景：整行或范围着色（`define_decoration_type` / `set_rich_decorations`）。
+    let rich_dark = theme.background.l < 0.5;
+    for decoration in &state.rich_decorations {
+        if decoration.start.line > model_line || decoration.end.line < model_line {
+            continue;
+        }
+        let Some(kind) = state.rich_decoration_types.get(&decoration.key) else {
+            continue;
+        };
+        let style = kind.style(rich_dark);
+        let Some(background) = style.background_color.as_ref().and_then(resolve_css_color) else {
+            continue;
+        };
+        let (start_col, end_col) = if style.is_whole_line {
+            (0, raw_len)
+        } else {
+            (
+                if decoration.start.line == model_line {
+                    decoration.start.column.min(raw_len)
+                } else {
+                    0
+                },
+                if decoration.end.line == model_line {
+                    decoration.end.column.min(raw_len)
+                } else {
+                    raw_len
+                },
+            )
+        };
+        let clipped_start = start_col.max(raw_seg_start);
+        let clipped_end = end_col.min(raw_seg_end);
+        if clipped_start < clipped_end {
+            children.push(
+                div()
+                    .absolute()
+                    .left(geometry.x(map_col(clipped_start), char_width, scroll_left))
+                    .top_0()
+                    .w(geometry.width(map_col(clipped_start), map_col(clipped_end), char_width))
+                    .h(line_height)
+                    .bg(background.opacity(style.opacity.unwrap_or(1.0)))
+                    .into_any_element(),
+            );
+        }
+    }
+
     // 选区背景。
     for (index, selection) in state.selections.iter().enumerate() {
         let _ = index;
@@ -1772,6 +1832,67 @@ fn render_row(
         }
     }
 
+    // 富装饰 `after` 内容盒：在装饰结束行的最后一个折行段之后绘制。
+    if row.end_col >= raw_len {
+        for decoration in &state.rich_decorations {
+            if decoration.end.line != model_line {
+                continue;
+            }
+            let Some(kind) = state.rich_decoration_types.get(&decoration.key) else {
+                continue;
+            };
+            let style = kind.style(rich_dark);
+            let own = decoration
+                .render_options
+                .as_ref()
+                .and_then(|options| options.attachment(rich_dark, 1));
+            let content_style = qraft_editor::ContentStyle::cascade(style.after.as_ref(), own);
+            if content_style.content_text.is_none() {
+                continue;
+            }
+            let text = content_style.text().into_owned();
+            if text.trim().is_empty() {
+                continue;
+            }
+            let layout = content_style.layout(f32::from(font_size), f32::from(char_width));
+            let after_col = if decoration.is_whole_line {
+                raw_len
+            } else {
+                decoration.end.column.min(raw_len)
+            };
+            let content_height = layout
+                .height
+                .unwrap_or_else(|| f32::from(line_height) * 0.8);
+            let mut content = div()
+                .absolute()
+                .left(geometry.x(map_col(after_col), char_width, scroll_left))
+                .top(line_height * 0.5 - px(content_height) * 0.5)
+                .h(px(content_height))
+                .flex()
+                .items_center()
+                .whitespace_nowrap()
+                .text_size(px(layout.font_size))
+                .text_color(
+                    content_style
+                        .color
+                        .as_ref()
+                        .and_then(resolve_css_color)
+                        .unwrap_or(theme.foreground)
+                        .opacity(content_style.opacity.unwrap_or(1.0)),
+                )
+                .child(text);
+            if let Some(background) = content_style
+                .background_color
+                .as_ref()
+                .and_then(resolve_css_color)
+            {
+                content = content.bg(background);
+            }
+            content = content.pl(px(layout.padding[3])).pr(px(layout.padding[1]));
+            children.push(content.into_any_element());
+        }
+    }
+
     // 光标（闪烁与平滑/相位/展开动画统一由光标外观给出透明度与纵向缩放）。
     let cursor_look = state.cursor_look(focused);
     if cursor_look.opacity > 0.01 {
@@ -2187,5 +2308,18 @@ mod tests {
         assert_eq!(only_line_one.get(&1), Some(&1));
         assert_eq!(only_line_one.get(&0), None);
         assert_eq!(only_line_one.get(&2), None);
+    }
+
+    #[test]
+    fn css_colors_resolve_to_theme_colors_and_theme_ids_are_deferred() {
+        let red = resolve_css_color(&qraft_editor::CssValue::Css("#ff0000".to_string()))
+            .expect("parsed css color");
+        assert!((red.l - 0.5).abs() < 0.05, "{red:?}");
+        assert!(
+            resolve_css_color(&qraft_editor::CssValue::Theme(
+                "editor.background".to_string()
+            ))
+            .is_none()
+        );
     }
 }
