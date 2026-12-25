@@ -73,3 +73,9 @@
 - `SyntaxCache` 缓存改为 `Vec<Rc<LineTokens>>`，新增 `line_shared`；`EditorModel::line_tokens_shared` 在渲染每行时返回共享句柄，`render_row` 不再每帧复制整份 `LineTokens`（原 `line_tokens` 每次克隆 token 列表并分配），并复用渲染前计算的 `tab_size`。
 - 新增测试：`shared_tokens_keep_pointer_until_edit`（同版本同行为同一 `Rc`，编辑后换新）；`qraft-editor-gpui` **39 passed / 1 ignored**，`desktop-gpui` **714 passed**，`qraft-editor-gpui` clippy/fmt、`desktop-gpui` fmt 通过。
 - 另附 `token_cache_clone_vs_shared_benchmark`（`#[ignore]`，release GPUI 构建较重，未在本轮采集数值；优化为结构性零拷贝，由 `Rc::ptr_eq` 测试保证）。
+
+
+## 7. 后续补强：问题标记装饰模型（2026-12-26）
+
+- 新增 `markers.rs`（`Marker`/`MarkerStatistics`、严重级别与 tag 常量、`Marker::new` 位置修正、`to_data` 往返）与 `marker_decorations.rs`（`MarkerDecoration`、`update_markers` 按 `Arc` 身份增量更新、`track_markers` 按 `NeverGrowsWhenTypingAtEdges` 跟踪、`decoration_range` 的 hint/空范围扩词/整行/UTF-16 校验、`validate`），与 rscode `markers.rs` / `editor/marker_decorations.rs` 对齐。
+- `qraft-editor` **247 passed / 1 ignored**；fmt/clippy 通过；`main` 已合并（提交 `bb7aeee5` → merge `23bc7437`）。GPUI 视图渲染路径暂未接线（留待并行 UI 批次）。
