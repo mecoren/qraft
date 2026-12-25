@@ -85,3 +85,8 @@
 
 - `FoldingModel` 新增 `click_fold_control`（折叠图标 / 折叠行尾点击；`surrounding` Alt 切换同级区间、`recursive` Shift 递归切换内部同状态区间）、`fold_selection_ranges`（跨行选区生成折叠的手动区间并返回光标位置）、`last_shown_position`（文档视图中最后可见行行尾），对齐 rscode `folding_controller.rs`。
 - `qraft-editor` **250 passed / 1 ignored**；fmt/clippy 通过；提交 `c4aff4ec` → merge `5298f5cb`。
+
+
+## 9. 后续补强：折叠槽修饰键点击接线（2026-12-26）
+
+- 编辑器行号槽折叠图标点击改为调用 `FoldingModel::click_fold_control`：普通点击切换当前折叠，Alt 切换同级折叠区间，Shift 递归切换内部同状态区间；未命中折叠控件时回退既有 `set_folded`。`qraft-editor-gpui` **41 passed / 1 ignored**（含并行会话新增用例），fmt 通过；提交 `fc72c79e` → merge `887175da`。
