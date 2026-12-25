@@ -3903,6 +3903,54 @@ world",
     }
 
     #[gpui::test]
+    fn find_match_multicursor_commands_add_previous_move_and_select_highlights(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui::init);
+        let window = cx.open_window(size(px(420.), px(240.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value("foo bar foo baz foo\n", window, cx);
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 1)), cx);
+                assert!(state.execute(EditorCommand::MoveSelectionToNextFindMatch, window, cx));
+                assert_eq!(
+                    state.primary_selection(),
+                    Selection {
+                        anchor: ModelPosition::new(0, 0),
+                        head: ModelPosition::new(0, 3),
+                    }
+                );
+                assert!(state.execute(EditorCommand::MoveSelectionToNextFindMatch, window, cx));
+                assert_eq!(
+                    state.primary_selection(),
+                    Selection {
+                        anchor: ModelPosition::new(0, 8),
+                        head: ModelPosition::new(0, 11),
+                    }
+                );
+                assert!(state.execute(EditorCommand::MoveSelectionToPreviousFindMatch, window, cx));
+                assert_eq!(
+                    state.primary_selection(),
+                    Selection {
+                        anchor: ModelPosition::new(0, 0),
+                        head: ModelPosition::new(0, 3),
+                    }
+                );
+                assert!(state.execute(EditorCommand::AddSelectionToPreviousFindMatch, window, cx));
+                assert_eq!(state.selections.len(), 2);
+                assert!(state.selections.contains(&Selection {
+                    anchor: ModelPosition::new(0, 16),
+                    head: ModelPosition::new(0, 19),
+                }));
+                assert!(state.execute(EditorCommand::SelectHighlights, window, cx));
+                assert_eq!(state.selections.len(), 3);
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let _ = window;
+    }
+
+    #[gpui::test]
     fn render_caches_reuse_until_version_or_cursor_changes(cx: &mut TestAppContext) {
         cx.update(gpui::init);
         let window = cx.open_window(size(px(420.), px(240.)), |window, cx| {

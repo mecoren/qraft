@@ -88,6 +88,10 @@ pub enum EditorCommand {
     ColumnSelectRight,
     SelectNextOccurrence,
     SelectAllOccurrences,
+    AddSelectionToPreviousFindMatch,
+    MoveSelectionToNextFindMatch,
+    MoveSelectionToPreviousFindMatch,
+    SelectHighlights,
     ExpandSelection,
     ShrinkSelection,
     TransformUpper,
@@ -447,8 +451,20 @@ impl CodeEditorState {
                 self.select_next_occurrence(cx);
                 true
             }
-            EditorCommand::SelectAllOccurrences => {
+            EditorCommand::SelectAllOccurrences | EditorCommand::SelectHighlights => {
                 self.select_all_occurrences(cx);
+                true
+            }
+            EditorCommand::AddSelectionToPreviousFindMatch => {
+                self.select_previous_occurrence(cx);
+                true
+            }
+            EditorCommand::MoveSelectionToNextFindMatch => {
+                self.move_selection_to_match(true, cx);
+                true
+            }
+            EditorCommand::MoveSelectionToPreviousFindMatch => {
+                self.move_selection_to_match(false, cx);
                 true
             }
             EditorCommand::ExpandSelection => {
@@ -958,6 +974,144 @@ impl CodeEditorState {
         if let Some(next) = next {
             self.selections.push(next);
             self.normalize_state_selections();
+            cx.notify();
+        }
+    }
+
+    /// `AddSelectionToPreviousFindMatch`：把上一个匹配加入多光标（反向查找并回绕）。
+    fn select_previous_occurrence(&mut self, cx: &mut Context<Self>) {
+        let Some(selection) = self.selections.last().copied() else {
+            return;
+        };
+        let query = if selection.is_empty() {
+            let word = {
+                let inner = self.model.borrow();
+                word_selection_at(inner.text.document(), selection.head)
+            };
+            let Some(word) = word else {
+                return;
+            };
+            self.selections.push(word);
+            self.normalize_state_selections();
+            cx.notify();
+            return;
+        } else {
+            self.selection_text(selection)
+        };
+        if query.is_empty() {
+            return;
+        }
+        let matches = {
+            let inner = self.model.borrow();
+            find_matches(
+                inner.text.document(),
+                &query,
+                FindOptions {
+                    case_sensitive: true,
+                    whole_word: false,
+                    regex: false,
+                },
+            )
+        };
+        let Ok(matches) = matches else {
+            return;
+        };
+        let candidates: Vec<Selection> = matches
+            .into_iter()
+            .map(|matched| Selection {
+                anchor: matched.start,
+                head: matched.end,
+            })
+            .collect();
+        let current_start = selection.start();
+        let previous = candidates
+            .iter()
+            .rev()
+            .copied()
+            .find(|candidate| {
+                candidate.end() <= current_start && !self.selections.contains(candidate)
+            })
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|candidate| !self.selections.contains(candidate))
+            });
+        if let Some(previous) = previous {
+            self.selections.push(previous);
+            self.normalize_state_selections();
+            cx.notify();
+        }
+    }
+
+    /// `MoveSelectionToNextFindMatch` / `MoveSelectionToPreviousFindMatch`：把最后（主）选区
+    /// 移到相邻匹配；空选区先展开为所在单词。找不到时保持不变。
+    fn move_selection_to_match(&mut self, next: bool, cx: &mut Context<Self>) {
+        let Some(primary) = self.selections.last().copied() else {
+            return;
+        };
+        if primary.is_empty() {
+            let word = {
+                let inner = self.model.borrow();
+                word_selection_at(inner.text.document(), primary.head)
+            };
+            if let Some(word) = word {
+                if let Some(last) = self.selections.last_mut() {
+                    *last = word;
+                }
+                self.normalize_state_selections();
+                super::input::reveal_caret(self, cx);
+                cx.notify();
+            }
+            return;
+        }
+        let query = self.selection_text(primary);
+        if query.is_empty() {
+            return;
+        }
+        let matches = {
+            let inner = self.model.borrow();
+            find_matches(
+                inner.text.document(),
+                &query,
+                FindOptions {
+                    case_sensitive: true,
+                    whole_word: false,
+                    regex: false,
+                },
+            )
+        };
+        let Ok(matches) = matches else {
+            return;
+        };
+        let candidates: Vec<Selection> = matches
+            .into_iter()
+            .map(|matched| Selection {
+                anchor: matched.start,
+                head: matched.end,
+            })
+            .collect();
+        let target = if next {
+            candidates
+                .iter()
+                .copied()
+                .find(|candidate| candidate.start() >= primary.end())
+                .or_else(|| candidates.first().copied())
+        } else {
+            candidates
+                .iter()
+                .rev()
+                .copied()
+                .find(|candidate| candidate.end() <= primary.start())
+                .or_else(|| candidates.last().copied())
+        };
+        if let Some(target) = target {
+            if let Some(last) = self.selections.last_mut() {
+                *last = target;
+            }
+            self.normalize_state_selections();
+            super::input::reveal_caret(self, cx);
             cx.notify();
         }
     }
