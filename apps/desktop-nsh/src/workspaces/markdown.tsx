@@ -38,7 +38,7 @@ import {
   saveMarkdownImageFile,
 } from "../markdown-assets";
 import { toast, toastError } from "../state";
-import { Btn, Icon, SmallField, Segmented } from "../ui";
+import { Btn, Icon, SearchAnchor, SmallField, Segmented } from "../ui";
 import {
   ActionButton,
   CloseConfirmBar,
@@ -1386,7 +1386,12 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
             }}
             class="min-w-0 min-h-0 flex-col"
           >
-            <OutlinePanel doc={doc} />
+            <SearchAnchor
+              anchor="markdown_editor:outline"
+              class="flex-1 min-h-0 min-w-0 flex-col"
+            >
+              <OutlinePanel doc={doc} />
+            </SearchAnchor>
           </ResizablePanel>
           <ResizablePanel class="min-w-0 min-h-0 flex-col">
             <ResizablePanelGroup
@@ -1400,6 +1405,10 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
                 visible={state().mode !== "preview" && state().mode !== "wysiwyg"}
                 class="min-w-0 min-h-0 flex-col border-r border-border"
               >
+                <SearchAnchor
+                  anchor="markdown_editor:source"
+                  class="flex-1 min-h-0 min-w-0 flex-col"
+                >
                 <PanelHeader title={t("Markdown 源码")}>
                   <Btn
                     variant="action"
@@ -1512,18 +1521,29 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
                     class="flex-1 w-full h-full"
                   />
                 </View>
+                </SearchAnchor>
               </ResizablePanel>
               <ResizablePanel
                 visible={state().mode !== "source" && state().mode !== "wysiwyg"}
                 class="min-w-0 min-h-0 flex-col"
               >
-                <PreviewPanel doc={doc} />
+                <SearchAnchor
+                  anchor="markdown_editor:preview"
+                  class="flex-1 min-h-0 min-w-0 flex-col"
+                >
+                  <PreviewPanel doc={doc} />
+                </SearchAnchor>
               </ResizablePanel>
               <ResizablePanel
                 visible={state().mode === "wysiwyg"}
                 class="min-w-0 min-h-0 flex-col"
               >
-                <WysiwygPanel doc={doc} />
+                <SearchAnchor
+                  anchor="markdown_editor:wysiwyg"
+                  class="flex-1 min-h-0 min-w-0 flex-col"
+                >
+                  <WysiwygPanel doc={doc} />
+                </SearchAnchor>
               </ResizablePanel>
             </ResizablePanelGroup>
           </ResizablePanel>

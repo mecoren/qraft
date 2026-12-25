@@ -18,7 +18,7 @@ import type {
 } from "../api";
 import { pick, t } from "../i18n";
 import { toast, toastError } from "../state";
-import { Btn, Icon, SmallField } from "../ui";
+import { Btn, Icon, SearchAnchor, SmallField } from "../ui";
 import {
   ActionButton,
   CloseConfirmBar,
@@ -650,11 +650,21 @@ function OfficeBody(props: { tabId: number }) {
             </If>
           }
         >
-          <OfficeWorkbookView tabId={props.tabId} />
+          <SearchAnchor
+            anchor="office_editor:sheet"
+            class="flex-1 min-h-0 w-full flex-col"
+          >
+            <OfficeWorkbookView tabId={props.tabId} />
+          </SearchAnchor>
         </If>
       }
     >
-      <OfficeWordView tabId={props.tabId} />
+      <SearchAnchor
+        anchor="office_editor:word"
+        class="flex-1 min-h-0 w-full flex-col"
+      >
+        <OfficeWordView tabId={props.tabId} />
+      </SearchAnchor>
     </If>
   );
 }
