@@ -1797,6 +1797,31 @@ async function copyActiveEditor(): Promise<void> {
   }
 }
 
+/** 编辑器内 Markdown 预览源：去 front matter、Mermaid 转图、mdasset 资产解析。 */
+function editorMarkdownPreviewSource(content: string): string {
+  markdownAssetVersion();
+  const body = parseFrontMatter(content).body;
+  return resolveMarkdownAssetsSync(preprocessMermaid(body, colorScheme() === "dark"));
+}
+
+/** 复制编辑器当前 Markdown 预览对应的 HTML 文档。 */
+async function copyActiveMarkdownHtml(): Promise<void> {
+  const state = editorState();
+  const doc = state.docs.find((item) => item.id === state.active);
+  if (!doc) return;
+  try {
+    const source = editorMarkdownPreviewSource(doc.content);
+    const html = await api.request<string>("markdown.html", {
+      title: "Qraft Markdown",
+      source,
+    });
+    await Clipboard.writeText(html);
+    toast("success", t("已复制"));
+  } catch (error) {
+    toastError(error);
+  }
+}
+
 /* ------------------------------- 本地历史 / 标签对比 ------------------------------- */
 
 interface FileSnapshotMeta {
@@ -2405,11 +2430,7 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
     return current.docs.find((doc) => doc.id === current.active) ?? untitledDoc(current.active);
   };
   const isMarkdownDoc = () => activeDoc().language === "markdown" && !activeDoc().largeFile;
-  const markdownPreviewSource = () => {
-    markdownAssetVersion();
-    const body = parseFrontMatter(activeDoc().content).body;
-    return resolveMarkdownAssetsSync(preprocessMermaid(body, colorScheme() === "dark"));
-  };
+  const markdownPreviewSource = () => editorMarkdownPreviewSource(activeDoc().content);
   const languageSymbols = () => {
     const doc = activeDoc();
     return doc.largeFile ? [] : cachedLanguageAnalysis(doc.content, doc.language).symbols;
@@ -2884,6 +2905,12 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                       <Text class="flex-1 min-w-0 text-[12px] font-medium text-foreground truncate">
                         {pick("Markdown 预览", "Markdown preview")}
                       </Text>
+                      <ActionButton
+                        label={pick("复制 HTML", "Copy HTML")}
+                        icon="copy"
+                        onPress={() => void copyActiveMarkdownHtml()}
+                        testID="editor-md-preview-copy"
+                      />
                       <ActionButton
                         label={t("关闭")}
                         onPress={() => mdPreview.set(false)}
