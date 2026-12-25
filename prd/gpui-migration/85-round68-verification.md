@@ -79,3 +79,9 @@
 
 - 新增 `markers.rs`（`Marker`/`MarkerStatistics`、严重级别与 tag 常量、`Marker::new` 位置修正、`to_data` 往返）与 `marker_decorations.rs`（`MarkerDecoration`、`update_markers` 按 `Arc` 身份增量更新、`track_markers` 按 `NeverGrowsWhenTypingAtEdges` 跟踪、`decoration_range` 的 hint/空范围扩词/整行/UTF-16 校验、`validate`），与 rscode `markers.rs` / `editor/marker_decorations.rs` 对齐。
 - `qraft-editor` **247 passed / 1 ignored**；fmt/clippy 通过；`main` 已合并（提交 `bb7aeee5` → merge `23bc7437`）。GPUI 视图渲染路径暂未接线（留待并行 UI 批次）。
+
+
+## 8. 后续补强：折叠控件点击与选区折叠模型（2026-12-26）
+
+- `FoldingModel` 新增 `click_fold_control`（折叠图标 / 折叠行尾点击；`surrounding` Alt 切换同级区间、`recursive` Shift 递归切换内部同状态区间）、`fold_selection_ranges`（跨行选区生成折叠的手动区间并返回光标位置）、`last_shown_position`（文档视图中最后可见行行尾），对齐 rscode `folding_controller.rs`。
+- `qraft-editor` **250 passed / 1 ignored**；fmt/clippy 通过；提交 `c4aff4ec` → merge `5298f5cb`。
