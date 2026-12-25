@@ -9,7 +9,69 @@ use gpui::{
     Point, Styled, div, px,
 };
 
-use super::CodeEditorState;
+use super::{CodeEditorState, DiagnosticSeverity};
+
+/// minimap 采样行（按文档版本缓存，避免每帧逐行拷贝文本）。
+pub(crate) struct MinimapRow {
+    pub(crate) row: usize,
+    pub(crate) indent: usize,
+    pub(crate) chars: usize,
+    /// 0 普通、1 注释、2 字符串、3 关键字。
+    pub(crate) kind: u8,
+}
+
+fn minimap_row_indent(text: &str) -> usize {
+    text.chars()
+        .take_while(|ch| *ch == ' ' || *ch == '\t')
+        .map(|ch| if ch == '\t' { 4 } else { 1 })
+        .sum()
+}
+
+fn minimap_row_kind(trimmed: &str) -> u8 {
+    if trimmed.starts_with("//")
+        || trimmed.starts_with('#')
+        || trimmed.starts_with("/*")
+        || trimmed.starts_with('*')
+    {
+        return 1;
+    }
+    if trimmed.starts_with('"') || trimmed.starts_with('\'') || trimmed.starts_with('`') {
+        return 2;
+    }
+    let first_word = trimmed
+        .split(|ch: char| !ch.is_alphanumeric() && ch != '_')
+        .next()
+        .unwrap_or_default();
+    if matches!(
+        first_word,
+        "fn" | "let"
+            | "pub"
+            | "struct"
+            | "enum"
+            | "impl"
+            | "use"
+            | "mod"
+            | "const"
+            | "static"
+            | "if"
+            | "else"
+            | "for"
+            | "while"
+            | "match"
+            | "return"
+            | "class"
+            | "def"
+            | "import"
+            | "function"
+            | "var"
+            | "async"
+            | "await"
+    ) {
+        3
+    } else {
+        0
+    }
+}
 
 pub(crate) fn render_sticky_scroll(
     state_entity: &Entity<CodeEditorState>,
@@ -23,17 +85,54 @@ pub(crate) fn render_sticky_scroll(
     let (headers, font_size) = {
         let state = state_entity.read(cx);
         let model = state.model.borrow();
-        let lines = model.text.document().lines();
-        let header_lines = qraft_editor::sticky_scope_headers(lines, top_model_line, 3);
+        let document = model.text.document();
+        let lines = document.lines();
         let tab_size = model.tab_size;
-        let texts: Vec<String> = header_lines
-            .into_iter()
-            .filter_map(|line| {
-                lines
-                    .get(line)
-                    .map(|text| qraft_editor::expand_tabs(text.trim_end(), tab_size))
-            })
+        let section_headers = state.section_headers();
+        let ranges: Vec<(usize, usize)> = state
+            .folding
+            .regions
+            .ranges()
+            .iter()
+            .map(|range| (range.start, range.end))
             .collect();
+        let scoped = qraft_editor::enclosing_section_headers(
+            &section_headers,
+            |header| {
+                ranges
+                    .iter()
+                    .filter(|(start, _)| *start == header.start.line)
+                    .map(|(_, end)| *end)
+                    .max()
+                    .unwrap_or(header.end.line)
+            },
+            top_model_line,
+            3,
+        );
+        let texts: Vec<String> = if scoped.is_empty() {
+            qraft_editor::sticky_scope_headers(lines, top_model_line, 3)
+                .into_iter()
+                .filter_map(|line| {
+                    lines
+                        .get(line)
+                        .map(|text| qraft_editor::expand_tabs(text.trim_end(), tab_size))
+                })
+                .collect()
+        } else {
+            scoped
+                .into_iter()
+                .map(|header| {
+                    let text = if header.text.is_empty() {
+                        lines
+                            .get(header.start.line)
+                            .map_or(String::new(), |line| line.trim_end().to_string())
+                    } else {
+                        header.text
+                    };
+                    qraft_editor::expand_tabs(&text, tab_size)
+                })
+                .collect()
+        };
         (texts, f32::from(line_height) / 1.5)
     };
     if headers.is_empty() {
@@ -422,50 +521,78 @@ pub(crate) fn render_minimap(
                         return;
                     }
                     let rows = ((height / 3.0).floor() as usize).max(1);
-                    let (sampled, view_lines, scroll_top, frame, total_lines) = {
+                    let (view_lines, scroll_top, frame, total_lines, version) = {
                         let inner = state.model.borrow();
-                        let line_count = inner.text.document().line_count();
                         (
-                            qraft_editor::minimap::sample_lines(line_count, rows),
                             state.folding.view_line_count().max(1),
                             f32::from(state.scroll_top),
                             state.frame,
-                            line_count as f32,
+                            inner.text.document().line_count() as f32,
+                            inner.text.version(),
                         )
                     };
+                    {
+                        let mut cache = state.minimap_cache.borrow_mut();
+                        let stale = !matches!(
+                            &*cache,
+                            Some((cached_version, cached_rows, _))
+                                if *cached_version == version && *cached_rows == rows
+                        );
+                        if stale {
+                            let inner = state.model.borrow();
+                            let document = inner.text.document();
+                            let sampled =
+                                qraft_editor::minimap::sample_lines(document.line_count(), rows);
+                            let data = sampled
+                                .into_iter()
+                                .enumerate()
+                                .filter_map(|(row, line)| {
+                                    let text = document.line(line);
+                                    let trimmed = text.trim_start();
+                                    if trimmed.is_empty() {
+                                        return None;
+                                    }
+                                    let indent = minimap_row_indent(text);
+                                    Some(MinimapRow {
+                                        row,
+                                        indent,
+                                        chars: text.chars().count().saturating_sub(indent),
+                                        kind: minimap_row_kind(trimmed),
+                                    })
+                                })
+                                .collect();
+                            *cache = Some((version, rows, data));
+                        }
+                    }
                     let bar_color = cx.theme().muted_foreground.opacity(0.38);
-                    let comment_color = cx.theme().muted_foreground.opacity(0.20);
+                    let comment_color = cx.theme().muted_foreground.opacity(0.22);
+                    let string_color = cx.theme().warning.opacity(0.42);
+                    let keyword_color = cx.theme().primary.opacity(0.55);
                     let max_bar_width = (width - 10.0).max(2.0);
                     let row_height = (height / rows as f32).max(1.0);
-                    for (row, line) in sampled.into_iter().enumerate() {
-                        let text = {
-                            let inner = state.model.borrow();
-                            inner.text.document().line(line).to_string()
-                        };
-                        let trimmed = text.trim();
-                        if trimmed.is_empty() {
-                            continue;
+                    {
+                        let cache = state.minimap_cache.borrow();
+                        if let Some((_, _, data)) = &*cache {
+                            for entry in data {
+                                let x = (6.0 + entry.indent as f32 * 1.1).min(width - 2.0);
+                                let bar_width = ((entry.chars as f32 / 80.0) * max_bar_width)
+                                    .clamp(1.5, max_bar_width)
+                                    .min(width - x);
+                                let y = bounds.top()
+                                    + px((entry.row as f32 * row_height).min(height - 1.0));
+                                let color = match entry.kind {
+                                    1 => comment_color,
+                                    2 => string_color,
+                                    3 => keyword_color,
+                                    _ => bar_color,
+                                };
+                                let rect = Bounds::new(
+                                    Point::new(bounds.left() + px(x), y),
+                                    gpui::size(px(bar_width), px(1.5)),
+                                );
+                                window.paint_quad(gpui::fill(rect, color));
+                            }
                         }
-                        let indent = text
-                            .chars()
-                            .take_while(|ch| *ch == ' ' || *ch == '\t')
-                            .count();
-                        let chars = text.chars().count().saturating_sub(indent);
-                        let x = (6.0 + indent as f32 * 1.1).min(width - 2.0);
-                        let bar_width = ((chars as f32 / 80.0) * max_bar_width)
-                            .clamp(1.5, max_bar_width)
-                            .min(width - x);
-                        let y = bounds.top() + px((row as f32 * row_height).min(height - 1.0));
-                        let color = if trimmed.starts_with("//") || trimmed.starts_with('#') {
-                            comment_color
-                        } else {
-                            bar_color
-                        };
-                        let rect = Bounds::new(
-                            Point::new(bounds.left() + px(x), y),
-                            gpui::size(px(bar_width), px(1.5)),
-                        );
-                        window.paint_quad(gpui::fill(rect, color));
                     }
                     let line_height = f32::from(frame.line_height).max(1.0);
                     let viewport_height = f32::from(frame.viewport.height).max(1.0);
@@ -482,8 +609,53 @@ pub(crate) fn render_minimap(
                             px((window_rect.height * height).max(8.0)),
                         ),
                     );
-                    window.paint_quad(gpui::fill(rect, cx.theme().primary.opacity(0.16)));
+                    window.paint_quad(gpui::fill(rect, cx.theme().primary.opacity(0.14)));
+                    let border = cx.theme().primary.opacity(0.55);
+                    let edge = px(1.0);
+                    window.paint_quad(gpui::fill(
+                        Bounds::new(rect.origin, gpui::size(rect.size.width, edge)),
+                        border,
+                    ));
+                    window.paint_quad(gpui::fill(
+                        Bounds::new(
+                            Point::new(rect.origin.x, rect.origin.y + rect.size.height - edge),
+                            gpui::size(rect.size.width, edge),
+                        ),
+                        border,
+                    ));
+                    window.paint_quad(gpui::fill(
+                        Bounds::new(rect.origin, gpui::size(edge, rect.size.height)),
+                        border,
+                    ));
+                    window.paint_quad(gpui::fill(
+                        Bounds::new(
+                            Point::new(rect.origin.x + rect.size.width - edge, rect.origin.y),
+                            gpui::size(edge, rect.size.height),
+                        ),
+                        border,
+                    ));
                     let total_lines = total_lines.max(1.0);
+                    if !state.diagnostics.is_empty() {
+                        let inner = state.model.borrow();
+                        let document = inner.text.document();
+                        let eol = inner.text.eol();
+                        for diagnostic in &state.diagnostics {
+                            let start = document
+                                .byte_offset_to_position_with_eol(diagnostic.range.start, eol);
+                            let y = bounds.top() + px(start.line as f32 / total_lines * height);
+                            let color = match diagnostic.severity {
+                                DiagnosticSeverity::Error => cx.theme().danger,
+                                DiagnosticSeverity::Warning => cx.theme().warning,
+                                DiagnosticSeverity::Information => cx.theme().primary,
+                                DiagnosticSeverity::Hint => cx.theme().muted_foreground,
+                            };
+                            let mark = Bounds::new(
+                                Point::new(bounds.left() + px(1.0), y),
+                                gpui::size(px(3.0), px(2.0)),
+                            );
+                            window.paint_quad(gpui::fill(mark, color));
+                        }
+                    }
                     for selection in &state.selections {
                         if selection.is_empty() {
                             continue;
@@ -525,4 +697,19 @@ pub(crate) fn render_minimap(
             .inset_0(),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minimap_rows_classify_comments_strings_and_keywords() {
+        assert_eq!(minimap_row_kind("// note"), 1);
+        assert_eq!(minimap_row_kind("\"text\""), 2);
+        assert_eq!(minimap_row_kind("fn main() {"), 3);
+        assert_eq!(minimap_row_kind("value + 1"), 0);
+        assert_eq!(minimap_row_indent("    x"), 4);
+        assert_eq!(minimap_row_indent("\tx"), 4);
+    }
 }

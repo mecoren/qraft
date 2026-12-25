@@ -54,6 +54,7 @@ pub enum EditorCommand {
     ToggleMultiCursorModifier,
     ToggleMinimap,
     ToggleRenderWhitespace,
+    ToggleRenderControlCharacter,
     JumpToBracket,
     SelectToBracket,
     SelectInsideBrackets,
@@ -70,6 +71,13 @@ pub enum EditorCommand {
     AddCursorBelow,
     AddCursorToTop,
     AddCursorToBottom,
+    InsertCursorAtEndOfEachLineSelected,
+    CursorPageUp,
+    CursorPageDown,
+    CursorPageUpSelect,
+    CursorPageDownSelect,
+    CursorColumnSelectPageUp,
+    CursorColumnSelectPageDown,
     FocusNextCursor,
     FocusPreviousCursor,
     RemoveSecondaryCursors,
@@ -92,6 +100,13 @@ pub enum EditorCommand {
     FoldAll,
     UnfoldAll,
     ToggleFold,
+    FoldRecursively,
+    UnfoldRecursively,
+    ToggleFoldRecursively,
+    GoToParentFold,
+    GoToPreviousFold,
+    GoToNextFold,
+    RemoveManualFoldingRanges,
     ToggleWordWrap,
     Find,
     Replace,
@@ -152,6 +167,12 @@ pub fn command_for_keystroke(keystroke: &Keystroke) -> Option<EditorCommand> {
         ("arrowdown" | "down", false, true, true) => Some(EditorCommand::CopyLinesDown),
         ("arrowup" | "up", true, false, true) => Some(EditorCommand::AddCursorAbove),
         ("arrowdown" | "down", true, false, true) => Some(EditorCommand::AddCursorBelow),
+        ("pageup", false, false, false) => Some(EditorCommand::CursorPageUp),
+        ("pagedown", false, false, false) => Some(EditorCommand::CursorPageDown),
+        ("pageup", false, true, false) => Some(EditorCommand::CursorPageUpSelect),
+        ("pagedown", false, true, false) => Some(EditorCommand::CursorPageDownSelect),
+        ("pageup", _, true, true) => Some(EditorCommand::CursorColumnSelectPageUp),
+        ("pagedown", _, true, true) => Some(EditorCommand::CursorColumnSelectPageDown),
         ("arrowright" | "right", false, true, true) => Some(EditorCommand::ExpandSelection),
         ("arrowleft" | "left", false, true, true) => Some(EditorCommand::ShrinkSelection),
         ("=" | "+", true, false, false) => Some(EditorCommand::ZoomIn),
@@ -272,6 +293,11 @@ impl CodeEditorState {
                 self.set_whitespace_mode(next, cx);
                 true
             }
+            EditorCommand::ToggleRenderControlCharacter => {
+                let next = !self.render_control_characters;
+                self.set_render_control_characters(next, cx);
+                true
+            }
             EditorCommand::JumpToBracket => {
                 self.cursor_model_op(cx, |model| {
                     model.jump_to_bracket();
@@ -350,6 +376,18 @@ impl CodeEditorState {
                 });
                 true
             }
+            EditorCommand::InsertCursorAtEndOfEachLineSelected => {
+                self.cursor_model_op(cx, |model| {
+                    model.insert_cursors_at_line_ends();
+                });
+                true
+            }
+            EditorCommand::CursorPageUp => self.move_selection_page(false, false, cx),
+            EditorCommand::CursorPageDown => self.move_selection_page(true, false, cx),
+            EditorCommand::CursorPageUpSelect => self.move_selection_page(false, true, cx),
+            EditorCommand::CursorPageDownSelect => self.move_selection_page(true, true, cx),
+            EditorCommand::CursorColumnSelectPageUp => self.column_select_page(false, cx),
+            EditorCommand::CursorColumnSelectPageDown => self.column_select_page(true, cx),
             EditorCommand::FocusNextCursor => {
                 self.cursor_model_op(cx, |model| {
                     model.focus_next_cursor(true);
@@ -447,6 +485,24 @@ impl CodeEditorState {
                 self.toggle_fold_at_cursor(cx);
                 true
             }
+            EditorCommand::FoldRecursively
+            | EditorCommand::UnfoldRecursively
+            | EditorCommand::ToggleFoldRecursively => self.fold_recursively(command, cx),
+            EditorCommand::GoToParentFold => {
+                self.goto_fold_line(qraft_editor::parent_fold_line, cx)
+            }
+            EditorCommand::GoToPreviousFold => {
+                self.goto_fold_line(qraft_editor::previous_fold_line, cx)
+            }
+            EditorCommand::GoToNextFold => self.goto_fold_line(qraft_editor::next_fold_line, cx),
+            EditorCommand::RemoveManualFoldingRanges => {
+                let selections = self.selections.clone();
+                self.folding.remove_manual_ranges(&selections);
+                self.clamp_selections();
+                self.clamp_scroll();
+                cx.notify();
+                true
+            }
             EditorCommand::ToggleWordWrap => {
                 let wrap = !self.soft_wrap;
                 self.set_soft_wrap(wrap, window, cx);
@@ -507,6 +563,74 @@ impl CodeEditorState {
         cx: &mut Context<Self>,
     ) -> bool {
         self.model_op(cx, op)
+    }
+
+    fn page_lines(&self) -> usize {
+        let line_height = f32::from(self.frame.line_height).max(1.0);
+        let rows = (f32::from(self.frame.viewport.height) / line_height).floor() as usize;
+        rows.saturating_sub(1).max(1)
+    }
+
+    fn move_selection_page(&mut self, down: bool, select: bool, cx: &mut Context<Self>) -> bool {
+        let page = self.page_lines();
+        self.cursor_model_op(cx, |model| model.move_vertically(down, select, page));
+        true
+    }
+
+    fn column_select_page(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
+        let page = self.page_lines();
+        self.cursor_model_op(cx, |model| {
+            model.column_select_vertically(down, page);
+        });
+        true
+    }
+
+    fn fold_recursively(&mut self, command: EditorCommand, cx: &mut Context<Self>) -> bool {
+        let line = self.primary_selection().head.line;
+        let Some(index) = self
+            .folding
+            .fold_starting_at(line)
+            .or_else(|| self.folding.regions.find_range(line))
+        else {
+            return false;
+        };
+        let target = self.folding.regions.get(index).clone();
+        let collapse = match command {
+            EditorCommand::FoldRecursively => true,
+            EditorCommand::UnfoldRecursively => false,
+            _ => !target.collapsed,
+        };
+        let candidates: Vec<usize> = self
+            .folding
+            .regions
+            .ranges()
+            .iter()
+            .enumerate()
+            .filter(|(_, range)| range.start >= target.start && range.end <= target.end)
+            .map(|(candidate, _)| candidate)
+            .collect();
+        for candidate in candidates {
+            self.folding.set_collapsed(candidate, collapse);
+        }
+        self.clamp_selections();
+        self.clamp_scroll();
+        cx.notify();
+        true
+    }
+
+    fn goto_fold_line(
+        &mut self,
+        step: fn(usize, &qraft_editor::FoldingModel) -> Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let line = self.primary_selection().head.line;
+        let Some(target) = step(line, &self.folding) else {
+            return false;
+        };
+        self.cursor_model_op(cx, |model| {
+            model.move_to(ModelPosition::new(target, 0), false);
+        });
+        true
     }
 
     fn copy_selections(&mut self, cx: &mut Context<Self>) {
@@ -839,6 +963,21 @@ mod tests {
         assert_eq!(
             command_for_keystroke(&zoom_reset),
             Some(EditorCommand::ResetZoom)
+        );
+        let page_down = Keystroke::parse("pagedown").unwrap();
+        assert_eq!(
+            command_for_keystroke(&page_down),
+            Some(EditorCommand::CursorPageDown)
+        );
+        let page_up_select = Keystroke::parse("shift-pageup").unwrap();
+        assert_eq!(
+            command_for_keystroke(&page_up_select),
+            Some(EditorCommand::CursorPageUpSelect)
+        );
+        let column_page = Keystroke::parse("shift-alt-pagedown").unwrap();
+        assert_eq!(
+            command_for_keystroke(&column_page),
+            Some(EditorCommand::CursorColumnSelectPageDown)
         );
     }
 }

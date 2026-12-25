@@ -313,6 +313,29 @@ pub fn moved_section_headers(
     Some(headers)
 }
 
+/// 包住 `top_line` 的区块标题（按起始行升序，最多 `max_count` 个），供吸顶滚动显示。
+#[must_use]
+pub fn enclosing_section_headers(
+    headers: &[SectionHeader],
+    scope_end: impl Fn(&SectionHeader) -> usize,
+    top_line: usize,
+    max_count: usize,
+) -> Vec<SectionHeader> {
+    if max_count == 0 {
+        return Vec::new();
+    }
+    let mut scopes: Vec<SectionHeader> = headers
+        .iter()
+        .filter(|header| header.start.line < top_line && top_line <= scope_end(header))
+        .cloned()
+        .collect();
+    scopes.sort_by_key(|header| header.start.line);
+    if scopes.len() > max_count {
+        scopes.drain(0..scopes.len() - max_count);
+    }
+    scopes
+}
+
 /// minimap.ts `_fitSectionHeader`：超宽标签保留首尾，中间替换为省略号。
 #[must_use]
 pub fn fit_section_header(text: &str, max_width: f64, measure: impl Fn(&str) -> f64) -> String {
@@ -372,6 +395,44 @@ mod tests {
 
     const BANNER: &str = r"^// =+\n^// (?<label>[^\n]+?)\n^// =+$";
     const DASHED_BANNER: &str = r"^// [-=]+\n^// (?<label>[^\n]+?)\n^// [-=]+$";
+
+    #[test]
+    fn enclosing_headers_follow_the_scrolled_line_and_cap_to_the_innermost() {
+        let model = lines(&[
+            "// #region Outer",
+            "fn outer() {",
+            "    // #region Inner",
+            "    let x = 1;",
+            "    // #endregion",
+            "}",
+            "// #endregion",
+        ]);
+        let markers = RegionMarkers::new(r"^\s*//\s*#?region\b", "").expect("valid marker");
+        let headers = find_section_headers(
+            &model,
+            &FindOptions {
+                region_start: Some(&markers),
+                mark_regex: None,
+                block_comment: None,
+            },
+        );
+        let scope_end = |header: &SectionHeader| match header.text.as_str() {
+            "Outer" => 6,
+            "Inner" => 4,
+            _ => header.end.line,
+        };
+        assert_eq!(
+            enclosing_section_headers(&headers, scope_end, 0, 3).len(),
+            0
+        );
+        let inside = enclosing_section_headers(&headers, scope_end, 3, 3);
+        assert_eq!(
+            inside.iter().map(|h| h.text.as_str()).collect::<Vec<_>>(),
+            ["Outer", "Inner"]
+        );
+        let innermost = enclosing_section_headers(&headers, scope_end, 3, 1);
+        assert_eq!(innermost[0].text, "Inner");
+    }
 
     #[test]
     fn a_wide_label_keeps_its_ends_around_an_ellipsis_split_after_no_whitespace() {
