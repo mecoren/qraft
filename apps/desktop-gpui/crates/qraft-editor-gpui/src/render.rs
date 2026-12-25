@@ -1019,8 +1019,8 @@ impl RowGeometry {
     }
 }
 
-fn row_geometry(row: &WrapRow, raw_line: String, tab_size: usize) -> RowGeometry {
-    let raw_line = SharedString::from(raw_line);
+fn row_geometry(row: &WrapRow, raw_line: impl Into<SharedString>, tab_size: usize) -> RowGeometry {
+    let raw_line: SharedString = raw_line.into();
     let line_len = raw_line.chars().count();
     let seg_start = row.start_col.min(line_len);
     let seg_end = row.end_col.min(line_len).max(seg_start);
@@ -1085,7 +1085,7 @@ fn render_row(
     let state = state_entity.read(cx);
     let model = state.model.clone();
     let model_line = row.model_line;
-    let raw_model_line = model.line(model_line);
+    let raw_model_line = state.model.line_shared(model_line);
     let raw_len = raw_model_line.chars().count();
     let injected_set = state
         .injected_by_line
@@ -1093,7 +1093,7 @@ fn render_row(
         .filter(|set| !set.is_empty())
         .cloned();
     let (geometry, injected) = if let Some(set) = injected_set {
-        let display = set.display_text(&raw_model_line);
+        let display = set.display_text(raw_model_line.as_ref());
         let expanded = expand_tabs(&display, tab_size);
         let display_len = display.chars().count();
         let geometry = RowGeometry {

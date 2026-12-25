@@ -4,6 +4,7 @@
 //! 视图共享：文本与撤销栈只有一份，每个视图只维护自己的选区、滚动与装饰。
 
 use std::cell::{Ref, RefCell, RefMut};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -40,6 +41,9 @@ pub(crate) struct EditorModelInner {
     pub(crate) tab_size: usize,
     pub(crate) hard_tabs: bool,
     pub(crate) views: Vec<WeakEntity<CodeEditorState>>,
+    /// 按版本缓存的模型行文本，渲染热路径避免逐帧复制整行。
+    pub(crate) line_cache: HashMap<usize, SharedString>,
+    pub(crate) line_cache_version: u32,
 }
 
 /// 可由多个编辑器视图共享的文档模型句柄。
@@ -81,6 +85,8 @@ impl EditorModel {
                 tab_size: 4,
                 hard_tabs: false,
                 views: Vec::new(),
+                line_cache: HashMap::new(),
+                line_cache_version: 0,
             })),
         }
     }
@@ -133,6 +139,23 @@ impl EditorModel {
     #[must_use]
     pub fn line(&self, line: usize) -> String {
         self.borrow().text.document().line(line).to_string()
+    }
+
+    /// 按文档版本缓存的行文本 `SharedString`；编辑（版本变化）后清空缓存。
+    #[must_use]
+    pub fn line_shared(&self, line: usize) -> SharedString {
+        let mut inner = self.borrow_mut();
+        let version = inner.text.version();
+        if inner.line_cache_version != version {
+            inner.line_cache.clear();
+            inner.line_cache_version = version;
+        }
+        if let Some(cached) = inner.line_cache.get(&line) {
+            return cached.clone();
+        }
+        let text: SharedString = inner.text.document().line(line).to_owned().into();
+        inner.line_cache.insert(line, text.clone());
+        text
     }
 
     #[must_use]
@@ -317,6 +340,18 @@ impl EditorModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_shared_caches_rows_per_version() {
+        let model = EditorModel::new("alpha\nbeta", "text");
+        assert_eq!(model.line_shared(1).as_ref(), "beta");
+        assert_eq!(model.borrow().line_cache.len(), 1);
+        assert_eq!(model.line_shared(1).as_ref(), "beta");
+        assert_eq!(model.borrow().line_cache.len(), 1);
+        model.replace_all_text("gamma\ndelta");
+        assert_eq!(model.line_shared(1).as_ref(), "delta");
+        assert_eq!(model.borrow().line_cache.len(), 1);
+    }
 
     #[test]
     fn expands_tabs_and_maps_columns() {
