@@ -90,3 +90,9 @@
 ## 9. 后续补强：折叠槽修饰键点击接线（2026-12-26）
 
 - 编辑器行号槽折叠图标点击改为调用 `FoldingModel::click_fold_control`：普通点击切换当前折叠，Alt 切换同级折叠区间，Shift 递归切换内部同状态区间；未命中折叠控件时回退既有 `set_folded`。`qraft-editor-gpui` **41 passed / 1 ignored**（含并行会话新增用例），fmt 通过；提交 `fc72c79e` → merge `887175da`。
+
+
+## 10. 后续补强：诊断行标记与行号槽指示（2026-12-26）
+
+- 渲染层新增 `diagnostic_line_severities`（把诊断的字节范围换算为逐行最严重级别，跨行展开上限 500 行），行号槽按级别显示 4px 色点（error/warning/info/hint）；`render_row` 对诊断覆盖行绘制 8% 透明度整行弱背景，保留既有行内下划线。
+- `qraft-editor-gpui` **42 passed / 1 ignored**；clippy/fmt 通过；提交 `4f67d296` → merge `7454aedd`。
