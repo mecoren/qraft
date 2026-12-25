@@ -1372,6 +1372,28 @@ test("text compare uses DiffView with layout and hunk controls", async () => {
   await app.waitFor("id:compare-diffview");
 });
 
+test("text compare ignore-case fallback supports block actions and folding", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await openPaletteTool(app, "文本比较", "text_compare");
+  await app.waitFor("id:compare-input-left");
+  await app.type("id:compare-input-left", "Alpha\nkeep\nbeta");
+  await app.type("id:compare-input-right", "alpha\nkeep\ngamma");
+  await app.press("id:compare-opt-case");
+  await app.waitFor("id:compare-rows");
+  await app.waitUntil(() => app.texts("id:compare-rows").some((text) => text.includes("keep")));
+  await app.press("id:compare-fold");
+  await app.waitUntil(() => !app.texts("id:compare-rows").some((text) => text.includes("keep")));
+  await app.press("id:compare-fold");
+  await app.waitFor("id:compare-use-left-0");
+  await app.press("id:compare-use-left-0");
+  await app.waitUntil(() => (app.value("id:compare-input-right") ?? "").includes("beta"));
+  await app.clear("id:compare-input-right");
+  await app.type("id:compare-input-right", "alpha\nkeep\nomega");
+  await app.waitFor("id:compare-use-right-0");
+  await app.press("id:compare-use-right-0");
+  await app.waitUntil(() => (app.value("id:compare-input-left") ?? "").includes("omega"));
+});
+
 test("markdown wysiwyg mode edits rich text and syncs markdown", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await openPaletteTool(app, "markdown", "markdown_editor");
