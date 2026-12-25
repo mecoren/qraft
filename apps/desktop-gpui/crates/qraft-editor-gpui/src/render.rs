@@ -153,25 +153,13 @@ pub(crate) fn render_editor(
                 .collect()
         }
     };
-    let bracket_pair = {
+    let (bracket_pair, active_indent, indent_size) = {
         let state = state_entity.read(cx);
-        let head = state.primary_selection().head;
-        let inner = state.model.borrow();
-        let document = inner.text.document();
-        qraft_editor::matching_bracket(document, head, &document.language.bracket_pairs)
-    };
-    let active_indent = {
-        let state = state_entity.read(cx);
-        let model = state.model.borrow();
-        let document = model.text.document();
-        let indentation = document.indentation;
-        let levels = qraft_editor::indent_guides(
-            document.lines(),
-            indentation.tab_size,
-            indentation.indent_size(),
-            false,
-        );
-        qraft_editor::active_indent_guide(&levels, state.primary_selection().head.line)
+        let bracket_pair = state.bracket_match();
+        let (levels, indent_size) = state.indent_levels();
+        let active_indent =
+            qraft_editor::active_indent_guide(&levels, state.primary_selection().head.line);
+        (bracket_pair, active_indent, indent_size)
     };
     let overlays = prepare_overlays(&state_entity, cx, &row_specs, &theme);
     let no_prepared: &[PreparedRange] = &[];
@@ -198,6 +186,7 @@ pub(crate) fn render_editor(
             indent_guides,
             bracket_pair,
             active_indent.clone(),
+            indent_size,
             RowOverlaysRef {
                 decorations: overlays
                     .decorations
@@ -963,6 +952,7 @@ fn render_row(
     indent_guides: bool,
     bracket_pair: Option<qraft_editor::BracketMatch>,
     active_indent: (std::ops::RangeInclusive<usize>, usize),
+    indent_size: usize,
     overlays: RowOverlaysRef<'_>,
     focused: bool,
 ) -> AnyElement {
@@ -1437,7 +1427,7 @@ fn render_row(
 
     // 缩进参考线。
     if indent_guides {
-        let indent_size = model.borrow().text.indentation().indent_size().max(1);
+        let indent_size = indent_size.max(1);
         let leading = raw_line
             .chars()
             .take_while(|ch| *ch == ' ' || *ch == '\t')
