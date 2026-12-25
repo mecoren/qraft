@@ -115,3 +115,9 @@
 - `CodeEditorState` 新增 `define_decoration_type` / `set_rich_decorations` / `clear_rich_decorations`，接入 `DecorationType`、`decorations_from_options`、`ContentStyle` 模型（1 基 `IDecorationOptions` 解析、类型 stickiness / `isWholeLine` / `hidesText` 继承）。
 - 渲染层新增 `resolve_css_color`（CSS 颜色 → 主题 `Hsla`，`Theme` id 留待宿主解析），`render_row` 绘制整行/范围背景色（含 opacity）与装饰结束行的 `after` 内容盒（内容文本、字号、颜色、背景、padding）。
 - 测试：`rich_decorations_define_set_and_clear`、`css_colors_resolve_to_theme_colors_and_theme_ids_are_deferred`；`qraft-editor-gpui` **46 passed / 1 ignored**，`desktop-gpui` **714 passed**，fmt/clippy 通过；提交 `7c18b23d` → merge `d2dafccc`。
+
+
+## 14. 后续补强：渲染行文本 `SharedString` 版本缓存（2026-12-26）
+
+- `EditorModel` 新增 `line_shared`：按文档版本缓存模型行 `SharedString`（版本变化清空），`render_row` 不再逐帧每行 `line().to_string()` 分配；`row_geometry` 接受 `impl Into<SharedString>` 复用缓存句柄（无 Tab 行零拷贝）。
+- 测试：`line_shared_caches_rows_per_version`；`qraft-editor-gpui` **47 passed / 1 ignored**，`desktop-gpui` **714 passed**，fmt/clippy 通过；提交 `2ed7bc3b` → merge `8eec1b69`。
