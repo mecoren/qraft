@@ -56,6 +56,7 @@ pub mod minimap;
 pub mod replace;
 pub mod sanitize;
 pub mod search;
+pub mod section_headers;
 pub mod selection;
 pub mod smart_select;
 pub mod snippet;
@@ -63,8 +64,10 @@ pub mod sticky_scroll;
 pub mod text_ops;
 pub mod tokens;
 pub mod unicode_highlighter;
+pub mod utf16_offsets;
 pub mod view;
 pub mod view_zones;
+pub mod whitespace;
 pub mod word_operations;
 pub mod word_wrap;
 
@@ -105,6 +108,9 @@ pub use indentation::{
     trim_trailing_whitespace,
 };
 pub use injected::{CursorStops, InjectedText, InjectedTextSet, LineLayout};
+pub use minimap::{
+    MinimapLayout, MinimapLayoutInfo, MinimapOptions, MinimapSampling, MinimapSide, MinimapSize,
+};
 pub use replace::{ReplacePattern, replace_with_case_preserved};
 pub use sanitize::{
     count_unusual_line_terminators, has_unusual_line_terminators, is_unusual_line_terminator,
@@ -114,14 +120,23 @@ pub use search::{
     FindMatch, FindOptions, find_byte_ranges, find_matches, find_matches_limited, replace_all,
     replace_all_with, replace_range,
 };
+pub use section_headers::{
+    MARK_SECTION_HEADER_REGEX, RegionMarkers, SectionHeader, find_section_headers,
+    fit_section_header, moved_section_headers,
+};
 pub use selection::{Position, Selection, normalize_selections};
 pub use smart_select::selection_ranges as smart_selection_ranges;
 pub use snippet::{SnippetSession, SnippetText, expand as expand_snippet};
 pub use sticky_scroll::{scope_end as sticky_scope_end, scope_headers as sticky_scope_headers};
 pub use text_ops::{CaseTransform, transform_text};
 pub use tokens::{LineTokens, Token, TokenKind, TokenProvider};
-pub use view::{Scrollbar, Viewport, clamp_scroll, reveal_line, scrollbar};
+pub use utf16_offsets::Utf16Offsets;
+pub use view::{
+    Scrollbar, ScrollbarState, VerticalReveal, Viewport, clamp_scroll, reveal_line,
+    scroll_top_to_reveal, scrollbar,
+};
 pub use view_zones::{ViewZone, ViewZones};
+pub use whitespace::whitespace_marks;
 pub use word_operations::{
     DEFAULT_WORD_SEPARATORS, WordClassifier, WordNavigation, delete_inside_word,
     delete_word_left_range, delete_word_part_left, delete_word_part_right, delete_word_right_range,
