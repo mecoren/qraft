@@ -56,7 +56,7 @@ use qraft_runtime::store::file_history::FileHistoryStore;
 use large_file::LargeFileState;
 use model::{
     Eol, IndentStyle, LocationEntry, LocationHistory, MAX_EDIT_BYTES, WORKSPACE_MAX_CHARS,
-    WorkspaceFile, WorkspaceTab, WorkspaceViewState, convert_eol,
+    WorkspaceFile, WorkspaceFold, WorkspaceTab, WorkspaceViewState, convert_eol,
     convert_indent_to_spaces, convert_indent_to_tabs, detect_indent, highlight_language,
     infer_language_from_path, trim_trailing_whitespace,
 };
@@ -3122,7 +3122,7 @@ impl TextEditorView {
                 cx,
             );
             let sub = Self::subscribe_editor(&editor, id, cx);
-            if let Some(view_state) = saved.view_state {
+            if let Some(view_state) = saved.view_state.as_ref() {
                 let anchor = qraft_editor::Position::new(
                     usize::try_from(view_state.anchor_line).unwrap_or(usize::MAX),
                     usize::try_from(view_state.anchor_column).unwrap_or(usize::MAX),
@@ -3131,11 +3131,19 @@ impl TextEditorView {
                     usize::try_from(view_state.head_line).unwrap_or(usize::MAX),
                     usize::try_from(view_state.head_column).unwrap_or(usize::MAX),
                 );
+                let folds: Vec<(usize, usize)> = view_state
+                    .folds
+                    .iter()
+                    .map(|fold| (fold.start as usize, fold.end as usize))
+                    .collect();
                 editor.update(cx, |state, cx| {
                     state.set_selection_raw(
                         qraft_editor::Selection { anchor, head },
                         cx,
                     );
+                    if !folds.is_empty() {
+                        state.set_collapsed_folds(&folds, cx);
+                    }
                     if view_state.scroll_top.is_finite() {
                         state.set_scroll_y_f64(view_state.scroll_top.max(0.0), cx);
                     }
@@ -3187,6 +3195,16 @@ impl TextEditorView {
                     head_line: u32::try_from(selection.head.line).unwrap_or(u32::MAX),
                     head_column: u32::try_from(selection.head.column).unwrap_or(u32::MAX),
                     scroll_top: (-state.scroll_y_f64()).max(0.0),
+                    folds: state
+                        .collapsed_folds()
+                        .into_iter()
+                        .filter_map(|(start, end)| {
+                            Some(WorkspaceFold {
+                                start: u32::try_from(start).ok()?,
+                                end: u32::try_from(end).ok()?,
+                            })
+                        })
+                        .collect(),
                 }
             });
             tabs.push(WorkspaceTab {
