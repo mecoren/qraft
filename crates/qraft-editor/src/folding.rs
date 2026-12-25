@@ -581,6 +581,95 @@ impl FoldingModel {
         result
     }
 
+    /// 折叠控件点击（rscode `folding_controller::click_fold_control`）：点击 `line` 的
+    /// 折叠图标，或折叠区间行尾；`surrounding`（Alt）切换外围区间，`recursive`
+    /// （Shift）先切换内部同状态的区间。返回是否处理。
+    pub fn click_fold_control(
+        &mut self,
+        line: usize,
+        icon: bool,
+        surrounding: bool,
+        recursive: bool,
+    ) -> bool {
+        let Some(region) = self
+            .region_at_line(line)
+            .filter(|&region| self.regions.get(region).start == line)
+        else {
+            return false;
+        };
+        let collapsed = self.regions.is_collapsed(region);
+        if !icon && !collapsed {
+            return false;
+        }
+        let range = self.regions.get(region).clone();
+        let mut to_toggle = Vec::new();
+        if surrounding {
+            let outside = self.regions_inside(None, |other, _| {
+                !other.contained_by(&range) && !range.contained_by(other)
+            });
+            to_toggle = outside
+                .iter()
+                .copied()
+                .filter(|&index| self.regions.is_collapsed(index))
+                .collect();
+            if to_toggle.is_empty() {
+                to_toggle = outside;
+            }
+        } else {
+            if recursive {
+                to_toggle =
+                    self.regions_inside(Some(region), |other, _| other.collapsed == collapsed);
+            }
+            if collapsed || !recursive || to_toggle.is_empty() {
+                to_toggle.push(region);
+            }
+        }
+        self.toggle_collapse_state(to_toggle);
+        true
+    }
+
+    /// `FoldRangeFromSelectionAction`：跨多行的选区各生成一个折叠的手动区间，返回最后一个
+    /// 选区起点作为新光标位置；没有多行选区时返回 `None`。
+    pub fn fold_selection_ranges(&mut self, selections: &[Selection]) -> Option<Position> {
+        let mut collapse = Vec::new();
+        let mut caret = None;
+        for selection in selections {
+            let (start, end) = (selection.start(), selection.end());
+            let end_line = if end.column == 0 {
+                end.line.saturating_sub(1)
+            } else {
+                end.line
+            };
+            if selection.start().line < selection.end().line && end_line > start.line {
+                collapse.push(FoldRange {
+                    start: start.line,
+                    end: end_line,
+                    kind: None,
+                    collapsed: true,
+                    source: FoldSource::UserDefined,
+                });
+                caret = Some(Position::new(start.line, 0));
+            }
+        }
+        let caret = caret?;
+        collapse.sort_by_key(|range| range.start);
+        let merged = FoldingRegions::sanitize_and_merge(
+            self.regions.ranges(),
+            &collapse,
+            self.line_count,
+            None,
+        );
+        self.regions = FoldingRegions::new(merged);
+        Some(caret)
+    }
+
+    /// 文档在视图中的末尾位置：最后一个未被折叠隐藏的行行尾。
+    #[must_use]
+    pub fn last_shown_position(&self, lines: &[String]) -> Position {
+        let line = last_shown_line(lines.len(), &self.hidden_ranges());
+        Position::new(line, lines.get(line).map_or(0, |line| line.chars().count()))
+    }
+
     /// 每个区间的折叠控件状态（`decorations()`）。
     #[must_use]
     pub fn decorations(&self) -> Vec<FoldDecoration> {
@@ -1186,5 +1275,77 @@ mod tests {
         );
         assert_eq!(model.regions.get(0).start, 2);
         assert_eq!(model.regions.get(0).end, 4);
+    }
+
+    #[test]
+    fn click_fold_control_handles_icon_surrounding_and_recursive() {
+        let mut model = FoldingModel::default();
+        model.update(
+            vec![
+                FoldRange::new(0, 5),
+                FoldRange::new(1, 3),
+                FoldRange::new(6, 8),
+            ],
+            10,
+        );
+        assert!(!model.click_fold_control(4, true, false, false));
+        assert!(!model.click_fold_control(1, false, false, false));
+        assert!(model.click_fold_control(1, true, false, false));
+        assert!(model.regions.is_collapsed(1));
+        // Alt 外围：没有已折叠的同级区间时折叠全部同级区间（6..8），不动父区间。
+        assert!(model.click_fold_control(1, true, true, false));
+        assert!(!model.regions.is_collapsed(0));
+        assert!(model.regions.is_collapsed(1));
+        assert!(model.regions.is_collapsed(2));
+        // Shift 递归：对已折叠的外层点击，展开内部同状态的区间与外层。
+        model.set_collapsed(0, true);
+        assert!(model.click_fold_control(0, true, false, true));
+        assert!(!model.regions.is_collapsed(0));
+        assert!(!model.regions.is_collapsed(1));
+        assert!(model.regions.is_collapsed(2));
+    }
+
+    #[test]
+    fn fold_selection_ranges_builds_collapsed_manual_region() {
+        let mut model = FoldingModel::default();
+        model.update(Vec::new(), 10);
+        let selection = Selection {
+            anchor: Position::new(0, 2),
+            head: Position::new(2, 0),
+        };
+        assert_eq!(
+            model.fold_selection_ranges(&[selection]),
+            Some(Position::new(0, 0))
+        );
+        let range = model
+            .regions
+            .ranges()
+            .iter()
+            .find(|range| range.source == FoldSource::UserDefined)
+            .expect("manual fold");
+        assert_eq!((range.start, range.end, range.collapsed), (0, 1, true));
+        assert!(model.regions.is_collapsed(0));
+        let single = Selection::caret(Position::new(1, 0));
+        assert_eq!(model.fold_selection_ranges(&[single]), None);
+    }
+
+    #[test]
+    fn last_shown_position_is_the_end_of_the_last_visible_line() {
+        let text = lines(&["one", "two", "three"]);
+        let mut collapsed_tail = FoldingModel::default();
+        collapsed_tail.update(
+            vec![FoldRange {
+                collapsed: true,
+                ..FoldRange::new(0, 2)
+            }],
+            text.len(),
+        );
+        assert_eq!(
+            collapsed_tail.last_shown_position(&text),
+            Position::new(0, 3)
+        );
+        let mut open = FoldingModel::default();
+        open.update(vec![FoldRange::new(0, 1)], text.len());
+        assert_eq!(open.last_shown_position(&text), Position::new(2, 5));
     }
 }
