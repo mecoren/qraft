@@ -80,7 +80,7 @@ pub use auto_closing::{
     Pair as AutoClosingPair, TokenClass as AutoClosingTokenClass,
 };
 pub use auto_indent::{CompleteEnterAction, IndentAction, Strategy as AutoIndentStrategy};
-pub use brackets::{BracketMatch, matching_bracket};
+pub use brackets::{BracketMatch, bracket_guide_column, matching_bracket};
 pub use buffer::{BufferWindow, TextBuffer, WindowedBuffer};
 pub use clipboard::{
     CopiedText, FontInfo as CopyFontInfo, HtmlToken, rich_text_to_copy, tokenize_line_to_html,

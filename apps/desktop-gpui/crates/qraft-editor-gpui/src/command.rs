@@ -107,6 +107,13 @@ pub enum EditorCommand {
     GoToPreviousFold,
     GoToNextFold,
     RemoveManualFoldingRanges,
+    FoldAllExcept,
+    UnfoldAllExcept,
+    FoldAllMarkerRegions,
+    UnfoldAllMarkerRegions,
+    FoldAllBlockComments,
+    FoldLevel(u8),
+    CreateFoldingRangeFromSelection,
     ToggleWordWrap,
     Find,
     Replace,
@@ -503,6 +510,41 @@ impl CodeEditorState {
                 cx.notify();
                 true
             }
+            EditorCommand::FoldAllExcept | EditorCommand::UnfoldAllExcept => {
+                let collapse = matches!(command, EditorCommand::FoldAllExcept);
+                let lines: Vec<usize> = self
+                    .selections
+                    .iter()
+                    .map(|selection| selection.start().line)
+                    .collect();
+                qraft_editor::set_collapse_state_for_rest(&mut self.folding, collapse, &lines);
+                self.fold_state_changed(cx);
+                true
+            }
+            EditorCommand::FoldAllMarkerRegions | EditorCommand::UnfoldAllMarkerRegions => {
+                let collapse = matches!(command, EditorCommand::FoldAllMarkerRegions);
+                self.fold_marker_regions(collapse, cx)
+            }
+            EditorCommand::FoldAllBlockComments => self.fold_block_comments(cx),
+            EditorCommand::FoldLevel(level) => {
+                if !(1..=7).contains(&level) {
+                    return false;
+                }
+                let lines: Vec<usize> = self
+                    .selections
+                    .iter()
+                    .map(|selection| selection.start().line)
+                    .collect();
+                qraft_editor::set_collapse_state_at_level(
+                    &mut self.folding,
+                    usize::from(level),
+                    true,
+                    &lines,
+                );
+                self.fold_state_changed(cx);
+                true
+            }
+            EditorCommand::CreateFoldingRangeFromSelection => self.fold_selection_ranges(cx),
             EditorCommand::ToggleWordWrap => {
                 let wrap = !self.soft_wrap;
                 self.set_soft_wrap(wrap, window, cx);
@@ -615,6 +657,135 @@ impl CodeEditorState {
         self.clamp_selections();
         self.clamp_scroll();
         cx.notify();
+        true
+    }
+
+    fn fold_state_changed(&mut self, cx: &mut Context<Self>) {
+        self.clamp_selections();
+        self.clamp_scroll();
+        cx.notify();
+    }
+
+    fn fold_marker_regions(&mut self, collapse: bool, cx: &mut Context<Self>) -> bool {
+        let typed = self
+            .folding
+            .regions
+            .ranges()
+            .iter()
+            .any(|range| range.kind.as_deref() == Some("region"));
+        if typed {
+            qraft_editor::set_collapse_state_for_type(&mut self.folding, "region", collapse);
+        } else {
+            let headers = self.section_headers();
+            let mut targets = Vec::new();
+            for header in headers.iter() {
+                if let Some(index) = self.folding.regions.find_range(header.start.line)
+                    && self.folding.regions.get(index).start == header.start.line
+                {
+                    targets.push(index);
+                }
+            }
+            for index in targets {
+                self.folding.set_collapsed(index, collapse);
+            }
+        }
+        self.fold_state_changed(cx);
+        true
+    }
+
+    fn fold_block_comments(&mut self, cx: &mut Context<Self>) -> bool {
+        let (ranges, max_line) = {
+            let inner = self.model.borrow();
+            let document = inner.text.document();
+            let Some((open, close)) = document.language.block_comment.as_ref() else {
+                return false;
+            };
+            let lines = document.lines();
+            let mut ranges = Vec::new();
+            let mut line = 0;
+            while line < lines.len() {
+                let trimmed = lines[line].trim_start();
+                if let Some(rest) = trimmed.strip_prefix(open)
+                    && !rest.contains(close.as_str())
+                {
+                    let mut end = line + 1;
+                    while end < lines.len() && !lines[end].contains(close.as_str()) {
+                        end += 1;
+                    }
+                    if end < lines.len() {
+                        ranges.push(qraft_editor::FoldRange {
+                            start: line,
+                            end,
+                            kind: Some("comment".to_string()),
+                            collapsed: true,
+                            source: qraft_editor::FoldSource::Provider,
+                        });
+                        line = end + 1;
+                        continue;
+                    }
+                }
+                line += 1;
+            }
+            (ranges, document.line_count().saturating_sub(1))
+        };
+        if ranges.is_empty() {
+            return false;
+        }
+        let mut combined: Vec<qraft_editor::FoldRange> = self
+            .folding
+            .regions
+            .ranges()
+            .iter()
+            .filter(|range| {
+                !ranges
+                    .iter()
+                    .any(|comment| comment.start <= range.start && range.end <= comment.end)
+            })
+            .cloned()
+            .collect();
+        combined.extend(ranges);
+        combined.sort_by_key(|range| (range.start, std::cmp::Reverse(range.end)));
+        let merged =
+            qraft_editor::FoldingRegions::sanitize_and_merge(&combined, &[], max_line, None);
+        self.folding.regions = qraft_editor::FoldingRegions::new(merged);
+        self.fold_state_changed(cx);
+        true
+    }
+
+    fn fold_selection_ranges(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut manual = Vec::new();
+        for selection in &self.selections {
+            let (start, end) = (selection.start(), selection.end());
+            let end_line = if end.column == 0 && end.line > start.line {
+                end.line - 1
+            } else {
+                end.line
+            };
+            if end_line > start.line {
+                manual.push(qraft_editor::FoldRange {
+                    start: start.line,
+                    end: end_line,
+                    kind: None,
+                    collapsed: true,
+                    source: qraft_editor::FoldSource::UserDefined,
+                });
+            }
+        }
+        if manual.is_empty() {
+            return false;
+        }
+        manual.sort_by_key(|range| range.start);
+        let max_line = self.folding.line_count().saturating_sub(1);
+        let merged = qraft_editor::FoldingRegions::sanitize_and_merge(
+            self.folding.regions.ranges(),
+            &manual,
+            max_line,
+            None,
+        );
+        self.folding.regions = qraft_editor::FoldingRegions::new(merged);
+        let caret = manual[0].start;
+        self.set_selections_raw(vec![Selection::caret(ModelPosition::new(caret, 0))], cx);
+        self.fold_state_changed(cx);
         true
     }
 
