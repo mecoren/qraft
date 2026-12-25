@@ -467,8 +467,10 @@ function setupWindowState(): void {
     const saved = api.boot().windowState;
     if (!saved) return;
     const scale = state.scaleFactor || 1;
-    const width = Math.max(720, saved.width / scale);
-    const height = Math.max(480, saved.height / scale);
+    const savedWidth = Number.isFinite(saved.width) ? saved.width : 1200;
+    const savedHeight = Number.isFinite(saved.height) ? saved.height : 800;
+    const width = Math.max(720, savedWidth / scale);
+    const height = Math.max(480, savedHeight / scale);
     const rawX = saved.prev_x ?? saved.x;
     const rawY = saved.prev_y ?? saved.y;
     const frame: {
@@ -478,8 +480,8 @@ function setupWindowState(): void {
     } = { size: { width, height }, animated: false };
     if (rawX !== null || rawY !== null) {
       // 保留负坐标（多显示器在主屏左/上方）；仅过滤明显离屏的极大值。
-      const x = (rawX ?? 0) / scale;
-      const y = (rawY ?? 0) / scale;
+      const x = Number.isFinite(rawX) ? (rawX as number) / scale : 0;
+      const y = Number.isFinite(rawY) ? (rawY as number) / scale : 0;
       frame.origin = {
         x: Math.max(-100_000, Math.min(100_000, x)),
         y: Math.max(-100_000, Math.min(100_000, y)),
