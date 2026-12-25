@@ -20,18 +20,16 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cn.wait.qraft.mobile.core.engines.Blake3
 import cn.wait.qraft.mobile.core.engines.IdEngine
 import cn.wait.qraft.mobile.core.engines.LoremEngine
 import cn.wait.qraft.mobile.core.engines.OtpAuthUri
 import cn.wait.qraft.mobile.core.engines.OtpEngine
 import cn.wait.qraft.mobile.core.engines.PasswordEngine
-import cn.wait.qraft.mobile.core.engines.PlatformCrypto
-import cn.wait.qraft.mobile.core.engines.bytesToHex
-import cn.wait.qraft.mobile.core.engines.crc32Hex
+import cn.wait.qraft.mobile.core.engines.hashRows
 import cn.wait.qraft.mobile.core.engines.hmacFormatted
 import cn.wait.qraft.mobile.core.engines.nowMillis
 import cn.wait.qraft.mobile.ui.components.OptionChips
+import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.components.rememberComputation
 import kotlinx.coroutines.delay
 import cn.wait.qraft.mobile.ui.components.Switch
@@ -41,15 +39,22 @@ import top.yukonga.miuix.kmp.basic.Text
 fun HashToolScreen() {
     var input by remember { mutableStateOf("") }
     var uppercase by remember { mutableStateOf(false) }
-    val rows = rememberComputation(90, input, uppercase) {
+    var pickedFile by remember { mutableStateOf<PickedFileData?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val readFailedText = tr("读取失败", "Read failed")
+    val openFile = rememberFilePicker(
+        maxBytes = 32L * 1024 * 1024,
+        onError = { message = it.message ?: readFailedText },
+    ) { file ->
+        if (file != null) {
+            pickedFile = file
+            message = null
+        }
+    }
+    val rows = rememberComputation(90, input, uppercase, pickedFile) {
         runCatching {
-            val data = input.encodeToByteArray()
-            val algorithms = listOf("MD5", "SHA-1", "SHA-256", "SHA-384", "SHA-512")
-            algorithms.map { algorithm ->
-                val hex = bytesToHex(PlatformCrypto.digest(algorithm, data))
-                algorithm to if (uppercase) hex.uppercase() else hex
-            } + ("BLAKE3" to Blake3.hashHex(input, uppercase)) +
-                ("CRC32" to crc32Hex(input).let { if (uppercase) it.uppercase() else it })
+            val data = pickedFile?.bytes ?: input.encodeToByteArray()
+            hashRows(data, uppercase)
         }
     }
     ToolConfig {
@@ -57,14 +62,39 @@ fun HashToolScreen() {
             ToggleLine(tr("大写", "Uppercase"), uppercase) { uppercase = it }
         }
     }
-    LabeledField(
-        label = tr("输入文本", "Input text"),
-        value = input,
-        onValueChange = { input = it },
-        placeholder = tr("输入要计算哈希的文本", "Text to hash"),
-    )
-    Spacer(Modifier.height(10.dp))
-    rows?.getOrNull()?.let { ResultCard(tr("哈希结果", "Digests"), it) }
+    ToolActionRow {
+        ActionChip(text = tr("选择文件", "Choose file"), onClick = { openFile() })
+        if (pickedFile != null) {
+            ActionChip(text = tr("移除文件", "Remove file"), onClick = { pickedFile = null })
+        }
+    }
+    message?.let {
+        Text(it, style = Linear.Caption, color = Linear.AccentInk, modifier = Modifier.padding(bottom = 8.dp))
+    }
+    val file = pickedFile
+    if (file != null) {
+        QraftCard(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(file.name, style = Linear.BodyMedium, color = Linear.Ink, maxLines = 1)
+                Text(
+                    tr("${formatByteSize(file.bytes.size)} · 文件哈希", "${formatByteSize(file.bytes.size)} · file digest"),
+                    style = Linear.Caption,
+                    color = Linear.Ink3,
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+    } else {
+        LabeledField(
+            label = tr("输入文本", "Input text"),
+            value = input,
+            onValueChange = { input = it },
+            placeholder = tr("输入要计算哈希的文本", "Text to hash"),
+        )
+        Spacer(Modifier.height(10.dp))
+    }
+    val title = if (file != null) tr("文件哈希结果", "File digests") else tr("哈希结果", "Digests")
+    rows?.getOrNull()?.let { ResultCard(title, it) }
     rows?.exceptionOrNull()?.let { ErrorCard(it.message ?: "哈希计算失败") }
 }
 
