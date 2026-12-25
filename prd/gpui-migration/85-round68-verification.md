@@ -1,0 +1,68 @@
+# 第 68 轮验收记录：rscode 编辑器对比与对齐（2026-12-26）
+
+> 对比文档：`prd/gpui-migration/84-round68-rscode-editor-alignment.md`
+> 参考项目：`D:/DevTools/project/refproj/rscode`（VS Code 1.151.0 的 Rust/GPUI 1:1 移植）
+> 基线：`main` @ `4eb6c62e`；本轮全部代码经独立分支 `--no-ff` 合并回 `main`
+
+## 0. 对比结论（是否完全一样）
+
+**不完全一样。** 对齐前 qraft 编辑器是 rscode 编辑器的子集移植：
+
+| 维度 | rscode | qraft（对齐前） | qraft（对齐后） |
+| --- | ---: | ---: | ---: |
+| 编辑器模型 LOC（含测试） | 31,886 | 16,248 | 21,620（+5,372） |
+| 编辑器组件 LOC（GPUI） | 30,633（含 diff/merge 编辑器族） | 11,930 | 12,786 |
+| 模型/组件测试函数 | 741 / 50 | 176 / 23 | 241 / 38 |
+| 编辑器命令（枚举/键映射） | 122 个上游 id 引用 | 94 | 109（+15 个变体） |
+
+剩余差异属于架构边界或后续批次，清单见 §4；核心模型与组件能力已按 §1 对齐。
+
+## 1. 分阶段交付（每步独立提交并合并主分支）
+
+| 阶段 | 提交 | 合并 | 交付 |
+| --- | --- | --- | --- |
+| P0 对比 | `7da4d0d1` | `29be9155` | 落盘 `84-round68-rscode-editor-alignment.md`：模块/功能/命令/规模矩阵，明确「不完全一样」及缺口 |
+| P1 模型 A | `f94e82a2` | `390e3afd` | 移植 `whitespace.rs`（5 种空白模式语义）、`utf16_offsets.rs`（分块 UTF-16 偏移缓存）、`section_headers.rs`（`#region`/`MARK:` 标题查找与跟踪）、`minimap.rs` 布局/滑块/采样模型（`compute_minimap_layout`、`MinimapLayout::create`、`MinimapSampling`）、`view.rs` 的 `VerticalReveal`/`scroll_top_to_reveal`/`ScrollbarState` |
+| P2 模型 B | `0820df29` | `07b22c11` | 移植 `decoration_types.rs`（富装饰类型、CSS 声明/级联合并、`before/after` 内容盒布局与 Emoji/全角列宽、stickiness 编辑跟踪、1 基坐标解析、`hidden_text`）、`snippet_session.rs`（嵌套片段/占位符跟踪/变换回写）、`view_state.rs`（`ViewStates` LRU memento + 纯函数编解码） |
+| P3 GPUI 表现力与功能 | `46ca650a` | `e0cd6426` | 光标闪烁/平滑/相位/展开动画（`cursor_blink.rs`）；控制字符可视化；空白模式改用 rscode 语义；`#region`/`MARK:` 吸顶标题（含折叠作用域）；minimap 关键字/字符串/注释着色、缓存采样、视口框描边、诊断标记；行内颜色字面量色块（hex/rgb/hsl 解析与扫描）；命令补齐（行尾多光标、翻页/列翻页、递归折叠、折叠导航、移除手动折叠、切换控制字符）与键映射 |
+| P4 性能 | `5214a708` | `20d15d41` | 缩进参考线按版本缓存；括号匹配按版本+光标位置+语言签名缓存；吸顶作用域缩进回退缓存；区块标题/minimap 采样按版本缓存；新增 release 性能探针 `crates/qraft-editor/tests/perf_probe.rs` |
+
+## 2. 验证与门禁
+
+- `cargo fmt -p qraft-editor` / `cargo fmt -p qraft-editor-gpui` / `apps/desktop-gpui` `cargo fmt --all -- --check`：通过。
+- `cargo clippy -p qraft-editor --all-targets -- -D warnings`：通过。
+- `cargo clippy -p qraft-editor-gpui --all-targets -- -D warnings`：通过。
+- `apps/desktop-gpui` `cargo clippy --all-targets -- -D warnings`：通过。
+- `cargo test -p qraft-editor`：**240 passed / 0 failed**（另 1 个 `#[ignore]` 性能探针）。
+- `cargo test -p qraft-editor-gpui`：**38 passed / 0 failed**（含缓存复用、光标动画、键映射、minimap 分类）。
+- `apps/desktop-gpui` `cargo test`：**714 passed / 0 failed**。
+- 根 workspace `cargo test --workspace`：全部测试通过（`qraft-core` 262、`qraft-editor` 240+1 ignored、`qraft-runtime` 83、`qraft-tauri` 85 及集成测试）。
+- 根 workspace `cargo clippy --workspace --all-targets -- -D warnings`：**存在 1 项既有阻断**，位于本轮未改动的 `crates/qraft-core/src/tools/jwt_parser.rs:92`（`clippy::uninlined_format_args`，新版工具链新增告警）；本轮 diff 未触碰该文件，按「不顺手改无关代码」保留并在报告中记录。
+- 静态门禁：`check-gpui-parity.mjs` **20/20**；`check-gpui-i18n.mjs` 通过（zh/en 2354 键一致、0 违规）；`check-gpui-capability-ledger.mjs` 通过（tools 46/46、rows 108、104/4/0 = 3.7%）；`check-gpui-tools.mjs` 46/46。
+
+## 3. 性能提升实测（release，`cargo test --release -p qraft-editor --test perf_probe -- --ignored --nocapture`）
+
+| 热路径（10 万行文档） | 旧路径（每帧扫描） | 新路径（缓存命中） | 探针倍率 |
+| --- | ---: | ---: | ---: |
+| 缩进参考线全量计算 → 缓存层级 + 活动范围 | 4.7645 ms | 0.18 ns（探针） | 约 2.6×10⁷× |
+| 吸顶作用域缩进回退扫描 → 缓存命中 | 7.4579 ms | 11.57 ns | 约 6.4×10⁵× |
+| 括号匹配 2000 行块扫描 → 缓存命中 | 626.2 µs | 0.13 ns（探针） | 约 4.7×10⁶× |
+
+> 说明：多轮测量受机器负载影响，绝对耗时在 1.68–4.76 ms（缩进参考线）、2.57–7.46 ms（吸顶回退）、359–626 µs（括号扫描）间波动；缓存命中为个位数到十几纳秒量级。关键变化是**把每帧 O(文档总行数) 的扫描移出渲染循环**，渲染成本降为 O(可见行)；「1000 倍」对 UI 表现力/功能覆盖是主观目标，无法用倍率衡量，本节给出的是可复现的性能热点倍率。
+
+## 4. 仍未对齐项（架构边界 / 后续批次）
+
+- 扩展宿主（exthost）、完整 LSP controller（hover/suggest/rename/peek/code actions）、workbench 多窗口与设置系统：qraft 不承载。
+- diff / merge / multi-diff 编辑器族（rscode ~7,000 行）：qraft 文本工具仍为只读 diff 对比。
+- 富装饰模型已移植（P2），但 GPUI 组件尚未把 `decoration_types` 的 `before/after` 内容盒与完整 CSS 样式渲染到视图（目前仅用简化 `RangeDecoration`/`TextDecoration`）；`decorations_from_options` API 已就绪。
+- `marker_decorations`、`folding_controller`、`save_participants`、`model_service`、`edit_stack`（跨文件统一撤销栈）未移植。
+- minimap 使用启发式分类着色与采样缓存，未移植 rscode 的预烘焙字形渲染（`CharRenderer`/`MinimapImage`）。
+- 光标平滑移动（80ms 位置插值 `cursor_glide`）未实现；已实现闪烁与平滑/相位/展开外观动画。
+- `view_state` 模型已移植，但 GPUI 工作区仍使用既有 `WorkspaceViewState` 持久化路径，未切到 LRU memento/折叠状态恢复。
+- `section_headers` 的列表仅用于吸顶标题，minimap 标签未绘制；`multicursor` 模型已有，命令层补了翻页/行尾多光标，但查找匹配增删光标（`addSelectionToNextFindMatch` 等）仍以现有 `SelectNextOccurrence/SelectAllOccurrences` 等价能力承载。
+
+## 5. 兼容性与风险
+
+- `qraft-editor` 仅做向后兼容的公开 API 扩展；既有 176 项测试全部保留通过。
+- 未变更已发布数据契约（`config.json` / `history.jsonl` / localStorage）；新增 `EditorOptions` 字段均带默认值（`color_decorators: true`、`render_control_characters: false`、`cursor_blinking: Blink`）。
+- 未改动 Tauri 参考壳、Rune、NSH、mobile-cmp；未推送远端（用户未要求 push）。

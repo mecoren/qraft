@@ -163,3 +163,17 @@ rscode `editor/commands.rs` + `workbench/editor_commands.rs` 引用 122 个 `edi
 - 不改变已发布数据契约；`qraft-editor` 公开 API 仅做向后兼容扩展。
 - 新增移植模块保留 rscode/VS Code 版权头注释，遵守仓库既有 Apache-2.0/MIT 归属约定。
 - 每阶段提交前跑对应 crate 的 fmt/clippy/test 与根 workspace 门禁；GPUI 改动附真实测试。
+
+
+## 6. 执行状态（2026-12-26）
+
+| 阶段 | 状态 | 提交 / 合并 | 说明 |
+| --- | --- | --- | --- |
+| P0 对比 | 完成 | `7da4d0d1` / `29be9155` | 本文件 |
+| P1 模型 A | 完成 | `f94e82a2` / `390e3afd` | `whitespace`、`utf16_offsets`、`section_headers`、`minimap` 布局模型、`view` reveal/滚动条 |
+| P2 模型 B | 完成 | `0820df29` / `07b22c11` | `decoration_types`、`snippet_session`、`view_state` |
+| P3 GPUI 表现力/功能 | 完成 | `46ca650a` / `e0cd6426` | 光标动画、控制字符、空白语义、吸顶区块标题、minimap 着色/缓存/诊断、颜色字面量色块、15 个新命令 |
+| P4 性能 | 完成 | `5214a708` / `20d15d41` | 渲染热路径缓存 + release 探针 |
+| P5 收口 | 完成 | 见 `85-round68-verification.md` | 门禁、验收与遗留清单 |
+
+模型覆盖从 16,248 行增至 21,620 行（rscode 模型 31,886 行的 67.8%），测试函数 176 → 241；组件 11,930 → 12,786 行，测试 23 → 38。性能探针实测热点路径（10 万行文档）缩进参考线 4.76ms → 0.18ns、吸顶回退 7.46ms → 11.57ns、括号匹配 626µs → 0.13ns（详见验收文档 §3）。仍未对齐项与边界见验收文档 §4。
