@@ -273,6 +273,17 @@ async function ensureDocsHydrated(): Promise<void> {
   }
 }
 
+/** 关闭 popout 前冲刷防抖中的 JSON 文档状态。 */
+export async function flushJsonFormatterWorkspace(): Promise<void> {
+  await persistDocsNow();
+}
+
+/** 主窗在 popout 关闭后按持久化快照重新水合文档（无本地改动时生效）。 */
+export async function reloadJsonFormatterWorkspace(): Promise<void> {
+  hydrateStarted = false;
+  await ensureDocsHydrated();
+}
+
 /** 写入当前文档内容并派生标题 / 防抖持久化（输入与所有内容变换统一走这里）。 */
 function setActiveContent(text: string): void {
   const state = docsState();

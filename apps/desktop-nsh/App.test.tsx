@@ -1394,6 +1394,34 @@ test("text compare ignore-case fallback supports block actions and folding", asy
   await app.waitUntil(() => (app.value("id:compare-input-left") ?? "").includes("omega"));
 });
 
+test("popout window opens, flushes workspace on close and rehydrates", async () => {
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_docs_v1", value: null }),
+  );
+  const app = await open("./App.tsx", DESKTOP);
+  await openPaletteTool(app, "文本比较", "text_compare");
+  await app.waitFor("id:compare-input-left");
+  await app.type("id:compare-input-left", "flush probe");
+  await app.type("id:compare-input-right", "flush probe b");
+  await app.press("id:tool-popout");
+  await app.waitUntil(() => app.windowIds().includes("tool:text_compare"));
+  const popout = app.window("tool:text_compare");
+  expect(popout.state() !== null).toBe(true);
+  await popout.pressClose();
+  await app.waitUntil(() => !app.windowIds().includes("tool:text_compare"));
+  const saved = JSON.parse(
+    await Qraft.request("prefs.load_tool", JSON.stringify({ key: "text_compare_docs_v1" })),
+  ) as { docs?: Array<{ original?: string; modified?: string }> } | null;
+  expect(saved?.docs?.[0]?.original ?? "").toContain("flush probe");
+  expect(saved?.docs?.[0]?.modified ?? "").toContain("flush probe b");
+  await app.waitUntil(() => (app.value("id:compare-input-left") ?? "").includes("flush probe"));
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_docs_v1", value: null }),
+  );
+});
+
 test("markdown wysiwyg mode edits rich text and syncs markdown", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await openPaletteTool(app, "markdown", "markdown_editor");
