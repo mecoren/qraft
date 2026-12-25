@@ -1394,6 +1394,14 @@ test("text compare ignore-case fallback supports block actions and folding", asy
   await app.waitFor("id:compare-use-right-0");
   await app.press("id:compare-use-right-0");
   await app.waitUntil(() => (app.value("id:compare-input-left") ?? "").includes("omega"));
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_options_v1", value: null }),
+  );
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_docs_v1", value: null }),
+  );
 });
 
 test("popout window opens, flushes workspace on close and rehydrates", async () => {

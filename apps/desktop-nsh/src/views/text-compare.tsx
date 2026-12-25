@@ -113,6 +113,35 @@ function fallbackBlocks(rows: DiffRow[]): {
   return fallbackBlockCache;
 }
 
+let fallbackVisibleCache: {
+  rows: DiffRow[];
+  ignoreCase: boolean;
+  fold: boolean;
+  items: Array<{ row: DiffRow; index: number }>;
+} | null = null;
+
+function visibleFallbackItems(
+  rows: DiffRow[],
+  ignoreCase: boolean,
+  fold: boolean,
+): Array<{ row: DiffRow; index: number }> {
+  if (
+    fallbackVisibleCache &&
+    fallbackVisibleCache.rows === rows &&
+    fallbackVisibleCache.ignoreCase === ignoreCase &&
+    fallbackVisibleCache.fold === fold
+  ) {
+    return fallbackVisibleCache.items;
+  }
+  const items = rows.map((row, index) => ({ row, index }));
+  const visible =
+    !ignoreCase || !fold || fallbackBlocks(rows).blocks.length === 0
+      ? items
+      : items.filter((item) => item.row.kind !== "equal");
+  fallbackVisibleCache = { rows, ignoreCase, fold, items: visible };
+  return visible;
+}
+
 function splitCompareLines(text: string): string[] {
   return text === "" ? [] : text.split(/\r\n|\r|\n/);
 }
@@ -674,12 +703,7 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
   const stats = () => extra()?.stats;
   const rows = () => extra()?.rows ?? [];
   const fallback = () => fallbackBlocks(rows());
-  const visibleFallbackRows = () => {
-    const all = rows();
-    const items = all.map((row, index) => ({ row, index }));
-    if (!ignoreCaseSig() || !foldSig() || fallback().blocks.length === 0) return items;
-    return items.filter((item) => item.row.kind !== "equal");
-  };
+  const visibleFallbackRows = () => visibleFallbackItems(rows(), ignoreCaseSig(), foldSig());
   const diffOld = () => {
     const text = leftSig();
     return ignoreEolSig() ? text.replace(/\r\n/g, "\n").replace(/\r/g, "\n") : text;

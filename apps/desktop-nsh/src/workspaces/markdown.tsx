@@ -28,7 +28,7 @@ import * as api from "../api";
 import type { CatalogEntry } from "../api";
 import { showEditorContextMenu } from "../editor-context-menu";
 import { pick, t } from "../i18n";
-import { preprocessMermaid } from "../markdown-preview";
+import { mermaidCacheVersion, preprocessMermaid } from "../markdown-preview";
 import {
   markdownAssetVersion,
   resolveMarkdownAssets,
@@ -1953,15 +1953,37 @@ function WysiwygPane(props: { doc: () => MdDoc }) {
   );
 }
 
+let previewSourceCache: {
+  content: string;
+  dark: boolean;
+  assets: number;
+  mermaid: number;
+  source: string;
+} | null = null;
+
 function PreviewPanel(props: { doc: () => MdDoc }) {
   const state = () => markdownState();
   const palette = () => previewPalette(state().theme);
   const dark = () => previewIsDark(state().theme);
   const markdown = () => {
-    markdownAssetVersion();
-    return resolveMarkdownAssetsSync(
-      preprocessMermaid(parseFrontMatter(props.doc().content).body, dark()),
+    const content = props.doc().content;
+    const isDark = dark();
+    const assets = markdownAssetVersion();
+    const mermaid = mermaidCacheVersion();
+    if (
+      previewSourceCache &&
+      previewSourceCache.content === content &&
+      previewSourceCache.dark === isDark &&
+      previewSourceCache.assets === assets &&
+      previewSourceCache.mermaid === mermaid
+    ) {
+      return previewSourceCache.source;
+    }
+    const source = resolveMarkdownAssetsSync(
+      preprocessMermaid(parseFrontMatter(content).body, isDark),
     );
+    previewSourceCache = { content, dark: isDark, assets, mermaid, source };
+    return source;
   };
   const classes = () => {
     const p = palette();
