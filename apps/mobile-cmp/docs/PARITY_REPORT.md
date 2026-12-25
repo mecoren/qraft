@@ -23,7 +23,7 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 单元测试方法数 (@Test) | 222 |
+| 单元测试方法数 (@Test) | 229 |
 | 当前版本更新日志条目 | ✅ 已包含 [1.9.0] |
 | 发布产物 | 由 `scripts/release.sh` 生成于 `release/v<version>/`（git 忽略，不入库），`verify-release.sh` 校验 |
 

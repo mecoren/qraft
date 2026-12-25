@@ -16,8 +16,16 @@ data class DiffLine(
 )
 
 object DiffEngine {
-    private const val MAX_DP_CELLS = 2_500_000
     private val whitespaceRun = Regex("\\s+")
+
+    /** 单次中段搜索的最大编辑深度：超过后按整段替换处理，避免超大且几乎完全不同的文本退化到 O(n²)。 */
+    private const val MAX_BISECT_D = 2048
+
+    /** 差异任务：range 表示待比较区间，suffix 表示递归后要补发的公共尾行。 */
+    private sealed interface Task {
+        class Range(val aStart: Int, val aEnd: Int, val bStart: Int, val bEnd: Int) : Task
+        class Suffix(val aStart: Int, val bStart: Int, val count: Int) : Task
+    }
 
     fun diffLines(
         oldText: String,
@@ -26,105 +34,194 @@ object DiffEngine {
         ignoreWhitespace: Boolean = false,
     ): List<DiffLine> {
         val normalizeNeeded = ignoreCase || ignoreWhitespace
-        fun normalize(line: String): String {
-            var value = line
-            if (ignoreWhitespace) value = whitespaceRun.replace(value.trim(), " ")
-            if (ignoreCase) value = value.lowercase()
-            return value
-        }
         val oldLines = oldText.lines()
         val newLines = newText.lines()
-        val a = if (normalizeNeeded) oldLines.map(::normalize) else oldLines
-        val b = if (normalizeNeeded) newLines.map(::normalize) else newLines
-        val n = a.size
-        val m = b.size
-
-        // 先剥离公共前后缀，只对真正变化的中段做 LCS，常见小改动的 DP 规模大幅缩小。
-        var prefix = 0
-        while (prefix < n && prefix < m && a[prefix] == b[prefix]) prefix++
-        var suffix = 0
-        while (suffix < n - prefix && suffix < m - prefix && a[n - 1 - suffix] == b[m - 1 - suffix]) suffix++
-        val midN = n - prefix - suffix
-        val midM = m - prefix - suffix
-        if (midN.toLong() * midM > MAX_DP_CELLS) {
-            return annotateWordSpans(fallback(oldLines, newLines), ignoreCase, ignoreWhitespace)
-        }
-        val dp = Array(midN + 1) { IntArray(midM + 1) }
-        for (i in midN - 1 downTo 0) {
-            val left = a[prefix + i]
-            val row = dp[i]
-            val next = dp[i + 1]
-            for (j in midM - 1 downTo 0) {
-                row[j] = if (left == b[prefix + j]) next[j + 1] + 1 else maxOf(next[j], row[j + 1])
-            }
-        }
-        val result = ArrayList<DiffLine>(n + m)
-        for (k in 0 until prefix) {
-            result.add(DiffLine(DiffKind.Same, oldLines[k], k + 1, k + 1))
-        }
-        var i = 0
-        var j = 0
-        while (i < midN && j < midM) {
-            when {
-                a[prefix + i] == b[prefix + j] -> {
-                    result.add(DiffLine(DiffKind.Same, oldLines[prefix + i], prefix + i + 1, prefix + j + 1))
-                    i++
-                    j++
-                }
-                dp[i + 1][j] >= dp[i][j + 1] -> {
-                    result.add(DiffLine(DiffKind.Removed, oldLines[prefix + i], prefix + i + 1, null))
-                    i++
-                }
-                else -> {
-                    result.add(DiffLine(DiffKind.Added, newLines[prefix + j], null, prefix + j + 1))
-                    j++
-                }
-            }
-        }
-        while (i < midN) {
-            result.add(DiffLine(DiffKind.Removed, oldLines[prefix + i], prefix + i + 1, null))
-            i++
-        }
-        while (j < midM) {
-            result.add(DiffLine(DiffKind.Added, newLines[prefix + j], null, prefix + j + 1))
-            j++
-        }
-        for (k in 0 until suffix) {
-            val oldIndex = n - suffix + k
-            val newIndex = m - suffix + k
-            result.add(DiffLine(DiffKind.Same, oldLines[oldIndex], oldIndex + 1, newIndex + 1))
-        }
+        val a = if (normalizeNeeded) oldLines.map { normalizeLine(it, ignoreCase, ignoreWhitespace) } else oldLines
+        val b = if (normalizeNeeded) newLines.map { normalizeLine(it, ignoreCase, ignoreWhitespace) } else newLines
+        val lineIds = HashMap<String, Int>(a.size + b.size)
+        val aIds = internIds(a, lineIds)
+        val bIds = internIds(b, lineIds)
+        val result = ArrayList<DiffLine>(a.size + b.size)
+        myers(
+            aIds,
+            0,
+            aIds.size,
+            bIds,
+            0,
+            bIds.size,
+            onSame = { i, j -> result.add(DiffLine(DiffKind.Same, oldLines[i], i + 1, j + 1)) },
+            onDelete = { i -> result.add(DiffLine(DiffKind.Removed, oldLines[i], i + 1, null)) },
+            onInsert = { j -> result.add(DiffLine(DiffKind.Added, newLines[j], null, j + 1)) },
+        )
         return annotateWordSpans(result, ignoreCase, ignoreWhitespace)
     }
 
-    /** 超大文本退化为前缀/后缀相同的行对齐，中间区域整体替换。 */
-    private fun fallback(oldLines: List<String>, newLines: List<String>): List<DiffLine> {
-        val result = mutableListOf<DiffLine>()
-        var prefix = 0
-        while (prefix < oldLines.size && prefix < newLines.size && oldLines[prefix] == newLines[prefix]) {
-            result.add(DiffLine(DiffKind.Same, oldLines[prefix], prefix + 1, prefix + 1))
-            prefix++
+    private fun normalizeLine(line: String, ignoreCase: Boolean, ignoreWhitespace: Boolean): String {
+        var value = line
+        if (ignoreWhitespace) value = whitespaceRun.replace(value.trim(), " ")
+        if (ignoreCase) value = value.lowercase()
+        return value
+    }
+
+    /** 新旧两侧共用同一张符号表，把行文本压缩为整数 id，Myers 内层只需比较整数。 */
+    private fun internIds(lines: List<String>, ids: HashMap<String, Int>): IntArray {
+        val out = IntArray(lines.size)
+        for (index in lines.indices) {
+            val line = lines[index]
+            val existing = ids[line]
+            out[index] = if (existing != null) {
+                existing
+            } else {
+                val assigned = ids.size
+                ids[line] = assigned
+                assigned
+            }
         }
-        var suffix = 0
-        while (
-            suffix < oldLines.size - prefix &&
-            suffix < newLines.size - prefix &&
-            oldLines[oldLines.lastIndex - suffix] == newLines[newLines.lastIndex - suffix]
-        ) {
-            suffix++
+        return out
+    }
+
+    /**
+     * 线性空间 Myers 最短编辑脚本。
+     *
+     * 每层只保留 O(n+m) 的前向/后向对角向量，通过二分中点递归（显式栈避免深递归），
+     * 时间复杂度 O((n+m)·D)，D 为编辑距离；常见小改动与整段替换都远快于 O(n·m) DP 表，
+     * 且不再需要单元格数上限导致的粗粒度退化。
+     */
+    private inline fun myers(
+        a: IntArray,
+        aStart: Int,
+        aEnd: Int,
+        b: IntArray,
+        bStart: Int,
+        bEnd: Int,
+        onSame: (Int, Int) -> Unit,
+        onDelete: (Int) -> Unit,
+        onInsert: (Int) -> Unit,
+    ) {
+        val stack = ArrayList<Task>()
+        stack.add(Task.Range(aStart, aEnd, bStart, bEnd))
+        while (stack.isNotEmpty()) {
+            when (val task = stack.removeAt(stack.lastIndex)) {
+                is Task.Suffix -> {
+                    for (k in 0 until task.count) onSame(task.aStart + k, task.bStart + k)
+                }
+                is Task.Range -> {
+                    var a0 = task.aStart
+                    var a1 = task.aEnd
+                    var b0 = task.bStart
+                    var b1 = task.bEnd
+                    while (a0 < a1 && b0 < b1 && a[a0] == b[b0]) {
+                        onSame(a0, b0)
+                        a0++
+                        b0++
+                    }
+                    var suffix = 0
+                    while (a0 < a1 - suffix && b0 < b1 - suffix && a[a1 - 1 - suffix] == b[b1 - 1 - suffix]) {
+                        suffix++
+                    }
+                    val midAEnd = a1 - suffix
+                    val midBEnd = b1 - suffix
+                    val split = if (a0 < midAEnd && b0 < midBEnd) {
+                        bisect(a, a0, midAEnd, b, b0, midBEnd)
+                    } else {
+                        null
+                    }
+                    val splitA = if (split != null) a0 + split[0] else -1
+                    val splitB = if (split != null) b0 + split[1] else -1
+                    if (split == null || (splitA == a0 && splitB == b0) || (splitA == midAEnd && splitB == midBEnd)) {
+                        for (i in a0 until midAEnd) onDelete(i)
+                        for (j in b0 until midBEnd) onInsert(j)
+                        for (k in 0 until suffix) onSame(midAEnd + k, midBEnd + k)
+                    } else {
+                        if (suffix > 0) stack.add(Task.Suffix(midAEnd, midBEnd, suffix))
+                        stack.add(Task.Range(splitA, midAEnd, splitB, midBEnd))
+                        stack.add(Task.Range(a0, splitA, b0, splitB))
+                    }
+                }
+            }
         }
-        for (i in prefix until oldLines.size - suffix) {
-            result.add(DiffLine(DiffKind.Removed, oldLines[i], i + 1, null))
+    }
+
+    /**
+     * Myers 双向中段搜索：前向与后向编辑路径首次相交处即合法分割点（相对区间起点的坐标）。
+     * 找不到相交（理论边界）时返回 null，由调用方退化为整段删除 + 插入。
+     */
+    private fun bisect(a: IntArray, aStart: Int, aEnd: Int, b: IntArray, bStart: Int, bEnd: Int): IntArray? {
+        val n = aEnd - aStart
+        val m = bEnd - bStart
+        if (n == 0 || m == 0) return null
+        val maxD = (n + m + 1) / 2
+        val vOffset = maxD
+        val vLength = 2 * maxD + 3
+        val v1 = IntArray(vLength) { -1 }
+        val v2 = IntArray(vLength) { -1 }
+        v1[vOffset + 1] = 0
+        v2[vOffset + 1] = 0
+        val delta = n - m
+        val front = delta % 2 != 0
+        var k1Start = 0
+        var k1End = 0
+        var k2Start = 0
+        var k2End = 0
+        val depthLimit = minOf(maxD, MAX_BISECT_D)
+        for (d in 0 until depthLimit) {
+            var k1 = -d + k1Start
+            while (k1 <= d - k1End) {
+                val k1Offset = vOffset + k1
+                var x1 = if (k1 == -d || (k1 != d && v1[k1Offset - 1] < v1[k1Offset + 1])) {
+                    v1[k1Offset + 1]
+                } else {
+                    v1[k1Offset - 1] + 1
+                }
+                var y1 = x1 - k1
+                while (x1 < n && y1 < m && a[aStart + x1] == b[bStart + y1]) {
+                    x1++
+                    y1++
+                }
+                v1[k1Offset] = x1
+                if (x1 > n) {
+                    k1End += 2
+                } else if (y1 > m) {
+                    k1Start += 2
+                } else if (front) {
+                    val k2Offset = vOffset + delta - k1
+                    if (k2Offset in 0 until vLength && v2[k2Offset] != -1) {
+                        val x2 = n - v2[k2Offset]
+                        if (x1 >= x2) return intArrayOf(x1, y1)
+                    }
+                }
+                k1 += 2
+            }
+            var k2 = -d + k2Start
+            while (k2 <= d - k2End) {
+                val k2Offset = vOffset + k2
+                var x2 = if (k2 == -d || (k2 != d && v2[k2Offset - 1] < v2[k2Offset + 1])) {
+                    v2[k2Offset + 1]
+                } else {
+                    v2[k2Offset - 1] + 1
+                }
+                var y2 = x2 - k2
+                while (x2 < n && y2 < m && a[aEnd - x2 - 1] == b[bEnd - y2 - 1]) {
+                    x2++
+                    y2++
+                }
+                v2[k2Offset] = x2
+                if (x2 > n) {
+                    k2End += 2
+                } else if (y2 > m) {
+                    k2Start += 2
+                } else if (!front) {
+                    val k1Offset = vOffset + delta - k2
+                    if (k1Offset in 0 until vLength && v1[k1Offset] != -1) {
+                        val x1 = v1[k1Offset]
+                        val y1 = x1 - (k1Offset - vOffset)
+                        if (x1 >= n - x2) return intArrayOf(x1, y1)
+                    }
+                }
+                k2 += 2
+            }
         }
-        for (j in prefix until newLines.size - suffix) {
-            result.add(DiffLine(DiffKind.Added, newLines[j], null, j + 1))
-        }
-        for (k in suffix - 1 downTo 0) {
-            val oi = oldLines.size - 1 - k
-            val ni = newLines.size - 1 - k
-            result.add(DiffLine(DiffKind.Same, oldLines[oi], oi + 1, ni + 1))
-        }
-        return result
+        return null
     }
 
     /**
@@ -276,47 +373,25 @@ object DiffEngine {
             if (ignoreCase) value = value.lowercase()
             return value
         }
-        val a = oldTokens.map { normalized(it.text) }
-        val b = newTokens.map { normalized(it.text) }
+        val tokenIds = HashMap<String, Int>(oldTokens.size + newTokens.size)
+        val aIds = internIds(oldTokens.map { normalized(it.text) }, tokenIds)
+        val bIds = internIds(newTokens.map { normalized(it.text) }, tokenIds)
         val keepOld = BooleanArray(oldTokens.size)
         val keepNew = BooleanArray(newTokens.size)
-        val n = a.size
-        val m = b.size
-        if (n.toLong() * m <= 250_000L) {
-            val dp = Array(n + 1) { IntArray(m + 1) }
-            for (i in n - 1 downTo 0) {
-                for (j in m - 1 downTo 0) {
-                    dp[i][j] = if (a[i] == b[j]) dp[i + 1][j + 1] + 1 else maxOf(dp[i + 1][j], dp[i][j + 1])
-                }
-            }
-            var i = 0
-            var j = 0
-            while (i < n && j < m) {
-                when {
-                    a[i] == b[j] -> {
-                        keepOld[i] = true
-                        keepNew[j] = true
-                        i++
-                        j++
-                    }
-                    dp[i + 1][j] >= dp[i][j + 1] -> i++
-                    else -> j++
-                }
-            }
-        } else {
-            var prefix = 0
-            while (prefix < n && prefix < m && a[prefix] == b[prefix]) {
-                keepOld[prefix] = true
-                keepNew[prefix] = true
-                prefix++
-            }
-            var suffix = 0
-            while (suffix < n - prefix && suffix < m - prefix && a[n - 1 - suffix] == b[m - 1 - suffix]) {
-                keepOld[n - 1 - suffix] = true
-                keepNew[m - 1 - suffix] = true
-                suffix++
-            }
-        }
+        myers(
+            aIds,
+            0,
+            aIds.size,
+            bIds,
+            0,
+            bIds.size,
+            onSame = { i, j ->
+                keepOld[i] = true
+                keepNew[j] = true
+            },
+            onDelete = {},
+            onInsert = {},
+        )
         fun spans(tokens: List<WordToken>, keep: BooleanArray): List<DiffSpan> {
             val result = mutableListOf<DiffSpan>()
             var runStart = -1
