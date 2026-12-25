@@ -43,6 +43,7 @@ pub mod config;
 pub mod cursor;
 pub mod cursor_ops;
 pub mod cursor_undo;
+pub mod decoration_types;
 pub mod document;
 pub mod drag_drop;
 pub mod edit;
@@ -60,12 +61,14 @@ pub mod section_headers;
 pub mod selection;
 pub mod smart_select;
 pub mod snippet;
+pub mod snippet_session;
 pub mod sticky_scroll;
 pub mod text_ops;
 pub mod tokens;
 pub mod unicode_highlighter;
 pub mod utf16_offsets;
 pub mod view;
+pub mod view_state;
 pub mod view_zones;
 pub mod whitespace;
 pub mod word_operations;
@@ -93,6 +96,10 @@ pub use cursor::{
 };
 pub use cursor_ops::ColumnSelectData;
 pub use cursor_undo::CursorHistory;
+pub use decoration_types::{
+    ContentBox, ContentStyle, CssLength, CssValue, DecorationStyle, DecorationType, Stickiness,
+    TextDecoration, decorations_from_numbers, decorations_from_options, hidden_text,
+};
 pub use document::TextDocument;
 pub use edit::{AppliedChange, EditKind, MAX_LOGGED_EDITS, Replace, TextModel, track_offset};
 pub use folding::{
@@ -127,6 +134,10 @@ pub use section_headers::{
 pub use selection::{Position, Selection, normalize_selections};
 pub use smart_select::selection_ranges as smart_selection_ranges;
 pub use snippet::{SnippetSession, SnippetText, expand as expand_snippet};
+pub use snippet_session::{
+    Inserted as SnippetInserted, Placeholder as SnippetPlaceholder,
+    SnippetSession as SnippetTabSession, starts_after_edits,
+};
 pub use sticky_scroll::{scope_end as sticky_scope_end, scope_headers as sticky_scope_headers};
 pub use text_ops::{CaseTransform, transform_text};
 pub use tokens::{LineTokens, Token, TokenKind, TokenProvider};
@@ -135,6 +146,7 @@ pub use view::{
     Scrollbar, ScrollbarState, VerticalReveal, Viewport, clamp_scroll, reveal_line,
     scroll_top_to_reveal, scrollbar,
 };
+pub use view_state::{DecodedViewState, ViewStates, decode_view_state, encode_view_state};
 pub use view_zones::{ViewZone, ViewZones};
 pub use whitespace::whitespace_marks;
 pub use word_operations::{
