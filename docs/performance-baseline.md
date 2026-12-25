@@ -581,3 +581,13 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 - 视觉矩阵：`run-visual-matrix.ps1 -Shell nsh -PromoteBaseline` + `-Baseline dist/visual/baseline` → 8 场景 × 2 宽度 = **16/16 非空**（30,216–80,932 B），RMSE **16/16 PASS（0%）**，基线已提升；原生 `Dialog` 居中修复（满窗高度容器 + `pointer-events: box-none`）后 settings 598px / about 618px / palette 518px 垂直中心 399.5 对齐窗心 403.5；目检 settings/palette/markdown 排版正常；UIA `nsh-a11y.ps1` → nodes=81 / interactive=51 / unnamedInteractive=0 / passed=True（非 NVDA）。
 - 测试：`nsh check` 0 错；隔离 `nsh test` **407 passed / 0 failed ×2**（Rust 344 + TSX 63，2m06s / 1m20s）；ext fmt/clippy/`cargo test --locked` **344 passed**；根 workspace **542 passed / 1 ignored**；parity 16/16 + theme + ledger 通过。
 - 优化：JSON 数组表格 `nsh/base` `List` 虚拟化（estimatedItemSize=30，2000 行上限）；外部修改检测合并单次 `files.stat_many`（原每标签一次 IPC）；资源解析会话缓存 120 条；窗口态恢复 NaN 防护；色板标签本地化。
+
+
+## 第 68 轮（2026-12-26）：NSH 三阶段交付与 release 重建（nsh nightly d5c9c3c）
+
+- 构建：`cd apps/desktop-nsh && nsh package --target windows --out .nsh/out`（nightly d5c9c3c，release runner 首建 23m46s；TSX bundle 769.3 KB js / 1011.1 KB bytecode，515ms）；`Qraft.exe` **56,576,000 B（53.96MiB）**；便携 zip **22,168,489 B（21.14MiB，sha256 cfcd2478…f355bc）**；更新归档 **23,676,610 B（22.58MiB）**；NSIS Setup **16,830,544 B（16.05MiB，sha256 909465ba…a8496）**；SBOM 479 组件（164,743 B）；`latest.json.sig` 89 B；`check-nsh-release-assets --dir dist/nsh` 9/9 PASS。
+- 性能：`scripts/nsh-perf.ps1 -Rounds 5 -IdleSeconds 3 -Out dist/perf-round68-nsh.json -Enforce` → startup 3316.0 / 405.2 / 440.4 / 436.7 / 376.8 ms（中位 **436.7ms**，≤550；首轮 3316ms 为冷启动/外部负载离群，其余 4 轮 376.8–440.4ms）、RSS 80.04 / 79.36 / 79.63 / 79.63 / 78.93 MB（中位 **79.63MB**，≤100）、空闲 CPU **0%** → **BUDGET_OK**（对比第 67 轮 502.6ms / 80.63MB / 0%，测量时段不同仅趋势参考）。
+- 长会话：`scripts/nsh-long-session.ps1 -Rounds 3 -SampleSeconds 20 -Out dist/nsh-long-session-r68.json -Enforce` → rounds=3 / samples=41，start 46.28MB / peak 78.74MB / steadyStart 78.72MB / end 78.66MB，稳态增长 **-0.06MB（-0.08%）**、尾部极差 0.08MB — PASS。
+- 视觉矩阵：`run-visual-matrix.ps1 -Shell nsh -PromoteBaseline` + `-Baseline dist/visual/baseline` → 8 场景 × 2 宽度 = **16/16 非空**（30,216–80,916 B），RMSE **16/16 PASS（0%）**，基线已提升；UIA `nsh-a11y.ps1` → nodes=81 / interactive=51 / unnamedInteractive=0 / passed=True（非 NVDA）。
+- 测试：`nsh check` 0 错；隔离 `nsh test` **414 passed / 0 failed ×2**（Rust 344 + TSX 70，1m40s / 1m34s）；ext fmt/clippy/`cargo test --locked` **344 passed**；根 workspace fmt/clippy/test **709 passed / 0 failed / 2 ignored**；parity 16/16 + theme + ledger 通过。
+- 优化：新增 Mermaid 缓存版本号驱动编辑器分栏与 Markdown 预览源缓存（按内容/主题/资产/图表版本复用）；文本比较回退可见行缓存（按 rows/ignoreCase/fold 复用）；全局功能搜索索引缓存（按 query+语言复用）；叠加 nightly d5c9c3c 编辑器超长行/富文本滚动/DiffView/UIA 改进。

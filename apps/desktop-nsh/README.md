@@ -10,8 +10,22 @@ Qraft 的第四原生桌面壳：基于 **Native Shell (nsh) nightly `d5c9c3c`**
 
 - **工具链**：升级到互联网最新 `nightly` 通道 `d5c9c3c`（2026-12-25T16:31:38Z 发布，较上轮 `b57d470` 领先 158 提交；
   `nsh 0.11.0 (d5c9c3c nightly 2026-12-24)`）；生成 Rust workspace 的 `nsh-core` / `nsh-base` / `nsh-testing` /
-  `nsh-updater` 全部解析到 git rev `d5c9c3c`；`nsh check` 0 类型错误，隔离 `nsh test` 基线全绿（Rust + TSX）。
-- **功能对齐 / UI / 性能**：本轮交付进行中（详见 `prd/nsh-migration/22-round68-full-pipeline-plan.md`）。
+  `nsh-updater` 全部解析到 git rev `d5c9c3c`；隔离 `nsh test` 全量 **414 passed / 0 failed**（Rust 344 + TSX 70），
+  ext `cargo test --locked` **344 passed**，`nsh check` 0 类型错误，static parity/theme/ledger 通过。
+- **功能对齐**：文本编辑器与 Markdown 源码编辑器接入 `Editor.onContextMenu` + `desktop Menu.popup` 原生右键菜单
+  （撤销/重做/剪切/复制/粘贴/全选/查找替换/使用选区查找/转到定义/显示补全/循环命名风格/切换大小写）与
+  `onFindWithSelection` 选区查找；抽取共享 `markdown-preview.ts`（Mermaid 缓存 + 版本号），文本编辑器 Markdown
+  分栏预览补齐 front matter 剥离、Mermaid SVG、mdasset 图片资产解析与主题样式；文本比较忽略大小写回退视图升级为
+  连续变更块分组、逐块「用左侧/用右侧」替换与「折叠未变」，工具栏折叠开关对两种模式统一；popout 窗口关闭前冲刷
+  比较/JSON/Markdown/编辑器防抖文档（`closeOnPress:false` + `closePress` 冲刷），主窗监听窗口关闭后重新水合持久化
+  快照；全局搜索收敛为 9 个工具/工作区的真实区块锚点（Base64/哈希/文本比较/JSON/正则/Markdown/编辑器/PDF/Office），
+  移除无落点命中（字段级设置锚点保持）。
+- **UI 优化**：编辑器 Markdown 预览头新增「复制 HTML」操作（与预览同源：去 front matter + Mermaid/资产解析）；
+  原生右键菜单、搜索锚点高亮与面板 `SearchAnchor` 包裹经 1200×800 / 960×640 视觉矩阵与 UIA 走查。
+- **性能**：新增 Mermaid 缓存版本号驱动编辑器分栏与 Markdown 预览源缓存（按内容/主题/资产/图表版本复用）、
+  文本比较回退可见行缓存（按 rows/忽略大小写/折叠复用）、全局功能搜索索引缓存（按查询 + 语言复用）；叠加 nightly
+  `d5c9c3c` 的编辑器超长行、富文本滚动、`DiffView` 忽略空白补丁块与 UIA 聚焦修复。release 重建、perf、长会话、
+  视觉与 UIA 读数见 `prd/nsh-migration/23-round68-verification.md` 与 `docs/performance-baseline.md`。
 
 ## 第 67 轮（nsh nightly b57d470 · 功能对齐 → UI 优化 → 性能优化）
 

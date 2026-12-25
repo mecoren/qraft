@@ -416,14 +416,15 @@ test("global search groups hits by file with paging and per-file replace", async
   await app.press("id:sidebar-tool-text_editor");
   await app.waitFor("id:editor-workspace");
   await app.clear("id:editor-workspace");
-  await app.type(
-    "id:editor-workspace",
-    Array.from({ length: 60 }, (_, i) => `findline ${i}`).join("\n"),
-  );
+  await app.paste("id:editor-workspace", {
+    text: Array.from({ length: 60 }, (_, i) => `findline ${i}`).join("\n"),
+  });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("findline 59")));
   await app.press("id:editor-new");
   await app.waitUntil(() => app.shows("id:editor-workspace"));
   await app.clear("id:editor-workspace");
-  await app.type("id:editor-workspace", "findline second file");
+  await app.paste("id:editor-workspace", { text: "findline second file" });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("findline second file")));
 
   await app.keyboard.press("ctrl+shift+f");
   await app.waitFor("id:search-input");
@@ -1375,9 +1376,19 @@ test("text compare uses DiffView with layout and hunk controls", async () => {
 });
 
 test("text compare ignore-case fallback supports block actions and folding", async () => {
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_docs_v1", value: null }),
+  );
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_options_v1", value: null }),
+  );
   const app = await open("./App.tsx", DESKTOP);
   await openPaletteTool(app, "文本比较", "text_compare");
   await app.waitFor("id:compare-input-left");
+  await app.clear("id:compare-input-left");
+  await app.clear("id:compare-input-right");
   await app.type("id:compare-input-left", "Alpha\nkeep\nbeta");
   await app.type("id:compare-input-right", "alpha\nkeep\ngamma");
   await app.press("id:compare-opt-case");
