@@ -153,25 +153,13 @@ pub(crate) fn render_editor(
                 .collect()
         }
     };
-    let bracket_pair = {
+    let (bracket_pair, active_indent, indent_size) = {
         let state = state_entity.read(cx);
-        let head = state.primary_selection().head;
-        let inner = state.model.borrow();
-        let document = inner.text.document();
-        qraft_editor::matching_bracket(document, head, &document.language.bracket_pairs)
-    };
-    let active_indent = {
-        let state = state_entity.read(cx);
-        let model = state.model.borrow();
-        let document = model.text.document();
-        let indentation = document.indentation;
-        let levels = qraft_editor::indent_guides(
-            document.lines(),
-            indentation.tab_size,
-            indentation.indent_size(),
-            false,
-        );
-        qraft_editor::active_indent_guide(&levels, state.primary_selection().head.line)
+        let bracket_pair = state.bracket_match();
+        let (levels, indent_size) = state.indent_levels();
+        let active_indent =
+            qraft_editor::active_indent_guide(&levels, state.primary_selection().head.line);
+        (bracket_pair, active_indent, indent_size)
     };
     let overlays = prepare_overlays(&state_entity, cx, &row_specs, &theme);
     let no_prepared: &[PreparedRange] = &[];
@@ -198,6 +186,7 @@ pub(crate) fn render_editor(
             indent_guides,
             bracket_pair,
             active_indent.clone(),
+            indent_size,
             RowOverlaysRef {
                 decorations: overlays
                     .decorations
@@ -963,6 +952,7 @@ fn render_row(
     indent_guides: bool,
     bracket_pair: Option<qraft_editor::BracketMatch>,
     active_indent: (std::ops::RangeInclusive<usize>, usize),
+    indent_size: usize,
     overlays: RowOverlaysRef<'_>,
     focused: bool,
 ) -> AnyElement {
@@ -1274,7 +1264,7 @@ fn render_row(
         );
     }
 
-    // 空白字符可视化（none / boundary / selection / trailing / all）。
+    // 空白字符可视化（none / boundary / selection / trailing / all），语义对齐 rscode `whitespace.rs`。
     let whitespace_mode = if state.whitespace_mode != WhitespaceMode::None {
         state.whitespace_mode
     } else if state.render_whitespace {
@@ -1284,21 +1274,21 @@ fn render_row(
     };
     if whitespace_mode != WhitespaceMode::None {
         let marker = theme.muted_foreground.opacity(0.45);
-        let start_col = raw_seg_start;
-        let end_col = raw_seg_end;
-        let leading_end = raw_line
-            .chars()
-            .take_while(|ch| *ch == ' ' || *ch == '\t')
-            .count();
-        let trailing_start = raw_line.trim_end_matches([' ', '\t']).chars().count();
-        let in_selection = |col: usize| {
-            state.selections.iter().any(|selection| {
-                if selection.is_empty() {
-                    return false;
-                }
+        let mode = match whitespace_mode {
+            WhitespaceMode::None => "none",
+            WhitespaceMode::Boundary => "boundary",
+            WhitespaceMode::Selection => "selection",
+            WhitespaceMode::Trailing => "trailing",
+            WhitespaceMode::All => "all",
+        };
+        let line_selections: Vec<std::ops::Range<usize>> = state
+            .selections
+            .iter()
+            .filter(|selection| !selection.is_empty())
+            .filter_map(|selection| {
                 let (start, end) = (selection.start(), selection.end());
                 if model_line < start.line || model_line > end.line {
-                    return false;
+                    return None;
                 }
                 let left = if model_line == start.line {
                     start.column
@@ -1310,27 +1300,27 @@ fn render_row(
                 } else {
                     raw_len
                 };
-                col >= left && col < right
+                (left < right).then_some(left..right)
             })
-        };
+            .collect();
+        let marks = qraft_editor::whitespace_marks(raw_line, mode, &line_selections, raw_seg_end);
+        let base = marks.first().copied().unwrap_or(raw_seg_end);
+        let chars: Vec<char> = raw_line
+            .chars()
+            .skip(base)
+            .take(raw_seg_end - base)
+            .collect();
         let mut drawn = 0usize;
-        for (col, ch) in raw_line.chars().enumerate() {
-            if col < start_col {
+        for col in marks {
+            if col < raw_seg_start {
                 continue;
             }
-            if col >= end_col || drawn >= 400 {
+            if drawn >= 400 {
                 break;
             }
-            let show = match whitespace_mode {
-                WhitespaceMode::None => false,
-                WhitespaceMode::All => true,
-                WhitespaceMode::Trailing => col >= trailing_start,
-                WhitespaceMode::Boundary => col < leading_end || col >= trailing_start,
-                WhitespaceMode::Selection => in_selection(col),
-            };
-            if !show {
+            let Some(ch) = chars.get(col - base).copied() else {
                 continue;
-            }
+            };
             match ch {
                 ' ' => {
                     drawn += 1;
@@ -1368,9 +1358,76 @@ fn render_row(
         }
     }
 
+    // 控制字符可视化（`editor.renderControlCharacters`）。
+    if state.render_control_characters && injected.is_none() {
+        let marker = theme.muted_foreground.opacity(0.55);
+        let mut drawn = 0usize;
+        for (col, ch) in raw_line.chars().enumerate() {
+            if col < raw_seg_start {
+                continue;
+            }
+            if col >= raw_seg_end || drawn >= 200 {
+                break;
+            }
+            let code = ch as u32;
+            if ch == '\t' || !(code <= 0x1F || code == 0x7F) {
+                continue;
+            }
+            let symbol = if code == 0x7F {
+                "\u{2421}".to_string()
+            } else {
+                char::from_u32(0x2400 + code).map_or_else(String::new, |c| c.to_string())
+            };
+            if symbol.is_empty() {
+                continue;
+            }
+            drawn += 1;
+            children.push(
+                div()
+                    .absolute()
+                    .left(geometry.x(col, char_width, scroll_left))
+                    .top_0()
+                    .h(line_height)
+                    .text_size(font_size * 0.85)
+                    .line_height(line_height)
+                    .text_color(marker)
+                    .child(symbol)
+                    .into_any_element(),
+            );
+        }
+    }
+
+    // 颜色字面量色块（`editor.colorDecorators`）。
+    if state.color_decorators && injected.is_none() {
+        for decorator in qraft_editor::color_decorators(raw_line) {
+            if decorator.range.start < raw_seg_start || decorator.range.start >= raw_seg_end {
+                continue;
+            }
+            let left = geometry.x(decorator.range.start, char_width, scroll_left);
+            children.push(
+                div()
+                    .absolute()
+                    .left(left + px(1.))
+                    .top(line_height * 0.5 - px(5.))
+                    .w(px(10.))
+                    .h(px(10.))
+                    .rounded(px(2.))
+                    .bg(gpui::Hsla::from(gpui::Rgba {
+                        r: decorator.color.r,
+                        g: decorator.color.g,
+                        b: decorator.color.b,
+                        a: decorator.color.a,
+                    }))
+                    .border_1()
+                    .border_color(theme.border)
+                    .into_any_element(),
+            );
+        }
+    }
+
     // 缩进参考线。
     if indent_guides {
-        let indent_size = model.borrow().text.indentation().indent_size().max(1);
+        let indent_size = indent_size.max(1);
         let leading = raw_line
             .chars()
             .take_while(|ch| *ch == ' ' || *ch == '\t')
@@ -1550,70 +1607,76 @@ fn render_row(
         }
     }
 
-    // 光标。
-    for (index, selection) in state.selections.iter().enumerate() {
-        let head = selection.head;
-        if head.line != model_line {
-            continue;
+    // 光标（闪烁与平滑/相位/展开动画统一由光标外观给出透明度与纵向缩放）。
+    let cursor_look = state.cursor_look(focused);
+    if cursor_look.opacity > 0.01 {
+        let scale_y = cursor_look.scale_y.clamp(0.05, 1.0);
+        let cursor_height = line_height * scale_y;
+        let cursor_top = (line_height - cursor_height) * 0.5;
+        for (index, selection) in state.selections.iter().enumerate() {
+            let head = selection.head;
+            if head.line != model_line {
+                continue;
+            }
+            let owns = head.column >= raw_seg_start
+                && (head.column < raw_seg_end
+                    || (head.column == raw_seg_end && raw_seg_end >= raw_len));
+            if !owns {
+                continue;
+            }
+            let color = if index == 0 {
+                caret_color
+            } else {
+                theme.primary
+            };
+            let left = geometry.x(map_col(head.column), char_width, scroll_left);
+            let cursor = match state.cursor_style {
+                CursorStyle::Block => div()
+                    .absolute()
+                    .left(left)
+                    .top(cursor_top)
+                    .w(char_width)
+                    .h(cursor_height)
+                    .bg(color.opacity(0.55)),
+                CursorStyle::BlockOutline => div()
+                    .absolute()
+                    .left(left)
+                    .top(cursor_top)
+                    .w(char_width)
+                    .h(cursor_height)
+                    .border_1()
+                    .border_color(color),
+                CursorStyle::Underline => div()
+                    .absolute()
+                    .left(left)
+                    .bottom_0()
+                    .w(char_width)
+                    .h(px(2.))
+                    .bg(color),
+                CursorStyle::UnderlineThin => div()
+                    .absolute()
+                    .left(left)
+                    .bottom_0()
+                    .w(char_width)
+                    .h(px(1.))
+                    .bg(color),
+                CursorStyle::LineThin => div()
+                    .absolute()
+                    .left(left)
+                    .top(cursor_top)
+                    .w(px(1.))
+                    .h(cursor_height)
+                    .bg(color),
+                CursorStyle::Line => div()
+                    .absolute()
+                    .left(left)
+                    .top(cursor_top)
+                    .w(px(2.))
+                    .h(cursor_height)
+                    .bg(color),
+            };
+            children.push(cursor.opacity(cursor_look.opacity).into_any_element());
         }
-        let owns = head.column >= raw_seg_start
-            && (head.column < raw_seg_end
-                || (head.column == raw_seg_end && raw_seg_end >= raw_len));
-        if !owns {
-            continue;
-        }
-        let color = if index == 0 {
-            caret_color
-        } else {
-            theme.primary
-        };
-        let left = geometry.x(map_col(head.column), char_width, scroll_left);
-        let cursor = match state.cursor_style {
-            CursorStyle::Block => div()
-                .absolute()
-                .left(left)
-                .top_0()
-                .w(char_width)
-                .h(line_height)
-                .bg(color.opacity(0.55)),
-            CursorStyle::BlockOutline => div()
-                .absolute()
-                .left(left)
-                .top_0()
-                .w(char_width)
-                .h(line_height)
-                .border_1()
-                .border_color(color),
-            CursorStyle::Underline => div()
-                .absolute()
-                .left(left)
-                .bottom_0()
-                .w(char_width)
-                .h(px(2.))
-                .bg(color),
-            CursorStyle::UnderlineThin => div()
-                .absolute()
-                .left(left)
-                .bottom_0()
-                .w(char_width)
-                .h(px(1.))
-                .bg(color),
-            CursorStyle::LineThin => div()
-                .absolute()
-                .left(left)
-                .top_0()
-                .w(px(1.))
-                .h(line_height)
-                .bg(color),
-            CursorStyle::Line => div()
-                .absolute()
-                .left(left)
-                .top_0()
-                .w(px(2.))
-                .h(line_height)
-                .bg(color),
-        };
-        children.push(cursor.into_any_element());
     }
 
     let _ = &mut children;

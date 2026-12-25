@@ -40,9 +40,11 @@ pub mod column;
 pub mod comment_ops;
 pub mod comments;
 pub mod config;
+pub mod css_color;
 pub mod cursor;
 pub mod cursor_ops;
 pub mod cursor_undo;
+pub mod decoration_types;
 pub mod document;
 pub mod drag_drop;
 pub mod edit;
@@ -56,15 +58,20 @@ pub mod minimap;
 pub mod replace;
 pub mod sanitize;
 pub mod search;
+pub mod section_headers;
 pub mod selection;
 pub mod smart_select;
 pub mod snippet;
+pub mod snippet_session;
 pub mod sticky_scroll;
 pub mod text_ops;
 pub mod tokens;
 pub mod unicode_highlighter;
+pub mod utf16_offsets;
 pub mod view;
+pub mod view_state;
 pub mod view_zones;
+pub mod whitespace;
 pub mod word_operations;
 pub mod word_wrap;
 
@@ -83,6 +90,7 @@ pub use column::column_selections;
 pub use comment_ops::LineCommentKind;
 pub use comments::toggle_line_comments;
 pub use config::{EditorConfig, Eol, Indentation, IndentationRules, LanguageConfig};
+pub use css_color::{ColorDecorator, Rgba as CssColor, color_decorators, css_color};
 pub use cursor::{
     column_from_visible, delete_all_left_range, delete_all_right_range, delete_left_range,
     delete_right_range, left, line_end, line_start, normalize_indentation, right, shift_line_edit,
@@ -90,6 +98,10 @@ pub use cursor::{
 };
 pub use cursor_ops::ColumnSelectData;
 pub use cursor_undo::CursorHistory;
+pub use decoration_types::{
+    ContentBox, ContentStyle, CssLength, CssValue, DecorationStyle, DecorationType, Stickiness,
+    TextDecoration, decorations_from_numbers, decorations_from_options, hidden_text,
+};
 pub use document::TextDocument;
 pub use edit::{AppliedChange, EditKind, MAX_LOGGED_EDITS, Replace, TextModel, track_offset};
 pub use folding::{
@@ -105,6 +117,9 @@ pub use indentation::{
     trim_trailing_whitespace,
 };
 pub use injected::{CursorStops, InjectedText, InjectedTextSet, LineLayout};
+pub use minimap::{
+    MinimapLayout, MinimapLayoutInfo, MinimapOptions, MinimapSampling, MinimapSide, MinimapSize,
+};
 pub use replace::{ReplacePattern, replace_with_case_preserved};
 pub use sanitize::{
     count_unusual_line_terminators, has_unusual_line_terminators, is_unusual_line_terminator,
@@ -114,14 +129,28 @@ pub use search::{
     FindMatch, FindOptions, find_byte_ranges, find_matches, find_matches_limited, replace_all,
     replace_all_with, replace_range,
 };
+pub use section_headers::{
+    MARK_SECTION_HEADER_REGEX, RegionMarkers, SectionHeader, enclosing_section_headers,
+    find_section_headers, fit_section_header, moved_section_headers,
+};
 pub use selection::{Position, Selection, normalize_selections};
 pub use smart_select::selection_ranges as smart_selection_ranges;
 pub use snippet::{SnippetSession, SnippetText, expand as expand_snippet};
+pub use snippet_session::{
+    Inserted as SnippetInserted, Placeholder as SnippetPlaceholder,
+    SnippetSession as SnippetTabSession, starts_after_edits,
+};
 pub use sticky_scroll::{scope_end as sticky_scope_end, scope_headers as sticky_scope_headers};
 pub use text_ops::{CaseTransform, transform_text};
 pub use tokens::{LineTokens, Token, TokenKind, TokenProvider};
-pub use view::{Scrollbar, Viewport, clamp_scroll, reveal_line, scrollbar};
+pub use utf16_offsets::Utf16Offsets;
+pub use view::{
+    Scrollbar, ScrollbarState, VerticalReveal, Viewport, clamp_scroll, reveal_line,
+    scroll_top_to_reveal, scrollbar,
+};
+pub use view_state::{DecodedViewState, ViewStates, decode_view_state, encode_view_state};
 pub use view_zones::{ViewZone, ViewZones};
+pub use whitespace::whitespace_marks;
 pub use word_operations::{
     DEFAULT_WORD_SEPARATORS, WordClassifier, WordNavigation, delete_inside_word,
     delete_word_left_range, delete_word_part_left, delete_word_part_right, delete_word_right_range,

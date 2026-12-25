@@ -42,6 +42,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod command;
+mod cursor_blink;
 mod find;
 mod find_view;
 mod input;
@@ -78,6 +79,7 @@ use qraft_editor::{
 };
 
 pub use command::{EditorCommand, command_for_keystroke};
+pub use cursor_blink::CursorBlinkStyle;
 pub use find::{FindLabels, FindSnapshot};
 pub use model::EditorModel;
 pub use tabs::EditorTab;
@@ -100,6 +102,19 @@ pub struct EditorTheme {
     pub warning: Option<Hsla>,
     pub danger: Option<Hsla>,
 }
+
+/// 按文档版本缓存的缩进层级（避免每帧全量扫描所有行）。
+struct IndentGuidesCache {
+    version: u32,
+    tab_size: usize,
+    indent_size: usize,
+    levels: Rc<Vec<usize>>,
+}
+
+/// 括号匹配缓存项：(版本, 行, 列, 语言签名, 结果)。
+type BracketMatchCache = (u32, usize, usize, u64, Option<qraft_editor::BracketMatch>);
+/// 吸顶作用域回退缓存项：(版本, 顶部行, tab 宽, 头部行)。
+type StickyFallbackCache = (u32, usize, usize, Vec<usize>);
 
 /// 视图渲染所需的布局度量；由渲染层在 prepaint 阶段写回。
 #[derive(Clone, Copy, Debug)]
@@ -238,9 +253,12 @@ pub struct EditorOptions {
     pub sticky_scroll: bool,
     pub scrollbars: bool,
     pub render_whitespace: bool,
+    pub render_control_characters: bool,
     pub whitespace_mode: WhitespaceMode,
     pub selection_highlight: bool,
     pub cursor_style: CursorStyle,
+    pub cursor_blinking: CursorBlinkStyle,
+    pub color_decorators: bool,
     pub rounded_selection: bool,
     pub highlight_active_indent_guide: bool,
     pub line_height_ratio: f32,
@@ -268,9 +286,12 @@ impl Default for EditorOptions {
             sticky_scroll: false,
             scrollbars: true,
             render_whitespace: false,
+            render_control_characters: false,
             whitespace_mode: WhitespaceMode::None,
             selection_highlight: true,
             cursor_style: CursorStyle::Line,
+            cursor_blinking: CursorBlinkStyle::Blink,
+            color_decorators: true,
             rounded_selection: true,
             highlight_active_indent_guide: true,
             line_height_ratio: 1.5,
@@ -420,8 +441,26 @@ pub struct CodeEditorState {
     pub(crate) show_scrollbars: bool,
     /// 是否把空格/制表符显示为可见符号。
     pub(crate) render_whitespace: bool,
+    /// 是否把控制字符显示为可见符号（`editor.renderControlCharacters`）。
+    pub(crate) render_control_characters: bool,
     pub(crate) whitespace_mode: WhitespaceMode,
     pub(crate) cursor_style: CursorStyle,
+    pub(crate) cursor_blinking: CursorBlinkStyle,
+    /// 是否绘制行内颜色字面量的色块装饰器。
+    pub(crate) color_decorators: bool,
+    cursor_blink_started: std::time::Instant,
+    cursor_blink_hidden: bool,
+    cursor_blink_task: Option<Task<()>>,
+    /// 按文档版本缓存的区块标题（`#region` / `MARK:`）。
+    pub(crate) section_headers_cache: RefCell<Option<(u32, Rc<Vec<qraft_editor::SectionHeader>>)>>,
+    /// 按文档版本缓存的 minimap 采样行。
+    pub(crate) minimap_cache: RefCell<Option<(u32, usize, Vec<overlays::MinimapRow>)>>,
+    /// 缩进参考线层级缓存（版本 / tab / 缩进步长）。
+    indent_guides_cache: RefCell<Option<IndentGuidesCache>>,
+    /// 括号匹配缓存：(版本, 行, 列, 语言签名) → 匹配结果。
+    bracket_match_cache: RefCell<Option<BracketMatchCache>>,
+    /// 无区块标题时吸顶作用域的缩进回退缓存：(版本, 顶部行, tab 宽) → 头部行。
+    sticky_fallback_cache: RefCell<Option<StickyFallbackCache>>,
     pub(crate) rounded_selection: bool,
     pub(crate) highlight_active_indent_guide: bool,
     pub(crate) line_height_ratio: f32,
@@ -529,8 +568,19 @@ impl CodeEditorState {
             sticky_scroll: false,
             show_scrollbars: true,
             render_whitespace: false,
+            render_control_characters: false,
             whitespace_mode: WhitespaceMode::None,
             cursor_style: CursorStyle::Line,
+            cursor_blinking: CursorBlinkStyle::Blink,
+            color_decorators: true,
+            cursor_blink_started: std::time::Instant::now(),
+            cursor_blink_hidden: false,
+            cursor_blink_task: None,
+            section_headers_cache: RefCell::new(None),
+            minimap_cache: RefCell::new(None),
+            indent_guides_cache: RefCell::new(None),
+            bracket_match_cache: RefCell::new(None),
+            sticky_fallback_cache: RefCell::new(None),
             rounded_selection: true,
             highlight_active_indent_guide: true,
             line_height_ratio: 1.5,
@@ -613,9 +663,12 @@ impl CodeEditorState {
             sticky_scroll: self.sticky_scroll,
             scrollbars: self.show_scrollbars,
             render_whitespace: self.render_whitespace,
+            render_control_characters: self.render_control_characters,
             whitespace_mode: self.whitespace_mode,
             selection_highlight: self.selection_highlight,
             cursor_style: self.cursor_style,
+            cursor_blinking: self.cursor_blinking,
+            color_decorators: self.color_decorators,
             rounded_selection: self.rounded_selection,
             highlight_active_indent_guide: self.highlight_active_indent_guide,
             line_height_ratio: self.line_height_ratio,
@@ -643,9 +696,12 @@ impl CodeEditorState {
         self.sticky_scroll = options.sticky_scroll;
         self.show_scrollbars = options.scrollbars;
         self.render_whitespace = options.render_whitespace;
+        self.render_control_characters = options.render_control_characters;
         self.whitespace_mode = options.whitespace_mode;
         self.selection_highlight = options.selection_highlight;
         self.cursor_style = options.cursor_style;
+        self.cursor_blinking = options.cursor_blinking;
+        self.color_decorators = options.color_decorators;
         self.rounded_selection = options.rounded_selection;
         self.highlight_active_indent_guide = options.highlight_active_indent_guide;
         self.line_height_ratio = if options.line_height_ratio > 0.0 {
@@ -664,6 +720,7 @@ impl CodeEditorState {
         self.scroll_beyond_last_line = options.scroll_beyond_last_line;
         self.single_line = options.single_line;
         self.read_only = options.read_only;
+        self.restart_cursor_blink(cx);
         if self.soft_wrap {
             self.scroll_left = px(0.);
         }
@@ -971,6 +1028,7 @@ impl CodeEditorState {
         self.cursor_history.record(before);
         self.selections = after;
         self.normalize_state_selections();
+        self.restart_cursor_blink(cx);
         input::reveal_caret(self, cx);
         cx.notify();
         true
@@ -1247,6 +1305,7 @@ impl CodeEditorState {
     fn after_model_changed(&mut self, cx: &mut Context<Self>, emit_change: bool) {
         self.cursor_history.clear();
         self.ghost_text = None;
+        self.restart_cursor_blink(cx);
         {
             let inner = self.model.borrow();
             let byte_edits = inner
@@ -1528,6 +1587,224 @@ impl CodeEditorState {
     pub fn set_cursor_style(&mut self, style: CursorStyle, cx: &mut Context<Self>) {
         self.cursor_style = style;
         cx.notify();
+    }
+
+    /// 设置光标闪烁样式（`editor.cursorBlinking`）。
+    pub fn set_cursor_blinking(&mut self, style: CursorBlinkStyle, cx: &mut Context<Self>) {
+        self.cursor_blinking = style;
+        self.restart_cursor_blink(cx);
+        cx.notify();
+    }
+
+    /// 是否把控制字符渲染为可见符号（`editor.renderControlCharacters`）。
+    pub fn set_render_control_characters(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.render_control_characters = show;
+        cx.notify();
+    }
+
+    /// 是否绘制行内颜色字面量的色块装饰器。
+    pub fn set_color_decorators(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.color_decorators = show;
+        cx.notify();
+    }
+
+    /// 当前文档版本对应的缩进层级与缩进步长（按版本缓存，避免每帧全量扫描）。
+    pub(crate) fn indent_levels(&self) -> (Rc<Vec<usize>>, usize) {
+        let (version, tab_size, indent_size) = {
+            let model = self.model.borrow();
+            let document = model.text.document();
+            (
+                model.text.version(),
+                document.indentation.tab_size,
+                document.indentation.indent_size(),
+            )
+        };
+        if let Some(cache) = &*self.indent_guides_cache.borrow()
+            && cache.version == version
+            && cache.tab_size == tab_size
+            && cache.indent_size == indent_size
+        {
+            return (cache.levels.clone(), cache.indent_size);
+        }
+        let levels = {
+            let model = self.model.borrow();
+            let document = model.text.document();
+            Rc::new(qraft_editor::indent_guides(
+                document.lines(),
+                document.indentation.tab_size,
+                document.indentation.indent_size(),
+                false,
+            ))
+        };
+        *self.indent_guides_cache.borrow_mut() = Some(IndentGuidesCache {
+            version,
+            tab_size,
+            indent_size,
+            levels: levels.clone(),
+        });
+        (levels, indent_size)
+    }
+
+    /// 主光标处的括号匹配（按版本与光标位置缓存）。
+    pub(crate) fn bracket_match(&self) -> Option<qraft_editor::BracketMatch> {
+        let (version, head, language_hash) = {
+            let inner = self.model.borrow();
+            let head = self.primary_selection().head;
+            let mut hasher = DefaultHasher::new();
+            inner.language.hash(&mut hasher);
+            inner
+                .text
+                .document()
+                .language
+                .bracket_pairs
+                .len()
+                .hash(&mut hasher);
+            (inner.text.version(), head, hasher.finish())
+        };
+        if let Some((cached_version, line, column, cached_language, result)) =
+            &*self.bracket_match_cache.borrow()
+            && *cached_version == version
+            && *line == head.line
+            && *column == head.column
+            && *cached_language == language_hash
+        {
+            return *result;
+        }
+        let result = {
+            let inner = self.model.borrow();
+            let document = inner.text.document();
+            qraft_editor::matching_bracket(document, head, &document.language.bracket_pairs)
+        };
+        *self.bracket_match_cache.borrow_mut() =
+            Some((version, head.line, head.column, language_hash, result));
+        result
+    }
+
+    /// 无区块标题时按缩进回退的吸顶作用域头部（按版本与顶部行缓存）。
+    pub(crate) fn sticky_scope_headers(&self, top_line: usize) -> Vec<usize> {
+        let (version, tab_size) = {
+            let model = self.model.borrow();
+            (model.text.version(), model.tab_size)
+        };
+        if let Some((cached_version, cached_top, cached_tab, headers)) =
+            &*self.sticky_fallback_cache.borrow()
+            && *cached_version == version
+            && *cached_top == top_line
+            && *cached_tab == tab_size
+        {
+            return headers.clone();
+        }
+        let headers = {
+            let model = self.model.borrow();
+            qraft_editor::sticky_scope_headers(model.text.document().lines(), top_line, 3)
+        };
+        *self.sticky_fallback_cache.borrow_mut() =
+            Some((version, top_line, tab_size, headers.clone()));
+        headers
+    }
+
+    /// 当前文档版本对应的区块标题（`#region` / `MARK:`），按版本缓存。
+    pub(crate) fn section_headers(&self) -> Rc<Vec<qraft_editor::SectionHeader>> {
+        let version = self.model.version();
+        if let Some((cached_version, headers)) = &*self.section_headers_cache.borrow()
+            && *cached_version == version
+        {
+            return headers.clone();
+        }
+        let headers = {
+            let inner = self.model.borrow();
+            let document = inner.text.document();
+            let region = qraft_editor::RegionMarkers::new(r"^\s*(?://|#)\s*#?region\b", "i");
+            let options = qraft_editor::section_headers::FindOptions {
+                region_start: region.as_ref(),
+                mark_regex: Some(qraft_editor::MARK_SECTION_HEADER_REGEX),
+                block_comment: None,
+            };
+            Rc::new(qraft_editor::find_section_headers(
+                document.lines(),
+                &options,
+            ))
+        };
+        *self.section_headers_cache.borrow_mut() = Some((version, headers.clone()));
+        headers
+    }
+
+    /// 重置光标闪烁计时并启动对应的闪烁 / 动画任务。
+    pub(crate) fn restart_cursor_blink(&mut self, cx: &mut Context<Self>) {
+        self.cursor_blink_started = std::time::Instant::now();
+        self.cursor_blink_hidden = false;
+        let weak = cx.weak_entity();
+        self.cursor_blink_task = match self.cursor_blinking {
+            CursorBlinkStyle::Blink => Some(cx.spawn(async move |_, async_cx| {
+                loop {
+                    async_cx
+                        .background_executor()
+                        .timer(cursor_blink::BLINK_INTERVAL)
+                        .await;
+                    let keep = weak
+                        .update(async_cx, |state, cx| {
+                            if state.cursor_blinking != CursorBlinkStyle::Blink
+                                || state.read_only
+                                || state.disabled
+                            {
+                                return false;
+                            }
+                            state.cursor_blink_hidden = !state.cursor_blink_hidden;
+                            cx.notify();
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !keep {
+                        break;
+                    }
+                }
+            })),
+            style if style.is_animated() => Some(cx.spawn(async move |_, async_cx| {
+                loop {
+                    async_cx
+                        .background_executor()
+                        .timer(std::time::Duration::from_millis(16))
+                        .await;
+                    let keep = weak
+                        .update(async_cx, |state, cx| {
+                            if !state.cursor_blinking.is_animated()
+                                || state.read_only
+                                || state.disabled
+                            {
+                                return false;
+                            }
+                            cx.notify();
+                            state.cursor_blink_started.elapsed() < cursor_blink::ANIMATION_TOTAL
+                        })
+                        .unwrap_or(false);
+                    if !keep {
+                        break;
+                    }
+                }
+            })),
+            _ => None,
+        };
+    }
+
+    /// 当前帧的光标外观：闪烁隐藏或平滑/相位/展开动画。
+    pub(crate) fn cursor_look(&self, focused: bool) -> cursor_blink::CursorLook {
+        if !focused || self.read_only || self.disabled {
+            return cursor_blink::SOLID;
+        }
+        match self.cursor_blinking {
+            CursorBlinkStyle::Blink => {
+                if self.cursor_blink_hidden {
+                    cursor_blink::CursorLook {
+                        opacity: 0.0,
+                        scale_y: 1.0,
+                    }
+                } else {
+                    cursor_blink::SOLID
+                }
+            }
+            CursorBlinkStyle::Solid => cursor_blink::SOLID,
+            style => cursor_blink::animated_look(style, self.cursor_blink_started.elapsed()),
+        }
     }
 
     pub fn set_rounded_selection(&mut self, rounded: bool, cx: &mut Context<Self>) {
@@ -3582,5 +3859,40 @@ world",
             });
             gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
         });
+    }
+
+    #[gpui::test]
+    fn render_caches_reuse_until_version_or_cursor_changes(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let window = cx.open_window(size(px(420.), px(240.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_language_name("rust", cx);
+                state.set_value(
+                    "// #region Demo\nfn main() {\n    let x = (1 + 2);\n}\n// #endregion\n",
+                    window,
+                    cx,
+                );
+                state.set_selection_raw(Selection::caret(ModelPosition::new(2, 12)), cx);
+                let (levels, size) = state.indent_levels();
+                let (cached, cached_size) = state.indent_levels();
+                assert!(Rc::ptr_eq(&levels, &cached));
+                assert_eq!(size, cached_size);
+                let headers = state.section_headers();
+                let cached_headers = state.section_headers();
+                assert!(Rc::ptr_eq(&headers, &cached_headers));
+                let pair = state.bracket_match().expect("matching bracket");
+                assert_eq!(pair.open.line, 2);
+                state.set_selection_raw(Selection::caret(ModelPosition::new(2, 14)), cx);
+                assert_eq!(state.bracket_match(), None);
+                state.insert_text("a", cx);
+                let (after_edit, _) = state.indent_levels();
+                assert!(!Rc::ptr_eq(&levels, &after_edit));
+                let headers_after_edit = state.section_headers();
+                assert!(!Rc::ptr_eq(&headers, &headers_after_edit));
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let _ = window;
     }
 }
