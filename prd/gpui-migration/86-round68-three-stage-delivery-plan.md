@@ -40,3 +40,41 @@
 | P3.3 全量验证与交付 | 根/GPUI fmt、clippy、test（全量 ×2）、静态门禁；修复影响门禁的既有 lint（如 `jwt_parser.rs`）；落盘本轮验收记录与账本；合并推送 `origin/main` | 所有门禁通过并记录实际数字；`main == origin/main` | 20 min |
 
 阶段三提交：`perf(gpui): 收口光标闪烁焦点调度与热路径验收`，合并 `main` 后推送。
+
+## 4. 执行与验证结果（2026-12-26）
+
+### 4.1 提交记录
+
+| 阶段 | 提交 | 合并 | 说明 |
+| --- | --- | --- | --- |
+| 阶段一功能对齐 | `ce577f14` | `b04e1a93` | 7 个折叠命令 + `bracket_guide_column` + 本计划；同分支含并发工作流的 `819c4026` 共享语法 token 缓存 |
+| 阶段二 UI 优化 | `6ab70931` | `8c44f17d` | 括号对跨行引导、匹配括号描边、滚动条悬停加宽与轨道反馈、吸顶标题层次与投影 |
+| 阶段二 UI 修正 | `368ea0a6` | `57c5a6ae` | 实机走查发现颜色色块遮挡字面量首字符，改为行底色条 |
+| 阶段三性能优化 | `15c07783` | `7ae032d2` | 光标闪烁任务聚焦门控：失焦不创建/停止后台定时器与周期 `cx.notify()`，聚焦恢复 |
+| 门禁修复 | `556f1509` | `d055605c` | 内联 `jwt_parser.rs` 格式参数解除根 clippy 既有阻断；格式化光标测试 |
+
+> 工作区并发执行流追加的问题标记模型、诊断行标记、折叠控件模型/修饰键与查找匹配多光标命令已随 `main` 落盘并纳入回归测试。
+
+### 4.2 门禁与测试
+
+- 根 / GPUI `cargo fmt --all -- --check`：通过。
+- 根 `cargo clippy --workspace --all-targets --locked -- -D warnings`：通过（含 `jwt_parser.rs` 修复）。
+- `apps/desktop-gpui` `cargo clippy --all-targets --locked -- -D warnings`：通过。
+- `cargo test -p qraft-editor --locked`：**250 passed / 0 failed**（1 个 ignored 性能探针）。
+- `cargo test -p qraft-editor-gpui --locked`：**43 passed / 0 failed**（1 个 ignored）。
+- `apps/desktop-gpui` `cargo test --locked`：**714 passed / 0 failed**（复跑 ×2 通过）。
+- 根 `cargo test --workspace --locked`：**709 passed / 2 ignored**（core 262 + editor 250 + runtime 83 + tauri 85 + integration 29；ignored 为 perf probe 与桌面 smoke）。
+- 静态门禁：`check-gpui-parity.mjs` **20/20**；`check-gpui-i18n.mjs` 通过（zh/en 2354 键一致、0 违规）；`check-gpui-capability-ledger.mjs` 通过（46/46，108 行，104/4/0 = 3.7%）；`check-gpui-tools.mjs` 46/46。
+
+### 4.3 性能与视觉验证
+
+- `cargo test --release -p qraft-editor --test perf_probe -- --ignored --nocapture`（最新读数）：缩进 100k 行 `1.818ms → 0.14ns`（约 1.30×10⁷×）；吸顶回退 `2.1101ms → 3.42ns`（约 6.17×10⁵×）；2000 行括号匹配 `344.6µs → 0.14ns`（约 2.40×10⁶×）。
+- 调试构建：`cargo build --locked --bin qraft-gpui` 成功。
+- 实机走查：隔离环境 `QRAFT_APP_IDENTIFIER=cn.wait.qraft.visual` 以调试构建采集视觉矩阵 6/6（welcome/editor/pdf × 1200×800 / 960×640）非空；并以 `visual-sample.rs` 打开文本编辑器实拍，发现颜色装饰器色块遮挡 `#3b82f6` 前两个字符，修复后复拍确认 `"#3b82f6"` 完整可见且行底显示蓝色色条。截图保存在本地 `dist/visual/round68-three-stage/`（`dist/` 已忽略，不入库）。
+- 版本栈复核：crates.io 最新 `gpui-kit 1.1.0`（2026-12-21 发布）与 `gpui 0.3.0`，本壳锁定未变。
+
+### 4.4 遗留与边界
+
+- rscode 完整 exthost / LSP / 多窗口与 diff / merge 编辑器族仍属架构边界，未在本轮扩张。
+- 本机为 Windows 11 x64 验证；Linux / macOS 由 CI 三平台矩阵覆盖，本机无真机证据。
+- 截图、性能探针与运行数据仅留本地隔离目录，不入库。
