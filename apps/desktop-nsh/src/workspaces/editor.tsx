@@ -1,7 +1,7 @@
 //! 文本编辑器工作区：多文档标签、nsh-base 语法高亮编辑器、本地文件读写、
 //! 查找替换、软换行、字号档位与行/列状态栏；`editor-workspace.json` 与 GPUI 同格式持久化。
 
-import { Clipboard, Scroll, Text, View, computed, effect, signal } from "nsh";
+import { Clipboard, Scroll, Text, View, colorScheme, computed, effect, signal } from "nsh";
 import {
   DiffView,
   Editor,
@@ -25,6 +25,8 @@ import * as api from "../api";
 import type { CatalogEntry } from "../api";
 import { showEditorContextMenu } from "../editor-context-menu";
 import { pick, t, tFmt } from "../i18n";
+import { markdownAssetVersion, resolveMarkdownAssetsSync } from "../markdown-assets";
+import { preprocessMermaid } from "../markdown-preview";
 import { shell, toast, toastError } from "../state";
 import { FolderTreeSection } from "./editor-folder";
 import {
@@ -41,6 +43,7 @@ import {
   type LanguageHoverDto,
 } from "./editor-language";
 import { LargeFileView } from "./editor-large";
+import { parseFrontMatter } from "./markdown";
 import {
   DEFAULT_NAMING_ENABLED,
   DEFAULT_NAMING_ORDER,
@@ -2396,6 +2399,11 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
     return current.docs.find((doc) => doc.id === current.active) ?? untitledDoc(current.active);
   };
   const isMarkdownDoc = () => activeDoc().language === "markdown" && !activeDoc().largeFile;
+  const markdownPreviewSource = () => {
+    markdownAssetVersion();
+    const body = parseFrontMatter(activeDoc().content).body;
+    return resolveMarkdownAssetsSync(preprocessMermaid(body, colorScheme() === "dark"));
+  };
   const languageSymbols = () => {
     const doc = activeDoc();
     return doc.largeFile ? [] : cachedLanguageAnalysis(doc.content, doc.language).symbols;
@@ -2866,11 +2874,26 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                         testID="editor-md-preview-close"
                       />
                     </View>
-                    <Scroll class="flex-1 min-h-0 w-full">
-                      <View class="w-full p-3">
-                        <TextView markdown={activeDoc().content} selectable />
-                      </View>
-                    </Scroll>
+                    <View
+                      class="flex-1 min-h-0 w-full"
+                      testID="editor-md-preview-content"
+                    >
+                      <Scroll class="flex-1 min-h-0 w-full">
+                        <View class="w-full p-3">
+                          <TextView
+                            markdown={markdownPreviewSource()}
+                            selectable
+                            classes={{
+                              blockquote: "text-muted-foreground",
+                              codeBlock: "bg-muted",
+                              codeBlockCode: "text-foreground",
+                              link: "text-primary",
+                              table: "border-border",
+                            }}
+                          />
+                        </View>
+                      </Scroll>
+                    </View>
                   </View>
                 </If>
               </View>
