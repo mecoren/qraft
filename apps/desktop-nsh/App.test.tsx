@@ -161,6 +161,23 @@ test("markdown workspace switches modes, toggles outline and renames", async () 
   expect(app.texts()).toContain("Notes");
 });
 
+test("markdown source editor context menu opens find", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.keyboard.press("ctrl+k");
+  await app.waitFor("id:palette-input");
+  await app.type("id:palette-input", "markdown");
+  await app.waitFor("id:palette-item-markdown_editor");
+  await app.press("id:palette-item-markdown_editor");
+  await app.waitFor("id:markdown-source");
+  await app.rightClick("id:markdown-source");
+  await app.waitUntil(() => app.menu() !== null);
+  await app.chooseMenuItem("查找替换");
+  await app.waitFor("id:md-find-bar");
+  expect(app.menu()).toBeNull();
+  await app.press("id:md-find-toggle");
+  await app.waitUntil(() => !app.shows("id:md-find-bar"));
+});
+
 test("editor workspace edits text, toggles find and changes font size", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await app.press("id:sidebar-tool-text_editor");
@@ -180,6 +197,53 @@ test("editor workspace edits text, toggles find and changes font size", async ()
   const wideBefore = app.layout("id:editor-workspace")?.width ?? 0;
   await app.press("id:editor-toggle-sidebar");
   await app.waitUntil(() => (app.layout("id:editor-workspace")?.width ?? 0) > wideBefore + 50);
+});
+
+test("editor context menu exposes edit and navigation actions", async () => {
+  await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
+  const app = await open("./App.tsx", DESKTOP);
+  await app.press("id:sidebar-tool-text_editor");
+  await app.waitFor("id:editor-workspace");
+  await app.type("id:editor-workspace", "hello world");
+  await app.rightClick("id:editor-input");
+  await app.waitUntil(() => app.menu() !== null);
+  const labels = (app.menu() ?? []).map((entry) => entry.label);
+  for (const label of [
+    "撤销",
+    "重做",
+    "剪切",
+    "复制",
+    "粘贴",
+    "全选",
+    "查找替换",
+    "使用选区查找",
+    "转到定义",
+    "显示补全",
+    "循环命名风格",
+    "切换大小写",
+  ]) {
+    expect(labels).toContain(label);
+  }
+  await app.chooseMenuItem("查找替换");
+  await app.waitFor("id:editor-find-query");
+  expect(app.menu()).toBeNull();
+  await app.press("id:editor-toggle-find");
+  await app.waitUntil(() => !app.shows("id:editor-find-query"));
+});
+
+test("editor find with selection seeds the find bar", async () => {
+  await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
+  const app = await open("./App.tsx", DESKTOP);
+  await app.press("id:sidebar-tool-text_editor");
+  await app.waitFor("id:editor-workspace");
+  await app.type("id:editor-workspace", "alpha beta gamma");
+  await app.keyboard.press("ctrl+a");
+  await app.rightClick("id:editor-input");
+  await app.waitUntil(() => app.menu() !== null);
+  await app.chooseMenuItem("使用选区查找");
+  await app.waitFor("id:editor-find-query");
+  expect(app.value("id:editor-find-query")).toBe("alpha beta gamma");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("1 匹配")));
 });
 
 test("pdf workspace opens via drop, edits overlays and switches text view", async () => {

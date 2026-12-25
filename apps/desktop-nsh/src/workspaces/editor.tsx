@@ -23,6 +23,7 @@ import {
 
 import * as api from "../api";
 import type { CatalogEntry } from "../api";
+import { showEditorContextMenu } from "../editor-context-menu";
 import { pick, t, tFmt } from "../i18n";
 import { shell, toast, toastError } from "../state";
 import { FolderTreeSection } from "./editor-folder";
@@ -2660,7 +2661,35 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                     }}
                   </If>
                   <View class="flex-1 min-h-0 min-w-0 w-full flex-row">
-                    <View class="flex-1 min-h-0 min-w-0">
+                    <View
+                      class="flex-1 min-h-0 min-w-0"
+                      testID="editor-input"
+                      onContextMenu={(event: { pagePosition: { x: number; y: number } }) => {
+                        if (activeDoc().largeFile) return;
+                        showEditorContextMenu({
+                          x: event.pagePosition.x,
+                          y: event.pagePosition.y,
+                          onFind: toggleFind,
+                          onFindSelection: () => {
+                            void (async () => {
+                              const selected = await editorApi()?.selectedText();
+                              if (!selected || !selected.trim()) {
+                                toast(
+                                  "info",
+                                  pick("请先在编辑器中选中文本", "Select text in the editor first"),
+                                );
+                                return;
+                              }
+                              patch({ findOpen: true, findQuery: selected });
+                            })();
+                          },
+                          onGoToDefinition: () => editorApi()?.run("goToDefinition"),
+                          onShowCompletions: () => editorApi()?.showCompletions(),
+                          onCycleNamingCase: shortcutEditorCycleNamingCase,
+                          onToggleCase: shortcutEditorToggleCase,
+                        });
+                      }}
+                    >
                       <If
                         when={activeDoc().largeFile}
                         else={
@@ -2751,6 +2780,10 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                             onSearchChange={(event: { result: EditorSearchResult }) => {
                               const count = event.result.count;
                               if (editorState().matchCount !== count) patch({ matchCount: count });
+                            }}
+                            onFindWithSelection={({ query }) => {
+                              if (activeDoc().largeFile || !query) return;
+                              patch({ findOpen: true, findQuery: query });
                             }}
                             class="flex-1 w-full h-full"
                           />
