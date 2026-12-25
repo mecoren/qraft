@@ -249,6 +249,12 @@ impl EditorModel {
     /// 获取某一行的语法 token（按版本/语言/缩进延迟按需解析）。
     #[must_use]
     pub fn line_tokens(&self, line: usize) -> LineTokens {
+        self.line_tokens_shared(line).as_ref().clone()
+    }
+
+    /// 获取某一行的语法 token 共享句柄（渲染热路径复用缓存，避免每帧复制 token 列表）。
+    #[must_use]
+    pub fn line_tokens_shared(&self, line: usize) -> Rc<LineTokens> {
         let mut inner = self.borrow_mut();
         let tab_size = inner.tab_size.max(1);
         let version = inner.text.version();
@@ -256,7 +262,7 @@ impl EditorModel {
         let EditorModelInner { text, tokens, .. } = &mut *inner;
         let lines = text.document().lines();
         let change_line = text.last_edit_line();
-        tokens.line(
+        tokens.line_shared(
             version,
             &syntax,
             tab_size,
@@ -271,7 +277,7 @@ impl EditorModel {
     #[must_use]
     pub fn token_kind_at(&self, line: usize, column: usize) -> TokenKind {
         let tab_size = self.tab_size();
-        let tokens = self.line_tokens(line);
+        let tokens = self.line_tokens_shared(line);
         let text = self.borrow().text.document().line(line).to_string();
         let visible = visible_column(&text, column, tab_size);
         let expanded = expand_tabs(&text, tab_size);

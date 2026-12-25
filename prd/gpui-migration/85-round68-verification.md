@@ -66,3 +66,10 @@
 - `qraft-editor` 仅做向后兼容的公开 API 扩展；既有 176 项测试全部保留通过。
 - 未变更已发布数据契约（`config.json` / `history.jsonl` / localStorage）；新增 `EditorOptions` 字段均带默认值（`color_decorators: true`、`render_control_characters: false`、`cursor_blinking: Blink`）。
 - 未改动 Tauri 参考壳、Rune、NSH、mobile-cmp；未推送远端（用户未要求 push）。
+
+
+## 6. 后续补强：渲染热路径共享语法 token（2026-12-26）
+
+- `SyntaxCache` 缓存改为 `Vec<Rc<LineTokens>>`，新增 `line_shared`；`EditorModel::line_tokens_shared` 在渲染每行时返回共享句柄，`render_row` 不再每帧复制整份 `LineTokens`（原 `line_tokens` 每次克隆 token 列表并分配），并复用渲染前计算的 `tab_size`。
+- 新增测试：`shared_tokens_keep_pointer_until_edit`（同版本同行为同一 `Rc`，编辑后换新）；`qraft-editor-gpui` **39 passed / 1 ignored**，`desktop-gpui` **714 passed**，`qraft-editor-gpui` clippy/fmt、`desktop-gpui` fmt 通过。
+- 另附 `token_cache_clone_vs_shared_benchmark`（`#[ignore]`，release GPUI 构建较重，未在本轮采集数值；优化为结构性零拷贝，由 `Rc::ptr_eq` 测试保证）。
