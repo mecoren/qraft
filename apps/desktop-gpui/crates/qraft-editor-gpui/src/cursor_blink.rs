@@ -163,10 +163,35 @@ mod tests {
 
     #[test]
     fn animation_task_stops_when_unfocused_or_solid() {
-        assert!(super::should_animate_cursor(Style::Blink, true, false, false));
-        assert!(!super::should_animate_cursor(Style::Blink, false, false, false));
-        assert!(!super::should_animate_cursor(Style::Solid, true, false, false));
-        assert!(!super::should_animate_cursor(Style::Smooth, true, true, false));
-        assert!(!super::should_animate_cursor(Style::Smooth, true, false, true));
+        assert!(super::should_animate_cursor(
+            Style::Blink,
+            true,
+            false,
+            false
+        ));
+        assert!(!super::should_animate_cursor(
+            Style::Blink,
+            false,
+            false,
+            false
+        ));
+        assert!(!super::should_animate_cursor(
+            Style::Solid,
+            true,
+            false,
+            false
+        ));
+        assert!(!super::should_animate_cursor(
+            Style::Smooth,
+            true,
+            true,
+            false
+        ));
+        assert!(!super::should_animate_cursor(
+            Style::Smooth,
+            true,
+            false,
+            true
+        ));
     }
 }

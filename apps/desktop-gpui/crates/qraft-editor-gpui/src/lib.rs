@@ -66,8 +66,7 @@ use std::rc::Rc;
 use gpui::component::input::{FoldRange, Lsp, Rope, TabSize};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Hsla, IntoElement,
-    Pixels, Point, RenderOnce, Size, StyleRefinement, Styled, Subscription, Task, Window, px,
-    size,
+    Pixels, Point, RenderOnce, Size, StyleRefinement, Styled, Subscription, Task, Window, px, size,
 };
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionResponse, CompletionTriggerKind, Hover,
@@ -621,18 +620,15 @@ impl CodeEditorState {
                 cx.notify();
             }
         });
-        let focus_out = cx.on_focus_out(
-            &state.focus_handle,
-            window,
-            |state, _event, _window, cx| {
+        let focus_out =
+            cx.on_focus_out(&state.focus_handle, window, |state, _event, _window, cx| {
                 if state.cursor_blink_focused {
                     state.cursor_blink_focused = false;
                     state.cursor_blink_task = None;
                     state.cursor_blink_hidden = false;
                     cx.notify();
                 }
-            },
-        );
+            });
         state._focus_subscriptions = vec![focus_in, focus_out];
         state
     }

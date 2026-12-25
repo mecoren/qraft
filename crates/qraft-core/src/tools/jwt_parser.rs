@@ -90,8 +90,7 @@ impl Tool for JwtParser {
         let payload_pretty = serde_json::to_string_pretty(&payload)
             .map_err(|e| ToolError::Internal(e.to_string()))?;
         let out_text = format!(
-            "Header:\n{}\n\nPayload:\n{}\n\nSignature:\n{}",
-            header_pretty, payload_pretty, signature
+            "Header:\n{header_pretty}\n\nPayload:\n{payload_pretty}\n\nSignature:\n{signature}"
         );
 
         let mut extra = serde_json::Map::new();
