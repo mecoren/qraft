@@ -24,6 +24,15 @@ use super::{
     WrapRow, input,
 };
 
+/// 当前匹配括号对的跨行垂直引导（0 基可视列）。
+#[derive(Clone, Copy)]
+struct BracketGuide {
+    open_line: usize,
+    close_line: usize,
+    column: usize,
+    close_column: usize,
+}
+
 /// 渲染入口。
 pub(crate) fn render_editor(
     editor: CodeEditor,
@@ -154,14 +163,32 @@ pub(crate) fn render_editor(
                 .collect()
         }
     };
-    let (bracket_pair, active_indent, indent_size, tab_size) = {
+    let (bracket_pair, bracket_guide, active_indent, indent_size, tab_size) = {
         let state = state_entity.read(cx);
         let bracket_pair = state.bracket_match();
+        let bracket_guide = bracket_pair.and_then(|pair| {
+            let inner = state.model.borrow();
+            let document = inner.text.document();
+            let tab_size = document.indentation.tab_size.max(1);
+            let column = qraft_editor::bracket_guide_column(document, pair, tab_size)?;
+            let close_column = qraft_editor::line_visible_column(
+                document.line(pair.close.line),
+                pair.close.column,
+                tab_size,
+            );
+            Some(BracketGuide {
+                open_line: pair.open.line,
+                close_line: pair.close.line,
+                column,
+                close_column,
+            })
+        });
         let (levels, indent_size) = state.indent_levels();
         let active_indent =
             qraft_editor::active_indent_guide(&levels, state.primary_selection().head.line);
         (
             bracket_pair,
+            bracket_guide,
             active_indent,
             indent_size,
             state.model.tab_size(),
@@ -191,6 +218,7 @@ pub(crate) fn render_editor(
             &theme,
             indent_guides,
             bracket_pair,
+            bracket_guide,
             active_indent.clone(),
             indent_size,
             tab_size,
@@ -958,6 +986,7 @@ fn render_row(
     theme: &gpui::component::Theme,
     indent_guides: bool,
     bracket_pair: Option<qraft_editor::BracketMatch>,
+    bracket_guide: Option<BracketGuide>,
     active_indent: (std::ops::RangeInclusive<usize>, usize),
     indent_size: usize,
     tab_size: usize,
@@ -1472,6 +1501,39 @@ fn render_row(
         }
     }
 
+    // 括号对引导线：活动匹配对跨行时沿较小可视列画纵向引导，闭括号行补横向连接。
+    if let Some(guide) = bracket_guide
+        && row.first
+        && guide.open_line <= model_line
+        && model_line <= guide.close_line
+    {
+        let left = char_width * guide.column as f32 - scroll_left;
+        let color = theme.primary.opacity(0.5);
+        children.push(
+            div()
+                .absolute()
+                .left(left)
+                .top_0()
+                .w(px(1.))
+                .h(line_height)
+                .bg(color)
+                .into_any_element(),
+        );
+        if model_line == guide.close_line && guide.close_column > guide.column {
+            let end = char_width * guide.close_column as f32 - scroll_left;
+            children.push(
+                div()
+                    .absolute()
+                    .left(left)
+                    .top(line_height * 0.5)
+                    .w((end - left).max(px(1.)))
+                    .h(px(1.))
+                    .bg(color)
+                    .into_any_element(),
+            );
+        }
+    }
+
     // 括号匹配高亮。
     if let Some(pair) = bracket_pair {
         let mut columns = Vec::with_capacity(2);
@@ -1492,7 +1554,9 @@ fn render_row(
                     .top_0()
                     .w(char_width)
                     .h(line_height)
-                    .bg(theme.primary.opacity(0.25))
+                    .bg(theme.primary.opacity(0.16))
+                    .border_1()
+                    .border_color(theme.primary.opacity(0.65))
                     .into_any_element(),
             );
         }

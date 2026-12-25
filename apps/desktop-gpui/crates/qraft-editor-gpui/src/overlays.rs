@@ -154,8 +154,13 @@ pub(crate) fn render_sticky_scroll(
         .bg(theme.background)
         .border_b_1()
         .border_color(theme.border)
+        .shadow(vec![
+            gpui::BoxShadow::new(px(0.), px(2.), theme.foreground.opacity(0.10))
+                .blur_radius(px(3.)),
+        ])
         .occlude();
-    for text in headers {
+    let last_index = headers.len().saturating_sub(1);
+    for (index, text) in headers.into_iter().enumerate() {
         container = container.child(
             div()
                 .h(line_height)
@@ -164,7 +169,11 @@ pub(crate) fn render_sticky_scroll(
                 .whitespace_nowrap()
                 .text_size(px(font_size))
                 .line_height(line_height)
-                .text_color(theme.muted_foreground)
+                .text_color(if index == last_index {
+                    theme.foreground
+                } else {
+                    theme.muted_foreground
+                })
                 .child(text),
         );
     }
@@ -215,6 +224,9 @@ pub(crate) fn render_scrollbar(
     };
     let down_handler = update_scroll;
     let move_handler = update_scroll;
+    let track_hover = theme.foreground.opacity(0.045);
+    let thumb_color = theme.muted_foreground.opacity(0.45);
+    let thumb_hover = theme.muted_foreground.opacity(0.72);
     div()
         .id(gpui::SharedString::from(format!(
             "editor-scrollbar-{}",
@@ -226,6 +238,7 @@ pub(crate) fn render_scrollbar(
         .right(minimap_width)
         .w(px(10.))
         .occlude()
+        .hover(move |style| style.bg(track_hover))
         .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
             cx.stop_propagation();
             down_handler(&entity_down, &bounds_down, event.position.y, cx);
@@ -249,13 +262,19 @@ pub(crate) fn render_scrollbar(
         )
         .child(
             div()
+                .id(gpui::SharedString::from(format!(
+                    "editor-vthumb-{}",
+                    state_entity.entity_id()
+                )))
                 .absolute()
                 .top(px(thumb_top))
                 .right(px(2.))
                 .w(px(6.))
                 .h(px(thumb_height))
                 .rounded(px(3.))
-                .bg(theme.muted_foreground.opacity(0.45)),
+                .cursor_pointer()
+                .bg(thumb_color)
+                .hover(move |style| style.right(px(1.)).w(px(8.)).bg(thumb_hover)),
         )
         .into_any_element()
 }
@@ -308,6 +327,9 @@ pub(crate) fn render_horizontal_scrollbar(
     };
     let down_handler = update_scroll;
     let move_handler = update_scroll;
+    let track_hover = theme.foreground.opacity(0.045);
+    let thumb_color = theme.muted_foreground.opacity(0.45);
+    let thumb_hover = theme.muted_foreground.opacity(0.72);
     Some(
         div()
             .id(gpui::SharedString::from(format!(
@@ -320,6 +342,7 @@ pub(crate) fn render_horizontal_scrollbar(
             .bottom_0()
             .h(px(10.))
             .occlude()
+            .hover(move |style| style.bg(track_hover))
             .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
                 cx.stop_propagation();
                 down_handler(&entity_down, &bounds_down, event.position.x, cx);
@@ -343,13 +366,19 @@ pub(crate) fn render_horizontal_scrollbar(
             )
             .child(
                 div()
+                    .id(gpui::SharedString::from(format!(
+                        "editor-hthumb-{}",
+                        state_entity.entity_id()
+                    )))
                     .absolute()
                     .left(px(thumb_left))
                     .bottom(px(2.))
                     .w(px(thumb_width))
                     .h(px(6.))
                     .rounded(px(3.))
-                    .bg(theme.muted_foreground.opacity(0.45)),
+                    .cursor_pointer()
+                    .bg(thumb_color)
+                    .hover(move |style| style.bottom(px(1.)).h(px(8.)).bg(thumb_hover)),
             )
             .into_any_element(),
     )
