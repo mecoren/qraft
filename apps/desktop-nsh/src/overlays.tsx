@@ -1,6 +1,6 @@
 //! 全局浮层：命令面板、全局搜索、更新弹窗；设置 / 关于弹窗在 settings-sections.tsx。
 
-import { Scroll, Text, View, colorScheme, keymap, openUrl, signal, type JSX } from "nsh";
+import { Scroll, Text, View, colorScheme, keymap, openUrl, signal, windowSize, type JSX } from "nsh";
 import { Button, Dialog } from "nsh/base";
 
 import { displayDescription, displayName } from "./catalog";
@@ -81,7 +81,16 @@ export function OverlayLayer() {
                 colorScheme() === "dark" ? "rgba(0,0,0,0.45)" : "rgba(0,0,0,0.28)",
             }}
           >
-            <OverlayCard />
+            {/* Modal 独立根布局从左上排布：用满窗居中容器 + box-none 让空白处点击穿透回背景。 */}
+            <View
+              class="w-full items-center justify-center"
+              style={{
+                height: windowSize().height,
+                pointerEvents: "box-none",
+              }}
+            >
+              <OverlayCard />
+            </View>
           </Dialog>
         );
       }}

@@ -8,6 +8,7 @@
 import { setTheme } from "nsh";
 
 import { systemContrast, type SystemContrast } from "./api";
+import { pick } from "./i18n";
 import { PALETTE_PRESETS, type PalettePreset } from "./palettes";
 import { FONT_MONO_FAMILY, FONT_SANS_FAMILY } from "./tokens";
 
@@ -364,16 +365,16 @@ export function applyThemeTokens(
 /** 当前主题 token 十六进制值（设置页色板展示；依赖 token() 订阅）。 */
 export function swatchList(getToken: (name: string) => string): Array<[string, string]> {
   return [
-    ["Canvas", getToken("background")],
-    ["Surface 1", getToken("card")],
-    ["Surface 2", getToken("surface-2")],
-    ["Ink", getToken("foreground")],
-    ["Ink 2", getToken("ink-2")],
-    ["Ink 3", getToken("ink-3")],
-    ["Accent", getToken("primary")],
-    ["Accent Ink", getToken("accent-ink")],
-    ["Urgent", getToken("destructive")],
-    ["Warn", getToken("warning")],
-    ["Ok", getToken("success")],
+    [pick("画布 Canvas", "Canvas"), getToken("background")],
+    [pick("表面 Surface 1", "Surface 1"), getToken("card")],
+    [pick("抬升 Surface 2", "Surface 2"), getToken("surface-2")],
+    [pick("主文本 Ink", "Ink"), getToken("foreground")],
+    [pick("次文本 Ink 2", "Ink 2"), getToken("ink-2")],
+    [pick("弱文本 Ink 3", "Ink 3"), getToken("ink-3")],
+    [pick("强调 Accent", "Accent"), getToken("primary")],
+    [pick("强调文本 Accent Ink", "Accent Ink"), getToken("accent-ink")],
+    [pick("紧急 Urgent", "Urgent"), getToken("destructive")],
+    [pick("警告 Warn", "Warn"), getToken("warning")],
+    [pick("正常 Ok", "Ok"), getToken("success")],
   ];
 }

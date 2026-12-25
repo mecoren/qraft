@@ -895,6 +895,8 @@ test("pdf workspace supports lazy pages, click placement and close confirm", asy
   await app.press("id:pdf-place-toggle");
   await app.press("id:pdf-page-1", { position: { x: 80, y: 120 } });
   await app.waitUntil(() => app.texts().some((text) => text.includes("placed note")));
+  await app.press("id:pdf-overlay-1-0");
+  await app.waitFor("id:pdf-overlay-remove-1-0");
 
   await app.press("id:tab-close-0");
   await app.waitFor("id:close-confirm-bar");

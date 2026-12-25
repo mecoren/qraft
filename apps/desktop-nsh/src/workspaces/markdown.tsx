@@ -1309,30 +1309,32 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
           testID="md-toggle-outline"
         />
         <View class="flex-1" />
-        <Each of={PREVIEW_THEMES} key={(theme) => theme.id}>
-          {(theme) => {
-            const item = theme();
-            const active = () => state().theme === item.id;
-            return (
-              <Btn
-                variant="action"
-                onPress={() => setPreviewTheme(item.id)}
-                testID={`md-theme-${item.id}`}
-                class={`h-[26px] px-[7px] rounded-[6px] border ${
-                  active() ? "border-primary bg-card" : "border-transparent"
-                } hover:bg-accent`}
-              >
-                <Text
-                  class={`text-[12px] ${
-                    active() ? "text-primary" : "text-muted-foreground"
-                  }`}
+        <View class="flex-row items-center gap-0.5 shrink-0">
+          <Each of={PREVIEW_THEMES} key={(theme) => theme.id}>
+            {(theme) => {
+              const item = theme();
+              const active = () => state().theme === item.id;
+              return (
+                <Btn
+                  variant="action"
+                  onPress={() => setPreviewTheme(item.id)}
+                  testID={`md-theme-${item.id}`}
+                  class={`h-[26px] px-[7px] rounded-[6px] border ${
+                    active() ? "border-primary bg-card" : "border-transparent"
+                  } hover:bg-accent`}
                 >
-                  {pick(item.zh, item.en)}
-                </Text>
-              </Btn>
-            );
-          }}
-        </Each>
+                  <Text
+                    class={`text-[12px] ${
+                      active() ? "text-primary" : "text-muted-foreground"
+                    }`}
+                  >
+                    {pick(item.zh, item.en)}
+                  </Text>
+                </Btn>
+              );
+            }}
+          </Each>
+        </View>
       </WorkspaceToolbar>
       <If when={state().mode !== "preview"}>
         <MarkdownFormatBar />
