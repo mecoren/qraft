@@ -2,6 +2,7 @@ package cn.wait.qraft.mobile.ui.tools
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +41,7 @@ import cn.wait.qraft.mobile.ui.components.QIconKind
 import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.components.qraftClickable
 import cn.wait.qraft.mobile.ui.components.qraftSelectable
+import cn.wait.qraft.mobile.ui.components.qraftPressScale
 import cn.wait.qraft.mobile.ui.components.qraftToggleable
 import cn.wait.qraft.mobile.ui.components.rememberQraftClick
 import cn.wait.qraft.mobile.ui.theme.Linear
@@ -139,6 +141,7 @@ fun EditorPanel(
 fun CopyAction(text: String) {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
     LaunchedEffect(copied) {
         if (copied) {
             delay(1200)
@@ -147,8 +150,13 @@ fun CopyAction(text: String) {
     }
     Row(
         modifier = Modifier
+            .qraftPressScale(interactionSource)
             .clip(Linear.ChipShape)
-            .qraftClickable(enabled = text.isNotEmpty(), role = Role.Button) {
+            .qraftClickable(
+                enabled = text.isNotEmpty(),
+                role = Role.Button,
+                interactionSource = interactionSource,
+            ) {
                 clipboard.setText(AnnotatedString(text))
                 copied = true
             }
@@ -352,13 +360,20 @@ fun ActionChip(
     onClick: () -> Unit,
     selected: Boolean = false,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .height(34.dp)
+            .qraftPressScale(interactionSource, pressedScale = 0.94f)
             .clip(Linear.ChipShape)
             .background(if (selected) Linear.Surface2 else Color.Transparent)
             .border(1.dp, if (selected) Linear.HairlineStrong else Linear.Hairline, Linear.ChipShape)
-            .qraftSelectable(selected = selected, role = Role.Button, onClick = onClick)
+            .qraftSelectable(
+                selected = selected,
+                role = Role.Button,
+                interactionSource = interactionSource,
+                onClick = onClick,
+            )
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {

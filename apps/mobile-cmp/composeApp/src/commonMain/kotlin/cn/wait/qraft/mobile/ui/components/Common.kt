@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +55,7 @@ import cn.wait.qraft.mobile.core.LText
 import cn.wait.qraft.mobile.core.ToolSpec
 import cn.wait.qraft.mobile.ui.theme.Linear
 import cn.wait.qraft.mobile.ui.theme.LocalAppSettings
+import cn.wait.qraft.mobile.ui.theme.categoryAccent
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -80,19 +82,20 @@ fun Modifier.qraftDimImage(): Modifier {
 fun toolTitle(text: LText, language: cn.wait.qraft.mobile.core.AppLanguage): String =
     if (language == cn.wait.qraft.mobile.core.AppLanguage.En) text.en else text.zh
 
-/** 工具行图标：圆角方块 + 主色淡底，glyph 用主色强调。 */
+/** 工具行图标：圆角方块 + 分类识别色淡底，glyph 用同色系强调。 */
 @Composable
 fun ToolGlyph(spec: ToolSpec, size: Dp = 40.dp) {
+    val accent = categoryAccent(spec.category)
     Box(
         modifier = Modifier
             .size(size)
             .clip(Linear.RowIconShape)
-            .background(Linear.AccentSoft),
+            .background(accent.soft),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = spec.glyph,
-            color = Linear.AccentInk,
+            color = accent.ink,
             fontSize = (size.value * 0.30f).sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -403,11 +406,13 @@ fun IconAction(
     filled: Boolean = false,
     selected: Boolean? = null,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .size(44.dp)
+            .qraftPressScale(interactionSource)
             .clip(Linear.ChipShape)
-            .qraftClickable(role = Role.Button, onClick = onClick)
+            .qraftClickable(role = Role.Button, interactionSource = interactionSource, onClick = onClick)
             .semantics {
                 this.contentDescription = contentDescription
                 if (selected != null) this.selected = selected

@@ -13,8 +13,18 @@
 | 节点 | 交付物 | 验收条件 | 状态 |
 | --- | --- | --- | --- |
 | A1 运行时性能 | `DiffEngine` 改为线性空间 Myers（显式栈 + 中段搜索深度上限）；词级差异去掉 250k DP 上限；`HighlightedCodeArea` 语法高亮后台防抖、期间显示纯文本；`JsonTools.format` 复用预置 `Json` 实例 | 300 组随机序列与参照 LCS 同长且可重建；20k 行重排保持 19500 行 Same 并在 5s 内完成；单测全绿 | ✅ |
-| A2 UI 表现力 | 待定 | 待定 | ⏳ |
+| A2 UI 表现力 | 8 分类识别色（Glyph / 筛选 chip / 分组色条 / 工具页头部）；按压弹簧微动效；首页列表 `animateItem` 动效；搜索胶囊聚焦描边反馈 | 分类色明暗两套互不重复（单测）；模拟器实拍首页分类、筛选、搜索聚焦与 Base64 工具页无溢出；单测全绿 | ✅ |
 | A3 功能覆盖 | 待定 | 待定 | ⏳ |
+
+### A2 交付结论（2026-12-25）
+
+- 新增 `ui/theme/CategoryAccent.kt`：8 个工具分类各有一套明/暗识别色（内容色 + 同色系淡底），`ToolGlyph`、首页分类筛选 chip、
+  分组标题色条与工具页头部/胶囊统一读取，分类切换时以 `animateColorAsState` 平滑过渡。
+- 交互微动效：`qraftPressScale` 基于 `MutableInteractionSource` 与弹簧动画实现按压缩放，接入 `IconAction`、`CopyAction`、
+  `ActionChip` 与首页 `FilterChip`；缩放只在绘制层读取动画状态，不触发内容重组。
+- 首页收藏 / 搜索结果 / 分组卡片与标题接入 `Modifier.animateItem()` 的进出与位移动画；搜索胶囊聚焦时淡主色底 + 主色描边。
+- 单测新增 `CategoryAccentTest` 2 项（明暗两套分类色互不重复且不透明），单测 229 → 231；模拟器（`Pixel_9_Pro_XL`，540×1170/240dpi）
+  实拍首页、分类筛选、搜索聚焦与 Base64 工具页：分类色/聚焦态/列表渲染正常，无溢出遮挡与崩溃。
 
 ### A1 交付结论（2026-12-25）
 
