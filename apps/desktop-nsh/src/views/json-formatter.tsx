@@ -9,7 +9,7 @@ import { pick, t, tFmt } from "../i18n";
 import { copyText, registerToolActions } from "../tool-session";
 import { SendToMenu } from "../send-to-menu";
 import { shell, toast } from "../state";
-import { Btn, Icon, SmallField } from "../ui";
+import { Btn, Icon, SearchAnchor, SmallField } from "../ui";
 import { TabStrip, ToolHeader } from "../workspace-chrome";
 import {
   collectExpandablePaths,
@@ -964,7 +964,10 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
           </Btn>
         </View>
       </If>
-      <View class="shrink-0 w-full flex-row flex-wrap items-center gap-1.5 px-3 py-1.5 border-b border-border">
+      <SearchAnchor
+        anchor="json_formatter:config"
+        class="shrink-0 w-full flex-row flex-wrap items-center gap-1.5 px-3 py-1.5 border-b border-border"
+      >
         <Btn
           variant="primary"
           onPress={() => void runFormat()}
@@ -1089,7 +1092,7 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
           <Icon name="history" size={12} />
           <Text class="text-[12px] text-foreground">{pick("历史", "History")}</Text>
         </Btn>
-      </View>
+      </SearchAnchor>
       <If when={errorSig() !== null}>
         <View class="shrink-0 w-full flex-row flex-wrap items-center gap-2 px-3 py-1 border-b border-border">
           <Text class="text-[12px] text-destructive" testID="json-error">
@@ -1196,6 +1199,10 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
         handleAccessibilityLabel={t("调整分栏")}
       >
         <ResizablePanel minSize={200} class="min-w-0 min-h-0 flex-col border-r border-border">
+          <SearchAnchor
+            anchor="json_formatter:input"
+            class="flex-1 min-h-0 min-w-0 flex-col"
+          >
           <View class="h-7 shrink-0 w-full flex-row items-center gap-2 px-2 border-b border-input">
             <Text class="flex-1 text-[12px] font-medium text-foreground">{pick("输入", "Input")}</Text>
             <Text class="text-[11px] font-mono text-muted-foreground">
@@ -1212,8 +1219,13 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
               class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary"
             />
           </View>
+          </SearchAnchor>
         </ResizablePanel>
         <ResizablePanel class="min-w-0 min-h-0 flex-col">
+          <SearchAnchor
+            anchor="json_formatter:output"
+            class="flex-1 min-h-0 min-w-0 flex-col"
+          >
           <View
             class="min-h-7 shrink-0 w-full flex-row flex-wrap items-center gap-1 px-2 py-0.5 border-b border-input"
             testID="json-output-toolbar"
@@ -1370,6 +1382,7 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
               </View>
             </View>
           </If>
+          </SearchAnchor>
         </ResizablePanel>
       </ResizablePanelGroup>
     </View>

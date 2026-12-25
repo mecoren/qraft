@@ -50,7 +50,7 @@ import {
   cycleNamingCase,
   toggleCase,
 } from "./naming-case";
-import { SmallField, Btn, Icon } from "../ui";
+import { SmallField, Btn, Icon, SearchAnchor } from "../ui";
 import {
   ActionButton,
   CloseConfirmBar,
@@ -2643,7 +2643,12 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
             }}
             class="min-w-0 min-h-0 flex-col"
           >
-            <EditorSidebar />
+            <SearchAnchor
+              anchor="text_editor:sidebar"
+              class="flex-1 min-h-0 min-w-0 flex-col"
+            >
+              <EditorSidebar />
+            </SearchAnchor>
           </ResizablePanel>
           <ResizablePanel class="min-w-0 min-h-0 flex-col">
             <If when={historyCompare() !== null}>
@@ -2654,7 +2659,11 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
             </If>
             <If when={historyCompare() === null && tabCompare() === null}>
               <View class="flex-1 min-h-0 min-w-0 w-full flex-row">
-                <View class="flex-1 min-h-0 min-w-0 flex-col relative" testID="editor-workspace">
+                <SearchAnchor
+                  anchor="text_editor:workspace"
+                  class="flex-1 min-h-0 min-w-0 flex-col relative"
+                  testID="editor-workspace"
+                >
                   <If when={stickyScope() !== null}>
                     {() => {
                       const scope = stickyScope();
@@ -2864,9 +2873,10 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                       );
                     }}
                   </If>
-                </View>
+                </SearchAnchor>
                 <If when={isMarkdownDoc() && mdPreview()}>
-                  <View
+                  <SearchAnchor
+                    anchor="text_editor:preview"
                     class="w-[44%] min-w-[220px] min-h-0 flex-col border-l border-border"
                     testID="editor-md-preview-pane"
                   >
@@ -2900,7 +2910,7 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                         </View>
                       </Scroll>
                     </View>
-                  </View>
+                  </SearchAnchor>
                 </If>
               </View>
             </If>

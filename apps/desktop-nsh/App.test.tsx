@@ -1852,6 +1852,33 @@ test("global search indexes tool sections and setting fields with anchor jumps",
   await app.waitFor("id:b64-input");
 });
 
+test("global search jumps to workspace and tool section anchors", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.keyboard.press("ctrl+shift+f");
+  await app.waitFor("id:search-input");
+  await app.press("id:search-mode-feature");
+  await app.type("id:search-input", "markdown 预览");
+  await app.waitFor("id:search-hit-markdown_editor-preview");
+  await app.press("id:search-hit-markdown_editor-preview");
+  await app.waitFor("id:markdown-preview");
+
+  await app.keyboard.press("ctrl+shift+f");
+  await app.waitFor("id:search-input");
+  await app.press("id:search-mode-feature");
+  await app.type("id:search-input", "文本比较 差异");
+  await app.waitFor("id:search-hit-text_compare-output");
+  await app.press("id:search-hit-text_compare-output");
+  await app.waitFor("id:compare-diffview");
+
+  await app.keyboard.press("ctrl+shift+f");
+  await app.waitFor("id:search-input");
+  await app.press("id:search-mode-feature");
+  await app.type("id:search-input", "编辑器 打开的");
+  await app.waitFor("id:search-hit-text_editor-sidebar");
+  await app.press("id:search-hit-text_editor-sidebar");
+  await app.waitFor("id:editor-workspace");
+});
+
 test("editor close all closes every tab after discard", async () => {
   await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
   const app = await open("./App.tsx", DESKTOP);
