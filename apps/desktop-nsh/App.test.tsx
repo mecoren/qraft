@@ -17,7 +17,7 @@ import {
 } from "./src/workspaces/editor-language";
 import { editorWordCompletions } from "./src/workspaces/editor";
 import { decodeHtmlBlocks, encodeHtmlBlocks } from "./src/workspaces/markdown";
-import { sheetGridLayout } from "./src/workspaces/office";
+import { sheetGridLayout, wordTableGrid } from "./src/workspaces/office";
 
 const DESKTOP = { width: 1200, height: 800, platform: "windows" as const };
 
@@ -1969,6 +1969,51 @@ test("markdown tab switch clears rename and conflict bars", async () => {
   await app.waitFor("id:md-rename-input");
   await app.press("text:新建");
   await app.waitUntil(() => !app.shows("id:md-rename-input"));
+});
+
+test("office word table grid resolves vertical merges and column weights", () => {
+  const paragraph = {
+    level: 0,
+    align: "left" as const,
+    indentLeftTwips: 0,
+    spaceBeforeTwips: 0,
+    spaceAfterTwips: 0,
+    list: false,
+    runs: [],
+  };
+  const rows = [
+    [
+      { span: 1, vMerge: "restart" as const, shading: null, paragraphs: [paragraph] },
+      { span: 1, vMerge: null, shading: null, paragraphs: [paragraph] },
+    ],
+    [
+      { span: 1, vMerge: "continue" as const, shading: null, paragraphs: [paragraph] },
+      { span: 1, vMerge: null, shading: null, paragraphs: [paragraph] },
+    ],
+  ];
+  const grid = wordTableGrid(rows, [2400, 1200]);
+  expect(grid.cols).toBe(2);
+  expect(grid.weights).toEqual([2400, 1200]);
+  expect(grid.rows.length).toBe(2);
+  expect(grid.rows[0].length).toBe(2);
+  expect(grid.rows[0][0].rowSpan).toBe(2);
+  expect(grid.rows[1].length).toBe(1);
+  expect(grid.rows[1][0].col).toBe(1);
+});
+
+test("office layout renders vMerge tables and xlsx number formats", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.dropFiles("id:app-root", [fixtureUrl("r69-vmerge.docx")]);
+  await app.waitFor("id:office-word-layout");
+  await app.waitFor("id:office-layout-cell-0-0");
+  expect(app.shows("id:office-layout-cell-1-0")).toBe(false);
+  expect(app.shows("id:office-layout-cell-1-1")).toBe(true);
+  await app.waitUntil(() => app.texts().includes("Merged"));
+  expect(app.texts().some((text) => text.includes("Hidden"))).toBe(false);
+
+  await app.dropFiles("id:app-root", [fixtureUrl("r69-format.xlsx")]);
+  await app.waitUntil(() => app.texts().join(" ").includes("25.60%"), { timeout: 8000 });
+  await app.waitUntil(() => app.texts().join(" ").includes("2024-01-01"), { timeout: 8000 });
 });
 
 test("office sheet grid windows large workbooks", () => {

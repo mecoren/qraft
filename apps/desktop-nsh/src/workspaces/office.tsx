@@ -763,33 +763,104 @@ function WordParagraphLayoutView(props: {
   );
 }
 
+export interface WordTableRenderCell {
+  col: number;
+  colSpan: number;
+  rowSpan: number;
+  cell: OfficeTableCellLayout;
+}
+
+/**
+ * Word 表格纵向合并（`vMerge`）与列宽展开：restart 单元格累加后续 continue 行的 rowSpan，
+ * continue 单元格隐藏，返回每行可见单元格与按 `tblGrid` 权重列宽。
+ */
+export function wordTableGrid(
+  rows: OfficeTableCellLayout[][],
+  colWidths?: number[],
+): { cols: number; weights: number[]; rows: WordTableRenderCell[][] } {
+  let cols = 1;
+  for (const row of rows) {
+    cols = Math.max(cols, row.reduce((sum, cell) => sum + Math.max(1, cell.span), 0));
+  }
+  const grid: Array<Array<WordTableRenderCell | null>> = rows.map(() =>
+    Array<WordTableRenderCell | null>(cols).fill(null),
+  );
+  const active = new Map<number, WordTableRenderCell>();
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+    let col = 0;
+    for (const cell of rows[rowIndex]) {
+      const span = Math.max(1, cell.span);
+      if (cell.vMerge === "continue") {
+        const origin = active.get(col);
+        if (origin) {
+          origin.rowSpan += 1;
+          for (let index = col; index < col + span; index += 1) active.set(index, origin);
+          col += span;
+          continue;
+        }
+      }
+      const entry: WordTableRenderCell = { col, colSpan: span, rowSpan: 1, cell };
+      grid[rowIndex][col] = entry;
+      for (let index = col; index < Math.min(cols, col + span); index += 1) {
+        if (cell.vMerge === "restart") active.set(index, entry);
+        else active.delete(index);
+      }
+      col += span;
+    }
+    for (let index = col; index < cols; index += 1) active.delete(index);
+  }
+  const weights = Array.from({ length: cols }, (_, index) => {
+    const width = colWidths?.[index] ?? 0;
+    return width > 0 ? width : 0;
+  });
+  for (let index = 0; index < cols; index += 1) {
+    if (weights[index] === 0) weights[index] = 1;
+  }
+  return {
+    cols,
+    weights,
+    rows: grid.map((row) => row.filter((item): item is WordTableRenderCell => item !== null)),
+  };
+}
+
 function WordTableLayoutView(props: {
   rows: OfficeTableCellLayout[][];
+  colWidths?: number[];
   images: OfficeWordLayout["images"];
 }) {
+  const grid = () => wordTableGrid(props.rows, props.colWidths);
+  const cellWeight = (cell: WordTableRenderCell): number => {
+    const weights = grid().weights;
+    let total = 0;
+    for (let index = cell.col; index < cell.col + cell.colSpan; index += 1) {
+      total += weights[index] ?? 1;
+    }
+    return Math.max(1, total);
+  };
   return (
     <View class="w-full flex-col border-l border-t border-border" testID="office-layout-table">
       <Each
-        of={props.rows.map((row, index) => ({ key: String(index), row }))}
+        of={grid().rows.map((row, index) => ({ key: String(index), row, index }))}
         key={(item) => item.key}
       >
         {(rowItem) => (
           <View class="w-full flex-row">
             <Each
-              of={rowItem().row.map((cell, index) => ({ key: String(index), cell }))}
+              of={rowItem().row.map((cell) => ({ key: `${cell.col}`, cell }))}
               key={(item) => item.key}
             >
               {(cellItem) => (
                 <View
                   class="min-w-0 border-r border-b border-border p-1.5 flex-col gap-1"
                   style={{
-                    flexGrow: Math.max(1, cellItem().cell.span),
+                    flexGrow: cellWeight(cellItem().cell),
                     flexBasis: 0,
-                    backgroundColor: cssHex(cellItem().cell.shading),
+                    backgroundColor: cssHex(cellItem().cell.cell.shading),
                   }}
+                  testID={`office-layout-cell-${rowItem().index}-${cellItem().cell.col}`}
                 >
                   <Each
-                    of={cellItem().cell.paragraphs.map((paragraph, index) => ({
+                    of={cellItem().cell.cell.paragraphs.map((paragraph, index) => ({
                       key: String(index),
                       paragraph,
                     }))}
@@ -842,7 +913,11 @@ function WordLayoutView(props: { tabId: number }) {
                 testID={`office-layout-paragraph-${item().index}`}
               />
             ) : (
-              <WordTableLayoutView rows={block.rows} images={wordLayout()?.images ?? {}} />
+              <WordTableLayoutView
+                rows={block.rows}
+                colWidths={block.colWidths}
+                images={wordLayout()?.images ?? {}}
+              />
             );
           }}
         </Each>
@@ -1025,7 +1100,7 @@ export function sheetGridLayout(
       top: row * ROW_HEIGHT,
       width: right - left,
       height: span.rowSpan * ROW_HEIGHT,
-      value: sheet?.rows[row]?.[col] ?? "",
+      value: layout?.formatted?.[key] ?? sheet?.rows[row]?.[col] ?? "",
     });
   };
   for (const merge of visibleMerges) pushCell(merge.row, merge.col);
