@@ -945,6 +945,27 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "release 基准，手动运行"]
+    #[allow(clippy::print_stdout)]
+    fn minimap_glyph_runs_benchmark() {
+        use std::hint::black_box;
+        let renderer = qraft_editor::minimap::CharRenderer::create(1);
+        let lines: Vec<String> = (0..120)
+            .map(|index| format!("    let value_{index} = compute_value({index}, \"text\");"))
+            .collect();
+        let start = std::time::Instant::now();
+        for _ in 0..100 {
+            for line in &lines {
+                black_box(minimap_glyph_runs(&renderer, line, 64));
+            }
+        }
+        println!(
+            "minimap_glyph_runs: 120 lines x100 = {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
     fn minimap_rows_classify_comments_strings_and_keywords() {
         assert_eq!(minimap_row_kind("// note"), 1);
         assert_eq!(minimap_row_kind("\"text\""), 2);
