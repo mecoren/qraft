@@ -1,10 +1,27 @@
 # Qraft · desktop-nsh
 
-Qraft 的第四原生桌面壳：基于 **Native Shell (nsh) nightly `d5c9c3c`**（`nsh 0.11.0 (d5c9c3c nightly 2026-12-24)`）
+Qraft 的第四原生桌面壳：基于 **Native Shell (nsh) nightly `64ccb79`**（`nsh 0.11.1 (64ccb79 nightly 2026-12-26)`）
 与 **nsh Kit**（TSX 界面 + `nsh/base` 组件层，`nsh-core` / `nsh-base` / `nsh-testing` / `nsh-updater` 同源 git rev）
 的 Windows 桌面实现，无 WebView；界面与交互全部写在 TSX（`App.tsx` + `src/`），工具引擎、文件、
-文档工作区与平台能力收在应用自带的 Rust nshm `ext/qraft-native`（`nsh-core 0.11.0` + `qraft-core` +
+文档工作区与平台能力收在应用自带的 Rust nshm `ext/qraft-native`（`nsh-core 0.11.1` + `qraft-core` +
 `qraft-runtime`）。布局对齐 Qraft Tauri / GPUI，组件工艺以现有 Linear 设计语言为准。
+
+## 第 69 轮（nsh nightly 64ccb79 / 0.11.1 · 功能对齐 → UI 优化 → 性能优化）
+
+- **工具链**：升级到互联网最新 `nightly` 通道 `64ccb79`（2026-12-26T12:22:32Z 发布，`nsh 0.11.1 (64ccb79
+  nightly 2026-12-26)`，晚于同日 `v0.11.1` release 与上轮 `d5c9c3c`）；ext `nsh-core` / `nsh-macros` 升至
+  `0.11.1`；生成 Rust workspace 的 `nsh-core` / `nsh-base` / `nsh-testing` / `nsh-updater` 全部解析到 git rev
+  `64ccb79`；隔离 `nsh test` 全量通过，ext `cargo test --locked` 通过，`nsh check` 0 类型错误，static
+  parity/theme/ledger 通过。计划与审计见 `prd/nsh-migration/24-round69-full-pipeline-plan.md`。
+- **功能对齐**（进行中）：编辑器标签批量关闭/保存/历史/复制路径与折叠/换行右键动作、保存冲突对比、每标签缩进
+  跟随全局、Markdown 全宽预览与目录树折叠；共享 `TabStrip` 横向滚动；文本比较文件名/语言推断/拖放/粘贴；
+  JSON 打开本地文件/关闭快照/错误跳转/历史确认/统计/剪贴板提示/右键动作/输出高亮；时间戳毫秒、Cron 本地化预设、
+  图片元数据 zlib 标记、图片工具清空与背景预设、文本处理输出统计与空输入反馈、拖放区、二维码双格式导出、证书
+  扩展结构化；Office Word `vMerge`/表格列宽与 xlsx 日期/数字格式。
+- **UI 优化**：结合 nightly 的滚动/选区/菜单改进、拖放高亮反馈、确认弹层统一、窄窗工具栏与视觉矩阵走查。
+- **性能**：Office 版式表格布局缓存、JSON 统计/树缓存、文本比较语言推断缓存、`wheelMomentum` 按场景接入；
+  release 重建与 perf/长会话/视觉/UIA 读数见 `prd/nsh-migration/25-round69-verification.md` 与
+  `docs/performance-baseline.md`。
 
 ## 第 68 轮（nsh nightly d5c9c3c · 功能对齐 → UI 优化 → 性能优化）
 
