@@ -139,6 +139,10 @@ struct ClosedTab {
     encoding: String,
 }
 
+/// 超过该字节数后，诊断/括号着色改为后台去抖计算，避免大文档按键阻塞 UI 线程。
+const ASYNC_ANALYSIS_BYTES: usize = 64 * 1024;
+const ANALYSIS_DEBOUNCE_MS: u64 = 120;
+
 /// 编辑器诊断缓存；`dirty` 在每次文本/语言变化时置位，首次访问时重算。
 struct AnalysisCache {
     dirty: bool,
@@ -279,6 +283,8 @@ pub struct TextEditorView {
     pub(super) error: Option<String>,
     workspace_dirty: bool,
     locations: LocationHistory,
+    /// 大文档诊断/括号着色后台去抖任务；新输入或关闭视图时替换/取消。
+    analysis_task: Option<Task<()>>,
     last_sample_ms: u64,
     external_task: Option<Task<()>>,
 }
@@ -379,6 +385,7 @@ impl TextEditorView {
             error: None,
             workspace_dirty: false,
             locations: LocationHistory::default(),
+            analysis_task: None,
             last_sample_ms: 0,
             external_task: None,
         };
@@ -690,7 +697,15 @@ impl TextEditorView {
         }
         self.status = None;
         self.workspace_dirty = true;
-        self.refresh_tab_bracket_colors(id, cx);
+        let large_document = self
+            .tab(id)
+            .and_then(|tab| tab.editor.as_ref())
+            .is_some_and(|editor| editor.read(cx).document_byte_len() > ASYNC_ANALYSIS_BYTES);
+        if large_document {
+            self.schedule_analysis(id, cx);
+        } else {
+            self.refresh_tab_bracket_colors(id, cx);
+        }
         if self
             .active_compare
             .and_then(|id| self.compare_ids(id))
@@ -2303,20 +2318,105 @@ impl TextEditorView {
             }
             collection
         };
-        let decorations = spans
-            .into_iter()
-            .flat_map(|span| {
-                let style = HighlightStyle {
-                    color: Some(bracket_depth_color(span.depth)),
-                    ..HighlightStyle::default()
+        collection.set(bracket_decorations(spans), cx);
+    }
+
+    /// 大文档：去抖后在后台重算诊断、语义/Unicode 标记与括号着色，再按版本校验回写。
+    fn schedule_analysis(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.tab(id) else {
+            return;
+        };
+        let Some(editor) = tab.editor.clone() else {
+            return;
+        };
+        let content = tab.content(cx);
+        let language = tab.language.clone();
+        let version = editor.read(cx).version();
+        let colorize = self.global_bracket_pair_colorization;
+        let weak = cx.weak_entity();
+        self.analysis_task = Some(cx.spawn(async move |_, async_cx| {
+            async_cx
+                .background_executor()
+                .timer(std::time::Duration::from_millis(ANALYSIS_DEBOUNCE_MS))
+                .await;
+            let language_task = language.clone();
+            let (diagnostics, converted, semantic, unicode, spans) = async_cx
+                .background_spawn(async move {
+                    let within_limit = content.len() <= model::EDITOR_ANALYSIS_MAX_BYTES;
+                    let diagnostics = if within_limit {
+                        crate::logic::lang_service::diagnostics(&content, Some(&language_task))
+                    } else {
+                        Vec::new()
+                    };
+                    let converted = if within_limit {
+                        editor_diagnostics(&content, &diagnostics)
+                    } else {
+                        Vec::new()
+                    };
+                    let semantic = if within_limit {
+                        editor_semantic_tokens(&content, &language_task)
+                    } else {
+                        Vec::new()
+                    };
+                    let unicode = if within_limit {
+                        editor_unicode_highlights(&content)
+                    } else {
+                        Vec::new()
+                    };
+                    let spans = if colorize {
+                        model::bracket_color_spans(&content)
+                    } else {
+                        Vec::new()
+                    };
+                    (diagnostics, converted, semantic, unicode, spans)
+                })
+                .await;
+            let _ = weak.update(async_cx, |tool, cx| {
+                let Some(view) = tool.text_editor_mut() else {
+                    return;
                 };
-                [
-                    TextDecoration::new(span.start..span.start + 1, style),
-                    TextDecoration::new(span.end..span.end + 1, style),
-                ]
-            })
-            .collect();
-        collection.set(decorations, cx);
+                let Some(tab) = view.tab(id) else {
+                    return;
+                };
+                if tab.editor.as_ref() != Some(&editor)
+                    || editor.read(cx).version() != version
+                    || tab.language != language
+                {
+                    return;
+                }
+                let enabled = view.global_bracket_pair_colorization;
+                let collection = tab.bracket_color_decorations.clone();
+                if enabled || collection.is_some() {
+                    let collection = collection.unwrap_or_else(|| {
+                        let collection = editor.update(cx, |state, cx| {
+                            state.create_decorations_collection(Vec::new(), cx)
+                        });
+                        if let Some(tab) = view.tab_mut(id) {
+                            tab.bracket_color_decorations = Some(collection.clone());
+                        }
+                        collection
+                    });
+                    collection.set(bracket_decorations(spans), cx);
+                }
+                if let Some(tab) = view.tab_mut(id) {
+                    let mut cache = tab.analysis.borrow_mut();
+                    cache.diagnostics = diagnostics;
+                    cache.dirty = false;
+                }
+                editor.update(cx, |state, cx| {
+                    if state.diagnostics() != converted.as_slice() {
+                        state.set_diagnostics(converted, cx);
+                    }
+                    if state.semantic_tokens() != semantic.as_slice() {
+                        state.set_semantic_tokens(semantic, cx);
+                    }
+                    if state.unicode_highlights() != unicode.as_slice() {
+                        state.set_unicode_highlights(unicode, cx);
+                    }
+                });
+                cx.notify();
+            });
+        }));
     }
 
     /// 跳转到全局文本搜索命中，并把查询词写入查找栏高亮全部命中。
@@ -4553,6 +4653,23 @@ fn bracket_depth_color(depth: usize) -> gpui::Hsla {
         0xD1_4D_4D,
     ];
     gpui::Hsla::from(rgb(COLORS[depth % COLORS.len()]))
+}
+
+/// 括号配对区间 → 编辑器文本装饰（按嵌套深度着色）。
+fn bracket_decorations(spans: Vec<model::BracketSpan>) -> Vec<TextDecoration> {
+    spans
+        .into_iter()
+        .flat_map(|span| {
+            let style = HighlightStyle {
+                color: Some(bracket_depth_color(span.depth)),
+                ..HighlightStyle::default()
+            };
+            [
+                TextDecoration::new(span.start..span.start + 1, style),
+                TextDecoration::new(span.end..span.end + 1, style),
+            ]
+        })
+        .collect()
 }
 
 /// 编辑器需要调用编辑器组件的 `Editor`（供 render 使用）。
