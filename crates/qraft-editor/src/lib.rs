@@ -117,8 +117,8 @@ pub use folding::{
 };
 pub use graphemes::{next_char_length, prev_char_length};
 pub use indentation::{
-    active_indent_guide, convert_indentation, detect_indentation, indent_guides,
-    trim_trailing_whitespace,
+    active_indent_guide, active_indent_guide_for_lines, convert_indentation, detect_indentation,
+    indent_guides, trim_trailing_whitespace,
 };
 pub use injected::{CursorStops, InjectedText, InjectedTextSet, LineLayout};
 pub use links::{Link, compute_links, compute_links_in_line};

@@ -44,6 +44,8 @@ pub(crate) struct EditorModelInner {
     /// 按版本缓存的模型行文本，渲染热路径避免逐帧复制整行。
     pub(crate) line_cache: HashMap<usize, SharedString>,
     pub(crate) line_cache_version: u32,
+    /// 本文档是否已有过一次完整语法 token 覆盖（供 minimap 逐 token 配色一次性升级）。
+    pub(crate) tokens_ready_once: bool,
 }
 
 /// 可由多个编辑器视图共享的文档模型句柄。
@@ -87,6 +89,7 @@ impl EditorModel {
                 views: Vec::new(),
                 line_cache: HashMap::new(),
                 line_cache_version: 0,
+                tokens_ready_once: false,
             })),
         }
     }
@@ -136,13 +139,6 @@ impl EditorModel {
         self.borrow().text.document().line_count()
     }
 
-    /// 当前版本的语法 token 是否已覆盖全文（后台预分词已完成或惰性解析到底）。
-    #[must_use]
-    pub(crate) fn token_cache_ready(&self) -> bool {
-        let inner = self.borrow();
-        inner.tokens.cached_lines() >= inner.text.document().line_count()
-    }
-
     #[must_use]
     pub fn line(&self, line: usize) -> String {
         self.borrow().text.document().line(line).to_string()
@@ -182,7 +178,11 @@ impl EditorModel {
     }
 
     pub(crate) fn set_syntax(&self, syntax: &str) {
-        self.borrow_mut().syntax = syntax.to_string();
+        let mut inner = self.borrow_mut();
+        if inner.syntax != syntax {
+            inner.syntax = syntax.to_string();
+            inner.tokens_ready_once = false;
+        }
     }
 
     #[must_use]
@@ -218,14 +218,26 @@ impl EditorModel {
 
     /// 文档整体替换后让语法缓存从零开始。
     pub(crate) fn invalidate_tokens(&self) {
-        self.borrow_mut().tokens = SyntaxCache::default();
+        let mut inner = self.borrow_mut();
+        inner.tokens = SyntaxCache::default();
+        inner.tokens_ready_once = false;
     }
 
-    /// 当前 token 缓存是否需要后台重新分词。
+    /// 当前文档是否已具备过完整语法 token（之后编辑靠增量缓存恢复）。
+    #[must_use]
+    pub(crate) fn tokens_ready_once(&self) -> bool {
+        self.borrow().tokens_ready_once
+    }
+
+    /// 当前 token 缓存是否需要后台重新分词。文档已有过一次完整 token 后，
+    /// 普通编辑只依赖增量缓存与陈旧后缀复用，不再为每次击键重跑全文后台分词。
     #[must_use]
     pub(crate) fn needs_background_tokenize(&self) -> bool {
         let inner = self.borrow();
         let language = inner.syntax.clone();
+        if inner.tokens_ready_once {
+            return !inner.tokens.language_matches(&language, inner.tab_size);
+        }
         inner.tokens.uninitialized_for(&language, inner.tab_size)
             || inner.tokens.cached_lines() == 0
     }
@@ -255,6 +267,7 @@ impl EditorModel {
             return false;
         }
         inner.tokens.adopt(version, language, tab_size, doc);
+        inner.tokens_ready_once = true;
         true
     }
 
@@ -289,18 +302,24 @@ impl EditorModel {
         let tab_size = inner.tab_size.max(1);
         let version = inner.text.version();
         let syntax = inner.syntax.clone();
-        let EditorModelInner { text, tokens, .. } = &mut *inner;
-        let lines = text.document().lines();
-        let change_line = text.last_edit_line();
-        tokens.line_shared(
-            version,
-            &syntax,
-            tab_size,
-            lines,
-            line,
-            change_line,
-            |line_text| expand_tabs(line_text, tab_size),
-        )
+        let result = {
+            let EditorModelInner { text, tokens, .. } = &mut *inner;
+            let lines = text.document().lines();
+            let change_line = text.last_edit_line();
+            tokens.line_shared(
+                version,
+                &syntax,
+                tab_size,
+                lines,
+                line,
+                change_line,
+                |line_text| expand_tabs(line_text, tab_size),
+            )
+        };
+        if inner.tokens.cached_lines() >= inner.text.document().line_count() {
+            inner.tokens_ready_once = true;
+        }
+        result
     }
 
     /// 按模型行上下文解析展示行（含注入文本），不污染模型行 token 缓存。

@@ -220,7 +220,7 @@ pub(crate) fn render_sticky_scroll(
             .iter()
             .map(|range| (range.start, range.end))
             .collect();
-        let section_headers = state.section_headers();
+        let section_headers = state.section_headers_deferred();
         let scoped = qraft_editor::enclosing_section_headers(
             &section_headers,
             |header| {
@@ -591,9 +591,10 @@ pub(crate) fn render_overview_ruler(
                         paint(y, (bottom - y).max(2.0), 4.0, 3.0, color);
                     }
                     if state.find.open {
-                        for (index, matched) in state.find.matches.iter().take(2000).enumerate() {
-                            let y = line_y(matched.start.line);
-                            let current = state.find.current == Some(index);
+                        let mark_rows = ((height / 2.0).ceil() as usize).max(1);
+                        for (bucket, rank) in state.find_marks(mark_rows).iter() {
+                            let y = *bucket as f32 / mark_rows as f32 * height;
+                            let current = *rank == 1;
                             paint(
                                 y,
                                 2.0,
@@ -692,6 +693,8 @@ pub(crate) fn render_minimap(
                         )
                     };
                     {
+                        let use_tokens =
+                            state.model.line_count() <= 512 || state.model.tokens_ready_once();
                         let mut cache = state.minimap_cache.borrow_mut();
                         let stale = !matches!(
                             &*cache,
@@ -700,6 +703,7 @@ pub(crate) fn render_minimap(
                                 cached_rows,
                                 cached_views,
                                 cached_folds,
+                                cached_tokens,
                                 _,
                                 _,
                             ))
@@ -707,6 +711,7 @@ pub(crate) fn render_minimap(
                                     && *cached_rows == rows
                                     && *cached_views == view_lines
                                     && *cached_folds == fold_signature
+                                    && *cached_tokens == use_tokens
                         );
                         let defer_rebuild =
                             stale && state.minimap_refresh_deferred() && cache.is_some();
@@ -727,8 +732,6 @@ pub(crate) fn render_minimap(
                                     .collect()
                             };
                             let tab_size = state.model.tab_size();
-                            let use_tokens =
-                                state.model.line_count() <= 512 || state.model.token_cache_ready();
                             let renderer = qraft_editor::minimap::CharRenderer::create(1);
                             let glyph_width = (width.floor() as usize).max(8);
                             let glyph_height = renderer.char_height().max(1);
@@ -805,13 +808,20 @@ pub(crate) fn render_minimap(
                             } else {
                                 None
                             };
-                            *cache =
-                                Some((version, rows, view_lines, fold_signature, data, texture));
+                            *cache = Some((
+                                version,
+                                rows,
+                                view_lines,
+                                fold_signature,
+                                use_tokens,
+                                data,
+                                texture,
+                            ));
                         }
                     }
                     {
                         let cache = state.minimap_cache.borrow();
-                        if let Some((_, _, _, _, _, Some(texture))) = &*cache {
+                        if let Some((_, _, _, _, _, _, Some(texture))) = &*cache {
                             let _ = window.paint_image(
                                 bounds,
                                 bounds,
@@ -920,10 +930,10 @@ pub(crate) fn render_minimap(
                         window.paint_quad(gpui::fill(band, cx.theme().primary.opacity(0.20)));
                     }
                     if state.find.open {
-                        for (index, matched) in state.find.matches.iter().take(2000).enumerate() {
-                            let view_line = state.view_line_for_position(matched.start);
-                            let y = bounds.top() + px(view_line as f32 / total_lines * height);
-                            let current = state.find.current == Some(index);
+                        for (bucket, rank) in state.find_marks(rows).iter() {
+                            let y =
+                                bounds.top() + px((*bucket as f32 + 0.5) / rows as f32 * height);
+                            let current = *rank == 1;
                             let mark = Bounds::new(
                                 Point::new(bounds.left() + px(1.0), y),
                                 gpui::size(

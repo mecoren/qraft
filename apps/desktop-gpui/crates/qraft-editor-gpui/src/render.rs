@@ -275,9 +275,7 @@ pub(crate) fn render_editor(
                 close_column,
             })
         });
-        let (levels, indent_size) = state.indent_levels();
-        let active_indent =
-            qraft_editor::active_indent_guide(&levels, state.primary_selection().head.line);
+        let (active_indent, indent_size) = state.active_indent_guide();
         (
             bracket_pair,
             bracket_guide,

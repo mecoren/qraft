@@ -208,6 +208,25 @@ fn single_changed_line(text: &TextModel, old_version: u32) -> Option<usize> {
     line
 }
 
+/// 在按 `model_line` 排序的折行表中定位模型位置（二分模型行 + 段内顺序查找）。
+/// 与旧线性扫描语义一致：位置越界或模型行被折叠隐藏时回退最后一行。
+fn view_row_index(rows: &[WrapRow], position: ModelPosition) -> usize {
+    if rows.is_empty() {
+        return 0;
+    }
+    let first = rows.partition_point(|row| row.model_line < position.line);
+    if first >= rows.len() || rows[first].model_line != position.line {
+        return rows.len() - 1;
+    }
+    let end = rows.partition_point(|row| row.model_line <= position.line);
+    for (offset, row) in rows[first..end].iter().enumerate() {
+        if row.start_col <= position.column && position.column < row.end_col {
+            return first + offset;
+        }
+    }
+    end - 1
+}
+
 /// 选区相同文本的其余命中高亮缓存（键：版本 + 主选区起止位置）。
 #[derive(Default)]
 pub(crate) struct SelectionHighlightCache {
@@ -401,12 +420,13 @@ pub struct SemanticToken {
     pub kind: qraft_editor::TokenKind,
 }
 
-/// minimap 采样缓存：(版本, 采样行数, 视图行数, 折叠签名, 采样数据)。
+/// minimap 采样缓存：(版本, 采样行数, 视图行数, 折叠签名, 是否启用语法着色, 采样数据, 纹理)。
 pub(crate) type MinimapCacheEntry = (
     u32,
     usize,
     usize,
     u64,
+    bool,
     Vec<overlays::MinimapRow>,
     Option<Arc<gpui::RenderImage>>,
 );
@@ -454,7 +474,16 @@ type SeverityCache = Option<(u32, u64, LineRankMap, LineRankMap)>;
 pub(crate) type DiagnosticSpan = (ModelPosition, ModelPosition, DiagnosticSeverity);
 pub(crate) type DiagnosticLineMap = Rc<HashMap<usize, Vec<DiagnosticSpan>>>;
 type DiagnosticLineCache = Option<(u32, u64, DiagnosticLineMap)>;
-type MinimapMarksCache = Option<(u32, u64, usize, usize, u64, Rc<Vec<(usize, u8)>>)>;
+type MinimapMarksCache = Option<(u32, u64, usize, u64, HashMap<usize, Rc<Vec<(usize, u8)>>>)>;
+type FindMarksCache = Option<(
+    u64,
+    Option<usize>,
+    usize,
+    u64,
+    usize,
+    bool,
+    HashMap<usize, Rc<Vec<(usize, u8)>>>,
+)>;
 
 #[derive(Default)]
 pub(crate) struct LinkCache {
@@ -536,8 +565,10 @@ pub struct CodeEditorState {
     severity_epoch: u64,
     /// `(version, epoch, 诊断行级别, marker 行级别)` 缓存；避免每帧重扫全部诊断/标记。
     severity_cache: RefCell<SeverityCache>,
-    /// minimap 概览标记桶缓存（版本/代次/桶数/视图行数/折叠代次 → `(桶, rank)`）。
+    /// minimap 概览标记桶缓存（版本/代次/视图行数/折叠代次 → 各桶数结果）。
     minimap_marks_cache: RefCell<MinimapMarksCache>,
+    /// 查找命中标记桶缓存（修订/当前项/视图行数/折叠/折行宽度 → 各桶数结果）。
+    find_marks_cache: RefCell<FindMarksCache>,
     /// 诊断按行分桶缓存（版本/代次 → 行 → 位置与严重级别），避免每帧遍历全部诊断。
     diagnostic_line_cache: RefCell<DiagnosticLineCache>,
     /// 宿主注入的问题标记装饰（1 基行列，随编辑跟踪）。
@@ -707,6 +738,7 @@ impl CodeEditorState {
             severity_epoch: 0,
             severity_cache: RefCell::new(None),
             minimap_marks_cache: RefCell::new(None),
+            find_marks_cache: RefCell::new(None),
             diagnostic_line_cache: RefCell::new(None),
             marker_decorations: Vec::new(),
             shared_edit_stack: None,
@@ -948,6 +980,7 @@ impl CodeEditorState {
         inner.text.document_mut().eol = eol;
         inner.text.reset(text);
         inner.tokens = syntax::SyntaxCache::default();
+        inner.tokens_ready_once = false;
         let version = inner.text.version();
         drop(inner);
         self.seen_version = version;
@@ -1340,18 +1373,13 @@ impl CodeEditorState {
             let _ = weak.update(async_cx, |state, cx| {
                 state.tokenize_inflight = None;
                 if adopted {
-                    // 后台分词完成后刷新 minimap，使采样行切到逐 token 语法配色。
-                    state.minimap_cache.borrow_mut().take();
                     let views = state.model.views();
                     for view in views {
                         // 当前视图已在本 update 租约内，重入更新会 panic；只通知其它共享视图。
                         if view.entity_id() == my_id {
                             continue;
                         }
-                        let _ = view.update(cx, |view_state, cx| {
-                            view_state.minimap_cache.borrow_mut().take();
-                            cx.notify();
-                        });
+                        let _ = view.update(cx, |_view_state, cx| cx.notify());
                     }
                     cx.notify();
                 }
@@ -1916,6 +1944,21 @@ impl CodeEditorState {
         (levels, indent_size)
     }
 
+    /// 渲染热路径的活动缩进参考线：按光标附近按需解析，避免每次编辑重建整张层级表。
+    pub(crate) fn active_indent_guide(&self) -> ((std::ops::RangeInclusive<usize>, usize), usize) {
+        let model = self.model.borrow();
+        let document = model.text.document();
+        let indent_size = document.indentation.indent_size().max(1);
+        let guide = qraft_editor::active_indent_guide_for_lines(
+            document.lines(),
+            document.indentation.tab_size,
+            indent_size,
+            self.primary_selection().head.line,
+            false,
+        );
+        (guide, indent_size)
+    }
+
     /// 主光标处的括号匹配（按版本与光标位置缓存）。
     pub(crate) fn bracket_match(&self) -> Option<qraft_editor::BracketMatch> {
         let (version, head, language_hash) = {
@@ -1998,6 +2041,24 @@ impl CodeEditorState {
         };
         *self.section_headers_cache.borrow_mut() = Some((version, headers.clone()));
         headers
+    }
+
+    /// 吸顶标题用的区块标题：编辑去抖窗口内沿用旧缓存，避免每次击键全量扫描 10 万行。
+    pub(crate) fn section_headers_deferred(&self) -> Rc<Vec<qraft_editor::SectionHeader>> {
+        let version = self.model.version();
+        if let Some((cached_version, headers)) = &*self.section_headers_cache.borrow()
+            && *cached_version == version
+        {
+            return headers.clone();
+        }
+        if self.minimap_refresh_deferred() {
+            return self
+                .section_headers_cache
+                .borrow()
+                .as_ref()
+                .map_or_else(|| Rc::new(Vec::new()), |(_, headers)| headers.clone());
+        }
+        self.section_headers()
     }
 
     /// 重置光标闪烁计时并启动对应的闪烁 / 动画任务。
@@ -2612,17 +2673,7 @@ impl CodeEditorState {
     /// 模型位置对应的视图行下标。
     pub(crate) fn view_row_of(&self, position: ModelPosition) -> usize {
         let rows = self.wrap_rows(self.width_cols());
-        let mut fallback = rows.len().saturating_sub(1);
-        for (index, row) in rows.iter().enumerate() {
-            if row.model_line != position.line {
-                continue;
-            }
-            if row.start_col <= position.column && position.column < row.end_col {
-                return index;
-            }
-            fallback = index;
-        }
-        fallback
+        view_row_index(&rows, position)
     }
 
     /// 指定位置对应的视图行（无折行时为折叠映射）。
@@ -3209,20 +3260,24 @@ impl CodeEditorState {
 
     /// minimap 概览标记：把诊断/marker 行级别合并后按 minimap 行桶聚合，
     /// 每桶只保留最严重 rank，避免每帧为每个诊断/marker 各画一个 quad。
+    /// 同一版本下不同桶数（minimap 与 overview ruler）各自缓存，避免互相冲刷。
     pub(crate) fn minimap_marks(&self, rows: usize) -> Rc<Vec<(usize, u8)>> {
         let rows = rows.max(1);
         let version = self.version();
         let total = self.view_line_count().max(1);
         let fold_generation = self.folding_generation;
-        if let Some((cached_version, cached_epoch, cached_rows, cached_total, cached_fold, marks)) =
-            &*self.minimap_marks_cache.borrow()
-            && *cached_version == version
-            && *cached_epoch == self.severity_epoch
-            && *cached_rows == rows
-            && *cached_total == total
-            && *cached_fold == fold_generation
         {
-            return marks.clone();
+            let cache = self.minimap_marks_cache.borrow();
+            if let Some((cached_version, cached_epoch, cached_total, cached_fold, buckets)) =
+                &*cache
+                && *cached_version == version
+                && *cached_epoch == self.severity_epoch
+                && *cached_total == total
+                && *cached_fold == fold_generation
+                && let Some(marks) = buckets.get(&rows)
+            {
+                return marks.clone();
+            }
         }
         let (diagnostics, markers) = self.line_severity_maps();
         let mut buckets = vec![u8::MAX; rows];
@@ -3242,14 +3297,105 @@ impl CodeEditorState {
                 .filter(|(_, rank)| *rank != u8::MAX)
                 .collect(),
         );
-        *self.minimap_marks_cache.borrow_mut() = Some((
-            version,
-            self.severity_epoch,
-            rows,
+        let mut cache = self.minimap_marks_cache.borrow_mut();
+        let same_key = matches!(
+            &*cache,
+            Some((cached_version, cached_epoch, cached_total, cached_fold, _))
+                if *cached_version == version
+                    && *cached_epoch == self.severity_epoch
+                    && *cached_total == total
+                    && *cached_fold == fold_generation
+        );
+        if same_key {
+            if let Some((_, _, _, _, map)) = &mut *cache {
+                map.insert(rows, marks.clone());
+            }
+        } else {
+            let mut map = HashMap::new();
+            map.insert(rows, marks.clone());
+            *cache = Some((version, self.severity_epoch, total, fold_generation, map));
+        }
+        marks
+    }
+
+    /// 查找命中标记桶：按当前视图行与桶数聚合，每桶只保留「当前项 / 普通命中」。
+    /// 缓存按匹配修订号、当前项、视图行数、折叠代次、折行宽度失效，避免每帧遍历
+    /// 最多 19999 条匹配并逐条线性查找视图行。
+    pub(crate) fn find_marks(&self, rows: usize) -> Rc<Vec<(usize, u8)>> {
+        if !self.find.open || self.find.matches.is_empty() {
+            return Rc::new(Vec::new());
+        }
+        let rows = rows.max(1);
+        let total = self.view_line_count().max(1);
+        let fold_generation = self.folding_generation;
+        let width_cols = self.width_cols();
+        let key = (
+            self.find.revision,
+            self.find.current,
             total,
             fold_generation,
-            marks.clone(),
-        ));
+            width_cols,
+            self.soft_wrap,
+        );
+        {
+            let cache = self.find_marks_cache.borrow();
+            if let Some((
+                revision,
+                current,
+                cached_total,
+                cached_fold,
+                cached_width,
+                cached_wrap,
+                buckets,
+            )) = &*cache
+                && (
+                    *revision,
+                    *current,
+                    *cached_total,
+                    *cached_fold,
+                    *cached_width,
+                    *cached_wrap,
+                ) == key
+                && let Some(marks) = buckets.get(&rows)
+            {
+                return marks.clone();
+            }
+        }
+        let mut buckets: Vec<Option<u8>> = vec![None; rows];
+        let wrap_rows = self.soft_wrap.then(|| self.wrap_rows(width_cols));
+        for (index, matched) in self.find.matches.iter().enumerate() {
+            let view_line = wrap_rows.as_deref().map_or_else(
+                || self.folding.view_line(matched.start.line),
+                |rows| view_row_index(rows, matched.start),
+            );
+            let bucket = (view_line.saturating_mul(rows) / total).min(rows - 1);
+            let rank = u8::from(self.find.current == Some(index));
+            let slot = buckets[bucket].get_or_insert(rank);
+            *slot = (*slot).max(rank);
+        }
+        let marks: Rc<Vec<(usize, u8)>> = Rc::new(
+            buckets
+                .into_iter()
+                .enumerate()
+                .filter_map(|(bucket, rank)| rank.map(|rank| (bucket, rank)))
+                .collect(),
+        );
+        let mut cache = self.find_marks_cache.borrow_mut();
+        let same_key = matches!(
+            &*cache,
+            Some((revision, current, cached_total, cached_fold, cached_width, cached_wrap, _))
+                if (*revision, *current, *cached_total, *cached_fold, *cached_width, *cached_wrap)
+                    == key
+        );
+        if same_key {
+            if let Some((_, _, _, _, _, _, map)) = &mut *cache {
+                map.insert(rows, marks.clone());
+            }
+        } else {
+            let mut map = HashMap::new();
+            map.insert(rows, marks.clone());
+            *cache = Some((key.0, key.1, key.2, key.3, key.4, key.5, map));
+        }
         marks
     }
 
@@ -4090,6 +4236,90 @@ mod tests {
             gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
         });
         let _ = window;
+    }
+
+    #[test]
+    fn view_row_index_matches_linear_semantics_with_binary_search() {
+        let row = |model_line, start_col, end_col| WrapRow {
+            model_line,
+            start_col,
+            end_col,
+            first: start_col == 0,
+            indent_cols: 0,
+        };
+        let rows = vec![
+            row(0, 0, 4),
+            row(0, 4, 6),
+            row(1, 0, 3),
+            row(4, 0, 2),
+            row(4, 2, 5),
+        ];
+        assert_eq!(view_row_index(&rows, ModelPosition::new(0, 0)), 0);
+        assert_eq!(view_row_index(&rows, ModelPosition::new(0, 3)), 0);
+        assert_eq!(view_row_index(&rows, ModelPosition::new(0, 4)), 1);
+        assert_eq!(view_row_index(&rows, ModelPosition::new(0, 6)), 1);
+        assert_eq!(view_row_index(&rows, ModelPosition::new(1, 2)), 2);
+        assert_eq!(view_row_index(&rows, ModelPosition::new(4, 3)), 4);
+        // 隐藏/越界模型行与旧线性扫描一致回退末行。
+        assert_eq!(view_row_index(&rows, ModelPosition::new(2, 0)), 4);
+        assert_eq!(view_row_index(&rows, ModelPosition::new(9, 0)), 4);
+        assert_eq!(view_row_index(&[], ModelPosition::new(0, 0)), 0);
+    }
+
+    #[gpui::test]
+    fn find_and_minimap_marks_cache_multiple_bucket_resolutions(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let handle = cx.open_window(size(px(420.), px(240.)), move |window, cx| {
+            let state = cx.new(|cx| {
+                let mut state = CodeEditorState::new(window, cx);
+                state.set_value("foo\n".repeat(30), window, cx);
+                state
+            });
+            *slot.borrow_mut() = Some(state.clone());
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let state = state_slot.borrow().clone().expect("state");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            state.update(cx, |state, cx| {
+                state.open_find(false, cx);
+                state.set_find_query("foo", cx);
+                assert_eq!(state.find.matches.len(), 30);
+
+                let fine = state.find_marks(8);
+                let coarse = state.find_marks(4);
+                assert!(!fine.is_empty() && !coarse.is_empty());
+                assert!(Rc::ptr_eq(&fine, &state.find_marks(8)));
+                assert!(Rc::ptr_eq(&coarse, &state.find_marks(4)));
+                assert!(
+                    fine.iter().any(|(_, rank)| *rank == 1),
+                    "当前命中应标为 rank 1"
+                );
+
+                // 当前项变化不重算匹配，但桶缓存应随之失效。
+                state.find.current = Some(29);
+                let moved = state.find_marks(8);
+                assert!(!Rc::ptr_eq(&fine, &moved));
+
+                // minimap 与 overview 使用不同桶数时，两份缓存共存而不是互相冲刷。
+                state.set_diagnostics(
+                    vec![Diagnostic {
+                        range: 0..3,
+                        severity: DiagnosticSeverity::Error,
+                        message: "error".to_string(),
+                    }],
+                    cx,
+                );
+                let ten = state.minimap_marks(10);
+                let twenty = state.minimap_marks(20);
+                assert!(!ten.is_empty() && !twenty.is_empty());
+                assert!(Rc::ptr_eq(&ten, &state.minimap_marks(10)));
+                assert!(Rc::ptr_eq(&twenty, &state.minimap_marks(20)));
+            });
+        });
     }
 
     #[gpui::test]
@@ -5240,12 +5470,29 @@ world",
         }
         let _ = cx.update_window(any, |_, window, cx| {
             window.draw(cx).clear(cx);
-            let state = state.read(cx);
-            assert!(state.tokenize_inflight.is_none(), "后台预分词应已完成");
-            assert!(
-                !state.model.line_tokens_shared(0).tokens.is_empty(),
-                "预分词结果应写入共享模型"
-            );
+            {
+                let state = state.read(cx);
+                assert!(state.tokenize_inflight.is_none(), "后台预分词应已完成");
+                assert!(
+                    !state.model.line_tokens_shared(0).tokens.is_empty(),
+                    "预分词结果应写入共享模型"
+                );
+            }
+            state.update(cx, |state, cx| {
+                state.set_selection_raw(Selection::caret(ModelPosition::new(10, 0)), cx);
+                state.insert_text("x", cx);
+                assert!(
+                    state.tokenize_inflight.is_none(),
+                    "普通编辑不应重新调度全文后台分词"
+                );
+                assert!(!state.model.needs_background_tokenize());
+                let _ = state.model.line_tokens_shared(11);
+                let cached = state.model.borrow().tokens.cached_lines();
+                assert!(
+                    cached >= 690,
+                    "编辑行之前的前缀与收敛后的旧后缀都应保留，实际缓存 {cached} 行"
+                );
+            });
         });
     }
 
