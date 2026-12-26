@@ -238,7 +238,7 @@ export function TimestampView(props: { entry: api.CatalogEntry }) {
           {session().error ?? ""}
         </Text>
       </If>
-      <Scroll class="flex-1 min-h-0 w-full">
+      <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
         <View class="w-full p-2">
           <If when={rows().length > 0} else={<Text class="text-[12px] text-muted-foreground px-2 py-2">{pick("输入 Unix 时间戳或日期字符串开始转换", "Enter a Unix timestamp or date string")}</Text>}>
             <RowsList rows={rows()} />
@@ -411,7 +411,7 @@ export function ColorView(props: { entry: api.CatalogEntry }) {
           {session().error ?? ""}
         </Text>
       </If>
-      <Scroll class="flex-1 min-h-0 w-full">
+      <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
         <View class="w-full flex-col gap-3 p-3">
           <If when={session().error === null && session().output !== ""}>
             <View class="w-full flex-row items-stretch gap-3">
@@ -544,7 +544,7 @@ export function CronView(props: { entry: api.CatalogEntry }) {
           {session().error ?? ""}
         </Text>
       </If>
-      <Scroll class="flex-1 min-h-0 w-full">
+      <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
         <View class="w-full flex-col gap-3 p-3">
           <If when={session().error === null && extra().description}>
             <View class="w-full flex-col gap-1">
@@ -889,7 +889,7 @@ export function JwtView(props: { entry: api.CatalogEntry }) {
           {session().error ?? ""}
         </Text>
       </If>
-      <Scroll class="flex-1 min-h-0 w-full">
+      <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
         <View class="w-full flex-col gap-2 p-2">
           <If when={session().error === null && session().output !== ""}>
             <Each of={sections()} key={(section) => section.key}>
@@ -1007,7 +1007,7 @@ export function IpParserView(props: { entry: api.CatalogEntry }) {
           {session().error ?? ""}
         </Text>
       </If>
-      <Scroll class="flex-1 min-h-0 w-full">
+      <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
         <View class="w-full flex-col gap-3 p-2">
           <If when={rows().length > 0}>
             <RowsList rows={rows()} />

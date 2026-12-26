@@ -1458,7 +1458,7 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
               </Btn>
             </View>
           </If>
-          <Scroll class="flex-1 min-h-0 w-full">
+          <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
             <View class="w-full flex-col px-2 pb-1">
               <Each of={historySig()} key={(item, index) => `${index}-${item.ts}`}>
                 {(item) => (

@@ -1018,7 +1018,7 @@ function StructuredKeyView(props: {
               {`${rows().length} ${pick("项", "fields")}`}
             </Text>
           </PanelHeader>
-          <Scroll class="flex-1 min-h-0 w-full">
+          <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
             <View class="w-full p-2">
               <If
                 when={rows().length > 0}

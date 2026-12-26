@@ -375,7 +375,7 @@ export function BasicAuthView(props: { entry: api.CatalogEntry }) {
         </View>
       </If>
       <If when={mode() === "decode"}>
-        <Scroll class="flex-1 min-h-0 w-full">
+        <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
           <View class="w-full flex-col gap-3 p-3">
             <If when={error() !== ""}>
               <View

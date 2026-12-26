@@ -176,7 +176,7 @@ export function Ipv4SubnetView(props: { entry: api.CatalogEntry }) {
           <Text class="text-[12px] text-destructive">{`${t("错误")}: ${error()}`}</Text>
         </View>
       </If>
-      <Scroll class="flex-1 min-h-0 w-full">
+      <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
         <View class="w-full flex-col gap-3 p-3">
           <View
             class="w-full flex-col gap-1"
@@ -437,7 +437,7 @@ export function VideoToGifView(props: { entry: api.CatalogEntry }) {
           <Text class="text-[12px] text-destructive">{`${t("错误")}: ${error()}`}</Text>
         </View>
       </If>
-      <Scroll class="flex-1 min-h-0 w-full">
+      <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
         <View class="w-full flex-col gap-3 p-3">
           <If when={session().input.trim() === "" && dataUri() === ""}>
             <View class="w-full h-[200px] flex-row" testID="vtg-dropzone-wrap">

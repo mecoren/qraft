@@ -468,7 +468,7 @@ export function LargeFileView(props: { path: string; fontSize: number }) {
         </If>
       </View>
       <If when={lfSearchHits().length > 0}>
-        <Scroll class="shrink-0 w-full max-h-[120px] border-b border-border" testID="editor-large-hits">
+        <Scroll class="shrink-0 w-full max-h-[120px] border-b border-border" testID="editor-large-hits" wheelMomentum>
           <View class="w-full flex-col p-1">
             <Each of={lfSearchHits()} key={(hit) => hit.line}>
               {(hit) => (

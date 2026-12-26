@@ -62,7 +62,7 @@
 
 | 节点 | 交付 | 验收 | 状态 |
 | --- | --- | --- | --- |
-| N2.1 新界面与交互细节 | 拖放区空态居中、拖放悬停高亮（`onFileDragEnter` / `onFileDragLeave`）、焦点环与可访问标签；二维码导出按钮与证书扩展区延续 Linear 令牌/双语 `pick`；窄窗换行检查 | `nsh check` 0；TSX 定向用例；1200×800 / 960×640 视觉矩阵 | 待办 |
+| N2.1 新界面与交互细节 | 拖放区空态居中、拖放悬停高亮（`onFileDragEnter` / `onFileDragLeave`）、焦点环与可访问标签；二维码导出按钮与证书扩展区延续 Linear 令牌/双语 `pick`；窄窗换行检查 | `nsh check` 0；TSX 定向用例；1200×800 / 960×640 视觉矩阵 | 通过（导出按钮加提示气泡与 `shrink-0`；DropZone 拖放高亮/居中；全部纵向 `Scroll` 统一 nightly `wheelMomentum`（14 个视图 + 侧栏/欢迎/弹层由 `smoothWheel` 迁移）；`nsh check` 0） |
 | N2.2 可访问性与视觉走查 | 新扩展列表/拖放区/导出按钮语义；`nsh-a11y.ps1` 记录节点数/未命名数；`run-visual-matrix.ps1 -Shell nsh -PromoteBaseline` 重建并目检 | UIA `unnamedInteractive=0` 且节点数不降；16/16 非空 + RMSE PASS + 目检 | 待办 |
 
 ### Phase 3 · 性能优化与生产交付（预估 3–4h）
