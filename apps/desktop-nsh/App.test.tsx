@@ -2022,6 +2022,141 @@ test("default editor excludes favorite actions", async () => {
   await app.waitFor("id:palette-input");
 });
 
+test("json input context menu opens", async () => {
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "json_formatter_docs_v1", value: null }),
+  );
+  const app = await open("./App.tsx", DESKTOP);
+  await openPaletteTool(app, "JSON 格式化", "json_formatter");
+  await app.waitFor("id:json-input");
+  await app.rightClick("id:json-input");
+  await app.waitUntil(() => app.menu() !== null);
+  expect((app.menu() ?? []).map((entry) => entry.label)).toContain("压缩 JSON");
+});
+
+test("json formatter file load, history confirm, error jump, stats and menu work", async () => {
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "json_formatter_docs_v1", value: null }),
+  );
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "json_formatter_history_v1", value: null }),
+  );
+  const filePath = await writeTempFixture(
+    "r69-json-open.json",
+    '{"alpha":{"beta":1},"gamma":[1,2,3]}',
+  );
+  const app = await open("./App.tsx", DESKTOP);
+  const stepWait = async (label: string, cond: () => boolean): Promise<void> => {
+    try {
+      await app.waitUntil(cond);
+    } catch (error) {
+      throw new Error(`STEP ${label}: ${String(error)}`);
+    }
+  };
+  await openPaletteTool(app, "JSON 格式化", "json_formatter");
+  await app.waitFor("id:json-input");
+
+  await app.dropFiles("id:json-input-wrap", [fileUrlFor(filePath)]);
+  await stepWait("input-gamma", () => (app.value("id:json-input") ?? "").includes("gamma"));
+  await stepWait("file-name", () => app.texts().some((text) => text.includes("r69-json-open.json")));
+  await stepWait("output-beta", () => (app.value("id:json-output") ?? "").includes('"beta": 1'));
+  await stepWait("stats-d2", () => app.texts("id:json-stats").some((text) => text.includes("d2")));
+  expect(app.texts("id:json-stats").some((text) => text.includes("B"))).toBe(true);
+
+  await app.clear("id:json-input");
+  await app.type("id:json-input", '{"a" 1}');
+  await app.waitFor("id:json-error-loc");
+  await app.press("id:json-error-loc");
+
+  await app.clear("id:json-input");
+  await app.paste("id:json-input", { text: '"{\\"x\\": 1}"' });
+  await app.waitFor("id:json-escaped-hint");
+  await app.press("id:json-escaped-hint");
+  await stepWait("hint-output", () => (app.value("id:json-output") ?? "").includes('"x": 1'));
+
+  await app.clear("id:json-input");
+  await app.paste("id:json-input", { text: '{"x": 1, "a": 2}' });
+  await stepWait("plain-input", () => (app.value("id:json-output") ?? "").includes('"x": 1'));
+  await app.rightClick("id:json-input");
+  await stepWait("context-menu", () => app.menu() !== null);
+  const menuLabels = (app.menu() ?? []).map((entry) => entry.label);
+  for (const label of [
+    "格式化 JSON",
+    "压缩 JSON",
+    "转义",
+    "去转义",
+    "排序 A→Z",
+    "排序 Z→A",
+    "转为 TypeScript",
+  ]) {
+    expect(menuLabels).toContain(label);
+  }
+  await app.chooseMenuItem("压缩 JSON");
+  await stepWait("minified", () => (app.value("id:json-output") ?? "").includes('"x":1'));
+
+  // 关闭非空标签前记录历史快照；清空历史需要二次确认
+  await app.press("id:json-new-doc");
+  await app.waitFor("id:tab-item-1");
+  expect(app.value("id:json-input") ?? "").toBe("");
+  await app.paste("id:json-input", { text: '{"close":"snapshot"}' });
+  await stepWait("new-doc-output", () => (app.value("id:json-output") ?? "").includes('"snapshot"'));
+  expect(app.value("id:json-input") ?? "").toBe('{"close":"snapshot"}');
+  await app.press("id:tab-close-1");
+  await app.waitFor("id:json-close-confirm");
+  await app.press("id:json-close-confirm-close");
+  await stepWait("tab-closed", () => !app.shows("id:tab-item-1"));
+  await app.press("id:json-history");
+  await stepWait("history-snapshot", () => app.texts().some((text) => text.includes("snapshot")));
+  await app.press("id:json-history-clear");
+  await app.waitFor("id:json-history-confirm");
+  await app.press("id:json-history-confirm-cancel");
+  expect(app.texts().some((text) => text.includes("snapshot"))).toBe(true);
+  await app.press("id:json-history-clear");
+  await app.press("id:json-history-confirm-ok");
+  await stepWait("history-cleared", () => !app.texts().some((text) => text.includes("snapshot")));
+
+  await deleteTempFixture(filePath);
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "json_formatter_docs_v1", value: null }),
+  );
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "json_formatter_history_v1", value: null }),
+  );
+});
+
+test("json formatter offers clipboard fill prompt when smart detection is enabled", async () => {
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "json_formatter_docs_v1", value: null }),
+  );
+  const app = await open("./App.tsx", { ...DESKTOP, clipboard: '{"from":"clipboard"}' });
+  await app.keyboard.press("ctrl+,");
+  await app.waitFor("id:settings-nav-general");
+  await app.press("id:settings-nav-general");
+  await app.waitFor("id:smart-detect-toggle");
+  if (app.accessibility("id:smart-detect-toggle")?.checked !== "true") {
+    await app.press("id:smart-detect-toggle");
+  }
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:overlay-scrim"));
+  await openPaletteTool(app, "JSON 格式化", "json_formatter");
+  await app.waitFor("id:json-input");
+  await app.press("id:json-new-doc");
+  await app.waitFor("id:json-clipboard-fill-bar");
+  await app.press("id:json-clipboard-fill-ok");
+  await app.waitUntil(() => (app.value("id:json-input") ?? "").includes("clipboard"));
+  await app.waitUntil(() => !app.shows("id:json-clipboard-fill-bar"));
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "json_formatter_docs_v1", value: null }),
+  );
+});
+
 test("text compare tracks per-side files, drop, paste and language", async () => {
   await Qraft.request(
     "prefs.save_tool",

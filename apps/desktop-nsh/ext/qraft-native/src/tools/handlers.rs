@@ -2302,12 +2302,16 @@ fn sort_json_value(value: Value, mode: &str) -> Value {
 }
 
 fn json_stats(value: &Value) -> Value {
+    const MAX_TOP_LEVEL_KEYS: usize = 8;
+
     fn walk(
         value: &Value,
         objects: &mut u64,
         arrays: &mut u64,
         keys: &mut u64,
+        leaves: &mut u64,
         depth: &mut u64,
+        top_keys: &mut Vec<String>,
         current: u64,
     ) {
         *depth = (*depth).max(current);
@@ -2315,26 +2319,60 @@ fn json_stats(value: &Value) -> Value {
             Value::Object(map) => {
                 *objects += 1;
                 *keys += map.len() as u64;
+                if current == 0 && top_keys.is_empty() {
+                    top_keys.extend(map.keys().take(MAX_TOP_LEVEL_KEYS).map(Clone::clone));
+                }
                 for item in map.values() {
-                    walk(item, objects, arrays, keys, depth, current + 1);
+                    walk(
+                        item,
+                        objects,
+                        arrays,
+                        keys,
+                        leaves,
+                        depth,
+                        top_keys,
+                        current + 1,
+                    );
                 }
             }
             Value::Array(items) => {
                 *arrays += 1;
                 for item in items {
-                    walk(item, objects, arrays, keys, depth, current + 1);
+                    walk(
+                        item,
+                        objects,
+                        arrays,
+                        keys,
+                        leaves,
+                        depth,
+                        top_keys,
+                        current + 1,
+                    );
                 }
             }
-            _ => {}
+            _ => *leaves += 1,
         }
     }
-    let (mut objects, mut arrays, mut keys, mut depth) = (0_u64, 0_u64, 0_u64, 0_u64);
-    walk(value, &mut objects, &mut arrays, &mut keys, &mut depth, 0);
+    let (mut objects, mut arrays, mut keys, mut leaves, mut depth) =
+        (0_u64, 0_u64, 0_u64, 0_u64, 0_u64);
+    let mut top_keys = Vec::new();
+    walk(
+        value,
+        &mut objects,
+        &mut arrays,
+        &mut keys,
+        &mut leaves,
+        &mut depth,
+        &mut top_keys,
+        0,
+    );
     json!({
         "objects": objects,
         "arrays": arrays,
         "keys": keys,
+        "leaves": leaves,
         "depth": depth,
+        "topLevelKeys": top_keys,
     })
 }
 
@@ -2614,8 +2652,11 @@ mod tests {
         assert!(unsorted.find("\"b\"").unwrap() < unsorted.find("\"a\"").unwrap());
         params.insert("sort_keys".into(), "true".into());
         params.insert("sort_mode".into(), "alpha_asc".into());
-        let (sorted, _) = json_process(r#"{"b":1,"a":2}"#, &params).expect("sorted");
+        let (sorted, extra) = json_process(r#"{"b":1,"a":2}"#, &params).expect("sorted");
         assert!(sorted.find("\"a\"").unwrap() < sorted.find("\"b\"").unwrap());
+        assert_eq!(extra["stats"]["leaves"], 2);
+        assert_eq!(extra["stats"]["depth"], 1);
+        assert_eq!(extra["stats"]["topLevelKeys"], json!(["a", "b"]));
     }
 
     #[test]
