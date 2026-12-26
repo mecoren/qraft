@@ -83,10 +83,10 @@ impl TextModel {
             }
             self.apply_edits_tracked(edits);
             true
-        } else if kind == LineCommentKind::Toggle && language.block_comment.is_some() {
-            self.block_comment(insert_space)
         } else {
-            false
+            kind == LineCommentKind::Toggle
+                && language.block_comment.is_some()
+                && self.block_comment(insert_space)
         }
     }
 
