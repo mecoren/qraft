@@ -142,6 +142,8 @@ export interface EditorDoc {
   encoding: string;
   eol: "lf" | "crlf";
   indent: "2" | "4" | "tab";
+  /** 是否跟随全局缩进设置（手动改缩进后固定为该档）。 */
+  indentAuto?: boolean;
   mtimeMs: number;
   largeFile: boolean;
   wordWrap: boolean;
@@ -187,14 +189,23 @@ function newId(): number {
   return nextId;
 }
 
-function untitledDoc(id = newId()): EditorDoc {
+/** 全局编辑器缩进设置（设置 → 编辑器显示）。 */
+function globalEditorIndent(): "2" | "4" | "tab" {
   const display = shell().editorDisplay;
-  const indent: "2" | "4" | "tab" =
-    display && display.insertSpaces === false
-      ? "tab"
-      : display && display.tabSize === 4
-        ? "4"
-        : "2";
+  return display && display.insertSpaces === false
+    ? "tab"
+    : display && display.tabSize === 4
+      ? "4"
+      : "2";
+}
+
+/** 标签当前生效缩进：未覆盖时跟随全局设置。 */
+function resolvedIndent(doc: EditorDoc): "2" | "4" | "tab" {
+  return doc.indentAuto ? globalEditorIndent() : doc.indent;
+}
+
+function untitledDoc(id = newId()): EditorDoc {
+  const indent = globalEditorIndent();
   return {
     id,
     path: null,
@@ -211,6 +222,7 @@ function untitledDoc(id = newId()): EditorDoc {
     encoding: "utf-8",
     eol: "lf",
     indent,
+    indentAuto: true,
     mtimeMs: 0,
     largeFile: false,
     wordWrap: shell().editorDisplay.wordWrap,
@@ -248,6 +260,12 @@ export const editorState = signal<EditorState>({
 const binaryPrompt = signal<string | null>(null);
 /** 编辑器内 Markdown 分栏预览开关（仅 Markdown 文档显示）。 */
 const mdPreview = signal(false);
+/** Markdown 全宽预览模式（隐藏源码编辑区，仅保留预览面板）。 */
+const mdPreviewFull = signal(false);
+/** 关闭其他/右侧标签的待确认动作（有脏标签时先弹确认条）。 */
+const closeBatch = signal<{ action: "others" | "right"; id: number } | null>(null);
+/** 保存冲突对比面板：磁盘版本 vs 当前编辑。 */
+const conflictCompare = signal<{ docId: number; oldText: string } | null>(null);
 /** 当前 hover 的语言服务信息（符号种类 / 声明位置 / 引用计数）。 */
 const editorHover = signal<LanguageHoverDto | null>(null);
 
@@ -265,6 +283,7 @@ const activeMetaKey = computed(() => {
     doc.indent,
     doc.largeFile ? "1" : "0",
     doc.path ? "1" : "0",
+    doc.indentAuto ? "1" : "0",
   ].join("|");
 });
 
@@ -360,6 +379,7 @@ export async function persistNow(): Promise<void> {
         language: doc.language,
         wordWrap: doc.wordWrap,
         indent: doc.indent,
+        indentAuto: doc.indentAuto ?? false,
         encoding: doc.encoding,
         eol: doc.eol,
         largeFile: doc.largeFile,
@@ -456,6 +476,7 @@ async function ensureHydrated(): Promise<void> {
         wordWrap: boolean | null;
         languageAuto?: boolean;
         indent?: string | null;
+        indentAuto?: boolean;
         encoding?: string;
         eol?: string;
         largeFile?: boolean;
@@ -474,19 +495,20 @@ async function ensureHydrated(): Promise<void> {
       id: newId(),
       path: tab.path,
       title: tab.title || t("未命名.txt"),
-      language: tab.language || "plaintext",
-      languageAuto: tab.languageAuto ?? true,
-      content: tab.draft ?? "",
-      savedContent: tab.savedContent ?? (tab.dirty ? "" : tab.draft ?? ""),
-      savedAtMs: 0,
-      cursorLine: 0,
-      cursorCol: 0,
-      selectionChars: 0,
-      pinned: tab.pinned ?? false,
-      encoding: tab.encoding ?? "utf-8",
-      eol: tab.eol === "crlf" ? "crlf" : "lf",
-      indent: tab.indent === "4" || tab.indent === "tab" ? tab.indent : "2",
-      mtimeMs: tab.mtimeMs ?? 0,
+        language: tab.language || "plaintext",
+        languageAuto: tab.languageAuto ?? true,
+        content: tab.draft ?? "",
+        savedContent: tab.savedContent ?? (tab.dirty ? "" : tab.draft ?? ""),
+        savedAtMs: 0,
+        cursorLine: 0,
+        cursorCol: 0,
+        selectionChars: 0,
+        pinned: tab.pinned ?? false,
+        encoding: tab.encoding ?? "utf-8",
+        eol: tab.eol === "crlf" ? "crlf" : "lf",
+        indent: tab.indent === "4" || tab.indent === "tab" ? tab.indent : "2",
+        indentAuto: tab.indentAuto ?? false,
+        mtimeMs: tab.mtimeMs ?? 0,
       largeFile: tab.largeFile ?? false,
       wordWrap: tab.wordWrap ?? loaded.wordWrap ?? shell().editorDisplay.wordWrap,
     }));
@@ -716,6 +738,8 @@ export function selectEditorTab(id: number): void {
     historyPanel.set(null);
     historyCompare.set(null);
     tabCompare.set(null);
+    closeBatch.set(null);
+    conflictCompare.set(null);
     void persistNow();
     void checkExternalChange();
   }
@@ -724,6 +748,7 @@ export function selectEditorTab(id: number): void {
 export function requestCloseEditorTab(id: number): void {
   const doc = editorState().docs.find((item) => item.id === id);
   if (doc && (isDirty(doc) || doc.pinned)) {
+    closeBatch.set(null);
     patch({ closeConfirm: id, closeAll: false });
   } else {
     closeEditorNow(id);
@@ -744,6 +769,8 @@ export function closeEditorNow(id: number): void {
     historyPanel.set(null);
     historyCompare.set(null);
   }
+  if (conflictCompare()?.docId === id) conflictCompare.set(null);
+  closeBatch.set(null);
   if (closing) {
     const recent = [closing, ...state.recentlyClosed.filter((doc) => doc.id !== id)].slice(0, 20);
     patch({ recentlyClosed: recent });
@@ -821,6 +848,125 @@ function reorderEditorTab(id: number, targetIndex: number): void {
   docs.splice(targetIndex, 0, item);
   patch({ docs });
   void persistNow();
+}
+
+/** 批量关闭后收敛激活标签、最近关闭栈与相关面板；至少保留一个未命名标签。 */
+function finalizeEditorDocs(nextDocs: EditorDoc[], active: number | null, closed: EditorDoc[]): void {
+  let docs = nextDocs;
+  let activeId = active;
+  if (docs.length === 0) {
+    const fresh = untitledDoc();
+    docs = [fresh];
+    activeId = fresh.id;
+  } else if (activeId === null || !docs.some((doc) => doc.id === activeId)) {
+    activeId = docs[docs.length - 1].id;
+  }
+  const ids = new Set(docs.map((doc) => doc.id));
+  comparePick.set(comparePick().filter((id) => ids.has(id)));
+  const activeCompare = tabCompare();
+  if (activeCompare && (!ids.has(activeCompare.leftId) || !ids.has(activeCompare.rightId))) {
+    tabCompare.set(null);
+  }
+  if (historyPanel() && !ids.has(historyPanel()?.docId ?? -1)) {
+    historyPanel.set(null);
+    historyCompare.set(null);
+  }
+  const conflict = editorState().conflict;
+  const conflictCompareState = conflictCompare();
+  if (conflictCompareState && !ids.has(conflictCompareState.docId)) conflictCompare.set(null);
+  patch({
+    docs,
+    active: activeId ?? docs[0].id,
+    closeConfirm: null,
+    closeAll: false,
+    conflict: conflict && ids.has(conflict.id) ? conflict : null,
+    rename: null,
+    recentlyClosed: [...closed, ...editorState().recentlyClosed].slice(0, 20),
+  });
+  closeBatch.set(null);
+  void persistNow();
+}
+
+function closeEditorTabsBatch(action: "others" | "right", id: number): void {
+  const state = editorState();
+  const targetIndex = state.docs.findIndex((doc) => doc.id === id);
+  if (targetIndex < 0) return;
+  const closing = state.docs.filter((doc, index) => {
+    if (doc.pinned) return false;
+    return action === "others" ? doc.id !== id : index > targetIndex;
+  });
+  if (closing.length === 0) {
+    closeBatch.set(null);
+    return;
+  }
+  const closingIds = new Set(closing.map((doc) => doc.id));
+  const kept = state.docs.filter((doc) => !closingIds.has(doc.id));
+  finalizeEditorDocs(kept, state.active, closing);
+}
+
+/** 关闭其他标签：存在脏标签时先确认，固定标签始终保留。 */
+function requestCloseEditorOthers(id: number): void {
+  const state = editorState();
+  const closing = state.docs.filter((doc) => !doc.pinned && doc.id !== id);
+  const dirty = closing.find((doc) => isDirty(doc));
+  if (dirty) {
+    closeBatch.set({ action: "others", id });
+    patch({ closeConfirm: dirty.id, closeAll: false });
+    return;
+  }
+  closeEditorTabsBatch("others", id);
+}
+
+/** 关闭右侧标签：存在脏标签时先确认，固定标签始终保留。 */
+function requestCloseEditorRight(id: number): void {
+  const state = editorState();
+  const targetIndex = state.docs.findIndex((doc) => doc.id === id);
+  if (targetIndex < 0) return;
+  const closing = state.docs.filter((doc, index) => !doc.pinned && index > targetIndex);
+  const dirty = closing.find((doc) => isDirty(doc));
+  if (dirty) {
+    closeBatch.set({ action: "right", id });
+    patch({ closeConfirm: dirty.id, closeAll: false });
+    return;
+  }
+  closeEditorTabsBatch("right", id);
+}
+
+/** 关闭已保存：只关干净的非固定标签，无需确认。 */
+function closeSavedEditorTabs(): void {
+  const state = editorState();
+  const closing = state.docs.filter((doc) => !doc.pinned && !isDirty(doc));
+  if (closing.length === 0) {
+    toast("info", pick("没有可关闭的已保存标签", "No saved tabs to close"));
+    return;
+  }
+  const closingIds = new Set(closing.map((doc) => doc.id));
+  const kept = state.docs.filter((doc) => !closingIds.has(doc.id));
+  finalizeEditorDocs(kept, state.active, closing);
+}
+
+function saveEditorTab(id: number): void {
+  const doc = editorState().docs.find((item) => item.id === id);
+  if (!doc) return;
+  if (doc.path) void writeEditorFile(id, doc.path, false);
+  else void saveEditorAs(id);
+}
+
+function revealEditorTab(id: number): void {
+  const doc = editorState().docs.find((item) => item.id === id);
+  if (!doc?.path) return;
+  void api.request("files.reveal_entry", { path: doc.path }).catch(toastError);
+}
+
+async function copyEditorTabPath(id: number): Promise<void> {
+  const doc = editorState().docs.find((item) => item.id === id);
+  if (!doc?.path) return;
+  try {
+    await Clipboard.writeText(doc.path);
+    toast("success", pick("已复制路径", "Path copied"));
+  } catch (error) {
+    toastError(error);
+  }
 }
 
 function renameEditorTab(id: number): void {
@@ -908,9 +1054,11 @@ function overwriteEditorConflict(): void {
   if (!current) return;
   const doc = state.docs.find((item) => item.id === current.id);
   if (!doc?.path) {
+    conflictCompare.set(null);
     patch({ conflict: null });
     return;
   }
+  conflictCompare.set(null);
   patch({ conflict: null });
   void writeEditorFile(doc.id, doc.path, false, true);
 }
@@ -963,6 +1111,7 @@ async function reloadEditorDoc(id: number): Promise<void> {
       conflict: state.conflict?.id === id ? null : state.conflict,
       externalDismissed: state.externalDismissed?.id === id ? null : state.externalDismissed,
     });
+    if (conflictCompare()?.docId === id) conflictCompare.set(null);
     void persistNow();
     toast("success", pick("已重新载入", "Reloaded"));
   } catch (error) {
@@ -1189,11 +1338,21 @@ function setEditorEol(id: number, eol: "lf" | "crlf"): void {
   void persistNow();
 }
 
-function setEditorIndent(id: number, indent: "2" | "4" | "tab"): void {
+function setEditorIndent(id: number, indent: "2" | "4" | "tab" | "auto"): void {
   const doc = editorState().docs.find((item) => item.id === id);
-  if (!doc || doc.indent === indent) return;
-  const content = convertIndent(doc.content, doc.indent, indent);
-  updateDoc(id, () => ({ indent, content }));
+  if (!doc) return;
+  if (indent === "auto") {
+    if (doc.indentAuto) return;
+    const resolved = globalEditorIndent();
+    const content = convertIndent(doc.content, doc.indent, resolved);
+    updateDoc(id, () => ({ indent: resolved, indentAuto: true, content }));
+    schedulePersist();
+    return;
+  }
+  if (!doc.indentAuto && doc.indent === indent) return;
+  const from = resolvedIndent(doc);
+  const content = convertIndent(doc.content, from, indent);
+  updateDoc(id, () => ({ indent, indentAuto: false, content }));
   schedulePersist();
 }
 
@@ -1201,7 +1360,7 @@ function setEditorLanguage(id: number, language: string): void {
   const doc = editorState().docs.find((item) => item.id === id);
   if (!doc) return;
   if (language === "auto") {
-    const next = doc.path ? api.languageForPath(doc.path) : "plaintext";
+    const next = doc.path ? api.languageForPath(doc.path) : sniffContentLanguage(doc.content) ?? "plaintext";
     updateDoc(id, () => ({ language: next, languageAuto: true }));
   } else {
     updateDoc(id, () => ({ language, languageAuto: false }));
@@ -1893,14 +2052,36 @@ function closeHistoryPanel(): void {
   historyCompare.set(null);
 }
 
-async function openHistoryPanel(): Promise<void> {
+/** 保存冲突「对比」：读取磁盘当前内容并与标签内的当前编辑并排比较。 */
+async function compareEditorConflict(): Promise<void> {
   const state = editorState();
-  const doc = state.docs.find((item) => item.id === state.active);
+  const conflict = state.conflict;
+  if (!conflict || conflict.mode !== "modified") return;
+  const doc = state.docs.find((item) => item.id === conflict.id);
+  if (!doc?.path) return;
+  try {
+    const file = await api.request<{ content: string; encoding: string }>(
+      "files.read_text_encoded",
+      { path: doc.path, maxBytes: MAX_EDITOR_BYTES, encoding: "" },
+    );
+    historyPanel.set(null);
+    historyCompare.set(null);
+    tabCompare.set(null);
+    conflictCompare.set({ docId: doc.id, oldText: normalizeEol(file.content).content });
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+async function openHistoryPanel(targetId?: number): Promise<void> {
+  const state = editorState();
+  const doc = state.docs.find((item) => item.id === (targetId ?? state.active));
   if (!doc?.path) {
     toast("info", pick("请先保存文件后再查看历史版本", "Save the file before viewing history"));
     return;
   }
   tabCompare.set(null);
+  conflictCompare.set(null);
   historyCompare.set(null);
   historyPanel.set({
     docId: doc.id,
@@ -2396,6 +2577,8 @@ export function closeAllEditorTabs(): void {
   tabCompare.set(null);
   historyPanel.set(null);
   historyCompare.set(null);
+  closeBatch.set(null);
+  conflictCompare.set(null);
   patch({
     docs,
     active: active ?? docs[0].id,
@@ -2482,10 +2665,19 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
         active={state().active}
         onSelect={selectEditorTab}
         onClose={requestCloseEditorTab}
+        onCloseOthers={requestCloseEditorOthers}
+        onCloseRight={requestCloseEditorRight}
+        onCloseSaved={closeSavedEditorTabs}
+        onCloseAll={shortcutEditorCloseAll}
         onTogglePin={toggleEditorPin}
         onRename={renameEditorTab}
         onMove={moveEditorTab}
         onReorder={reorderEditorTab}
+        onSave={saveEditorTab}
+        onHistory={(id) => void openHistoryPanel(id)}
+        onReveal={revealEditorTab}
+        onCopyPath={(id) => void copyEditorTabPath(id)}
+        hasPath={(id) => Boolean(editorState().docs.find((doc) => doc.id === id)?.path)}
       />
       <WorkspaceToolbar>
         <ActionButton
@@ -2528,7 +2720,11 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
             label={pick("预览", "Preview")}
             icon="eye"
             active={mdPreview()}
-            onPress={() => mdPreview.set(!mdPreview())}
+            onPress={() => {
+              const next = !mdPreview();
+              mdPreview.set(next);
+              if (!next) mdPreviewFull.set(false);
+            }}
             testID="editor-md-preview"
           />
         </If>
@@ -2566,6 +2762,11 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                   {pick("覆盖保存", "Overwrite")}
                 </Text>
               </Btn>
+              <ActionButton
+                label={pick("对比", "Compare")}
+                onPress={() => void compareEditorConflict()}
+                testID="editor-conflict-compare"
+              />
               <ActionButton
                 label={pick("重新载入", "Reload")}
                 onPress={() => void reloadEditorDoc(id)}
@@ -2643,7 +2844,7 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
           return (
             <CloseConfirmBar
               title={doc?.title ?? ""}
-              hideSave={state().closeAll}
+              hideSave={state().closeAll || closeBatch() !== null}
               onSaveClose={() => {
                 if (doc?.path) {
                   void writeEditorFile(id, doc.path, true);
@@ -2652,13 +2853,20 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                 }
               }}
               onDiscard={() => {
+                const batch = closeBatch();
                 if (state().closeAll) {
+                  closeBatch.set(null);
                   closeAllEditorTabs();
+                } else if (batch) {
+                  closeEditorTabsBatch(batch.action, batch.id);
                 } else {
                   closeEditorNow(id);
                 }
               }}
-              onCancel={() => patch({ closeConfirm: null, closeAll: false })}
+              onCancel={() => {
+                closeBatch.set(null);
+                patch({ closeConfirm: null, closeAll: false });
+              }}
             />
           );
         }}
@@ -2699,8 +2907,16 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
             <If when={tabCompare() !== null}>
               <TabComparePanel />
             </If>
-            <If when={historyCompare() === null && tabCompare() === null}>
+            <If when={conflictCompare() !== null}>
+              <ConflictComparePanel />
+            </If>
+            <If
+              when={
+                historyCompare() === null && tabCompare() === null && conflictCompare() === null
+              }
+            >
               <View class="flex-1 min-h-0 min-w-0 w-full flex-row">
+                <If when={!(isMarkdownDoc() && mdPreview() && mdPreviewFull())}>
                 <SearchAnchor
                   anchor="text_editor:workspace"
                   class="flex-1 min-h-0 min-w-0 flex-col relative"
@@ -2752,6 +2968,12 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                           onShowCompletions: () => editorApi()?.showCompletions(),
                           onCycleNamingCase: shortcutEditorCycleNamingCase,
                           onToggleCase: shortcutEditorToggleCase,
+                          onFold: () => editorApi()?.run("fold"),
+                          onUnfold: () => editorApi()?.run("unfold"),
+                          onFoldAll: () => editorApi()?.run("foldAll"),
+                          onUnfoldAll: () => editorApi()?.run("unfoldAll"),
+                          onToggleWrap: toggleWrap,
+                          wrap: activeDoc().wordWrap,
                         });
                       }}
                     >
@@ -2815,8 +3037,12 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                             lineHeight={Math.max(18, state().fontSize + 7)}
                             softWrap={activeDoc().wordWrap}
                             readOnly={false}
-                            tabSize={activeDoc().indent === "tab" ? 4 : Number(activeDoc().indent)}
-                            hardTabs={activeDoc().indent === "tab"}
+                            tabSize={
+                              resolvedIndent(activeDoc()) === "tab"
+                                ? 4
+                                : Number(resolvedIndent(activeDoc()))
+                            }
+                            hardTabs={resolvedIndent(activeDoc()) === "tab"}
                             completion
                             onCompletionRequest={(event: EditorCompletionRequest) => {
                               const doc = activeDoc();
@@ -2916,10 +3142,15 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                     }}
                   </If>
                 </SearchAnchor>
+                </If>
                 <If when={isMarkdownDoc() && mdPreview()}>
                   <SearchAnchor
                     anchor="text_editor:preview"
-                    class="w-[44%] min-w-[220px] min-h-0 flex-col border-l border-border"
+                    class={
+                      mdPreviewFull()
+                        ? "flex-1 min-h-0 flex-col"
+                        : "w-[44%] min-w-[220px] min-h-0 flex-col border-l border-border"
+                    }
                     testID="editor-md-preview-pane"
                   >
                     <View class="h-7 shrink-0 w-full flex-row items-center gap-2 px-2 border-b border-input">
@@ -2933,8 +3164,22 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                         testID="editor-md-preview-copy"
                       />
                       <ActionButton
+                        label={
+                          mdPreviewFull()
+                            ? pick("分栏", "Split")
+                            : pick("全宽预览", "Full width")
+                        }
+                        icon={mdPreviewFull() ? "list" : "eye"}
+                        active={mdPreviewFull()}
+                        onPress={() => mdPreviewFull.set(!mdPreviewFull())}
+                        testID="editor-md-preview-full"
+                      />
+                      <ActionButton
                         label={t("关闭")}
-                        onPress={() => mdPreview.set(false)}
+                        onPress={() => {
+                          mdPreview.set(false);
+                          mdPreviewFull.set(false);
+                        }}
                         testID="editor-md-preview-close"
                       />
                     </View>
@@ -3207,6 +3452,57 @@ function HistoryComparePanel() {
   );
 }
 
+function ConflictComparePanel() {
+  const compare = () => conflictCompare();
+  let diffRef!: DiffViewRef;
+  diffRefGetter = () => diffRef;
+  const currentDoc = () => {
+    const state = editorState();
+    return state.docs.find((item) => item.id === compare()?.docId) ?? null;
+  };
+  return (
+    <View class="flex-1 min-h-0 min-w-0 w-full flex-col" testID="editor-conflict-diff">
+      <View class="h-8 shrink-0 w-full flex-row items-center gap-2 px-3 border-b border-input">
+        <Text class="flex-1 min-w-0 text-[12px] font-medium text-foreground truncate">
+          {`${currentDoc()?.title ?? ""} · ${pick("磁盘版本", "On disk")} ↔ ${pick("当前编辑", "Current")}`}
+        </Text>
+        <ActionButton
+          label={pick("覆盖保存", "Overwrite")}
+          onPress={() => overwriteEditorConflict()}
+          testID="editor-conflict-diff-overwrite"
+        />
+        <ActionButton
+          label={pick("重新载入", "Reload")}
+          onPress={() => {
+            const id = compare()?.docId;
+            if (id !== undefined) void reloadEditorDoc(id);
+          }}
+          testID="editor-conflict-diff-reload"
+        />
+        <ActionButton
+          label={t("关闭")}
+          icon="x"
+          onPress={() => conflictCompare.set(null)}
+          testID="editor-conflict-diff-close"
+        />
+      </View>
+      <View class="flex-1 min-h-0 w-full">
+        <DiffView
+          ref={diffRef}
+          oldValue={compare()?.oldText ?? ""}
+          newValue={currentDoc()?.content ?? ""}
+          layout="split"
+          language={currentDoc()?.language ?? "plaintext"}
+          fontSize={editorState().fontSize}
+          lineHeight={Math.max(18, editorState().fontSize + 7)}
+          expandAll
+          class="flex-1 min-h-0 w-full"
+        />
+      </View>
+    </View>
+  );
+}
+
 function TabComparePanel() {
   const compare = () => tabCompare();
   let diffRef!: DiffViewRef;
@@ -3423,7 +3719,7 @@ function EditorStatusBar(props: { doc: () => EditorDoc }) {
   const currentLanguage = () => {
     const parts = meta();
     if (!parts[0]) return "plaintext";
-    return parts[2] === "1" && parts[7] === "1" ? "auto" : parts[1] || "plaintext";
+    return parts[2] === "1" ? "auto" : parts[1] || "plaintext";
   };
   const currentEncoding = () => meta()[3] || "utf-8";
   const currentEol = () => (meta()[4] === "crlf" ? "crlf" : "lf");
@@ -3431,6 +3727,7 @@ function EditorStatusBar(props: { doc: () => EditorDoc }) {
     const value = meta()[5];
     return value === "4" || value === "tab" ? value : "2";
   };
+  const currentIndentAuto = () => meta()[8] === "1";
   const hasPath = () => meta()[7] === "1";
   const left = () => {
     const current = props.doc();
@@ -3457,8 +3754,9 @@ function EditorStatusBar(props: { doc: () => EditorDoc }) {
     return cachedLanguageAnalysis(current.content, current.language).diagnostics.length;
   };
   const itemsForLanguage = () => {
-    const list: Array<{ value: string; title: string }> = [];
-    if (hasPath()) list.push({ value: "auto", title: pick("自动", "Auto") });
+    const list: Array<{ value: string; title: string }> = [
+      { value: "auto", title: pick("自动", "Auto") },
+    ];
     for (const item of LANGUAGES) {
       if (item.value === "auto") continue;
       list.push(item);
@@ -3470,6 +3768,7 @@ function EditorStatusBar(props: { doc: () => EditorDoc }) {
     { value: "crlf", title: "CRLF" },
   ];
   const indentItems = () => [
+    { value: "auto", title: pick("跟随设置", "Follow settings") },
     { value: "2", title: pick("2 空格", "2 spaces") },
     { value: "4", title: pick("4 空格", "4 spaces") },
     { value: "tab", title: "Tab" },
@@ -3510,6 +3809,11 @@ function EditorStatusBar(props: { doc: () => EditorDoc }) {
     return LANGUAGES.find((item) => item.value === value)?.title ?? value;
   };
   const indentTitle = () => {
+    if (currentIndentAuto()) {
+      const global = globalEditorIndent();
+      const label = global === "tab" ? "Tab" : pick(`${global} 空格`, `${global} spaces`);
+      return `${pick("跟随设置", "Follow settings")} · ${label}`;
+    }
     const value = currentIndent();
     return value === "tab" ? "Tab" : pick(`${value} 空格`, `${value} spaces`);
   };
@@ -3577,10 +3881,16 @@ function EditorStatusBar(props: { doc: () => EditorDoc }) {
               <Text class="w-[64px] text-[12px] text-muted-foreground">
                 {pick("缩进", "Indent")}
               </Text>
-              {compact("editor-indent", currentIndent(), indentItems(), (value) => {
-                const next = value === "tab" ? "tab" : value === "4" ? "4" : "2";
-                setEditorIndent(docId(), next);
-              })}
+              {compact(
+                "editor-indent",
+                currentIndentAuto() ? "auto" : currentIndent(),
+                indentItems(),
+                (value) => {
+                  const next =
+                    value === "auto" ? "auto" : value === "tab" ? "tab" : value === "4" ? "4" : "2";
+                  setEditorIndent(docId(), next);
+                },
+              )}
             </View>
           </View>
         </Popover>

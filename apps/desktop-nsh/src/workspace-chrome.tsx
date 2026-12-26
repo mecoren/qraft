@@ -2,11 +2,14 @@
 
 import {
   PanResponder,
+  Scroll,
   Text,
   View,
+  effect,
   signal,
   type JSX,
   type PanResponderInstance,
+  type ScrollRef,
 } from "nsh";
 import { Button, ContextMenu, MenuItem, MenuSeparator } from "nsh/base";
 
@@ -76,22 +79,46 @@ export interface TabItem {
 
 const tabDragId = signal<number | null>(null);
 
-/** 文档标签条：点击切换、关闭按钮、脏标记、右键菜单（固定/重命名/移动/关闭）、中键关闭与拖拽排序。 */
+/** 文档标签条：点击切换、关闭按钮、脏标记、右键菜单（固定/重命名/移动/关闭）、中键关闭与拖拽排序；
+ *  标签溢出时横向滚动，激活标签变更自动滚入可视区，尾部「新建」按钮固定不随滚动。 */
 export function TabStrip(props: {
   tabs: TabItem[];
   active: number;
   onSelect: (id: number) => void;
   onClose?: (id: number) => void;
+  onCloseOthers?: (id: number) => void;
+  onCloseRight?: (id: number) => void;
+  onCloseSaved?: () => void;
+  onCloseAll?: () => void;
   onTogglePin?: (id: number) => void;
   onRename?: (id: number) => void;
   onMove?: (id: number, direction: -1 | 1) => void;
   onReorder?: (id: number, targetIndex: number) => void;
+  onSave?: (id: number) => void;
+  onHistory?: (id: number) => void;
+  onReveal?: (id: number) => void;
+  onCopyPath?: (id: number) => void;
+  /** 标签是否有可定位/可复制的本地路径（无路径时禁用相应菜单项）。 */
+  hasPath?: (id: number) => boolean;
   /** 标签条尾部的「新建」按钮（多文档视图用）。 */
   onNew?: () => void;
   newTestID?: string;
 }) {
   const dragWidths: number[] = [];
+  const dragOffsets: number[] = [];
+  let scrollRef!: ScrollRef;
   const responders = new Map<number, PanResponderInstance>();
+  const scrollActiveIntoView = (): void => {
+    const index = props.tabs.findIndex((tab) => tab.id === props.active);
+    const offset = index >= 0 ? dragOffsets[index] : undefined;
+    if (offset === undefined) return;
+    scrollRef?.scrollTo({ x: Math.max(0, offset - 48), animated: true });
+  };
+  effect(() => {
+    const activeId = props.active;
+    const count = props.tabs.length;
+    if (activeId >= 0 && count > 0) scrollActiveIntoView();
+  });
   const finishDrag = (id: number, dx: number): void => {
     const tabs = props.tabs;
     const from = tabs.findIndex((item) => item.id === id);
@@ -131,9 +158,18 @@ export function TabStrip(props: {
   };
   return (
     <View
-      class="h-[34px] shrink-0 w-full flex-row items-center gap-[2px] px-2 border-b border-border bg-muted"
+      class="h-[34px] shrink-0 w-full flex-row items-center border-b border-border bg-muted"
       role="tablist"
+      testID="tab-strip"
     >
+      <Scroll
+        horizontal
+        ref={scrollRef}
+        scrollbar={false}
+        class="flex-1 min-w-0 h-[34px]"
+        contentClass="h-[34px] flex-row items-center gap-[2px] px-2"
+        testID="tab-strip-scroll"
+      >
       <Each of={props.tabs} key={(tab) => tab.id}>
         {(tab) => {
           const index = () => props.tabs.findIndex((item) => item.id === tab().id);
@@ -143,6 +179,8 @@ export function TabStrip(props: {
               {...pan.panHandlers}
               onLayout={({ bounds }) => {
                 dragWidths[index()] = bounds.size.width;
+                dragOffsets[index()] = bounds.origin.x;
+                if (props.active === tab().id) scrollActiveIntoView();
               }}
               classList={{ "border-primary": tabDragId() === tab().id }}
               class={`h-7 min-w-0 max-w-[220px] flex-row items-center gap-1 rounded-[6px] border ${
@@ -193,7 +231,18 @@ export function TabStrip(props: {
               ) : null}
             </View>
           );
-          return props.onTogglePin || props.onRename || props.onMove || props.onClose ? (
+          return props.onTogglePin ||
+            props.onRename ||
+            props.onMove ||
+            props.onClose ||
+            props.onCloseOthers ||
+            props.onCloseRight ||
+            props.onCloseSaved ||
+            props.onCloseAll ||
+            props.onSave ||
+            props.onHistory ||
+            props.onReveal ||
+            props.onCopyPath ? (
             <ContextMenu
               trigger={body}
               header={
@@ -264,6 +313,108 @@ export function TabStrip(props: {
                     </MenuItem>
                   </>
                 ) : null}
+                {props.onCloseOthers ? (
+                  <MenuItem
+                    onSelect={() => props.onCloseOthers?.(tab().id)}
+                    class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent"
+                    testID={`tab-ctx-close-others-${tab().id}`}
+                  >
+                    <Text class="text-[12px] text-popover-foreground">
+                      {pick("关闭其他", "Close Others")}
+                    </Text>
+                  </MenuItem>
+                ) : null}
+                {props.onCloseRight ? (
+                  <MenuItem
+                    disabled={index() >= props.tabs.length - 1}
+                    onSelect={() => props.onCloseRight?.(tab().id)}
+                    class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent disabled:opacity-40"
+                    testID={`tab-ctx-close-right-${tab().id}`}
+                  >
+                    <Text class="text-[12px] text-popover-foreground">
+                      {pick("关闭右侧", "Close Right")}
+                    </Text>
+                  </MenuItem>
+                ) : null}
+                {props.onCloseSaved ? (
+                  <MenuItem
+                    onSelect={() => props.onCloseSaved?.()}
+                    class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent"
+                    testID="tab-ctx-close-saved"
+                  >
+                    <Text class="text-[12px] text-popover-foreground">
+                      {pick("关闭已保存", "Close Saved")}
+                    </Text>
+                  </MenuItem>
+                ) : null}
+                {props.onCloseAll ? (
+                  <MenuItem
+                    onSelect={() => props.onCloseAll?.()}
+                    class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent"
+                    testID="tab-ctx-close-all"
+                  >
+                    <Text class="text-[12px] text-popover-foreground">
+                      {pick("全部关闭", "Close All")}
+                    </Text>
+                  </MenuItem>
+                ) : null}
+                {props.onReveal || props.onCopyPath ? (
+                  <>
+                    <MenuSeparator class="my-1 h-px w-full bg-border" />
+                    {props.onReveal ? (
+                      <MenuItem
+                        disabled={!(props.hasPath ? props.hasPath(tab().id) : true)}
+                        onSelect={() => props.onReveal?.(tab().id)}
+                        class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent disabled:opacity-40"
+                        testID={`tab-ctx-reveal-${tab().id}`}
+                      >
+                        <Text class="text-[12px] text-popover-foreground">
+                          {pick("在资源管理器中显示", "Reveal in Explorer")}
+                        </Text>
+                      </MenuItem>
+                    ) : null}
+                    {props.onCopyPath ? (
+                      <MenuItem
+                        disabled={!(props.hasPath ? props.hasPath(tab().id) : true)}
+                        onSelect={() => props.onCopyPath?.(tab().id)}
+                        class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent disabled:opacity-40"
+                        testID={`tab-ctx-copy-path-${tab().id}`}
+                      >
+                        <Text class="text-[12px] text-popover-foreground">
+                          {pick("复制路径", "Copy Path")}
+                        </Text>
+                      </MenuItem>
+                    ) : null}
+                  </>
+                ) : null}
+                {props.onSave || props.onHistory ? (
+                  <>
+                    <MenuSeparator class="my-1 h-px w-full bg-border" />
+                    {props.onSave ? (
+                      <MenuItem
+                        onSelect={() => props.onSave?.(tab().id)}
+                        class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent"
+                        testID={`tab-ctx-save-${tab().id}`}
+                      >
+                        <Text class="text-[12px] text-popover-foreground">
+                          {pick("保存", "Save")}
+                        </Text>
+                      </MenuItem>
+                    ) : null}
+                    {props.onHistory ? (
+                      <MenuItem
+                        disabled={!(props.hasPath ? props.hasPath(tab().id) : true)}
+                        onSelect={() => props.onHistory?.(tab().id)}
+                        class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent disabled:opacity-40"
+                        testID={`tab-ctx-history-${tab().id}`}
+                      >
+                        <Text class="text-[12px] text-popover-foreground">
+                          {pick("历史版本", "History")}
+                        </Text>
+                      </MenuItem>
+                    ) : null}
+                  </>
+                ) : null}
               </View>
             </ContextMenu>
           ) : (
@@ -271,12 +422,13 @@ export function TabStrip(props: {
           );
         }}
       </Each>
+      </Scroll>
       {props.onNew ? (
         <Button
           onPress={() => props.onNew?.()}
           accessibilityLabel={t("新建")}
           testID={props.newTestID ?? "tab-new"}
-          class="h-6 w-6 ml-1 flex-row items-center justify-center rounded-[6px] hover:bg-accent"
+          class="h-6 w-6 ml-1 mr-2 flex-row items-center justify-center rounded-[6px] hover:bg-accent"
         >
           <Icon name="plus" size={13} />
         </Button>
