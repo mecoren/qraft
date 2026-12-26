@@ -25,6 +25,7 @@ struct Entry {
     before_selection: Option<Selection>,
     after_selection: Option<Selection>,
     at: Instant,
+    ime_session: Option<u64>,
 }
 
 type HostAction = Rc<dyn Fn(&mut App) -> bool>;
@@ -64,6 +65,27 @@ impl SharedEditStack {
         before_selection: Option<Selection>,
         after_selection: Option<Selection>,
     ) {
+        self.push_with_session(
+            editor,
+            before,
+            after,
+            before_selection,
+            after_selection,
+            None,
+        );
+    }
+
+    /// 记录一次编辑；同一个 IME 组合会话内的全部提交合并为一步（跨多字符、CJK、emoji），
+    /// 会话内插入换行时断开，非会话编辑沿用 typing session 合并。
+    pub fn push_with_session(
+        &self,
+        editor: WeakEntity<CodeEditorState>,
+        before: String,
+        after: String,
+        before_selection: Option<Selection>,
+        after_selection: Option<Selection>,
+        ime_session: Option<u64>,
+    ) {
         if before == after {
             return;
         }
@@ -75,14 +97,24 @@ impl SharedEditStack {
         if let Some(Item::Text(last)) = state.undo.last_mut()
             && last.editor == editor
             && last.after == before
-            && now.saturating_duration_since(last.at) < COALESCE_WINDOW
-            && is_typing_step(&last.after, &after)
         {
-            last.after = after;
-            last.after_selection = after_selection;
-            last.at = now;
-            state.redo.clear();
-            return;
+            let merge = match (ime_session, last.ime_session) {
+                (Some(session), Some(last_session)) => {
+                    session == last_session && !insertion_contains_newline(&last.after, &after)
+                }
+                (None, None) => {
+                    now.saturating_duration_since(last.at) < COALESCE_WINDOW
+                        && is_typing_step(&last.after, &after)
+                }
+                _ => false,
+            };
+            if merge {
+                last.after = after;
+                last.after_selection = after_selection;
+                last.at = now;
+                state.redo.clear();
+                return;
+            }
         }
         state.undo.push(Item::Text(Entry {
             editor,
@@ -91,6 +123,7 @@ impl SharedEditStack {
             before_selection,
             after_selection,
             at: now,
+            ime_session,
         }));
         if state.undo.len() > LIMIT {
             state.undo.remove(0);
@@ -194,6 +227,26 @@ impl SharedEditStack {
     }
 }
 
+/// 本次修改插入的文本是否包含换行（用于 IME 会话边界判断）。
+fn insertion_contains_newline(before: &str, after: &str) -> bool {
+    let mut prefix = 0usize;
+    for ((index, left), (_, right)) in before.char_indices().zip(after.char_indices()) {
+        if left != right {
+            break;
+        }
+        prefix = index + left.len_utf8();
+    }
+    let mut suffix = 0usize;
+    for ((index, left), (_, right)) in before.char_indices().rev().zip(after.char_indices().rev()) {
+        if left != right {
+            break;
+        }
+        suffix = before.len() - index;
+    }
+    let end = after.len().saturating_sub(suffix);
+    prefix <= end && after[prefix..end].contains('\n')
+}
+
 /// 判断 `after` 相对 `before` 是否只是一次单字符输入/退格（不含换行）。
 fn is_typing_step(before: &str, after: &str) -> bool {
     let a = before.as_bytes();
@@ -226,6 +279,20 @@ fn is_typing_step(before: &str, after: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ime_session_boundaries_detect_inserted_newlines() {
+        assert!(!insertion_contains_newline("abc", "abcd"));
+        assert!(insertion_contains_newline(
+            "abc", "ab
+cd"
+        ));
+        assert!(!insertion_contains_newline(
+            "a
+b", "a
+bc"
+        ));
+    }
 
     #[test]
     fn typing_steps_coalesce_but_word_edits_and_newlines_do_not() {

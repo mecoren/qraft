@@ -465,6 +465,9 @@ pub struct CodeEditorState {
     next_decoration_id: usize,
     /// IME 组合区间，UTF-16 偏移（完整文档）。
     pub(crate) ime_marked: Option<Range<usize>>,
+    ime_session_counter: u64,
+    ime_active_session: Option<u64>,
+    ime_change_session: Option<u64>,
     /// 鼠标拖拽选区时的锚点（主光标）。
     pub(crate) drag_anchor: Option<ModelPosition>,
     /// 双击/三击后拖拽扩选记录：(起始词/行范围, 当时生成的选区)。
@@ -636,6 +639,9 @@ impl CodeEditorState {
             match_highlights: Vec::new(),
             next_decoration_id: 0,
             ime_marked: None,
+            ime_session_counter: 0,
+            ime_active_session: None,
+            ime_change_session: None,
             drag_anchor: None,
             word_select_start: None,
             line_select_start: None,
@@ -3024,6 +3030,11 @@ impl CodeEditorState {
         }
     }
 
+    /// 取走最近一次编辑所属的 IME 组合会话 id（非 IME 编辑为 `None`）。
+    pub fn take_ime_session(&mut self) -> Option<u64> {
+        self.ime_change_session.take()
+    }
+
     /// 设置链接打开回调（仅接收通过 http/https 白名单校验的 URL）。
     pub fn set_link_opener(&mut self, opener: impl Fn(&str) + 'static) {
         self.link_opener = Some(Rc::new(opener));
@@ -4952,6 +4963,66 @@ world",
             state.update(cx, |state, cx| {
                 state.set_value("no link", window, cx);
                 assert!(state.links_for_line(0).is_empty());
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn ime_composition_session_coalesces_into_one_undo_step(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let stack = SharedEditStack::default();
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let stack_in = stack.clone();
+        let handle = cx.open_window(size(px(420.), px(240.)), move |window, cx| {
+            let state =
+                cx.new(|cx| CodeEditorState::new(window, cx).shared_edit_stack(stack_in.clone()));
+            stack_in.push_with_session(
+                state.downgrade(),
+                String::new(),
+                "你".to_string(),
+                None,
+                None,
+                Some(7),
+            );
+            stack_in.push_with_session(
+                state.downgrade(),
+                "你".to_string(),
+                "你好".to_string(),
+                None,
+                None,
+                Some(7),
+            );
+            stack_in.push_with_session(
+                state.downgrade(),
+                "你好".to_string(),
+                "你好！".to_string(),
+                None,
+                None,
+                Some(7),
+            );
+            stack_in.push_with_session(
+                state.downgrade(),
+                "你好！".to_string(),
+                "你好！a".to_string(),
+                None,
+                None,
+                Some(8),
+            );
+            *slot.borrow_mut() = Some(state.clone());
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let state = state_slot.borrow().clone().expect("state");
+        let _ = cx.update_window(any, |_, window, cx| {
+            state.update(cx, |state, cx| {
+                state.set_value("你好！a", window, cx);
+                assert!(stack.undo(state, cx));
+                assert_eq!(state.value().as_ref(), "你好！");
+                assert!(stack.undo(state, cx));
+                assert_eq!(state.value().as_ref(), "");
+                assert!(stack.redo(state, cx));
+                assert_eq!(state.value().as_ref(), "你好！");
             });
         });
     }

@@ -685,6 +685,10 @@ impl TextEditorView {
 
     /// 内容变化：标脏、未命名 Tab 按首行派生标题、刷新查找匹配。
     fn on_change(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        let ime_session = self
+            .tab(id)
+            .and_then(|tab| tab.editor.as_ref())
+            .and_then(|editor| editor.update(cx, |state, _| state.take_ime_session()));
         let snapshot = self.tab(id).and_then(|tab| {
             let editor = tab.editor.as_ref()?;
             let state = editor.read(cx);
@@ -703,8 +707,14 @@ impl TextEditorView {
                     tab.last_undo_selection = after_selection;
                 }
             } else if now != before {
-                self.edit_stack
-                    .push(editor, before, now.clone(), before_selection, after_selection);
+                self.edit_stack.push_with_session(
+                    editor,
+                    before,
+                    now.clone(),
+                    before_selection,
+                    after_selection,
+                    ime_session,
+                );
                 if let Some(tab) = self.tab_mut(id) {
                     tab.last_undo_content = now;
                     tab.last_undo_selection = after_selection;
