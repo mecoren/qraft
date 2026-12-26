@@ -176,6 +176,16 @@ strip = "symbols"
 [profile.release.package."*"]
 opt-level = 2
 
+# 编辑器帧耗时探针：opt-level=2 但跳过 fat LTO，避免测试目标在 LLVM fat-LTO 阶段崩溃，
+# 同时保持可复现的优化构建；读数比正式 release 偏保守（无跨 crate 内联）。
+[profile.probe]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+debug = false
+strip = "none"
+
 # 本壳使用 gpui-kit 的 gpui-fast 后端；ratex-gpui 0.4.2 上游依赖 gpui-pre/gpui，
 # 本地 fork 改接 gpui-fast，避免同时链接两套 GPUI。
 [patch.crates-io]
