@@ -26,7 +26,7 @@
 | 类型检查 | `cd apps/desktop-nsh && nsh check` | `✓ No type errors`（nsh nightly 64ccb79 / 0.11.1） |
 | 无头测试（隔离） | 隔离 `QRAFT_APP_IDENTIFIER=cn.wait.qraft.test` + 临时 `QRAFT_NSH_PREFS/CONFIG/WORKSPACE/MD_ASSETS`：`nsh test` | **425 passed / 0 failed ×2**（Rust 344 + TSX 81；6m37s / 4m5s） |
 | Ext Rust | `cd ext/qraft-native && cargo fmt -- --check && cargo clippy --all-targets -- -D warnings && cargo test --locked` | fmt/clippy 通过（仅既有 manifest warning）；**345 passed / 0 failed** |
-| 根 workspace | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --locked` | fmt/clippy 通过；**716 passed / 0 failed / 2 ignored** |
+| 根 workspace | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --locked` | fmt/clippy 通过；**719 passed / 0 failed / 2 ignored** |
 | 静态对齐 | `node scripts/check-nsh-parity.mjs` / `check-nsh-theme.mjs` / `check-nsh-ledger.mjs` | **16/16 passed** + theme + ledger（46/46 · 101 行 · 94/7/0 = 6.9%） |
 | Release 包 | `cd apps/desktop-nsh && nsh package --target windows --out .nsh/out` → `NSH_UPDATER_SECRET_KEY=… node apps/desktop-nsh/scripts/package-windows.mjs --skip-build --package-dir apps/desktop-nsh/.nsh/out/Qraft --out-dir dist/nsh` | 见 §3（runner 14m31s，bundle 800.3KB js / 1.0MB bytecode） |
 | NSIS 安装器 | `package-nsh-installer.ps1 -Makensis C:/Users/wait/AppData/Local/tauri/NSIS/makensis.exe` | `Qraft-NSH-0.3.8-Windows-Amd64-Setup.exe` 16,993,599 B，已登记 `SHA256SUMS.txt` |
