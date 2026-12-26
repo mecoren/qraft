@@ -26,7 +26,7 @@ import type { CatalogEntry } from "../api";
 import { showEditorContextMenu } from "../editor-context-menu";
 import { pick, t, tFmt } from "../i18n";
 import { markdownAssetVersion, resolveMarkdownAssetsSync } from "../markdown-assets";
-import { preprocessMermaid } from "../markdown-preview";
+import { mermaidCacheVersion, preprocessMermaid } from "../markdown-preview";
 import { shell, toast, toastError } from "../state";
 import { FolderTreeSection } from "./editor-folder";
 import {
@@ -50,7 +50,7 @@ import {
   cycleNamingCase,
   toggleCase,
 } from "./naming-case";
-import { SmallField, Btn, Icon } from "../ui";
+import { SmallField, Btn, Icon, SearchAnchor } from "../ui";
 import {
   ActionButton,
   CloseConfirmBar,
@@ -1797,6 +1797,52 @@ async function copyActiveEditor(): Promise<void> {
   }
 }
 
+let markdownPreviewCache: {
+  content: string;
+  dark: boolean;
+  assets: number;
+  mermaid: number;
+  source: string;
+} | null = null;
+
+/** 编辑器内 Markdown 预览源：去 front matter、Mermaid 转图、mdasset 资产解析（按输入与缓存版本复用）。 */
+function editorMarkdownPreviewSource(content: string): string {
+  const dark = colorScheme() === "dark";
+  const assets = markdownAssetVersion();
+  const mermaid = mermaidCacheVersion();
+  if (
+    markdownPreviewCache &&
+    markdownPreviewCache.content === content &&
+    markdownPreviewCache.dark === dark &&
+    markdownPreviewCache.assets === assets &&
+    markdownPreviewCache.mermaid === mermaid
+  ) {
+    return markdownPreviewCache.source;
+  }
+  const body = parseFrontMatter(content).body;
+  const source = resolveMarkdownAssetsSync(preprocessMermaid(body, dark));
+  markdownPreviewCache = { content, dark, assets, mermaid, source };
+  return source;
+}
+
+/** 复制编辑器当前 Markdown 预览对应的 HTML 文档。 */
+async function copyActiveMarkdownHtml(): Promise<void> {
+  const state = editorState();
+  const doc = state.docs.find((item) => item.id === state.active);
+  if (!doc) return;
+  try {
+    const source = editorMarkdownPreviewSource(doc.content);
+    const html = await api.request<string>("markdown.html", {
+      title: "Qraft Markdown",
+      source,
+    });
+    await Clipboard.writeText(html);
+    toast("success", t("已复制"));
+  } catch (error) {
+    toastError(error);
+  }
+}
+
 /* ------------------------------- 本地历史 / 标签对比 ------------------------------- */
 
 interface FileSnapshotMeta {
@@ -2405,11 +2451,7 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
     return current.docs.find((doc) => doc.id === current.active) ?? untitledDoc(current.active);
   };
   const isMarkdownDoc = () => activeDoc().language === "markdown" && !activeDoc().largeFile;
-  const markdownPreviewSource = () => {
-    markdownAssetVersion();
-    const body = parseFrontMatter(activeDoc().content).body;
-    return resolveMarkdownAssetsSync(preprocessMermaid(body, colorScheme() === "dark"));
-  };
+  const markdownPreviewSource = () => editorMarkdownPreviewSource(activeDoc().content);
   const languageSymbols = () => {
     const doc = activeDoc();
     return doc.largeFile ? [] : cachedLanguageAnalysis(doc.content, doc.language).symbols;
@@ -2643,7 +2685,12 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
             }}
             class="min-w-0 min-h-0 flex-col"
           >
-            <EditorSidebar />
+            <SearchAnchor
+              anchor="text_editor:sidebar"
+              class="flex-1 min-h-0 min-w-0 flex-col"
+            >
+              <EditorSidebar />
+            </SearchAnchor>
           </ResizablePanel>
           <ResizablePanel class="min-w-0 min-h-0 flex-col">
             <If when={historyCompare() !== null}>
@@ -2654,7 +2701,11 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
             </If>
             <If when={historyCompare() === null && tabCompare() === null}>
               <View class="flex-1 min-h-0 min-w-0 w-full flex-row">
-                <View class="flex-1 min-h-0 min-w-0 flex-col relative" testID="editor-workspace">
+                <SearchAnchor
+                  anchor="text_editor:workspace"
+                  class="flex-1 min-h-0 min-w-0 flex-col relative"
+                  testID="editor-workspace"
+                >
                   <If when={stickyScope() !== null}>
                     {() => {
                       const scope = stickyScope();
@@ -2864,9 +2915,10 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                       );
                     }}
                   </If>
-                </View>
+                </SearchAnchor>
                 <If when={isMarkdownDoc() && mdPreview()}>
-                  <View
+                  <SearchAnchor
+                    anchor="text_editor:preview"
                     class="w-[44%] min-w-[220px] min-h-0 flex-col border-l border-border"
                     testID="editor-md-preview-pane"
                   >
@@ -2874,6 +2926,12 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                       <Text class="flex-1 min-w-0 text-[12px] font-medium text-foreground truncate">
                         {pick("Markdown 预览", "Markdown preview")}
                       </Text>
+                      <ActionButton
+                        label={pick("复制 HTML", "Copy HTML")}
+                        icon="copy"
+                        onPress={() => void copyActiveMarkdownHtml()}
+                        testID="editor-md-preview-copy"
+                      />
                       <ActionButton
                         label={t("关闭")}
                         onPress={() => mdPreview.set(false)}
@@ -2900,7 +2958,7 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                         </View>
                       </Scroll>
                     </View>
-                  </View>
+                  </SearchAnchor>
                 </If>
               </View>
             </If>

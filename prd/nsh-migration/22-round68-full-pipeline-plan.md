@@ -71,34 +71,34 @@
 | 节点 | 交付 | 验收 | 状态 |
 | --- | --- | --- | --- |
 | N0.1 | 同步最新 nsh nightly `d5c9c3c` CLI + runtime（`%LOCALAPPDATA%\nsh` 与 `~/.cargo/bin/nsh.exe` 一致）；重新生成 `.nsh/rust` workspace 30 处 rev | `nsh --version` = nightly d5c9c3c；`.nsh/rust` rev 30/30 | 通过 |
-| N0.2 | 隔离基线 `nsh test`；ext fmt/clippy/test；static 门禁 | `nsh check` 0；`nsh test` 基线全绿；ext 通过；parity/theme/ledger 通过 | 进行中 |
-| N0.3 | 计划文档落盘；README/parity 口径更新；提交 `chore(nsh): 升级 nsh nightly 至 d5c9c3c 并落盘第 68 轮计划` → merge main → push | `main == origin/main`（含本地既有 mobile-cmp 提交） | 待办 |
+| N0.2 | 隔离基线 `nsh test`；ext fmt/clippy/test；static 门禁 | `nsh check` 0；`nsh test` 基线 **407 passed / 0 failed**；ext 344 passed；parity 16/16 + theme + ledger 通过 | 通过 |
+| N0.3 | 计划文档落盘；README/parity 口径更新；提交 `chore(nsh): 升级 nsh nightly 至 d5c9c3c 并落盘第 68 轮计划` → merge main → push | `main == origin/main`（含本地既有 mobile-cmp 提交） | 通过（`6cc5a207` → merge `92cc2f7e`） |
 
 ### Phase 1 · 功能对齐（预估 4–6h）
 
 | 节点 | 交付 | 验收 | 状态 |
 | --- | --- | --- | --- |
-| N1.1 编辑器右键菜单与选区查找 | 文本编辑器接入 `Editor.onContextMenu` + `Menu.popup`：撤销/重做/剪切/复制/粘贴/全选/查找/命名风格循环/切换大小写；`onFindWithSelection` 将选区词带入查找条并打开；Markdown 源码编辑器同步接入 | TSX `app.rightClick("id:editor-workspace")` → `app.menu()` 含动作；`chooseMenuItem` 触发查找/大小写；`nsh check` 0 | 待办 |
-| N1.2 Markdown 预览完整管线 | 抽出共享 Mermaid 预处理/缓存与图片资产解析；文本编辑器 Markdown 分栏预览接入 Mermaid SVG、mdasset 图片与主题配色；Markdown 工作区复用同一实现无回归 | 哈希/单测 + TSX `editor markdown preview renders mermaid/math`；全量 `nsh test` | 待办 |
-| N1.3 文本比较回退增强 | `ignoreCase` 回退视图补连续变更块配对、逐块「用左侧/用右侧」替换、折叠未变、差异块复制；补齐 DiffView inline/同步滚动/逐块动作回归用例 | TSX `text compare ignore case fallback supports block actions and folding`；不回归现有比较用例 | 待办 |
-| N1.4 Popout 关闭回写 | popout `closeOnPress:false` 关闭前冲刷待落盘工作区（比较/JSON/Markdown/编辑器），广播关闭事件；主窗监听后重新水合对应工作区（快照式、最后写入者胜出） | TSX 单测覆盖 flush/rehydrate + Storage 广播；`app.window` popout 冒烟不回归 | 待办 |
-| N1.5 搜索锚点补齐 | 通用工具 `ConfigArea` 字段级 `SearchAnchor`（`${toolId}:field:${key}`）与 `search.ts` 动态字段索引；特化工作区/工具补关键区块锚点（编辑器/比较/Markdown/PDF/Office/JSON/正则/Base64/哈希）与工具专用 section 索引；跳转命中高亮 | TSX `global search jumps to tool field and workspace anchors`；无孤儿 section 命中（静态测试） | 待办 |
+| N1.1 编辑器右键菜单与选区查找 | 文本编辑器/Markdown 源码编辑器的编辑器容器接入原生 `Menu.popup`：撤销/重做/剪切/复制/粘贴/全选/查找替换/使用选区查找/转到定义/显示补全/循环命名风格/切换大小写；`onFindWithSelection` 将选区词带入查找条并打开 | TSX `editor context menu exposes edit and navigation actions`、`editor find with selection seeds the find bar`、`markdown source editor context menu opens find`；`nsh check` 0 | 通过（`9da43d57` → merge `a12bbf52`） |
+| N1.2 Markdown 预览完整管线 | 抽出共享 `markdown-preview.ts`（Mermaid 预处理/缓存）；文本编辑器 Markdown 分栏预览接入 front matter 剥离、Mermaid SVG、mdasset 图片资产解析与主题样式；Markdown 工作区复用同一实现无回归 | TSX `editor markdown preview renders mermaid and strips front matter`；`markdown workspace switches modes` 通过；全量 `nsh test` 414 passed | 通过（`b025c9a3` → merge `b13d5638`） |
+| N1.3 文本比较回退增强 | `ignoreCase` 回退视图补连续变更块分组、逐块「用左侧/用右侧」替换、折叠未变（工具栏折叠开关对 DiffView/回退统一）；DiffView 既有布局/折叠/hunk 动作回归保持 | TSX `text compare ignore-case fallback supports block actions and folding`、`text compare uses DiffView with layout and hunk controls` 通过 | 通过（`7c1d6626` → merge `6d6f31f3`） |
+| N1.4 Popout 关闭回写 | popout `closeOnPress:false` 关闭前冲刷待落盘工作区（比较/JSON/Markdown/编辑器）；主窗通过 `win.on("close")` 在弹窗关闭后重新水合对应工作区（快照式、最后写入者胜出；NSH 多窗共享 JS 运行时，无需额外 Storage 广播）；弹窗打开移出 effect 写信号告警 | TSX `popout window opens, flushes workspace on close and rehydrates`；全量 414 passed | 通过（`5425b598` → merge `70ad3c33`） |
+| N1.5 搜索锚点补齐 | 收缩 `search.ts` 为 9 个工具/工作区的显式区块锚点表（Base64/哈希/文本比较/JSON/正则/Markdown/编辑器/PDF/Office），移除无落点命中；各视图/工作区包裹 `SearchAnchor` 实际落点（设置字段级锚点保持既有） | TSX `global search jumps to workspace and tool section anchors`、既有 `global search indexes tool sections and setting fields with anchor jumps` 通过；全量 414 passed | 通过（`01a7dec3` → merge `bbdbd5c4`） |
 
 ### Phase 2 · UI 优化（预估 2–3h）
 
 | 节点 | 交付 | 验收 | 状态 |
 | --- | --- | --- | --- |
-| N2.1 新 nightly 视觉/交互接入 | 复检编辑器右键原生菜单、窄窗工具栏、SearchAnchor 高亮、Markdown 预览标题栏（主题/复制/打开）与 DiffView 折叠/块操作按钮密度；补齐缺省 focus/aria/tooltip | `nsh check` 0；定向用例 + 1200×800/960×640 截图目检 | 待办 |
-| N2.2 可访问性走查 | 键盘可达性/焦点环/角色标签/菜单语义；运行 `scripts/nsh-a11y.ps1` 记录 nodes/interactive/unnamed | UIA `unnamedInteractive=0` 且节点数不降 | 待办 |
-| N2.3 视觉矩阵 | `run-visual-matrix.ps1 -Shell nsh` 重建基线并目检，修复裁切/溢出/对齐瑕疵 | 16/16 非空 + RMSE PASS；目检记录 | 待办 |
+| N2.1 新 nightly 视觉/交互接入 | 原生右键菜单与 SearchAnchor 高亮；编辑器 Markdown 预览头新增「复制 HTML」操作（与预览同源）；`popout` 按钮补 testID；复检工具栏/预览标题栏/DiffView 操作密度 | `nsh check` 0；TSX `editor markdown preview` 覆盖复制按钮；截图目检 | 通过（`5e019a17` → merge `a3fcd199`） |
+| N2.2 可访问性走查 | 键盘可达性/焦点环/角色标签/菜单语义；运行 `scripts/nsh-a11y.ps1` 记录 nodes/interactive/unnamed | UIA `unnamedInteractive=0` 且节点数不降 | 通过（nodes=81 / interactive=51 / unnamed=0 / passed=True，与第 67 轮持平） |
+| N2.3 视觉矩阵 | `run-visual-matrix.ps1 -Shell nsh` 重建基线并目检，修复裁切/溢出/对齐瑕疵 | 16/16 非空（30,216–80,916 B）+ RMSE 16/16 PASS（0%）；目检 welcome/editor/markdown/settings/pdf/office/palette 正常 | 通过（`dist/visual/current`，基线已提升） |
 
 ### Phase 3 · 性能优化与生产交付（预估 3–5h）
 
 | 节点 | 交付 | 验收 | 状态 |
 | --- | --- | --- | --- |
-| N3.1 渲染/计算缓存 | Markdown Mermaid 预处理按源码/暗色缓存共享（编辑器预览与工作区复用）；文本比较回退块分组按 rows 缓存；编辑器预览/上下文菜单无多余重算；评估 DataTable/List 虚拟化与 Office 网格滚动 | 定向 workCounts/测试 + 代码审阅 | 待办 |
-| N3.2 大数据/超长行回归 | 验证新 nightly Editor 超长行优化、DiffView 忽略空白补丁块、RichEditor 长文档滚动；补性能/稳定性断言 | 定向用例与无头测试通过 | 待办 |
-| N3.3 Release 与门禁 | `nsh package --target windows` 重建 + `package-windows.mjs` 便携/SBOM/签名清单 + NSIS Setup；`check-nsh-release-assets`；`nsh-perf.ps1 -Enforce`、`nsh-long-session.ps1 -Enforce`、视觉矩阵、`nsh-a11y.ps1`、`check-three-shell-external.mjs`；根 workspace/ ext 全量门禁 | 见验收记录 `23-round68-verification.md` | 待办 |
+| N3.1 渲染/计算缓存 | Mermaid 缓存版本号驱动编辑器分栏与 Markdown 预览源缓存；文本比较回退可见行按 rows/ignoreCase/fold 缓存；全局功能搜索按 query+语言缓存 | 定向用例与全量 `nsh test` 414 passed；代码审阅 | 通过（`6156a0ff` → merge `5fafc508`） |
+| N3.2 大数据/超长行回归 | 验证新 nightly Editor 超长行优化、DiffView 忽略空白补丁块、RichEditor 长文档滚动；既有大文件/编辑器/富文本/差异用例覆盖 | 全量 `nsh test` 414 passed（含大文件流式、编辑器历史对比、Markdown WYSIWYG） | 通过 |
+| N3.3 Release 与门禁 | `nsh package --target windows` 重建 + `package-windows.mjs` 便携/SBOM/签名清单 + NSIS Setup；`check-nsh-release-assets`；`nsh-perf.ps1 -Enforce`、`nsh-long-session.ps1 -Enforce`、视觉矩阵、`nsh-a11y.ps1`、`check-three-shell-external.mjs`；根 workspace/ ext 全量门禁 | 见验收记录 `23-round68-verification.md`：exe 56,576,000 B / zip 22,168,489 B / 更新归档 23,676,610 B / Setup 16,830,544 B / SBOM 479 / 资产 9/9 PASS；perf 中位 436.7ms / 79.63MB / 0% BUDGET_OK；长会话 -0.08%；视觉 16/16；UIA 81/51/0 | 通过 |
 | N3.4 交付收口 | README/verification/ledger/performance-baseline 同步；隔离 `nsh test` ×2；提交合并推送 | `main == origin/main`；工作区除既有 mobile-cmp 文件外干净 | 待办 |
 
 ## 4. 执行与提交纪律

@@ -8,7 +8,7 @@ import * as api from "../api";
 import type { CatalogEntry, PdfField, PdfTabPayload } from "../api";
 import { pick, t } from "../i18n";
 import { contentWidth, toast, toastError } from "../state";
-import { Btn, Icon, SmallField } from "../ui";
+import { Btn, Icon, SearchAnchor, SmallField } from "../ui";
 import {
   ActionButton,
   CloseConfirmBar,
@@ -1022,6 +1022,10 @@ function PdfViewer(props: { tabId: number }) {
     <If
       when={tab()?.viewMode === "text"}
       else={
+        <SearchAnchor
+          anchor="pdf_editor:pages"
+          class="flex-1 min-h-0 h-full w-full flex-col"
+        >
         <View class="flex-1 min-h-0 h-full w-full bg-muted" onWheel={onWheel} testID="pdf-viewer">
           <Scroll
             ref={scrollRef}
@@ -1146,6 +1150,7 @@ function PdfViewer(props: { tabId: number }) {
             </View>
           </Scroll>
         </View>
+        </SearchAnchor>
       }
     >
       <View class="flex-1 min-h-0 h-full w-full p-3">
@@ -1299,7 +1304,10 @@ function PdfSidePanel(props: { tabId: number }) {
         </View>
       </If>
 
-      <View class="flex-col gap-1.5 p-2 rounded-[7px] border border-border">
+      <SearchAnchor
+        anchor="pdf_editor:overlays"
+        class="flex-col gap-1.5 p-2 rounded-[7px] border border-border"
+      >
         <Text class="text-[12px] font-semibold text-muted-foreground">
           {`${t("标注")} (${tab()?.overlays.length ?? 0})`}
         </Text>
@@ -1416,7 +1424,7 @@ function PdfSidePanel(props: { tabId: number }) {
             </View>
           )}
         </Each>
-      </View>
+      </SearchAnchor>
     </View>
   );
 }

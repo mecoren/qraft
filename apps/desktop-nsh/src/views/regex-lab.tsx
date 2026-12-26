@@ -7,7 +7,7 @@ import * as api from "../api";
 import { pick, t } from "../i18n";
 import { toastError } from "../state";
 import { copyText, registerToolActions } from "../tool-session";
-import { Btn, Icon, SmallField } from "../ui";
+import { Btn, Icon, SearchAnchor, SmallField } from "../ui";
 import { ToolHeader } from "../workspace-chrome";
 import { QUICK_REFERENCE, type QuickRefToken } from "./regex-quick-ref";
 import { QUICK_TEMPLATE_IDS, REGEX_TEMPLATES, type RegexTemplate } from "./regex-templates";
@@ -602,7 +602,10 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
         handleAccessibilityLabel={t("调整分栏")}
       >
         <ResizablePanel minSize={220} class="min-w-0 min-h-0 flex-col border-r border-border">
-          <View class="shrink-0 w-full flex-col gap-2 p-2 border-b border-border">
+          <SearchAnchor
+            anchor="regex_tester:config"
+            class="shrink-0 w-full flex-col gap-2 p-2 border-b border-border"
+          >
             <View class="w-full flex-row items-center gap-2">
               <Text class="text-[12px] text-muted-foreground">{pick("表达式", "Pattern")}</Text>
               <SmallField
@@ -653,9 +656,9 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
                 {`${output()?.compileError?.title ?? ""} (col ${output()?.compileError?.column ?? 0}): ${output()?.compileError?.message ?? ""}`}
               </Text>
             </If>
-          </View>
+          </SearchAnchor>
           <View class="flex-1 min-h-0 w-full p-2">
-            <View class="flex-1 min-h-0 w-full">
+            <SearchAnchor anchor="regex_tester:input" class="flex-1 min-h-0 w-full flex-col">
               <Input autoCorrect={false}
                 multiline
                 value={testTextSig()}
@@ -665,10 +668,14 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
                 testID="regex-text"
                 class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary"
               />
-            </View>
+            </SearchAnchor>
           </View>
         </ResizablePanel>
         <ResizablePanel class="min-w-0 min-h-0 flex-col">
+          <SearchAnchor
+            anchor="regex_tester:output"
+            class="flex-1 min-h-0 min-w-0 flex-col"
+          >
           <View class="h-8 shrink-0 w-full flex-row items-center gap-1 px-2 border-b border-border">
             <Each of={MODES} key={(item) => item.id}>
               {(item) => {
@@ -1024,6 +1031,7 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
               </If>
             </View>
           </Scroll>
+          </SearchAnchor>
         </ResizablePanel>
       </ResizablePanelGroup>
     </View>

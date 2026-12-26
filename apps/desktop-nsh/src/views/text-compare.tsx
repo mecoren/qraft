@@ -14,7 +14,7 @@ import { consumeHandoffPayload, handoff } from "../handoff";
 import { pick, t } from "../i18n";
 import { toast, toastError } from "../state";
 import { copyText, registerToolActions } from "../tool-session";
-import { Btn, Icon, SmallField } from "../ui";
+import { Btn, Icon, SearchAnchor, SmallField } from "../ui";
 import { TabStrip, ToolHeader } from "../workspace-chrome";
 
 interface DiffRow {
@@ -111,6 +111,35 @@ function fallbackBlocks(rows: DiffRow[]): {
   }
   fallbackBlockCache = { rows, blocks, byRow };
   return fallbackBlockCache;
+}
+
+let fallbackVisibleCache: {
+  rows: DiffRow[];
+  ignoreCase: boolean;
+  fold: boolean;
+  items: Array<{ row: DiffRow; index: number }>;
+} | null = null;
+
+function visibleFallbackItems(
+  rows: DiffRow[],
+  ignoreCase: boolean,
+  fold: boolean,
+): Array<{ row: DiffRow; index: number }> {
+  if (
+    fallbackVisibleCache &&
+    fallbackVisibleCache.rows === rows &&
+    fallbackVisibleCache.ignoreCase === ignoreCase &&
+    fallbackVisibleCache.fold === fold
+  ) {
+    return fallbackVisibleCache.items;
+  }
+  const items = rows.map((row, index) => ({ row, index }));
+  const visible =
+    !ignoreCase || !fold || fallbackBlocks(rows).blocks.length === 0
+      ? items
+      : items.filter((item) => item.row.kind !== "equal");
+  fallbackVisibleCache = { rows, ignoreCase, fold, items: visible };
+  return visible;
 }
 
 function splitCompareLines(text: string): string[] {
@@ -674,12 +703,7 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
   const stats = () => extra()?.stats;
   const rows = () => extra()?.rows ?? [];
   const fallback = () => fallbackBlocks(rows());
-  const visibleFallbackRows = () => {
-    const all = rows();
-    const items = all.map((row, index) => ({ row, index }));
-    if (!ignoreCaseSig() || !foldSig() || fallback().blocks.length === 0) return items;
-    return items.filter((item) => item.row.kind !== "equal");
-  };
+  const visibleFallbackRows = () => visibleFallbackItems(rows(), ignoreCaseSig(), foldSig());
   const diffOld = () => {
     const text = leftSig();
     return ignoreEolSig() ? text.replace(/\r\n/g, "\n").replace(/\r/g, "\n") : text;
@@ -820,7 +844,8 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
           </Btn>
         </View>
       </If>
-      <View
+      <SearchAnchor
+        anchor="text_compare:config"
         class="min-h-10 shrink-0 w-full flex-row flex-wrap items-center gap-1.5 px-3 py-1 border-b border-border"
         testID="compare-toolbar"
       >
@@ -897,7 +922,7 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
           <Icon name="save" size={12} />
           <Text class="text-[11px] text-muted-foreground">{pick("导出补丁", "Export patch")}</Text>
         </Btn>
-      </View>
+      </SearchAnchor>
       <ResizablePanelGroup
         axis="horizontal"
         class="flex-1 min-h-0 w-full flex-row"
@@ -905,10 +930,19 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
         handleAccessibilityLabel={t("调整分栏")}
       >
         <ResizablePanel minSize={200} class="min-w-0 min-h-0 flex-col border-r border-border">
-          {inputPanel("left")}
-          {inputPanel("right")}
+          <SearchAnchor
+            anchor="text_compare:input"
+            class="flex-1 min-h-0 min-w-0 flex-col"
+          >
+            {inputPanel("left")}
+            {inputPanel("right")}
+          </SearchAnchor>
         </ResizablePanel>
         <ResizablePanel class="min-w-0 min-h-0 flex-col">
+          <SearchAnchor
+            anchor="text_compare:output"
+            class="flex-1 min-h-0 min-w-0 flex-col"
+          >
           <View class="h-7 shrink-0 w-full flex-row items-center gap-2 px-2 border-b border-input">
             <Text class="flex-1 text-[12px] font-medium text-foreground">
               {pick("差异结果", "Diff")}
@@ -1035,6 +1069,7 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
               />
             </View>
           </If>
+          </SearchAnchor>
         </ResizablePanel>
       </ResizablePanelGroup>
     </View>

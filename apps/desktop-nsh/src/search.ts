@@ -12,7 +12,7 @@ import {
   search as catalogSearch,
   tools as catalogTools,
 } from "./catalog";
-import { pick, t } from "./i18n";
+import { lang, pick, t } from "./i18n";
 
 export interface FeatureHit {
   key: string;
@@ -328,7 +328,7 @@ const SETTING_ENTRIES: SettingEntry[] = [
 ];
 
 interface ToolSectionDef {
-  key: "config" | "input" | "output";
+  key: string;
   zh: string;
   en: string;
   zhDesc: string;
@@ -336,32 +336,235 @@ interface ToolSectionDef {
   keywords: string;
 }
 
-const TOOL_SECTIONS: ToolSectionDef[] = [
-  {
-    key: "config",
-    zh: "配置",
-    en: "Configuration",
-    zhDesc: "方向与模式、算法与参数",
-    enDesc: "Direction, modes, algorithms and parameters",
-    keywords: "config options settings params 配置 选项 参数 设置",
-  },
-  {
-    key: "input",
-    zh: "输入",
-    en: "Input",
-    zhDesc: "文本或文件内容",
-    enDesc: "Text or file content",
-    keywords: "input text file 输入 文本 文件",
-  },
-  {
-    key: "output",
-    zh: "输出",
-    en: "Output",
-    zhDesc: "结果与导出",
-    enDesc: "Result and export",
-    keywords: "output result export 输出 结果 导出",
-  },
-];
+/** 工具内部区块锚点：与视图 `SearchAnchor` 一一对应，避免产生无落点的搜索命中。 */
+const TOOL_ANCHORS: Record<string, ToolSectionDef[]> = {
+  base64_codec: [
+    {
+      key: "config",
+      zh: "配置",
+      en: "Configuration",
+      zhDesc: "方向、模式与选项",
+      enDesc: "Direction, mode and options",
+      keywords: "config options direction mode 配置 选项 方向 模式 url 安全 严格 data url 十六进制",
+    },
+    {
+      key: "input",
+      zh: "输入",
+      en: "Input",
+      zhDesc: "文本、文件或 Base64 输入",
+      enDesc: "Text, file or Base64 input",
+      keywords: "input text file 输入 文本 文件",
+    },
+    {
+      key: "output",
+      zh: "结果",
+      en: "Result",
+      zhDesc: "编码 / 解码结果与图片预览",
+      enDesc: "Encoded / decoded result and image preview",
+      keywords: "output result preview 输出 结果 图片 预览",
+    },
+  ],
+  hash_calculator: [
+    {
+      key: "config",
+      zh: "配置",
+      en: "Configuration",
+      zhDesc: "算法、编码与输入来源",
+      enDesc: "Algorithm, encoding and source",
+      keywords: "config options algorithm encoding source 配置 选项 算法 编码 来源",
+    },
+    {
+      key: "input",
+      zh: "输入",
+      en: "Input",
+      zhDesc: "待哈希文本或文件",
+      enDesc: "Text or file to hash",
+      keywords: "input text file 输入 文本 文件",
+    },
+    {
+      key: "output",
+      zh: "输出",
+      en: "Output",
+      zhDesc: "哈希结果与复制",
+      enDesc: "Digest result and copy",
+      keywords: "output digest result 输出 结果 哈希 摘要",
+    },
+  ],
+  text_compare: [
+    {
+      key: "config",
+      zh: "比较选项",
+      en: "Compare options",
+      zhDesc: "忽略空白、大小写与换行符",
+      enDesc: "Ignore whitespace, case and EOL",
+      keywords: "config options ignore whitespace case eol 配置 选项 忽略 空白 大小写 换行",
+    },
+    {
+      key: "input",
+      zh: "比较输入",
+      en: "Compare inputs",
+      zhDesc: "原始文本 A 与修改文本 B",
+      enDesc: "Original A and modified B",
+      keywords: "input original modified 输入 原始 修改 文本",
+    },
+    {
+      key: "output",
+      zh: "差异结果",
+      en: "Diff result",
+      zhDesc: "差异行、统计、补丁与逐块替换",
+      enDesc: "Diff rows, stats, patch and hunk actions",
+      keywords: "output result diff patch 差异 结果 补丁 统计",
+    },
+  ],
+  json_formatter: [
+    {
+      key: "config",
+      zh: "格式化配置",
+      en: "Format options",
+      zhDesc: "缩进、制表符、压缩、排序与转换",
+      enDesc: "Indent, tabs, minify, sort and convert",
+      keywords: "config options indent tabs minify sort convert 配置 选项 缩进 排序 转换 压缩",
+    },
+    {
+      key: "input",
+      zh: "JSON 输入",
+      en: "JSON input",
+      zhDesc: "多格式智能输入与文档标签",
+      enDesc: "Smart multi-format input and document tabs",
+      keywords: "input json xml yaml toml 输入 多格式",
+    },
+    {
+      key: "output",
+      zh: "格式化结果",
+      en: "Formatted output",
+      zhDesc: "结果、树视图、JSONPath 查询与历史",
+      enDesc: "Output, tree view, JSONPath query and history",
+      keywords: "output result tree jsonpath query history 输出 结果 树 查询 历史",
+    },
+  ],
+  regex_tester: [
+    {
+      key: "config",
+      zh: "正则配置",
+      en: "Regex options",
+      zhDesc: "模式、标志与替换",
+      enDesc: "Mode, flags and replacement",
+      keywords: "config options flags mode replace 配置 选项 标志 模式 替换",
+    },
+    {
+      key: "input",
+      zh: "正则与测试文本",
+      en: "Pattern and text",
+      zhDesc: "表达式与待匹配文本",
+      enDesc: "Pattern and test text",
+      keywords: "input pattern text 输入 正则 表达式 文本",
+    },
+    {
+      key: "output",
+      zh: "匹配结果",
+      en: "Matches",
+      zhDesc: "匹配列表、解释、测试与调试",
+      enDesc: "Matches, explanation, tests and debug",
+      keywords: "output matches explain tests debug 输出 结果 匹配 解释 测试 调试",
+    },
+  ],
+  markdown_editor: [
+    {
+      key: "source",
+      zh: "源码",
+      en: "Source",
+      zhDesc: "Markdown 源码编辑与格式工具栏",
+      enDesc: "Markdown source editor and format toolbar",
+      keywords: "source editor markdown 源码 编辑 工具栏",
+    },
+    {
+      key: "preview",
+      zh: "预览",
+      en: "Preview",
+      zhDesc: "排版预览、公式、图表与导出",
+      enDesc: "Rendered preview, math, diagrams and export",
+      keywords: "preview render export 预览 渲染 导出 公式 图表",
+    },
+    {
+      key: "wysiwyg",
+      zh: "所见即所得",
+      en: "WYSIWYG",
+      zhDesc: "富文本写作模式",
+      enDesc: "Rich text writing mode",
+      keywords: "wysiwyg rich editor 所见即所得 富文本",
+    },
+    {
+      key: "outline",
+      zh: "大纲",
+      en: "Outline",
+      zhDesc: "文档标题大纲与跳转",
+      enDesc: "Document heading outline and navigation",
+      keywords: "outline headings 大纲 标题 目录",
+    },
+  ],
+  text_editor: [
+    {
+      key: "sidebar",
+      zh: "打开的编辑器",
+      en: "Open editors",
+      zhDesc: "已开标签、历史与文件夹树",
+      enDesc: "Open tabs, history and folder tree",
+      keywords: "sidebar open editors history folder 侧栏 打开 编辑器 历史 文件夹",
+    },
+    {
+      key: "workspace",
+      zh: "编辑区",
+      en: "Editor",
+      zhDesc: "文本编辑、查找替换、语言服务与对比",
+      enDesc: "Editing, find and replace, language service and compare",
+      keywords: "editor workspace find replace 编辑区 文本 查找 替换 对比",
+    },
+    {
+      key: "preview",
+      zh: "Markdown 预览",
+      en: "Markdown preview",
+      zhDesc: "编辑器内 Markdown 分栏预览",
+      enDesc: "Split Markdown preview inside the editor",
+      keywords: "preview markdown 预览 分栏",
+    },
+  ],
+  pdf_editor: [
+    {
+      key: "pages",
+      zh: "页面",
+      en: "Pages",
+      zhDesc: "连续页渲染、缩放与文本视图",
+      enDesc: "Continuous pages, zoom and text view",
+      keywords: "pages render zoom 页面 渲染 缩放",
+    },
+    {
+      key: "overlays",
+      zh: "标注与表单",
+      en: "Annotations and forms",
+      zhDesc: "页内标注、AcroForm 与导出",
+      enDesc: "Overlay annotations, AcroForm and export",
+      keywords: "overlay annotation form export 标注 表单 导出",
+    },
+  ],
+  office_editor: [
+    {
+      key: "word",
+      zh: "Word 版式",
+      en: "Word layout",
+      zhDesc: "段落、样式、表格与图片",
+      enDesc: "Paragraphs, styles, tables and images",
+      keywords: "word docx layout 版式 段落 表格 图片",
+    },
+    {
+      key: "sheet",
+      zh: "工作表",
+      en: "Sheet",
+      zhDesc: "单元格编辑、窗口渲染与导出",
+      enDesc: "Cell editing, windowed grid and export",
+      keywords: "sheet xlsx grid export 工作表 表格 单元格",
+    },
+  ],
+};
 
 function matches(query: string, ...texts: Array<string | undefined>): boolean {
   if (!query) return true;
@@ -378,8 +581,22 @@ function settingLabel(entry: SettingEntry): string {
   return pick(entry.labelZh ?? "", entry.labelEn ?? entry.labelZh ?? "");
 }
 
+let featureResultsCache: {
+  query: string;
+  lang: string;
+  result: FeatureHit[];
+} | null = null;
+
 /** 功能搜索结果：工具 → 工具区块 → 设置字段 → 页面（带查询时按匹配过滤）。 */
 export function featureResults(query: string): FeatureHit[] {
+  const currentLang = lang();
+  if (
+    featureResultsCache &&
+    featureResultsCache.query === query &&
+    featureResultsCache.lang === currentLang
+  ) {
+    return featureResultsCache.result;
+  }
   const trimmed = query.trim();
 
   const tools: FeatureHit[] = catalogSearch(trimmed).map((entry) => {
@@ -399,29 +616,33 @@ export function featureResults(query: string): FeatureHit[] {
     trimmed === ""
       ? []
       : catalogTools().flatMap((entry) => {
+          const sections = TOOL_ANCHORS[entry.id];
+          if (!sections) return [];
           const toolName = displayName(entry);
           const category = categoryById(entry.category);
-          return TOOL_SECTIONS.filter((section) =>
-            matches(
-              trimmed,
-              section.zh,
-              section.en,
-              section.zhDesc,
-              section.enDesc,
-              section.keywords,
-              toolName,
-              displayDescription(entry),
-            ),
-          ).map((section) => ({
-            key: `${entry.id}-${section.key}`,
-            kind: "tool-section" as const,
-            icon: entry.icon,
-            label: `${toolName} · ${pick(section.zh, section.en)}`,
-            description: pick(section.zhDesc, section.enDesc),
-            badge: category ? displayCategoryLabel(category) : entry.category,
-            toolId: entry.id,
-            anchor: `${entry.id}:${section.key}`,
-          }));
+          return sections
+            .filter((section) =>
+              matches(
+                trimmed,
+                section.zh,
+                section.en,
+                section.zhDesc,
+                section.enDesc,
+                section.keywords,
+                toolName,
+                displayDescription(entry),
+              ),
+            )
+            .map((section) => ({
+              key: `${entry.id}-${section.key}`,
+              kind: "tool-section" as const,
+              icon: entry.icon,
+              label: `${toolName} · ${pick(section.zh, section.en)}`,
+              description: pick(section.zhDesc, section.enDesc),
+              badge: category ? displayCategoryLabel(category) : entry.category,
+              toolId: entry.id,
+              anchor: `${entry.id}:${section.key}`,
+            }));
         });
 
   const settings: FeatureHit[] = SETTING_ENTRIES.filter((entry) =>
@@ -463,8 +684,12 @@ export function featureResults(query: string): FeatureHit[] {
       page: item.page,
     }));
 
-  if (trimmed === "") return [...settings, ...pageHits, ...tools].slice(0, 40);
-  return [...tools, ...toolSections, ...settings, ...pageHits].slice(0, 40);
+  const result =
+    trimmed === ""
+      ? [...settings, ...pageHits, ...tools].slice(0, 40)
+      : [...tools, ...toolSections, ...settings, ...pageHits].slice(0, 40);
+  featureResultsCache = { query, lang: currentLang, result };
+  return result;
 }
 
 /** 取某条命中对应的 locale 名称（预留：命令面板若有工具跳转）。 */

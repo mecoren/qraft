@@ -28,7 +28,7 @@ import * as api from "../api";
 import type { CatalogEntry } from "../api";
 import { showEditorContextMenu } from "../editor-context-menu";
 import { pick, t } from "../i18n";
-import { preprocessMermaid } from "../markdown-preview";
+import { mermaidCacheVersion, preprocessMermaid } from "../markdown-preview";
 import {
   markdownAssetVersion,
   resolveMarkdownAssets,
@@ -38,7 +38,7 @@ import {
   saveMarkdownImageFile,
 } from "../markdown-assets";
 import { toast, toastError } from "../state";
-import { Btn, Icon, SmallField, Segmented } from "../ui";
+import { Btn, Icon, SearchAnchor, SmallField, Segmented } from "../ui";
 import {
   ActionButton,
   CloseConfirmBar,
@@ -1386,7 +1386,12 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
             }}
             class="min-w-0 min-h-0 flex-col"
           >
-            <OutlinePanel doc={doc} />
+            <SearchAnchor
+              anchor="markdown_editor:outline"
+              class="flex-1 min-h-0 min-w-0 flex-col"
+            >
+              <OutlinePanel doc={doc} />
+            </SearchAnchor>
           </ResizablePanel>
           <ResizablePanel class="min-w-0 min-h-0 flex-col">
             <ResizablePanelGroup
@@ -1400,6 +1405,10 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
                 visible={state().mode !== "preview" && state().mode !== "wysiwyg"}
                 class="min-w-0 min-h-0 flex-col border-r border-border"
               >
+                <SearchAnchor
+                  anchor="markdown_editor:source"
+                  class="flex-1 min-h-0 min-w-0 flex-col"
+                >
                 <PanelHeader title={t("Markdown 源码")}>
                   <Btn
                     variant="action"
@@ -1512,18 +1521,29 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
                     class="flex-1 w-full h-full"
                   />
                 </View>
+                </SearchAnchor>
               </ResizablePanel>
               <ResizablePanel
                 visible={state().mode !== "source" && state().mode !== "wysiwyg"}
                 class="min-w-0 min-h-0 flex-col"
               >
-                <PreviewPanel doc={doc} />
+                <SearchAnchor
+                  anchor="markdown_editor:preview"
+                  class="flex-1 min-h-0 min-w-0 flex-col"
+                >
+                  <PreviewPanel doc={doc} />
+                </SearchAnchor>
               </ResizablePanel>
               <ResizablePanel
                 visible={state().mode === "wysiwyg"}
                 class="min-w-0 min-h-0 flex-col"
               >
-                <WysiwygPanel doc={doc} />
+                <SearchAnchor
+                  anchor="markdown_editor:wysiwyg"
+                  class="flex-1 min-h-0 min-w-0 flex-col"
+                >
+                  <WysiwygPanel doc={doc} />
+                </SearchAnchor>
               </ResizablePanel>
             </ResizablePanelGroup>
           </ResizablePanel>
@@ -1933,15 +1953,37 @@ function WysiwygPane(props: { doc: () => MdDoc }) {
   );
 }
 
+let previewSourceCache: {
+  content: string;
+  dark: boolean;
+  assets: number;
+  mermaid: number;
+  source: string;
+} | null = null;
+
 function PreviewPanel(props: { doc: () => MdDoc }) {
   const state = () => markdownState();
   const palette = () => previewPalette(state().theme);
   const dark = () => previewIsDark(state().theme);
   const markdown = () => {
-    markdownAssetVersion();
-    return resolveMarkdownAssetsSync(
-      preprocessMermaid(parseFrontMatter(props.doc().content).body, dark()),
+    const content = props.doc().content;
+    const isDark = dark();
+    const assets = markdownAssetVersion();
+    const mermaid = mermaidCacheVersion();
+    if (
+      previewSourceCache &&
+      previewSourceCache.content === content &&
+      previewSourceCache.dark === isDark &&
+      previewSourceCache.assets === assets &&
+      previewSourceCache.mermaid === mermaid
+    ) {
+      return previewSourceCache.source;
+    }
+    const source = resolveMarkdownAssetsSync(
+      preprocessMermaid(parseFrontMatter(content).body, isDark),
     );
+    previewSourceCache = { content, dark: isDark, assets, mermaid, source };
+    return source;
   };
   const classes = () => {
     const p = palette();

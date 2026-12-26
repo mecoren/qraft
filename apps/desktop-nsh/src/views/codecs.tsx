@@ -25,7 +25,7 @@ import {
   toolSpec,
   usesFilePathInput,
 } from "../tool-session";
-import { Btn, Icon, SmallField, Toggle } from "../ui";
+import { Btn, Icon, SearchAnchor, SmallField, Toggle } from "../ui";
 import { PanelHeader, ToolHeader } from "../workspace-chrome";
 import { charCount, utf8Bytes } from "./shared";
 
@@ -237,7 +237,10 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
   return (
     <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
       <ToolHeader entry={props.entry} />
-      <View class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border">
+      <SearchAnchor
+        anchor="base64_codec:config"
+        class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border"
+      >
         <View class="w-full flex-row flex-wrap items-center gap-2">
           <Text class="w-24 shrink-0 text-[12px] text-muted-foreground">{pick("方向", "Action")}</Text>
           <Seg
@@ -303,7 +306,7 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
             <Text class="text-[12px] text-foreground">{pick("清空", "Clear")}</Text>
           </Btn>
         </View>
-      </View>
+      </SearchAnchor>
       <ResizablePanelGroup
         axis="horizontal"
         class="flex-1 min-h-0 w-full flex-row"
@@ -329,7 +332,7 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
               {`${charCount(session().input)}`}
             </Text>
           </PanelHeader>
-          <View class="flex-1 min-h-0 w-full p-1.5">
+          <SearchAnchor anchor="base64_codec:input" class="flex-1 min-h-0 w-full flex-col p-1.5">
             <Input autoCorrect={false}
               ref={(node) => {
                 inputNode = node;
@@ -344,7 +347,7 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
                 fileish() ? "" : "font-mono"
               } text-[12px] text-foreground placeholder:text-muted-foreground caret-primary`}
             />
-          </View>
+          </SearchAnchor>
         </ResizablePanel>
         <ResizablePanel class="min-w-0 min-h-0 flex-col">
           <PanelHeader title={pick("结果", "Result")}>
@@ -440,7 +443,7 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
               </Btn>
             </View>
           </If>
-          <View class="flex-1 min-h-0 w-full flex-col">
+          <SearchAnchor anchor="base64_codec:output" class="flex-1 min-h-0 w-full flex-col">
             <If when={session().output !== "" && session().error === null}>
               <Text
                 class="shrink-0 px-3 pt-1.5 text-[11px] font-mono text-muted-foreground"
@@ -463,7 +466,7 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
                 class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground"
               />
             </View>
-          </View>
+          </SearchAnchor>
         </ResizablePanel>
       </ResizablePanelGroup>
     </View>
@@ -622,7 +625,10 @@ export function HashView(props: { entry: api.CatalogEntry }) {
   return (
     <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
       <ToolHeader entry={props.entry} />
-      <View class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border">
+      <SearchAnchor
+        anchor="hash_calculator:config"
+        class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border"
+      >
         <View class="w-full flex-row flex-wrap items-center gap-2">
           <Text class="w-24 shrink-0 text-[12px] text-muted-foreground">
             {pick("算法", "Algorithm")}
@@ -689,7 +695,7 @@ export function HashView(props: { entry: api.CatalogEntry }) {
                 : pick("就绪", "Ready")}
           </Text>
         </View>
-      </View>
+      </SearchAnchor>
       <View class="flex-1 min-h-0 w-full flex-col gap-2 p-3">
         <View class="w-full flex-row items-center gap-2">
           <Text class="w-24 shrink-0 text-[12px] text-muted-foreground">
@@ -753,7 +759,7 @@ export function HashView(props: { entry: api.CatalogEntry }) {
           </View>
         </If>
         <If when={source() === "text"}>
-          <View class="flex-1 min-h-0 w-full">
+          <SearchAnchor anchor="hash_calculator:input" class="flex-1 min-h-0 w-full flex-col">
             <Input autoCorrect={false}
               multiline
               value={session().input}
@@ -763,9 +769,12 @@ export function HashView(props: { entry: api.CatalogEntry }) {
               testID="hash-input"
               class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary"
             />
-          </View>
+          </SearchAnchor>
         </If>
-        <View class="shrink-0 w-full flex-col gap-2 rounded-[10px] border border-border bg-background p-3">
+        <SearchAnchor
+          anchor="hash_calculator:output"
+          class="shrink-0 w-full flex-col gap-2 rounded-[10px] border border-border bg-background p-3"
+        >
           <View class="w-full flex-row items-center gap-2">
             <Text class="text-[12px] font-medium text-foreground">
               {`${algorithm().toUpperCase()} ${pick("摘要", "digest")}`}
@@ -790,7 +799,7 @@ export function HashView(props: { entry: api.CatalogEntry }) {
             testID="hash-output"
             class="w-full h-[84px] p-2 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground"
           />
-        </View>
+        </SearchAnchor>
       </View>
     </View>
   );
