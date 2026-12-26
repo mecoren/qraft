@@ -385,7 +385,14 @@ pub struct SemanticToken {
 }
 
 /// minimap 采样缓存：(版本, 采样行数, 视图行数, 折叠签名, 采样数据)。
-pub(crate) type MinimapCacheEntry = (u32, usize, usize, u64, Vec<overlays::MinimapRow>);
+pub(crate) type MinimapCacheEntry = (
+    u32,
+    usize,
+    usize,
+    u64,
+    Vec<overlays::MinimapRow>,
+    Option<Arc<gpui::RenderImage>>,
+);
 
 type LinkOpener = Rc<dyn Fn(&str)>;
 
@@ -424,6 +431,13 @@ impl RowShiftLayout {
         self.whole_line + self.atoms.iter().map(|(_, width)| *width).sum::<f32>()
     }
 }
+
+pub(crate) type LineRankMap = Rc<HashMap<usize, u8>>;
+type SeverityCache = Option<(u32, u64, LineRankMap, LineRankMap)>;
+pub(crate) type DiagnosticSpan = (ModelPosition, ModelPosition, DiagnosticSeverity);
+pub(crate) type DiagnosticLineMap = Rc<HashMap<usize, Vec<DiagnosticSpan>>>;
+type DiagnosticLineCache = Option<(u32, u64, DiagnosticLineMap)>;
+type MinimapMarksCache = Option<(u32, u64, usize, usize, u64, Rc<Vec<(usize, u8)>>)>;
 
 #[derive(Default)]
 pub(crate) struct LinkCache {
@@ -499,6 +513,14 @@ pub struct CodeEditorState {
     pub(crate) ghost_text: Option<GhostText>,
     /// 宿主注入的诊断标记。
     pub(crate) diagnostics: Vec<Diagnostic>,
+    /// 诊断/标记行级别缓存代次（setter 变更时递增）。
+    severity_epoch: u64,
+    /// `(version, epoch, 诊断行级别, marker 行级别)` 缓存；避免每帧重扫全部诊断/标记。
+    severity_cache: RefCell<SeverityCache>,
+    /// minimap 概览标记桶缓存（版本/代次/桶数/视图行数/折叠代次 → `(桶, rank)`）。
+    minimap_marks_cache: RefCell<MinimapMarksCache>,
+    /// 诊断按行分桶缓存（版本/代次 → 行 → 位置与严重级别），避免每帧遍历全部诊断。
+    diagnostic_line_cache: RefCell<DiagnosticLineCache>,
     /// 宿主注入的问题标记装饰（1 基行列，随编辑跟踪）。
     pub(crate) marker_decorations: Vec<qraft_editor::MarkerDecoration>,
     /// 工作区共享的跨标签文本撤销栈；`None` 时使用模型本地撤销。
@@ -552,6 +574,8 @@ pub struct CodeEditorState {
     pub(crate) section_headers_cache: RefCell<Option<(u32, Rc<Vec<qraft_editor::SectionHeader>>)>>,
     /// 按文档版本缓存的 minimap 采样行。
     pub(crate) minimap_cache: RefCell<Option<MinimapCacheEntry>>,
+    /// 最近一次编辑时间：编辑后短窗口内延后 minimap 重建，避免逐键全量重绘画布。
+    minimap_refresh_at: Option<std::time::Instant>,
     /// 缩进参考线层级缓存（版本 / tab / 缩进步长）。
     indent_guides_cache: RefCell<Option<IndentGuidesCache>>,
     /// 括号匹配缓存：(版本, 行, 列, 语言签名) → 匹配结果。
@@ -660,6 +684,10 @@ impl CodeEditorState {
             hover_task: None,
             ghost_text: None,
             diagnostics: Vec::new(),
+            severity_epoch: 0,
+            severity_cache: RefCell::new(None),
+            minimap_marks_cache: RefCell::new(None),
+            diagnostic_line_cache: RefCell::new(None),
             marker_decorations: Vec::new(),
             shared_edit_stack: None,
             semantic_tokens: Vec::new(),
@@ -692,6 +720,7 @@ impl CodeEditorState {
             cursor_blink_task: None,
             section_headers_cache: RefCell::new(None),
             minimap_cache: RefCell::new(None),
+            minimap_refresh_at: None,
             indent_guides_cache: RefCell::new(None),
             bracket_match_cache: RefCell::new(None),
             sticky_fallback_cache: RefCell::new(None),
@@ -1559,6 +1588,7 @@ impl CodeEditorState {
         }
         self.seen_version = self.model.version();
         self.maybe_schedule_tokenize(cx);
+        self.minimap_refresh_at = Some(std::time::Instant::now());
         cx.notify();
     }
 
@@ -2374,17 +2404,27 @@ impl CodeEditorState {
         }));
     }
 
-    /// 缓存文档最大显示列数，用于水平滚动条。
+    /// 缓存文档最大显示列数，用于水平滚动条；单步编辑只增量放宽缓存，避免每次击键全量扫描。
     pub(crate) fn max_line_columns(&self) -> usize {
         let (version, tab_size) = {
             let inner = self.model.borrow();
             (inner.text.version(), inner.tab_size)
         };
-        if let Some((cached_version, cached_tab, columns)) = *self.max_line_columns_cache.borrow()
-            && cached_version == version
-            && cached_tab == tab_size
-        {
-            return columns;
+        let cached = *self.max_line_columns_cache.borrow();
+        if let Some((cached_version, cached_tab, columns)) = cached {
+            if cached_version == version && cached_tab == tab_size {
+                return columns;
+            }
+            if cached_tab == tab_size && version == cached_version.wrapping_add(1) {
+                let inner = self.model.borrow();
+                let changed_line = inner.text.last_edit_line();
+                let line = inner.text.document().line(changed_line);
+                let width = qraft_editor::line_visible_column(line, line.chars().count(), tab_size);
+                let columns = columns.max(width);
+                drop(inner);
+                *self.max_line_columns_cache.borrow_mut() = Some((version, tab_size, columns));
+                return columns;
+            }
         }
         let columns = {
             let inner = self.model.borrow();
@@ -3003,6 +3043,7 @@ impl CodeEditorState {
 
     /// 设置诊断标记（字节范围）。
     pub fn set_diagnostics(&mut self, diagnostics: Vec<Diagnostic>, cx: &mut Context<Self>) {
+        self.severity_epoch = self.severity_epoch.wrapping_add(1);
         self.diagnostics = diagnostics;
         cx.notify();
     }
@@ -3015,6 +3056,7 @@ impl CodeEditorState {
 
     /// 设置问题标记（1 基行列）；装饰范围随编辑日志跟踪。
     pub fn set_markers(&mut self, markers: &[Arc<qraft_editor::Marker>], cx: &mut Context<Self>) {
+        self.severity_epoch = self.severity_epoch.wrapping_add(1);
         let changed = {
             let inner = self.model.borrow();
             let lines = inner.text.document().lines();
@@ -3057,6 +3099,128 @@ impl CodeEditorState {
             .get(&(line, first))
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// 按（文档版本、诊断/标记代次）缓存的行级别映射；供 gutter 与行背景渲染复用。
+    pub(crate) fn line_severity_maps(&self) -> (LineRankMap, LineRankMap) {
+        let version = self.version();
+        if let Some((cached_version, cached_epoch, diagnostics, markers)) =
+            &*self.severity_cache.borrow()
+            && *cached_version == version
+            && *cached_epoch == self.severity_epoch
+        {
+            return (diagnostics.clone(), markers.clone());
+        }
+        let diagnostics = {
+            let inner = self.model.borrow();
+            Rc::new(crate::render::diagnostic_line_severities(
+                &self.diagnostics,
+                inner.text.document(),
+            ))
+        };
+        let markers = Rc::new(crate::render::marker_line_severities(
+            &self.marker_decorations,
+        ));
+        *self.severity_cache.borrow_mut() = Some((
+            version,
+            self.severity_epoch,
+            diagnostics.clone(),
+            markers.clone(),
+        ));
+        (diagnostics, markers)
+    }
+
+    /// minimap 重建是否在编辑后的短去抖窗口内，可先沿用旧画布。
+    pub(crate) fn minimap_refresh_deferred(&self) -> bool {
+        self.minimap_refresh_at
+            .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(120))
+    }
+
+    /// 诊断按行分桶（版本 / 诊断代次缓存）；供渲染层只处理可视行。
+    pub(crate) fn diagnostic_spans_by_line(&self) -> DiagnosticLineMap {
+        let version = self.version();
+        if let Some((cached_version, cached_epoch, map)) = &*self.diagnostic_line_cache.borrow()
+            && *cached_version == version
+            && *cached_epoch == self.severity_epoch
+        {
+            return map.clone();
+        }
+        let map = {
+            let inner = self.model.borrow();
+            let document = inner.text.document();
+            let eol = inner.text.eol();
+            let mut map: HashMap<usize, Vec<(ModelPosition, ModelPosition, DiagnosticSeverity)>> =
+                HashMap::new();
+            let line_count = document.line_count().max(1);
+            for diagnostic in &self.diagnostics {
+                let range = &diagnostic.range;
+                if range.start > range.end {
+                    continue;
+                }
+                let start = document.byte_offset_to_position_with_eol(range.start, eol);
+                let end = document.byte_offset_to_position_with_eol(range.end, eol);
+                let last = end
+                    .line
+                    .min(line_count.saturating_sub(1))
+                    .min(start.line.saturating_add(500));
+                for line in start.line..=last {
+                    map.entry(line)
+                        .or_default()
+                        .push((start, end, diagnostic.severity));
+                }
+            }
+            map
+        };
+        let map = Rc::new(map);
+        *self.diagnostic_line_cache.borrow_mut() =
+            Some((version, self.severity_epoch, map.clone()));
+        map
+    }
+
+    /// minimap 概览标记：把诊断/marker 行级别合并后按 minimap 行桶聚合，
+    /// 每桶只保留最严重 rank，避免每帧为每个诊断/marker 各画一个 quad。
+    pub(crate) fn minimap_marks(&self, rows: usize) -> Rc<Vec<(usize, u8)>> {
+        let rows = rows.max(1);
+        let version = self.version();
+        let total = self.view_line_count().max(1);
+        let fold_generation = self.folding_generation;
+        if let Some((cached_version, cached_epoch, cached_rows, cached_total, cached_fold, marks)) =
+            &*self.minimap_marks_cache.borrow()
+            && *cached_version == version
+            && *cached_epoch == self.severity_epoch
+            && *cached_rows == rows
+            && *cached_total == total
+            && *cached_fold == fold_generation
+        {
+            return marks.clone();
+        }
+        let (diagnostics, markers) = self.line_severity_maps();
+        let mut buckets = vec![u8::MAX; rows];
+        for (line, rank) in diagnostics.iter().chain(markers.iter()) {
+            let view_line = if self.soft_wrap {
+                self.view_line_for_position(ModelPosition::new(*line, 0))
+            } else {
+                self.folding.view_line(*line)
+            };
+            let bucket = (view_line.saturating_mul(rows) / total).min(rows - 1);
+            buckets[bucket] = buckets[bucket].min(*rank);
+        }
+        let marks: Rc<Vec<(usize, u8)>> = Rc::new(
+            buckets
+                .into_iter()
+                .enumerate()
+                .filter(|(_, rank)| *rank != u8::MAX)
+                .collect(),
+        );
+        *self.minimap_marks_cache.borrow_mut() = Some((
+            version,
+            self.severity_epoch,
+            rows,
+            total,
+            fold_generation,
+            marks.clone(),
+        ));
+        marks
     }
 
     /// 按文档版本缓存单行链接扫描结果；只扫描被请求的可见行。

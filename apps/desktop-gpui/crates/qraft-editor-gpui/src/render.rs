@@ -65,7 +65,9 @@ fn marker_rank(severity: u8) -> u8 {
 }
 
 /// 每条模型行 → 问题标记最严重 rank；跨行展开并限制异常范围。
-fn marker_line_severities(decorations: &[qraft_editor::MarkerDecoration]) -> HashMap<usize, u8> {
+pub(crate) fn marker_line_severities(
+    decorations: &[qraft_editor::MarkerDecoration],
+) -> HashMap<usize, u8> {
     let mut result = HashMap::new();
     for decoration in decorations {
         let rank = marker_rank(decoration.marker.severity);
@@ -86,7 +88,7 @@ fn marker_line_severities(decorations: &[qraft_editor::MarkerDecoration]) -> Has
 }
 
 /// 每条被诊断覆盖的模型行 → 最严重级别；跨行诊断逐行展开并设上限防止异常范围。
-fn diagnostic_line_severities(
+pub(crate) fn diagnostic_line_severities(
     diagnostics: &[Diagnostic],
     document: &qraft_editor::TextDocument,
 ) -> HashMap<usize, u8> {
@@ -818,26 +820,24 @@ fn prepare_overlays(
         );
     }
 
-    for diagnostic in &state.diagnostics {
-        let range = &diagnostic.range;
-        if range.start > range.end {
+    let diagnostics_by_line = state.diagnostic_spans_by_line();
+    for &line in &visible_lines {
+        let Some(spans) = diagnostics_by_line.get(&line) else {
             continue;
-        }
-        let start = document.byte_offset_to_position_with_eol(range.start, eol);
-        let end = document.byte_offset_to_position_with_eol(range.end, eol);
-        let color = match diagnostic.severity {
-            DiagnosticSeverity::Error => theme.danger,
-            DiagnosticSeverity::Warning => theme.warning,
-            DiagnosticSeverity::Information => theme.primary,
-            DiagnosticSeverity::Hint => theme.muted_foreground,
         };
-        for_each_visible_line(&visible_lines, start, end, |line| {
+        for &(start, end, severity) in spans {
+            let color = match severity {
+                DiagnosticSeverity::Error => theme.danger,
+                DiagnosticSeverity::Warning => theme.warning,
+                DiagnosticSeverity::Information => theme.primary,
+                DiagnosticSeverity::Hint => theme.muted_foreground,
+            };
             overlays
                 .diagnostics
                 .entry(line)
                 .or_default()
                 .push(PreparedDiagnostic { start, end, color });
-        });
+        }
     }
 
     if state.find.open && !state.find.matches.is_empty() {
@@ -925,16 +925,7 @@ fn render_gutter(
     let warning = cx.theme().warning;
     let information = cx.theme().primary;
     let hint = cx.theme().muted_foreground;
-    let mut severities = {
-        let inner = state.model.borrow();
-        diagnostic_line_severities(&state.diagnostics, inner.text.document())
-    };
-    for (line, rank) in marker_line_severities(&state.marker_decorations) {
-        severities
-            .entry(line)
-            .and_modify(|existing| *existing = (*existing).min(rank))
-            .or_insert(rank);
-    }
+    let (diagnostic_severities, marker_severities) = state.line_severity_maps();
     let mut rows = Vec::with_capacity(specs.len());
     for (offset, row) in specs.iter().enumerate() {
         let view_line = first_row + offset;
@@ -957,8 +948,14 @@ fn render_gutter(
         } else {
             String::new()
         };
-        let severity_dot: AnyElement = match severities.get(&row.model_line) {
-            Some(&rank) => {
+        let severity = diagnostic_severities
+            .get(&row.model_line)
+            .copied()
+            .into_iter()
+            .chain(marker_severities.get(&row.model_line).copied())
+            .min();
+        let severity_dot: AnyElement = match severity {
+            Some(rank) => {
                 let color = match rank {
                     0 => danger,
                     1 => warning,
@@ -1346,16 +1343,8 @@ fn render_row(
         );
     }
 
-    // 问题标记整行弱背景：severity 决定颜色。
-    if let Some(rank) = state
-        .marker_decorations
-        .iter()
-        .filter(|decoration| {
-            decoration.start.line <= model_line && model_line <= decoration.end.line
-        })
-        .map(|decoration| marker_rank(decoration.marker.severity))
-        .min()
-    {
+    // 问题标记整行弱背景：severity 决定颜色（行级别映射按版本缓存）。
+    if let Some(rank) = state.line_severity_maps().1.get(&model_line).copied() {
         let color = match rank {
             0 => theme.danger,
             1 => theme.warning,
