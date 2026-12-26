@@ -89,3 +89,26 @@
 - 移植 rscode 代码保留 Apache-2.0/MIT 版权头与来源注释。
 - 新后台任务必须按文档版本丢弃过期结果，并在切 Tab / 关 Tab / 隐藏工具时取消；测试用 `advance_clock`，不靠真实 sleep。
 - 尊重 dirty worktree：每阶段开始前确认 `main` 干净；若出现并发改动先读清楚，不回滚非本轮修改。
+
+## 7. S1 帧探针基线（2026-12-26）
+
+运行命令（`probe` profile：opt-level=2、thin/无 LTO、codegen-units=16，避免测试目标 fat-LTO 编译崩溃；读数比正式 release 保守）：
+
+```text
+cd apps/desktop-gpui
+cargo test --profile probe -p qraft-editor-gpui --test frame_probe -- --ignored --nocapture --test-threads=1
+```
+
+基线为当前 `main` 未做任何性能优化时的读数（窗口 1200×800，headless `window.draw`，不含 GPU 呈现）：
+
+| 场景 | 样本数 | median | p95 | p99 | max | 预算/结论 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 普通文本滚动 10k 行 | 300 | 3.083 ms | 4.891 ms | 8.459 ms | 12.854 ms | p99 超 8 ms |
+| 普通文本滚动 100k 行 | 600 | 2.975 ms | 4.907 ms | 6.723 ms | 15.669 ms | 通过 8 ms |
+| CJK 长行滚动 100k 行 | 300 | 5.965 ms | 20.143 ms | 37.357 ms | 61.464 ms | 超 8 ms |
+| 富装饰 + minimap + 吸顶滚动 100k 行（每行诊断 + marker） | 8 | 2490.087 ms | 3154.347 ms | 3154.347 ms | 3154.347 ms | 严重超 8 ms，每帧 O(行数×标记数) |
+| 键入 100 次（100k 行，minimap + 吸顶） | 100 | 159.685 ms | 207.419 ms | 284.357 ms | 284.357 ms | 超 16 ms |
+| 查找栏连续 96 次输入（100k 行） | 96 | 124.186 ms | 164.841 ms | 208.740 ms | 208.740 ms | 超 16 ms |
+| minimap 缓存重建（100k 行，60 次编辑） | 60 | 188.303 ms | 270.940 ms | 381.255 ms | 381.255 ms | 超 16 ms |
+
+结论：滚动主路径在无装饰时已接近预算，但非 ASCII、富装饰、编辑、查找与 minimap 重建存在数量级问题；S5 以这些读数作为优化前基线，不把缓存命中对比全量扫描当作收益。
