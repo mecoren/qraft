@@ -117,6 +117,10 @@ fn wrap_line_impl(
 ) -> Vec<Range<usize>> {
     let width_cols = width_cols.max(1);
     let tab_size = tab_size.max(1);
+    // 常见代码行：可打印 ASCII 且无需折行时，字符列等于字节列，直接零分配返回。
+    if line.len() <= width_cols && line.bytes().all(|byte| (0x20..=0x7e).contains(&byte)) {
+        return vec![0..line.len()];
+    }
     let chars: Vec<char> = line.chars().collect();
     if chars.is_empty() {
         return std::iter::once(0..0).collect();

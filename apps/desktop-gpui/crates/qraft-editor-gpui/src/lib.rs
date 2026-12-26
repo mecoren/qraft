@@ -169,8 +169,24 @@ struct WrapCache {
     rows: Vec<WrapRow>,
     /// 折行计算只依赖的行宽/缩进/开关；变化时清空逐行缓存。
     metrics: (usize, usize, bool, WrappingIndent),
-    /// 每个模型行的折行结果缓存（行文本 + 段范围），未变行不重算。
-    lines: Vec<(String, Vec<Range<usize>>)>,
+    /// 每个模型行的折行结果缓存（行文本 + 共享段范围），未变行不重算。
+    lines: Vec<(String, Rc<Vec<Range<usize>>>)>,
+}
+
+/// 若自 `old_version` 以来的编辑都只落在同一模型行且未改变行数，返回该行号。
+fn single_changed_line(text: &TextModel, old_version: u32) -> Option<usize> {
+    let edits = text.edits_since(old_version)?;
+    let mut line = None;
+    for (start, end, new_end) in edits {
+        if start.line != end.line || start.line != new_end.line {
+            return None;
+        }
+        if line.is_some_and(|previous| previous != start.line) {
+            return None;
+        }
+        line = Some(start.line);
+    }
+    line
 }
 
 /// 选区相同文本的其余命中高亮缓存（键：版本 + 主选区起止位置）。
@@ -2322,50 +2338,94 @@ impl CodeEditorState {
                     cache.metrics = metrics;
                     cache.lines.clear();
                 }
-                cache
-                    .lines
-                    .resize_with(document.line_count(), || (String::new(), Vec::new()));
-                let mut rows = Vec::new();
-                if self.soft_wrap {
-                    for view_line in 0..self.folding.view_line_count() {
-                        let model_line = self.folding.model_line(view_line);
-                        let text = document.line(model_line);
-                        let cont = self.wrapping_indent.continuation_columns(tab_size, text);
-                        let segments = {
-                            let entry = &mut cache.lines[model_line];
-                            if entry.0 != text || entry.1.is_empty() {
-                                entry.0.clear();
-                                entry.0.push_str(text);
-                                entry.1 = qraft_editor::wrap_line_with_indent(
-                                    text, width_cols, tab_size, cont,
-                                );
+                let old_key = cache.key;
+                let same_shape = old_key.1 == tab_size
+                    && old_key.2 == width_cols
+                    && old_key.3 == self.soft_wrap
+                    && old_key.4 == fold_sig
+                    && old_key.5 == self.wrapping_indent as u8;
+                let incremental_line =
+                    if self.soft_wrap && same_shape && cache.lines.len() == document.line_count() {
+                        single_changed_line(&inner.text, old_key.0)
+                    } else {
+                        None
+                    };
+                if let Some(line) = incremental_line {
+                    let text = document.line(line);
+                    let cont = self.wrapping_indent.continuation_columns(tab_size, text);
+                    let entry = &mut cache.lines[line];
+                    if entry.0 != text || entry.1.is_empty() {
+                        entry.0.clear();
+                        entry.0.push_str(text);
+                        entry.1 = Rc::new(qraft_editor::wrap_line_with_indent(
+                            text, width_cols, tab_size, cont,
+                        ));
+                    }
+                    let segments = entry.1.clone();
+                    let new_rows: Vec<WrapRow> = segments
+                        .iter()
+                        .cloned()
+                        .enumerate()
+                        .map(|(index, range)| WrapRow {
+                            model_line: line,
+                            start_col: range.start,
+                            end_col: range.end,
+                            first: index == 0,
+                            indent_cols: if index == 0 { 0 } else { cont },
+                        })
+                        .collect();
+                    let start_row = cache.rows.partition_point(|row| row.model_line < line);
+                    let end_row = cache.rows.partition_point(|row| row.model_line <= line);
+                    if start_row < end_row {
+                        cache.rows.splice(start_row..end_row, new_rows);
+                    }
+                    cache.key = key;
+                } else {
+                    cache.lines.resize_with(document.line_count(), || {
+                        (String::new(), Rc::new(Vec::new()))
+                    });
+                    let mut rows = Vec::new();
+                    if self.soft_wrap {
+                        for view_line in 0..self.folding.view_line_count() {
+                            let model_line = self.folding.model_line(view_line);
+                            let text = document.line(model_line);
+                            let cont = self.wrapping_indent.continuation_columns(tab_size, text);
+                            let segments = {
+                                let entry = &mut cache.lines[model_line];
+                                if entry.0 != text || entry.1.is_empty() {
+                                    entry.0.clear();
+                                    entry.0.push_str(text);
+                                    entry.1 = Rc::new(qraft_editor::wrap_line_with_indent(
+                                        text, width_cols, tab_size, cont,
+                                    ));
+                                }
+                                entry.1.clone()
+                            };
+                            for (index, range) in segments.iter().cloned().enumerate() {
+                                rows.push(WrapRow {
+                                    model_line,
+                                    start_col: range.start,
+                                    end_col: range.end,
+                                    first: index == 0,
+                                    indent_cols: if index == 0 { 0 } else { cont },
+                                });
                             }
-                            entry.1.clone()
-                        };
-                        for (index, range) in segments.into_iter().enumerate() {
+                        }
+                    } else {
+                        for view_line in 0..self.folding.view_line_count() {
+                            let model_line = self.folding.model_line(view_line);
                             rows.push(WrapRow {
                                 model_line,
-                                start_col: range.start,
-                                end_col: range.end,
-                                first: index == 0,
-                                indent_cols: if index == 0 { 0 } else { cont },
+                                start_col: 0,
+                                end_col: document.line_len(model_line),
+                                first: true,
+                                indent_cols: 0,
                             });
                         }
                     }
-                } else {
-                    for view_line in 0..self.folding.view_line_count() {
-                        let model_line = self.folding.model_line(view_line);
-                        rows.push(WrapRow {
-                            model_line,
-                            start_col: 0,
-                            end_col: document.line_len(model_line),
-                            first: true,
-                            indent_cols: 0,
-                        });
-                    }
+                    cache.rows = rows;
+                    cache.key = key;
                 }
-                cache.rows = rows;
-                cache.key = key;
             }
         }
         Ref::map(self.wrap_cache.borrow(), |cache| &cache.rows)
@@ -3478,6 +3538,48 @@ mod tests {
         assert_eq!(wrap_line("", 4, 4), vec![(0, 0)]);
         assert_eq!(wrap_line("a\tb", 4, 4), vec![(0, 2), (2, 3)]);
         assert_eq!(wrap_line("a\tb", 4, 3), vec![(0, 1), (1, 2), (2, 3)]);
+    }
+
+    #[gpui::test]
+    fn wrap_rows_incrementally_updates_single_line_edits(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let window = cx.open_window(size(px(420.), px(240.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_soft_wrap(true, window, cx);
+                state.set_value("abcdefghij\nb", window, cx);
+                let rows_before = state
+                    .wrap_rows(5)
+                    .iter()
+                    .filter(|row| row.model_line == 0)
+                    .count();
+                assert_eq!(rows_before, 2);
+
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 0)), cx);
+                state.insert_text("xy", cx);
+                let rows_after = state
+                    .wrap_rows(5)
+                    .iter()
+                    .filter(|row| row.model_line == 0)
+                    .count();
+                assert_eq!(rows_after, 3);
+                assert_eq!(
+                    state
+                        .wrap_rows(5)
+                        .iter()
+                        .filter(|row| row.model_line == 1)
+                        .count(),
+                    1
+                );
+
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 0)), cx);
+                state.insert_text("z\n", cx);
+                let rows = state.wrap_rows(5);
+                assert!(rows.iter().any(|row| row.model_line == 2));
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let _ = window;
     }
 
     #[gpui::test]

@@ -29,7 +29,6 @@ mod tree;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
 use gpui::component::input::{InputState, TabSize};
 use gpui::component::resizable::ResizableState;
@@ -140,10 +139,9 @@ struct ClosedTab {
     encoding: String,
 }
 
-/// 编辑器内容分析缓存；`dirty` 在每次文本/语言变化时置位，渲染/装饰刷新时重算。
+/// 编辑器诊断缓存；`dirty` 在每次文本/语言变化时置位，首次访问时重算。
 struct AnalysisCache {
     dirty: bool,
-    data: Rc<model::EditorAnalysis>,
     diagnostics: Vec<crate::logic::lang_service::Diagnostic>,
 }
 
@@ -151,7 +149,6 @@ impl Default for AnalysisCache {
     fn default() -> Self {
         Self {
             dirty: true,
-            data: Rc::new(model::EditorAnalysis::default()),
             diagnostics: Vec::new(),
         }
     }
@@ -211,47 +208,24 @@ impl EditorTab {
             .map_or_else(String::new, |editor| editor.read(cx).value().to_string())
     }
 
-    /// 取当前内容分析（首次使用或内容变化后重算）。
-    pub(super) fn analysis(
-        &self,
-        editor: &gpui::Entity<EditorState>,
-        cx: &gpui::App,
-    ) -> Rc<model::EditorAnalysis> {
-        let mut cache = self.analysis.borrow_mut();
-        if !cache.dirty {
-            return cache.data.clone();
-        }
-        let state = editor.read(cx);
-        let text_len = state.text().len();
-        let (data, diagnostics) = if text_len <= model::EDITOR_ANALYSIS_MAX_BYTES {
-            let value = state.value();
-            (
-                Rc::new(model::analyze(&value)),
-                crate::logic::lang_service::diagnostics(&value, Some(&self.language)),
-            )
-        } else {
-            (
-                Rc::new(model::EditorAnalysis {
-                    text_len,
-                    ..model::EditorAnalysis::default()
-                }),
-                Vec::new(),
-            )
-        };
-        cache.data = data.clone();
-        cache.diagnostics = diagnostics;
-        cache.dirty = false;
-        data
-    }
-
     /// 取缓存的诊断结果；仅在内容/语言变化后的首次访问重算。
     pub(super) fn cached_diagnostics(
         &self,
         editor: &gpui::Entity<EditorState>,
         cx: &gpui::App,
     ) -> Vec<crate::logic::lang_service::Diagnostic> {
-        let _ = self.analysis(editor, cx);
-        self.analysis.borrow().diagnostics.clone()
+        let mut cache = self.analysis.borrow_mut();
+        if cache.dirty {
+            let state = editor.read(cx);
+            let value = state.value();
+            cache.diagnostics = if value.len() <= model::EDITOR_ANALYSIS_MAX_BYTES {
+                crate::logic::lang_service::diagnostics(&value, Some(&self.language))
+            } else {
+                Vec::new()
+            };
+            cache.dirty = false;
+        }
+        cache.diagnostics.clone()
     }
 }
 
@@ -2310,7 +2284,8 @@ impl TextEditorView {
         let enabled = self.global_bracket_pair_colorization;
         let collection = tab.bracket_color_decorations.clone();
         let spans = if enabled {
-            tab.analysis(&editor, cx).bracket_spans.clone()
+            let content = tab.content(cx);
+            model::bracket_color_spans(&content)
         } else {
             Vec::new()
         };
