@@ -35,8 +35,8 @@ use gpui::component::input::{InputState, TabSize};
 use gpui::component::resizable::ResizableState;
 use gpui::component::ActiveTheme;
 use gpui::{
-    AnyElement, AppContext as _, Bounds, Context, HighlightStyle, IntoElement, Pixels, ScrollHandle,
-    Styled, Subscription, Task, Window, div, px, rgb,
+    AnyElement, AppContext as _, Context, HighlightStyle, IntoElement, ScrollHandle, Styled,
+    Subscription, Task, Window, div, px, rgb,
 };
 
 use crate::i18n::{self, Lang};
@@ -268,8 +268,6 @@ pub struct TextEditorView {
     pub(super) global_bracket_pair_colorization: bool,
     pub(super) global_sticky_scroll: bool,
     pub(super) global_minimap: bool,
-    /// Minimap 画布边界（画布 prepaint 写入，点击/拖动时把指针位置换算成滚动比例）。
-    pub(super) minimap_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Tab 栏水平滚动状态与最近一次滚动的活动 Tab id（避免每帧重置用户滚动）。
     pub(super) tabs_scroll: ScrollHandle,
     pub(super) tab_scroll_target: Cell<Option<u64>>,
@@ -378,7 +376,6 @@ impl TextEditorView {
             global_bracket_pair_colorization: defaults.bracket_pair_colorization,
             global_sticky_scroll: defaults.sticky_scroll,
             global_minimap: defaults.minimap,
-            minimap_bounds: Rc::new(Cell::new(None)),
             tabs_scroll: ScrollHandle::new(),
             tab_scroll_target: Cell::new(None),
             find_visible: false,
@@ -627,20 +624,25 @@ impl TextEditorView {
     }
 
     /// 创建 Tab 专属编辑器实体并订阅内容变化。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     fn build_editor(
         text: &str,
         language: &str,
         word_wrap: bool,
         indent: IndentStyle,
         indent_guides: bool,
+        show_minimap: bool,
+        show_sticky_scroll: bool,
         window: &mut Window,
         cx: &mut Context<ToolView>,
     ) -> gpui::Entity<EditorState> {
         let highlight = highlight_language(language);
         let text = text.to_string();
         cx.new(|cx| {
-            let mut state = EditorState::new(window, cx).line_number(true);
+            let mut state = EditorState::new(window, cx)
+                .line_number(true)
+                .minimap(show_minimap)
+                .sticky_scroll(show_sticky_scroll);
             completion::install(&mut state, language);
             state.set_tab_size(
                 TabSize {
@@ -734,6 +736,8 @@ impl TextEditorView {
             self.global_word_wrap,
             self.global_indent,
             self.global_indent_guides,
+            self.global_minimap,
+            self.global_sticky_scroll,
             window,
             cx,
         );
@@ -788,6 +792,8 @@ impl TextEditorView {
             self.global_word_wrap,
             self.global_indent,
             self.global_indent_guides,
+            self.global_minimap && text.len() <= model::MINIMAP_DISABLE_CHARS,
+            self.global_sticky_scroll,
             window,
             cx,
         );
@@ -921,6 +927,8 @@ impl TextEditorView {
             true,
             self.global_indent,
             self.global_indent_guides,
+            self.global_minimap && text.len() <= model::MINIMAP_DISABLE_CHARS,
+            self.global_sticky_scroll,
             window,
             cx,
         );
@@ -1692,6 +1700,8 @@ impl TextEditorView {
             self.global_word_wrap,
             indent,
             self.global_indent_guides,
+            self.global_minimap && snapshot.content.len() <= model::MINIMAP_DISABLE_CHARS,
+            self.global_sticky_scroll,
             window,
             cx,
         );
@@ -2229,12 +2239,23 @@ impl TextEditorView {
     /// 运行时切换吸顶滚动（设置页开关）。
     pub fn set_sticky_scroll(&mut self, enabled: bool, cx: &mut Context<ToolView>) {
         self.global_sticky_scroll = enabled;
+        for tab in &self.tabs {
+            if let Some(editor) = tab.editor.as_ref() {
+                editor.update(cx, |state, cx| state.set_sticky_scroll(enabled, cx));
+            }
+        }
         cx.notify();
     }
 
     /// 运行时切换 Minimap（设置页开关）。
     pub fn set_minimap(&mut self, enabled: bool, cx: &mut Context<ToolView>) {
         self.global_minimap = enabled;
+        for tab in &self.tabs {
+            if let Some(editor) = tab.editor.as_ref() {
+                let show = enabled && editor.read(cx).document_byte_len() <= model::MINIMAP_DISABLE_CHARS;
+                editor.update(cx, |state, cx| state.set_minimap(show, cx));
+            }
+        }
         cx.notify();
     }
 
@@ -2321,41 +2342,6 @@ impl TextEditorView {
             })
             .collect();
         collection.set(decorations, cx);
-    }
-
-    /// Minimap 点击/拖动：按指针纵向位置滚动当前活动编辑器。
-    pub(super) fn minimap_scroll_to(
-        &mut self,
-        position: gpui::Point<Pixels>,
-        cx: &mut Context<ToolView>,
-    ) {
-        let Some(bounds) = self.minimap_bounds.get() else {
-            return;
-        };
-        if bounds.size.height <= px(0.) {
-            return;
-        }
-        let Some(tab) = self.active_tab() else {
-            return;
-        };
-        let Some(editor) = tab.editor.clone() else {
-            return;
-        };
-        let analysis = tab.analysis(&editor, cx);
-        let line_count = analysis.line_count.max(1);
-        let line_height = editor.read(cx).line_height().map_or(20., f32::from);
-        let total_height = f64::from(u32::try_from(line_count).unwrap_or(u32::MAX))
-            * f64::from(line_height);
-        let viewport_height = f64::from(f32::from(bounds.size.height));
-        let max_scroll = (total_height - viewport_height).max(0.0);
-        if max_scroll <= 0.0 {
-            return;
-        }
-        let local_y = f32::from(position.y - bounds.origin.y);
-        let fraction = (local_y / f32::from(bounds.size.height)).clamp(0., 1.);
-        let target = -f64::from(fraction) * max_scroll;
-        editor.update(cx, |state, cx| state.set_scroll_y_f64(target, cx));
-        cx.notify();
     }
 
     /// 跳转到全局文本搜索命中，并把查询词写入查找栏高亮全部命中。
@@ -2862,6 +2848,8 @@ impl TextEditorView {
             true,
             self.global_indent,
             self.global_indent_guides,
+            self.global_minimap && content.len() <= model::MINIMAP_DISABLE_CHARS,
+            self.global_sticky_scroll,
             window,
             cx,
         );
@@ -3118,6 +3106,8 @@ impl TextEditorView {
                 word_wrap,
                 indent,
                 self.global_indent_guides,
+                self.global_minimap && content.len() <= model::MINIMAP_DISABLE_CHARS,
+                self.global_sticky_scroll,
                 window,
                 cx,
             );

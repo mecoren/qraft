@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui::component::ActiveTheme as _;
 use gpui::{
     App, Bounds, Entity, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
-    Point, Styled, div, px,
+    Point, Styled, TestSupportExt as _, div, px,
 };
 
 use super::{CodeEditorState, DiagnosticSeverity};
@@ -82,13 +82,13 @@ pub(crate) fn render_sticky_scroll(
     line_height: Pixels,
     top_model_line: usize,
 ) -> Option<gpui::AnyElement> {
-    let (headers, font_size) = {
+    let (headers, model, font_size) = {
         let state = state_entity.read(cx);
-        let model = state.model.borrow();
-        let document = model.text.document();
+        let model = state.model.clone();
+        let inner = model.borrow();
+        let document = inner.text.document();
         let lines = document.lines();
-        let tab_size = model.tab_size;
-        let section_headers = state.section_headers();
+        let tab_size = inner.tab_size;
         let ranges: Vec<(usize, usize)> = state
             .folding
             .regions
@@ -96,6 +96,7 @@ pub(crate) fn render_sticky_scroll(
             .iter()
             .map(|range| (range.start, range.end))
             .collect();
+        let section_headers = state.section_headers();
         let scoped = qraft_editor::enclosing_section_headers(
             &section_headers,
             |header| {
@@ -109,41 +110,27 @@ pub(crate) fn render_sticky_scroll(
             top_model_line,
             3,
         );
-        let texts: Vec<String> = if scoped.is_empty() {
-            state
-                .sticky_scope_headers(top_model_line)
-                .into_iter()
-                .filter_map(|line| {
-                    lines
-                        .get(line)
-                        .map(|text| qraft_editor::expand_tabs(text.trim_end(), tab_size))
-                })
-                .collect()
+        let header_lines: Vec<usize> = if scoped.is_empty() {
+            state.sticky_scope_headers(top_model_line)
         } else {
-            scoped
-                .into_iter()
-                .map(|header| {
-                    let text = if header.text.is_empty() {
-                        lines
-                            .get(header.start.line)
-                            .map_or(String::new(), |line| line.trim_end().to_string())
-                    } else {
-                        header.text
-                    };
-                    qraft_editor::expand_tabs(&text, tab_size)
-                })
-                .collect()
+            scoped.into_iter().map(|header| header.start.line).collect()
         };
-        (texts, f32::from(line_height) / 1.5)
+        let texts: Vec<(usize, String)> = header_lines
+            .into_iter()
+            .filter_map(|line| {
+                lines
+                    .get(line)
+                    .map(|text| (line, qraft_editor::expand_tabs(text.trim_end(), tab_size)))
+            })
+            .collect();
+        (texts, model.clone(), f32::from(line_height) / 1.5)
     };
     if headers.is_empty() {
         return None;
     }
     let mut container = div()
-        .id(gpui::SharedString::from(format!(
-            "editor-sticky-{}",
-            state_entity.entity_id()
-        )))
+        .id("editor-sticky-scroll")
+        .test_support()
         .absolute()
         .top_0()
         .left(gutter_width)
@@ -160,7 +147,23 @@ pub(crate) fn render_sticky_scroll(
         ])
         .occlude();
     let last_index = headers.len().saturating_sub(1);
-    for (index, text) in headers.into_iter().enumerate() {
+    for (index, (line, text)) in headers.into_iter().enumerate() {
+        let tokens = model.line_tokens_shared(line);
+        let runs: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> = tokens
+            .tokens
+            .iter()
+            .filter_map(|token| {
+                let start = token.start.min(text.len());
+                let end = token.end.min(text.len());
+                (start < end).then(|| {
+                    (
+                        start..end,
+                        super::render::token_highlight(token.kind, theme),
+                    )
+                })
+            })
+            .collect();
+        let row_state = state_entity.clone();
         container = container.child(
             div()
                 .h(line_height)
@@ -174,7 +177,11 @@ pub(crate) fn render_sticky_scroll(
                 } else {
                     theme.muted_foreground
                 })
-                .child(text),
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    cx.stop_propagation();
+                    row_state.update(cx, |state, cx| state.scroll_to_line(line, cx));
+                })
+                .child(gpui::StyledText::new(text).with_highlights(runs)),
         );
     }
     Some(container.into_any_element())
@@ -500,10 +507,8 @@ pub(crate) fn render_minimap(
     let down_state = state_entity.clone();
     let move_state = state_entity.clone();
     div()
-        .id(gpui::SharedString::from(format!(
-            "editor-minimap-{}",
-            state_entity.entity_id()
-        )))
+        .id("editor-minimap")
+        .test_support()
         .absolute()
         .top_0()
         .bottom_0()
@@ -551,33 +556,52 @@ pub(crate) fn render_minimap(
                         return;
                     }
                     let rows = ((height / 3.0).floor() as usize).max(1);
-                    let (view_lines, scroll_top, frame, total_lines, version) = {
+                    let (view_lines, scroll_top, frame, version, fold_signature) = {
                         let inner = state.model.borrow();
+                        let mut fold_hasher = std::collections::hash_map::DefaultHasher::new();
+                        for range in state.folding.regions.ranges() {
+                            if range.collapsed {
+                                std::hash::Hash::hash(&(range.start, range.end), &mut fold_hasher);
+                            }
+                        }
                         (
-                            state.folding.view_line_count().max(1),
+                            state.view_line_count().max(1),
                             f32::from(state.scroll_top),
                             state.frame,
-                            inner.text.document().line_count() as f32,
                             inner.text.version(),
+                            std::hash::Hasher::finish(&fold_hasher),
                         )
                     };
                     {
                         let mut cache = state.minimap_cache.borrow_mut();
                         let stale = !matches!(
                             &*cache,
-                            Some((cached_version, cached_rows, _))
-                                if *cached_version == version && *cached_rows == rows
+                            Some((cached_version, cached_rows, cached_views, cached_folds, _))
+                                if *cached_version == version
+                                    && *cached_rows == rows
+                                    && *cached_views == view_lines
+                                    && *cached_folds == fold_signature
                         );
                         if stale {
                             let inner = state.model.borrow();
                             let document = inner.text.document();
-                            let sampled =
-                                qraft_editor::minimap::sample_lines(document.line_count(), rows);
+                            let sampled = qraft_editor::minimap::sample_lines(view_lines, rows);
+                            let wrap_rows =
+                                state.soft_wrap.then(|| state.wrap_rows(state.width_cols()));
                             let data = sampled
                                 .into_iter()
                                 .enumerate()
-                                .filter_map(|(row, line)| {
-                                    let text = document.line(line);
+                                .filter_map(|(row, view_line)| {
+                                    let model_line = wrap_rows
+                                        .as_ref()
+                                        .and_then(|rows| {
+                                            rows.get(view_line).map(|row| row.model_line)
+                                        })
+                                        .or_else(|| {
+                                            (!state.soft_wrap)
+                                                .then(|| state.folding.model_line(view_line))
+                                        })?;
+                                    let text = document.line(model_line);
                                     let trimmed = text.trim_start();
                                     if trimmed.is_empty() {
                                         return None;
@@ -591,7 +615,7 @@ pub(crate) fn render_minimap(
                                     })
                                 })
                                 .collect();
-                            *cache = Some((version, rows, data));
+                            *cache = Some((version, rows, view_lines, fold_signature, data));
                         }
                     }
                     let bar_color = cx.theme().muted_foreground.opacity(0.38);
@@ -602,7 +626,7 @@ pub(crate) fn render_minimap(
                     let row_height = (height / rows as f32).max(1.0);
                     {
                         let cache = state.minimap_cache.borrow();
-                        if let Some((_, _, data)) = &*cache {
+                        if let Some((_, _, _, _, data)) = &*cache {
                             for entry in data {
                                 let x = (6.0 + entry.indent as f32 * 1.1).min(width - 2.0);
                                 let bar_width = ((entry.chars as f32 / 80.0) * max_bar_width)
@@ -624,6 +648,24 @@ pub(crate) fn render_minimap(
                             }
                         }
                     }
+                    // 区块标题在缩略图上的刻线标记。
+                    {
+                        let total_views = view_lines.max(1) as f32;
+                        let theme = cx.theme();
+                        let headers = state.section_headers();
+                        for header in headers.iter().take(200) {
+                            let view_line = state.view_line_for_position(header.start);
+                            let y = bounds.top() + px(view_line as f32 / total_views * height);
+                            window.paint_quad(gpui::fill(
+                                Bounds::new(
+                                    Point::new(bounds.left(), y),
+                                    gpui::size(px(6.), px(1.)),
+                                ),
+                                theme.muted_foreground.opacity(0.6),
+                            ));
+                        }
+                    }
+
                     let line_height = f32::from(frame.line_height).max(1.0);
                     let viewport_height = f32::from(frame.viewport.height).max(1.0);
                     let window_rect = qraft_editor::minimap::viewport_window(
@@ -664,16 +706,33 @@ pub(crate) fn render_minimap(
                         ),
                         border,
                     ));
-                    let total_lines = total_lines.max(1.0);
+                    let total_lines = view_lines.max(1) as f32;
                     if !state.diagnostics.is_empty() {
-                        let inner = state.model.borrow();
-                        let document = inner.text.document();
-                        let eol = inner.text.eol();
-                        for diagnostic in &state.diagnostics {
-                            let start = document
-                                .byte_offset_to_position_with_eol(diagnostic.range.start, eol);
-                            let y = bounds.top() + px(start.line as f32 / total_lines * height);
-                            let color = match diagnostic.severity {
+                        let positions: Vec<(usize, DiagnosticSeverity)> = {
+                            let inner = state.model.borrow();
+                            let document = inner.text.document();
+                            let eol = inner.text.eol();
+                            state
+                                .diagnostics
+                                .iter()
+                                .map(|diagnostic| {
+                                    (
+                                        document
+                                            .byte_offset_to_position_with_eol(
+                                                diagnostic.range.start,
+                                                eol,
+                                            )
+                                            .line,
+                                        diagnostic.severity,
+                                    )
+                                })
+                                .collect()
+                        };
+                        for (line, severity) in positions {
+                            let view_line =
+                                state.view_line_for_position(qraft_editor::Position::new(line, 0));
+                            let y = bounds.top() + px(view_line as f32 / total_lines * height);
+                            let color = match severity {
                                 DiagnosticSeverity::Error => cx.theme().danger,
                                 DiagnosticSeverity::Warning => cx.theme().warning,
                                 DiagnosticSeverity::Information => cx.theme().primary,
@@ -691,9 +750,11 @@ pub(crate) fn render_minimap(
                             continue;
                         }
                         let (start, end) = (selection.start(), selection.end());
-                        let y = bounds.top() + px(start.line as f32 / total_lines * height);
+                        let start_view = state.view_line_for_position(start);
+                        let end_view = state.view_line_for_position(end).max(start_view);
+                        let y = bounds.top() + px(start_view as f32 / total_lines * height);
                         let bottom =
-                            bounds.top() + px((end.line + 1) as f32 / total_lines * height);
+                            bounds.top() + px((end_view + 1) as f32 / total_lines * height);
                         let band = Bounds::new(
                             Point::new(bounds.left() + px(2.0), y),
                             gpui::size(
@@ -705,8 +766,8 @@ pub(crate) fn render_minimap(
                     }
                     if state.find.open {
                         for (index, matched) in state.find.matches.iter().take(2000).enumerate() {
-                            let y =
-                                bounds.top() + px(matched.start.line as f32 / total_lines * height);
+                            let view_line = state.view_line_for_position(matched.start);
+                            let y = bounds.top() + px(view_line as f32 / total_lines * height);
                             let current = state.find.current == Some(index);
                             let mark = Bounds::new(
                                 Point::new(bounds.left() + px(1.0), y),

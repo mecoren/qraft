@@ -43,6 +43,7 @@
 
 mod command;
 mod cursor_blink;
+mod cursor_glide;
 mod find;
 mod find_view;
 mod input;
@@ -365,6 +366,9 @@ pub struct SemanticToken {
     pub kind: qraft_editor::TokenKind,
 }
 
+/// minimap 采样缓存：(版本, 采样行数, 视图行数, 折叠签名, 采样数据)。
+pub(crate) type MinimapCacheEntry = (u32, usize, usize, u64, Vec<overlays::MinimapRow>);
+
 /// 可复用编辑器状态。
 pub struct CodeEditorState {
     /// 共享文档模型。
@@ -456,6 +460,9 @@ pub struct CodeEditorState {
     pub(crate) whitespace_mode: WhitespaceMode,
     pub(crate) cursor_style: CursorStyle,
     pub(crate) cursor_blinking: CursorBlinkStyle,
+    /// 光标移动平滑插值（80ms，`editor.cursorSmoothCaretAnimation`）。
+    pub(crate) cursor_smooth_caret_animation: bool,
+    pub(crate) cursor_glide: RefCell<cursor_glide::CursorGlide>,
     /// 是否绘制行内颜色字面量的色块装饰器。
     pub(crate) color_decorators: bool,
     /// 富装饰类型定义（扩展 `createTextEditorDecorationType`）。
@@ -469,7 +476,7 @@ pub struct CodeEditorState {
     /// 按文档版本缓存的区块标题（`#region` / `MARK:`）。
     pub(crate) section_headers_cache: RefCell<Option<(u32, Rc<Vec<qraft_editor::SectionHeader>>)>>,
     /// 按文档版本缓存的 minimap 采样行。
-    pub(crate) minimap_cache: RefCell<Option<(u32, usize, Vec<overlays::MinimapRow>)>>,
+    pub(crate) minimap_cache: RefCell<Option<MinimapCacheEntry>>,
     /// 缩进参考线层级缓存（版本 / tab / 缩进步长）。
     indent_guides_cache: RefCell<Option<IndentGuidesCache>>,
     /// 括号匹配缓存：(版本, 行, 列, 语言签名) → 匹配结果。
@@ -591,6 +598,8 @@ impl CodeEditorState {
             whitespace_mode: WhitespaceMode::None,
             cursor_style: CursorStyle::Line,
             cursor_blinking: CursorBlinkStyle::Blink,
+            cursor_smooth_caret_animation: true,
+            cursor_glide: RefCell::new(cursor_glide::CursorGlide::default()),
             color_decorators: true,
             rich_decoration_types: BTreeMap::new(),
             rich_decorations: Vec::new(),
@@ -828,6 +837,12 @@ impl CodeEditorState {
     #[must_use]
     pub fn version(&self) -> u32 {
         self.model.version()
+    }
+
+    /// 当前文档字节长度（不复制文本）。
+    #[must_use]
+    pub fn document_byte_len(&self) -> usize {
+        self.model.borrow().text.document().byte_len()
     }
 
     #[must_use]
@@ -1662,6 +1677,12 @@ impl CodeEditorState {
         cx.notify();
     }
 
+    /// 是否开启光标移动的 80ms 平滑插值（`editor.cursorSmoothCaretAnimation`）。
+    pub fn set_cursor_smooth_caret_animation(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.cursor_smooth_caret_animation = enabled;
+        cx.notify();
+    }
+
     /// 是否把控制字符渲染为可见符号（`editor.renderControlCharacters`）。
     pub fn set_render_control_characters(&mut self, show: bool, cx: &mut Context<Self>) {
         self.render_control_characters = show;
@@ -2404,9 +2425,10 @@ impl CodeEditorState {
         cx.notify();
     }
 
-    pub(crate) fn scroll_to_line(&mut self, line: usize) {
-        let top =
-            self.frame.line_height * line as f32 + px(self.view_zones.offset_before_line(line));
+    pub(crate) fn scroll_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
+        let view_line = self.view_line_for_position(ModelPosition::new(line, 0));
+        let top = self.frame.line_height * view_line as f32
+            + px(self.view_zones.offset_before_line(line));
         let height = self.frame.viewport.height;
         if top < self.scroll_top {
             self.scroll_top = top;
@@ -2414,6 +2436,7 @@ impl CodeEditorState {
             self.scroll_top = top + self.frame.line_height - height;
         }
         self.clamp_scroll();
+        cx.notify();
     }
 
     // ============================================================
