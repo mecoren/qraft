@@ -180,12 +180,11 @@ private fun PrincipleRow(index: String, title: String, body: String) {
 
 @Composable
 private fun LicenseRow(name: String, license: String) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(name, style = Linear.Body, color = Linear.Ink, modifier = Modifier.weight(1f))
+        Text(name, style = Linear.Body, color = Linear.Ink)
         Text(license, style = Linear.MetaSmall, color = Linear.Ink3)
     }
 }

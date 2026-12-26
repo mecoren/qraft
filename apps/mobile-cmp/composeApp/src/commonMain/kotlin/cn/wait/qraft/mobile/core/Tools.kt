@@ -77,18 +77,24 @@ val TOOL_CATALOG: List<ToolSpec> = listOf(
     ToolSpec(
         id = "html_codec",
         name = LText("HTML 编解码器", "HTML Encoder / Decoder"),
-        description = LText("编码和解码 HTML 实体文本", "Encode and decode HTML entities"),
+        description = LText(
+            "编码和解码 HTML 命名/数字实体（约 190 个命名实体，支持非 ASCII 转十六进制）",
+            "Encode and decode HTML named / numeric entities (about 190 named entities, ASCII hex escaping)",
+        ),
         category = ToolCategory.Encoder,
         glyph = "<",
-        keywords = listOf("html", "entity", "实体", "转义"),
+        keywords = listOf("html", "entity", "实体", "转义", "html5"),
     ),
     ToolSpec(
         id = "jwt_parser",
         name = LText("JWT 编解码器", "JWT Encoder / Decoder"),
-        description = LText("解码 JSON Web Token，或使用 HS256 签名生成令牌", "Decode JSON Web Tokens or sign with HS256"),
+        description = LText(
+            "解码、校验或签名 JSON Web Token（HS / RS / ES / EdDSA）",
+            "Decode, verify or sign JSON Web Tokens (HS / RS / ES / EdDSA)",
+        ),
         category = ToolCategory.Encoder,
         glyph = "JWT",
-        keywords = listOf("jwt", "token", "令牌"),
+        keywords = listOf("jwt", "token", "令牌", "eddsa"),
     ),
     ToolSpec(
         id = "basic_auth_generator",
@@ -171,10 +177,13 @@ val TOOL_CATALOG: List<ToolSpec> = listOf(
     ToolSpec(
         id = "hash_calculator",
         name = LText("哈希 / 校验和", "Hash / Checksum"),
-        description = LText("计算 MD5、SHA-1、SHA-256、SHA-384、SHA-512 与 CRC32", "Compute MD5, SHA family and CRC32 digests"),
+        description = LText(
+            "计算文本或文件的 MD5、SHA-1/256/384/512、BLAKE3 与 CRC32",
+            "Compute MD5, SHA-1/256/384/512, BLAKE3 and CRC32 for text or files",
+        ),
         category = ToolCategory.Generator,
         glyph = "#",
-        keywords = listOf("hash", "md5", "sha", "checksum", "哈希", "校验"),
+        keywords = listOf("hash", "md5", "sha", "blake3", "checksum", "哈希", "校验"),
     ),
     ToolSpec(
         id = "hmac_generator",
