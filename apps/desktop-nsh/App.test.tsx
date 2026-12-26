@@ -2022,6 +2022,51 @@ test("default editor excludes favorite actions", async () => {
   await app.waitFor("id:palette-input");
 });
 
+test("text compare tracks per-side files, drop, paste and language", async () => {
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_docs_v1", value: null }),
+  );
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_options_v1", value: null }),
+  );
+  const leftPath = await writeTempFixture("r69-compare-left.json", "{\"alpha\":1}\n");
+  const rightPath = await writeTempFixture("r69-compare-right.rs", "fn main() {}\n");
+  const app = await open("./App.tsx", { ...DESKTOP, clipboard: "pasted compare line" });
+  await openPaletteTool(app, "文本比较", "text_compare");
+  await app.waitFor("id:compare-input-left");
+
+  await app.dropFiles("id:compare-pane-left", [fileUrlFor(leftPath)]);
+  await app.waitUntil(() => (app.value("id:compare-input-left") ?? "").includes("alpha"));
+  await app.waitUntil(() =>
+    app.texts("id:compare-file-left").some((text) => text.includes("r69-compare-left.json")),
+  );
+
+  await app.dropFiles("id:compare-pane-right", [fileUrlFor(rightPath)]);
+  await app.waitUntil(() => (app.value("id:compare-input-right") ?? "").includes("fn main"));
+  expect(
+    app.texts("id:compare-file-right").some((text) => text.includes("r69-compare-right.rs")),
+  ).toBe(true);
+  await app.waitFor("id:compare-diffview");
+
+  await app.press("id:compare-paste-left");
+  await app.waitUntil(() => (app.value("id:compare-input-left") ?? "").includes("pasted compare line"));
+
+  await app.press("id:compare-clear-right");
+  await app.waitUntil(() => !app.shows("id:compare-file-right"));
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_docs_v1", value: null }),
+  );
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_options_v1", value: null }),
+  );
+  await deleteTempFixture(leftPath);
+  await deleteTempFixture(rightPath);
+});
+
 test("editor tab context menu supports bulk close, save, history and path actions", async () => {
   await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
   const filePath = await writeTempFixture("r69-editor-tab.txt", "alpha\nbeta\n");
