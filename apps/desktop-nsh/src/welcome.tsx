@@ -26,7 +26,7 @@ const rowWidthCached = computed(gridRowWidth);
 
 export function WelcomePage() {
   return (
-    <Scroll class="flex-1 min-h-0 w-full" smoothWheel>
+    <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
       <View class="w-full flex-col px-5 pt-[22px] pb-4">
         <Hero />
         <RecentSection />

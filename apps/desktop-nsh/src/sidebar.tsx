@@ -140,7 +140,7 @@ function SidebarFiltered() {
         </View>
       }
     >
-      <Scroll class="flex-1 min-h-0" smoothWheel>
+      <Scroll class="flex-1 min-h-0" wheelMomentum>
         <View class="flex-col gap-[2px]">
           <Each of={results()} key={(entry) => entry.id}>
             {(entry) => {
@@ -164,7 +164,7 @@ function SidebarFiltered() {
 
 function SidebarBrowse() {
   return (
-    <Scroll class="flex-1 min-h-0" smoothWheel>
+    <Scroll class="flex-1 min-h-0" wheelMomentum>
       <View class="flex-col gap-[2px]">
         <NavRow
           icon="house"
@@ -440,7 +440,7 @@ function SidebarRail() {
       <View class="h-12 shrink-0 w-full items-center justify-center">
         <ToggleButton rail />
       </View>
-      <Scroll class="flex-1 min-h-0" smoothWheel>
+      <Scroll class="flex-1 min-h-0" wheelMomentum>
         <View class="w-full flex-col items-center gap-[2px] py-1">
           <RailButton
             icon="house"

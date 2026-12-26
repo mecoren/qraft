@@ -1918,6 +1918,33 @@ fn kv_rows(output: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+fn certificate_extensions(summary: &str) -> Vec<Value> {
+    summary
+        .lines()
+        .filter_map(|line| line.strip_prefix("Extension: "))
+        .map(|line| {
+            let (head, detail) = line
+                .split_once(" — ")
+                .map_or((line, ""), |(head, detail)| (head, detail.trim()));
+            let (head, critical) = head
+                .strip_suffix(" critical")
+                .map_or((head, false), |rest| (rest, true));
+            let (name, oid) = head
+                .rsplit_once(" (")
+                .and_then(|(name, tail)| {
+                    tail.strip_suffix(')').map(|oid| (name.trim(), oid.trim()))
+                })
+                .unwrap_or((head.trim(), ""));
+            json!({
+                "name": name,
+                "oid": oid,
+                "critical": critical,
+                "summary": detail,
+            })
+        })
+        .collect()
+}
+
 fn certificate_extra(output: &str) -> Value {
     let (summary, asn1) = match output.split_once("ASN.1 Dump:") {
         Some((head, tail)) => (head, tail.trim().to_string()),
@@ -1927,6 +1954,7 @@ fn certificate_extra(output: &str) -> Value {
         .into_iter()
         .map(|(label, value)| json!({ "label": label, "value": value }))
         .collect::<Vec<_>>();
+    let extensions = certificate_extensions(summary);
     let not_before = kv_rows(summary)
         .into_iter()
         .find(|(key, _)| key == "Not Before")
@@ -1964,6 +1992,7 @@ fn certificate_extra(output: &str) -> Value {
         .is_some_and(|(_, value)| value == "true");
     json!({
         "rows": rows,
+        "extensions": extensions,
         "asn1": asn1,
         "validity": validity,
         "daysRemaining": days_remaining,
@@ -2524,6 +2553,22 @@ mod tests {
         params.insert("preset".into(), "url".into());
         let value = text_op("see https://qraft.dev now", &params).unwrap();
         assert_eq!(value["output"], "https://qraft.dev");
+    }
+
+    #[test]
+    fn certificate_extra_exposes_structured_extensions() {
+        let out = extra::decode_certificate(&extra::sample_certificate_pem()).unwrap();
+        let value = certificate_extra(&out);
+        let extensions = value["extensions"].as_array().expect("extensions");
+        assert_eq!(extensions.len(), 2);
+        assert_eq!(extensions[0]["name"], "basicConstraints");
+        assert_eq!(extensions[0]["oid"], "2.5.29.19");
+        assert_eq!(extensions[0]["critical"], true);
+        assert_eq!(extensions[0]["summary"], "CA=TRUE");
+        assert_eq!(extensions[1]["name"], "subjectAltName");
+        assert_eq!(extensions[1]["oid"], "2.5.29.17");
+        assert_eq!(extensions[1]["critical"], false);
+        assert_eq!(extensions[1]["summary"], "qraft.local, 127.0.0.1");
     }
 
     #[test]

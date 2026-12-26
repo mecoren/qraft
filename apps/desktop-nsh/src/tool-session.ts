@@ -350,6 +350,7 @@ export function usesFilePathInput(toolId: string): boolean {
   }
   return (
     toolId === "base64_codec" &&
+    (params.action ?? "decode") === "encode" &&
     ["binary", "file", "image", "audio", "video", "pdf"].includes(params.mode ?? "text")
   );
 }
@@ -406,4 +407,28 @@ export function cancelAutoRun(toolId: string): void {
     clearTimeout(timer);
     autoTimers.delete(toolId);
   }
+}
+
+/** 以新参数 + 输入立即执行（文件拖放 / 路径载入），取消待触发的防抖自动运行避免重复执行。 */
+export function runWithParams(
+  toolId: string,
+  input: string,
+  patch: Record<string, string>,
+): void {
+  cancelAutoRun(toolId);
+  const current = sessionOf(toolId);
+  patchSession(toolId, { input, params: { ...current.params, ...patch }, error: null });
+  void runTool(toolId);
+}
+
+/** Base64 文件编码模式：按扩展名推断 image / audio / video / pdf，其余用 binary。 */
+export function base64ModeForPath(path: string): string {
+  const ext = (path.trim().split(/[\\/]/).pop() ?? "").split(".").pop()?.toLowerCase() ?? "";
+  if (["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "tif", "tiff"].includes(ext)) {
+    return "image";
+  }
+  if (["mp3", "wav", "ogg", "flac", "aac", "m4a"].includes(ext)) return "audio";
+  if (["mp4", "webm", "mov", "mkv", "avi", "m4v"].includes(ext)) return "video";
+  if (ext === "pdf") return "pdf";
+  return "binary";
 }

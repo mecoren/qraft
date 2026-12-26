@@ -477,7 +477,7 @@ export function XmlXsdTesterView(props: { entry: api.CatalogEntry }) {
               <Text class="text-[12px] text-destructive">
                 {pick(`XML 未通过校验（${issues().length} 条）`, `XML is invalid (${issues().length})`)}
               </Text>
-              <Scroll class="w-full max-h-[96px]">
+              <Scroll class="w-full max-h-[96px]" wheelMomentum>
                 <View class="w-full flex-col gap-0.5">
                   <Each of={issues()} key={(issue, index) => `${index}-${issue.line ?? 0}`}>
                     {(issue) => (

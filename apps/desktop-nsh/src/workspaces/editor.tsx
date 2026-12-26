@@ -3356,7 +3356,7 @@ function HistoryPanelBar() {
           class="h-[24px]"
         />
       </View>
-      <Scroll class="w-full max-h-[128px]">
+      <Scroll class="w-full max-h-[128px]" wheelMomentum>
         <View class="w-full flex-col gap-px px-2 pb-1.5">
           <If when={panel()?.loading === true}>
             <Text class="text-[12px] text-muted-foreground px-1 py-1.5">
@@ -3625,7 +3625,7 @@ function EditorSidebar() {
           class="h-[22px] px-1"
         />
       </View>
-      <Scroll class="flex-1 min-h-0">
+      <Scroll class="flex-1 min-h-0" wheelMomentum>
         <View class="w-full flex-col gap-px p-1.5">
           <If when={state().docs.length === 0}>
             <Text class="text-[12px] text-muted-foreground px-1.5 py-2">

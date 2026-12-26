@@ -201,7 +201,7 @@ export function SettingsModal() {
             )}
           </Each>
         </View>
-        <Scroll class="flex-1 min-h-0">
+        <Scroll class="flex-1 min-h-0" wheelMomentum>
           <View class="w-full flex-col p-4">
             <If when={shell().settingsSection === "theme"} else={<SettingsOtherSections />}>
               <ThemeSection />
@@ -1209,7 +1209,7 @@ export function AboutModal() {
             )}
           </Each>
         </View>
-        <Scroll class="flex-1 min-h-0">
+        <Scroll class="flex-1 min-h-0" wheelMomentum>
           <View class="w-full flex-col gap-3 p-4">
             <If when={section() === "info"} else={<AboutOtherSections />}>
               <AboutInfoSection />

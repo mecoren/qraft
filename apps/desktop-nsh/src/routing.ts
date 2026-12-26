@@ -18,19 +18,25 @@ import {
   toastError,
 } from "./state";
 import {
+  base64ModeForPath,
   clearInput,
   copyOutput,
   fillSample,
   loadInputFile,
   localShortcutActions,
   runTool,
+  runWithParams,
   saveOutput,
+  sessionOf,
+  setInput,
+  setParam,
   toolSpec,
 } from "./tool-session";
 import { openEditorDialog, openEditorPath, saveEditorActive } from "./workspaces/editor";
 import { openMarkdownDialog, openMarkdownPath, saveMarkdownActive } from "./workspaces/markdown";
 import { openOfficeDialog, openOfficePath, saveOfficeActive } from "./workspaces/office";
 import { openPdfDialog, openPdfPath, savePdfActive } from "./workspaces/pdf";
+import { runHashFile } from "./views/codecs";
 
 /** 打开本地文件：按扩展名路由到默认工具并载入工作区（与 Tauri / GPUI 同口径）。 */
 export async function openExternalPath(path: string): Promise<void> {
@@ -70,6 +76,22 @@ async function openIntoCurrentTool(toolId: string, path: string): Promise<void> 
       break;
     case "office_editor":
       await openOfficePath(path);
+      break;
+    case "hash_calculator":
+      setParam(toolId, "source", "file");
+      setInput(toolId, path);
+      void runHashFile(toolId, path, { ...sessionOf(toolId).params, source: "file" });
+      break;
+    case "gzip_codec": {
+      const action = path.toLowerCase().endsWith(".gz") ? "decompress" : "compress";
+      runWithParams(toolId, path, { source: "file", action });
+      break;
+    }
+    case "base64_codec":
+      runWithParams(toolId, path, { action: "encode", mode: base64ModeForPath(path) });
+      break;
+    case "qrcode_tool":
+      runWithParams(toolId, path, { action: "read" });
       break;
     default:
       await loadInputFile(toolId, path);

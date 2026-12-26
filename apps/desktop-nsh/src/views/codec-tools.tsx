@@ -16,13 +16,14 @@ import {
   copyText,
   fillSample,
   runTool,
+  runWithParams,
   sessionOf,
   setInput,
   setParam,
 } from "../tool-session";
 import { Btn, Icon, SmallField } from "../ui";
 import { PanelHeader, ToolHeader } from "../workspace-chrome";
-import { ConfigLine, Seg, lineCount, useHandoffTool } from "./shared";
+import { ConfigLine, DropZone, Seg, fileBaseName, lineCount, useHandoffTool } from "./shared";
 
 const INPUT_CLASS =
   "w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary";
@@ -374,7 +375,7 @@ export function BasicAuthView(props: { entry: api.CatalogEntry }) {
         </View>
       </If>
       <If when={mode() === "decode"}>
-        <Scroll class="flex-1 min-h-0 w-full">
+        <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
           <View class="w-full flex-col gap-3 p-3">
             <If when={error() !== ""}>
               <View
@@ -428,6 +429,8 @@ export function BasicAuthView(props: { entry: api.CatalogEntry }) {
 }
 
 /* ------------------------------- GZip ------------------------------- */
+
+const gzipDragOver = signal(false);
 
 interface GzipExtra {
   action?: string;
@@ -495,7 +498,20 @@ export function GzipView(props: { entry: api.CatalogEntry }) {
     );
   };
   return (
-    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+    <View
+      class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden"
+      onFileDrop={({ uris }) => {
+        const path = (uris ?? [])
+          .map((uri) => api.decodeDropUri(uri))
+          .find((item) => item !== "");
+        if (!path) return;
+        gzipDragOver.set(false);
+        const nextAction = path.toLowerCase().endsWith(".gz") ? "decompress" : "compress";
+        runWithParams(id, path, { source: "file", action: nextAction });
+      }}
+      onFileDragEnter={() => gzipDragOver.set(true)}
+      onFileDragLeave={() => gzipDragOver.set(false)}
+    >
       <ToolHeader entry={props.entry} />
       <View class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border">
         <ConfigLine label={pick("方向", "Action")}>
@@ -577,11 +593,25 @@ export function GzipView(props: { entry: api.CatalogEntry }) {
                 class="w-full"
                 testID="gzip-file-path"
               />
+              <DropZone
+                testID="gzip-dropzone"
+                active={gzipDragOver()}
+                label={
+                  session().input.trim() !== ""
+                    ? fileBaseName(session().input)
+                    : pick("拖放文件到此处", "Drop a file here")
+                }
+                hint={pick(
+                  "或点击选择文件：.gz 自动解压，其余自动压缩",
+                  "or click to choose a file: .gz decompresses, others compress",
+                )}
+                onPick={() => void chooseInputFile(id)}
+              />
               <If when={session().output !== "" && session().error === null}>
                 <Btn
                   variant="primary"
                   onPress={() => void saveGzipResult(id)}
-                  class="h-7 px-3"
+                  class="h-7 px-3 shrink-0"
                   testID="gzip-download"
                 >
                   <Icon name="download" size={12} color="primary-foreground" />

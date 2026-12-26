@@ -11,12 +11,14 @@ import { SendToMenu } from "../send-to-menu";
 import { toastError } from "../state";
 import {
   applySessionResult,
+  base64ModeForPath,
   chooseInputFile,
   clearInput,
   copyOutput,
   copyText,
   fillSample,
   runTool,
+  runWithParams,
   saveOutput,
   sessionOf,
   setInput,
@@ -27,7 +29,7 @@ import {
 } from "../tool-session";
 import { Btn, Icon, SearchAnchor, SmallField, Toggle } from "../ui";
 import { PanelHeader, ToolHeader } from "../workspace-chrome";
-import { charCount, utf8Bytes } from "./shared";
+import { DropZone, charCount, fileBaseName, utf8Bytes } from "./shared";
 
 interface Row {
   key?: string;
@@ -166,6 +168,8 @@ function useHandoffTool(toolId: string, autoRun: boolean): void {
 
 /* ------------------------------- Base64 ------------------------------- */
 
+const base64DragOver = signal(false);
+
 export function Base64View(props: { entry: api.CatalogEntry }) {
   const id = "base64_codec";
   useHandoffTool(id, true);
@@ -235,7 +239,19 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
   };
   const hexCase = () => session().params.hex_case ?? "lower";
   return (
-    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+    <View
+      class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden"
+      onFileDrop={({ uris }) => {
+        const path = (uris ?? [])
+          .map((uri) => api.decodeDropUri(uri))
+          .find((item) => item !== "");
+        if (!path) return;
+        base64DragOver.set(false);
+        runWithParams(id, path, { action: "encode", mode: base64ModeForPath(path) });
+      }}
+      onFileDragEnter={() => base64DragOver.set(true)}
+      onFileDragLeave={() => base64DragOver.set(false)}
+    >
       <ToolHeader entry={props.entry} />
       <SearchAnchor
         anchor="base64_codec:config"
@@ -333,20 +349,47 @@ export function Base64View(props: { entry: api.CatalogEntry }) {
             </Text>
           </PanelHeader>
           <SearchAnchor anchor="base64_codec:input" class="flex-1 min-h-0 w-full flex-col p-1.5">
-            <Input autoCorrect={false}
-              ref={(node) => {
-                inputNode = node;
-              }}
-              multiline
-              value={session().input}
-              onChange={({ value }) => setInput(id, value)}
-              onSubmit={() => void runTool(id)}
-              placeholder={pick("输入文本或 Base64…", "Enter text or Base64…")}
-              testID="b64-input"
-              class={`w-full h-full p-2.5 rounded-[6px] border border-input bg-card ${
-                fileish() ? "" : "font-mono"
-              } text-[12px] text-foreground placeholder:text-muted-foreground caret-primary`}
-            />
+            <If
+              when={fileish()}
+              else={
+                <Input autoCorrect={false}
+                  ref={(node) => {
+                    inputNode = node;
+                  }}
+                  multiline
+                  value={session().input}
+                  onChange={({ value }) => setInput(id, value)}
+                  onSubmit={() => void runTool(id)}
+                  placeholder={pick("输入文本或 Base64…", "Enter text or Base64…")}
+                  testID="b64-input"
+                  class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary"
+                />
+              }
+            >
+              <View class="flex-1 min-h-0 w-full flex-col gap-2">
+                <SmallField
+                  value={session().input}
+                  onChange={(value) => setInput(id, value)}
+                  placeholder={pick("选择或输入文件路径…", "Choose or enter a file path…")}
+                  class="w-full font-mono"
+                  testID="b64-file-path"
+                />
+                <DropZone
+                  testID="b64-dropzone"
+                  active={base64DragOver()}
+                  label={
+                    session().input.trim() !== ""
+                      ? fileBaseName(session().input)
+                      : pick("拖放文件到此处", "Drop a file here")
+                  }
+                  hint={pick(
+                    "或点击选择文件：按扩展名切换图片/音频/视频/PDF/二进制模式",
+                    "or click to choose a file: picks image/audio/video/PDF/binary mode by extension",
+                  )}
+                  onPick={() => void chooseInputFile(id)}
+                />
+              </View>
+            </If>
           </SearchAnchor>
         </ResizablePanel>
         <ResizablePanel class="min-w-0 min-h-0 flex-col">
@@ -493,10 +536,11 @@ interface HashPoll {
 const hashScanIdSig = signal<string | null>(null);
 const hashProgressSig = signal<HashProgress | null>(null);
 const hashBusySig = signal(false);
+const hashDragOver = signal(false);
 const hashSeq = { value: 0 };
 
 /** 文件哈希流式任务：64KB 分块进度 + 取消，终态与 runTool 同语义落盘。 */
-async function runHashFile(
+export async function runHashFile(
   toolId: string,
   path: string,
   params: Record<string, string>,
@@ -623,7 +667,21 @@ export function HashView(props: { entry: api.CatalogEntry }) {
     if (session().input.trim() !== "") runHash();
   };
   return (
-    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+    <View
+      class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden"
+      onFileDrop={({ uris }) => {
+        const path = (uris ?? [])
+          .map((uri) => api.decodeDropUri(uri))
+          .find((item) => item !== "");
+        if (!path) return;
+        hashDragOver.set(false);
+        setParam(id, "source", "file");
+        setInput(id, path);
+        void runHashFile(id, path, { ...sessionOf(id).params, source: "file" });
+      }}
+      onFileDragEnter={() => hashDragOver.set(true)}
+      onFileDragLeave={() => hashDragOver.set(false)}
+    >
       <ToolHeader entry={props.entry} />
       <SearchAnchor
         anchor="hash_calculator:config"
@@ -720,6 +778,22 @@ export function HashView(props: { entry: api.CatalogEntry }) {
             </Btn>
           </If>
         </View>
+        <If when={source() === "file"}>
+          <DropZone
+            testID="hash-dropzone"
+            active={hashDragOver()}
+            label={
+              session().input.trim() !== ""
+                ? fileBaseName(session().input)
+                : pick("拖放文件到此处", "Drop a file here")
+            }
+            hint={pick(
+              "或点击选择文件 · 流式计算大文件哈希",
+              "or click to choose a file · streams large files",
+            )}
+            onPick={() => void pickHashFile(id)}
+          />
+        </If>
         <If when={source() === "file" && (hashBusySig() || hashProgressSig() !== null)}>
           <View
             class="w-full flex-row items-center gap-3 px-2 py-1.5 rounded-[6px] border border-border bg-background"
@@ -809,6 +883,13 @@ export function HashView(props: { entry: api.CatalogEntry }) {
 
 const certAsn1Open = signal(false);
 
+interface CertExtension {
+  name: string;
+  oid: string;
+  critical: boolean;
+  summary: string;
+}
+
 function StructuredKeyView(props: {
   entry: api.CatalogEntry;
   toolId: "certificate_decoder" | "public_key_decoder";
@@ -819,11 +900,13 @@ function StructuredKeyView(props: {
   const session = () => sessionOf(id);
   const extra = () => (session().extra as Record<string, unknown> | null) ?? {};
   const rows = () => (extra().rows as Row[] | undefined) ?? [];
+  const extensions = () => (extra().extensions as CertExtension[] | undefined) ?? [];
   const validity = () => String(extra().validity ?? "unknown");
   const days = () => {
     const value = extra().daysRemaining;
     return typeof value === "number" ? value : null;
   };
+  const selfSigned = () => extra().selfSigned === true;
   const isCert = id === "certificate_decoder";
   let autoTimer: ReturnType<typeof setTimeout> | null = null;
   const updateInput = (value: string) => {
@@ -880,7 +963,7 @@ function StructuredKeyView(props: {
                     : "text-warning"
               }`}
             >
-              {`${validityLabel()}${days() !== null ? ` · ${days()} ${pick("天", "days")}` : ""}`}
+              {`${validityLabel()}${selfSigned() ? ` · ${pick("自签名", "self-signed")}` : ""}${days() !== null ? ` · ${days()} ${pick("天", "days")}` : ""}`}
             </Text>
           </View>
         </If>
@@ -935,7 +1018,7 @@ function StructuredKeyView(props: {
               {`${rows().length} ${pick("项", "fields")}`}
             </Text>
           </PanelHeader>
-          <Scroll class="flex-1 min-h-0 w-full">
+          <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
             <View class="w-full p-2">
               <If
                 when={rows().length > 0}
@@ -948,6 +1031,59 @@ function StructuredKeyView(props: {
                 }
               >
                 <RowsList rows={rows()} testID={`${isCert ? "cert" : "pubkey"}-rows`} />
+                <If when={isCert && extensions().length > 0}>
+                  <View
+                    class="w-full flex-col gap-1 mt-2 pt-2 border-t border-border"
+                    testID="cert-extensions"
+                  >
+                    <View class="w-full flex-row items-center gap-2 px-2">
+                      <Text class="text-[12px] font-medium text-foreground">
+                        {pick("扩展", "Extensions")}
+                      </Text>
+                      <Text class="text-[11px] font-mono text-muted-foreground">
+                        {`${extensions().length}`}
+                      </Text>
+                    </View>
+                    <Each of={extensions()} key={(ext, index) => `${ext.oid}-${index}`}>
+                      {(ext) => (
+                        <View
+                          class="w-full flex-row items-start gap-2 px-2 py-1 rounded-[6px] hover:bg-accent"
+                          testID="cert-extension"
+                        >
+                          <View class="flex-1 min-w-0 flex-row flex-wrap items-center gap-1">
+                            <Text class="text-[12px] font-medium text-foreground">
+                              {ext().name || ext().oid}
+                            </Text>
+                            <If when={ext().critical}>
+                              <Text
+                                class="text-[11px] text-destructive"
+                                testID="cert-ext-critical"
+                              >
+                                {pick("(关键)", "(critical)")}
+                              </Text>
+                            </If>
+                            <Text class="text-[11px] font-mono text-muted-foreground">
+                              {ext().oid}
+                            </Text>
+                            <If when={ext().summary !== ""}>
+                              <Text class="text-[11px] text-muted-foreground">
+                                {` — ${ext().summary}`}
+                              </Text>
+                            </If>
+                          </View>
+                          <Btn
+                            variant="action"
+                            onPress={() => void copyText(ext().summary || ext().oid)}
+                            class="h-[22px] px-1"
+                            accessibilityLabel={t("复制")}
+                          >
+                            <Icon name="copy" size={12} />
+                          </Btn>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </If>
                 <If when={String(extra().asn1 ?? "") !== ""}>
                   <View
                     class="w-full flex-col gap-1 mt-2 pt-2 border-t border-border"

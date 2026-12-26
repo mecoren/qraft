@@ -24,9 +24,10 @@ import {
   setInput,
   setParam,
   toolSpec,
+  runWithParams,
   type ToolSession,
 } from "../tool-session";
-import { Btn, Icon, SmallField, Toggle } from "../ui";
+import { Btn, Icon, SmallField, Tip, Toggle } from "../ui";
 import { PanelHeader, ToolHeader } from "../workspace-chrome";
 
 /** 输入是否指向图片（路径扩展名或 data URI）——二维码输入图片时自动切到读取模式。 */
@@ -38,7 +39,10 @@ function looksLikeImageInput(value: string): boolean {
 }
 
 /** 剪贴板图片 → 写入数据目录并把路径作为当前工具输入（对齐 Tauri 图片工具读剪贴板）。 */
-async function pasteClipboardImage(toolId: string): Promise<void> {
+async function pasteClipboardImage(
+  toolId: string,
+  params: Record<string, string> = {},
+): Promise<void> {
   try {
     const bytes = await readClipboardImageBytes();
     if (!bytes) {
@@ -48,7 +52,11 @@ async function pasteClipboardImage(toolId: string): Promise<void> {
     const dir = shell().paths.configDir.replace(/[\\/]+$/, "");
     const path = `${dir}/clipboard-image-${Date.now()}.png`;
     await api.request("files.save_base64", { path, data: bytesToBase64(bytes) });
-    await loadInputFile(toolId, path);
+    if (Object.keys(params).length > 0) {
+      runWithParams(toolId, path, params);
+    } else {
+      await loadInputFile(toolId, path);
+    }
     toast("success", pick("已粘贴剪贴板图片", "Pasted clipboard image"));
   } catch (error) {
     toastError(error);
@@ -153,6 +161,43 @@ function useHandoffTool(toolId: string): void {
 
 /* ------------------------------- 二维码 ------------------------------- */
 
+const qrDragOver = signal(false);
+
+/** 按指定格式导出二维码（不改变当前预览格式）：PNG 写原始字节，SVG 写文本。 */
+async function exportQrCode(id: string, kind: "png" | "svg"): Promise<void> {
+  const session = sessionOf(id);
+  if (session.input.trim() === "") {
+    toast("info", pick("请输入要编码的内容", "Enter content to encode"));
+    return;
+  }
+  try {
+    const result = await api.request<api.ToolRunResult>("tools.run", {
+      id,
+      input: session.input,
+      params: { ...session.params, action: "generate", format: kind },
+    });
+    if (!result.ok) {
+      toastError(result.error ?? pick("二维码生成失败", "QR generation failed"));
+      return;
+    }
+    const path = await api.request<string | null>("files.pick_save", {
+      title: pick("导出二维码", "Export QR code"),
+      defaultName: kind === "png" ? "qrcode.png" : "qrcode.svg",
+      filterName: kind.toUpperCase(),
+      extensions: [kind],
+    });
+    if (!path) return;
+    if (kind === "png") {
+      await api.request("files.save_base64", { path, data: result.output.trim() });
+    } else {
+      await api.request("tools.save", { id, output: result.output, path });
+    }
+    toast("success", pick("已导出二维码", "QR code exported"));
+  } catch (error) {
+    toastError(error);
+  }
+}
+
 export function QrCodeView(props: { entry: api.CatalogEntry }) {
   const id = "qrcode_tool";
   useHandoffTool(id);
@@ -168,7 +213,19 @@ export function QrCodeView(props: { entry: api.CatalogEntry }) {
   };
   const run = () => void runTool(id);
   return (
-    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+    <View
+      class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden"
+      onFileDrop={({ uris }) => {
+        const path = (uris ?? [])
+          .map((uri) => api.decodeDropUri(uri))
+          .find((item) => item !== "");
+        if (!path) return;
+        qrDragOver.set(false);
+        runWithParams(id, path, { action: "read" });
+      }}
+      onFileDragEnter={() => qrDragOver.set(true)}
+      onFileDragLeave={() => qrDragOver.set(false)}
+    >
       <ToolHeader entry={props.entry} />
       <View class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border">
         <View class="w-full flex-row flex-wrap items-center gap-x-3 gap-y-2">
@@ -218,7 +275,7 @@ export function QrCodeView(props: { entry: api.CatalogEntry }) {
           <PanelHeader title={action() === "generate" ? pick("二维码内容", "QR content") : pick("图片路径 / Base64", "Image path / Base64")}>
             <Btn
               variant="action"
-              onPress={() => void pasteClipboardImage(id)}
+              onPress={() => void pasteClipboardImage(id, { action: "read" })}
               class="h-[22px] px-1.5"
               testID="qr-paste"
             >
@@ -265,6 +322,32 @@ export function QrCodeView(props: { entry: api.CatalogEntry }) {
         </ResizablePanel>
         <ResizablePanel class="min-w-0 min-h-0 flex-col">
           <PanelHeader title={action() === "generate" ? pick("二维码预览", "QR preview") : pick("解码结果", "Decoded text")}>
+            <If when={action() === "generate"}>
+              <Btn
+                variant="action"
+                onPress={() => void exportQrCode(id, "png")}
+                disabled={session().input.trim() === ""}
+                class="h-[22px] px-1.5 shrink-0"
+                testID="qr-export-png"
+                accessibilityLabel={pick("导出 PNG", "Export PNG")}
+                tooltip={<Tip text={pick("导出 PNG", "Export PNG")} />}
+              >
+                <Icon name="download" size={12} />
+                <Text class="text-[12px] text-muted-foreground">PNG</Text>
+              </Btn>
+              <Btn
+                variant="action"
+                onPress={() => void exportQrCode(id, "svg")}
+                disabled={session().input.trim() === ""}
+                class="h-[22px] px-1.5 shrink-0"
+                testID="qr-export-svg"
+                accessibilityLabel={pick("导出 SVG", "Export SVG")}
+                tooltip={<Tip text={pick("导出 SVG", "Export SVG")} />}
+              >
+                <Icon name="download" size={12} />
+                <Text class="text-[12px] text-muted-foreground">SVG</Text>
+              </Btn>
+            </If>
             <SendToMenu id={id} text={() => session().output} />
             <Btn
               variant="action"
@@ -572,7 +655,7 @@ function ImageMetaView(props: { entry: api.CatalogEntry; session: () => ToolSess
           </Text>
         </Btn>
       </PanelHeader>
-      <Scroll class="flex-1 min-h-0 w-full">
+      <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
         <View class="w-full flex-col gap-3 p-2" testID="img-meta-rows">
           <MetaRows rows={baseRows()} testID="img-meta-base" />
           <If when={exif().length > 0}>
@@ -894,7 +977,7 @@ function ImageWorkbench(props: {
                   <Icon name="x" size={11} />
                 </Btn>
               </View>
-              <Scroll class="flex-1 min-h-0 w-full">
+              <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
                 <View class="w-full flex-col gap-1 px-2 pb-2">
                   <Each of={batchRows()} key={(row, index) => `${index}-${row.path}`}>
                     {(row) => (
@@ -1124,7 +1207,7 @@ function ColorBlindnessOutput(props: { sim: () => ToolSession; testID: string })
           {`${tiles().length}`}
         </Text>
       </PanelHeader>
-      <Scroll class="flex-1 min-h-0 w-full" testID="blind-grid">
+      <Scroll class="flex-1 min-h-0 w-full" testID="blind-grid" wheelMomentum>
         <View
           class={`w-full min-h-full flex-row flex-wrap ${
             tiles().length > 0 ? "items-start" : "items-center"

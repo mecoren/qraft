@@ -307,7 +307,7 @@ function ConfigArea(props: { id: string; options: OptionSpec[] }) {
       testID="tool-config"
       class="shrink-0 w-full max-h-[240px] border-b border-border overflow-hidden"
     >
-      <Scroll class="w-full">
+      <Scroll class="w-full" wheelMomentum>
         <View class="w-full flex-col gap-2 px-3 py-2">
           <Each of={visibleOptions()} key={(option) => option.key}>
             {(option) => (
@@ -661,7 +661,7 @@ function rowLabel(row: ExtraRow): string {
 function ExtraRows(props: { rows: ExtraRow[] }) {
   return (
     <View class="flex-1 min-h-0 w-full p-1.5">
-      <Scroll class="w-full h-full">
+      <Scroll class="w-full h-full" wheelMomentum>
         <View class="w-full flex-col gap-1 p-1">
           <Each of={props.rows} key={(row) => `${row.key ?? row.label ?? ""}-${row.value ?? ""}`}>
             {(row) => (
@@ -694,7 +694,7 @@ function ExtraRows(props: { rows: ExtraRow[] }) {
 function ExtraTable(props: { columns: string[]; rows: string[][] }) {
   return (
     <View class="flex-1 min-h-0 w-full p-1.5">
-      <Scroll class="w-full h-full">
+      <Scroll class="w-full h-full" wheelMomentum>
         <View class="w-full flex-col">
           <View class="w-full flex-row border-b border-border bg-muted">
             <Each of={props.columns} key={(column) => column}>

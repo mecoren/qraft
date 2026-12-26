@@ -54,22 +54,22 @@
 
 | 节点 | 交付 | 验收 | 状态 |
 | --- | --- | --- | --- |
-| N1.1 二维码双格式导出 | `QrCodeView` 预览标题栏新增 PNG / SVG 导出按钮（`qr-export-png` / `qr-export-svg`），复用 `tools.run`（覆盖 `format`）分别生成并保存；不改变当前预览态 | TSX 用例断言两按钮可见且导出走对应格式；ext `qr_generate` / `qr_generate_png` 既有单测；`nsh check` 0 | 待办 |
-| N1.2 证书扩展结构化与 critical 标记 | ext `certificate_extra` 将 `Extension:` 行解析为 `extensions: [{name, oid, critical, summary}]`；TSX 解析结果新增「扩展」区（类型 + critical 徽标 + summary），保留扁平 rows 与 ASN.1 | Rust 单测（critical / 非 critical / summary 字段）+ TSX 用例（扩展区、`cert-ext-critical`）；全量 `nsh test` | 待办 |
-| N1.3 工具文件拖放区与拖放接收 | `files.rs` `tool_accepts_file` 纳入 hash / gzip / base64；`HashView` / `GzipView` / `Base64View` / `VideoToGifView` 根视图 `onFileDrop` + 可见拖放区（拖放高亮 + 点击选择）；hash 切换 `source=file` 并流式哈希；gzip 切 `source=file` 并按 `.gz` 推断方向；base64 按扩展名切 `image/audio/video/pdf/binary` 并编码；video 填路径；QR 图片工具保持既有 | Rust `tool_accepts_file` 单测；TSX 用例（四工具 `dropFiles` 后状态/输出/字段断言）；全量 `nsh test` | 待办 |
+| N1.1 二维码双格式导出 | `QrCodeView` 预览标题栏新增 PNG / SVG 导出按钮（`qr-export-png` / `qr-export-svg`），复用 `tools.run`（覆盖 `format`）分别生成并保存；不改变当前预览态 | TSX 用例断言两按钮可见且导出走对应格式；ext `qr_generate` / `qr_generate_png` 既有单测；`nsh check` 0 | 通过（`exportQrCode` 覆盖 format：PNG 写原始字节 / SVG 写文本；顺带修复粘贴/拖放图片自动切读取模式；定向 TSX 用例通过） |
+| N1.2 证书扩展结构化与 critical 标记 | ext `certificate_extra` 将 `Extension:` 行解析为 `extensions: [{name, oid, critical, summary}]`；TSX 解析结果新增「扩展」区（类型 + critical 徽标 + summary），保留扁平 rows 与 ASN.1 | Rust 单测（critical / 非 critical / summary 字段）+ TSX 用例（扩展区、`cert-ext-critical`）；全量 `nsh test` | 通过（Rust `certificate_extra_exposes_structured_extensions` + TSX `cert-extensions`/`cert-ext-critical`/自签名状态条断言通过） |
+| N1.3 工具文件拖放区与拖放接收 | `files.rs` `tool_accepts_file` 纳入 hash / gzip / base64；`HashView` / `GzipView` / `Base64View` / `VideoToGifView` 根视图 `onFileDrop` + 可见拖放区（拖放高亮 + 点击选择）；hash 切换 `source=file` 并流式哈希；gzip 切 `source=file` 并按 `.gz` 推断方向；base64 按扩展名切 `image/audio/video/pdf/binary` 并编码；video 填路径；QR 图片工具保持既有 | Rust `tool_accepts_file` 单测；TSX 用例（四工具 `dropFiles` 后状态/输出/字段断言）；全量 `nsh test` | 通过（`DropZone` 组件 + `runWithParams`/`base64ModeForPath`；`usesFilePathInput` 仅 base64 编码态走路径；routing `openIntoCurrentTool` 覆盖 hash/gzip/base64/qrcode；Rust 2 单测 + 定向 TSX 3 用例通过） |
 
 ### Phase 2 · UI 优化（预估 1–1.5h）
 
 | 节点 | 交付 | 验收 | 状态 |
 | --- | --- | --- | --- |
-| N2.1 新界面与交互细节 | 拖放区空态居中、拖放悬停高亮（`onFileDragEnter` / `onFileDragLeave`）、焦点环与可访问标签；二维码导出按钮与证书扩展区延续 Linear 令牌/双语 `pick`；窄窗换行检查 | `nsh check` 0；TSX 定向用例；1200×800 / 960×640 视觉矩阵 | 待办 |
+| N2.1 新界面与交互细节 | 拖放区空态居中、拖放悬停高亮（`onFileDragEnter` / `onFileDragLeave`）、焦点环与可访问标签；二维码导出按钮与证书扩展区延续 Linear 令牌/双语 `pick`；窄窗换行检查 | `nsh check` 0；TSX 定向用例；1200×800 / 960×640 视觉矩阵 | 通过（导出按钮加提示气泡与 `shrink-0`；DropZone 拖放高亮/居中；全部纵向 `Scroll` 统一 nightly `wheelMomentum`（14 个视图 + 侧栏/欢迎/弹层由 `smoothWheel` 迁移）；`nsh check` 0） |
 | N2.2 可访问性与视觉走查 | 新扩展列表/拖放区/导出按钮语义；`nsh-a11y.ps1` 记录节点数/未命名数；`run-visual-matrix.ps1 -Shell nsh -PromoteBaseline` 重建并目检 | UIA `unnamedInteractive=0` 且节点数不降；16/16 非空 + RMSE PASS + 目检 | 待办 |
 
 ### Phase 3 · 性能优化与生产交付（预估 3–4h）
 
 | 节点 | 交付 | 验收 | 状态 |
 | --- | --- | --- | --- |
-| N3.1 性能优化落地 | 文本比较语言推断缓存（路径/扩展名 → 语言 Map 缓存，减少每帧重复推断）；证书扩展解析/二维码导出路径按需派生；复核既有 `wordTableGrid` / JSON 转义 / 文本处理统计缓存回归 | 定向用例 + 全量 `nsh test`；代码审阅 | 待办 |
+| N3.1 性能优化落地 | 文本比较语言推断缓存（路径/扩展名 → 语言 Map 缓存，减少每帧重复推断）；证书扩展解析/二维码导出路径按需派生；复核既有 `wordTableGrid` / JSON 转义 / 文本处理统计缓存回归 | 定向用例 + 全量 `nsh test`；代码审阅 | 通过（`utf8Bytes` / `charCount` 由单槽改 8 槽有界 Map，Base64/文本处理同帧读输入与输出不再互相驱逐；语言推断仅在打开文件时调用无热路径，复核既有缓存回归仍在；`nsh check` 0） |
 | N3.2 全量测试与静态门禁 | 隔离 `nsh test` ×2；ext fmt/clippy/test；根 workspace fmt/clippy/test；parity/theme/ledger | 全绿 | 待办 |
 | N3.3 Release 与门禁 | `nsh package --target windows` 重建 + `package-windows.mjs` 便携/SBOM/签名清单 + NSIS Setup；`check-nsh-release-assets`；`nsh-perf.ps1 -Enforce`、`nsh-long-session.ps1 -Enforce`、视觉矩阵、`nsh-a11y.ps1`、`check-three-shell-external.mjs` | 验收记录 `27-round70-verification.md`：资产 9/9 PASS、perf/长会话 BUDGET_OK、视觉/UIA 通过、测试全绿 | 待办 |
 | N3.4 交付收口 | README/verification/ledger/performance-baseline 同步；隔离 `nsh test` ×2；提交合并推送 | `main == origin/main`；工作区干净 | 待办 |

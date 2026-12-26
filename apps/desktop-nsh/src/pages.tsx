@@ -18,7 +18,7 @@ import { Btn, EmptyState, Icon } from "./ui";
 export function ExtensionsPage() {
   return (
     <View class="flex-1 min-h-0 w-full items-center" testID="extensions-page">
-      <Scroll class="flex-1 min-h-0">
+      <Scroll class="flex-1 min-h-0" wheelMomentum>
         <View class="w-full max-w-3xl flex-col gap-4 p-4">
           <View class="flex-row items-center gap-3">
             <View class="size-10 items-center justify-center rounded-[14px] border border-border bg-card">
