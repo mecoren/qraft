@@ -80,3 +80,5 @@ cargo test --release -p qraft-editor --test perf_probe -- --ignored --nocapture
 - 不引入新工具 id、不改已发布配置/历史；`WorkspaceViewState` 迁移保留旧格式读取测试。
 - 富装饰内联内容与 minimap 字形会影响列宽、命中测试与选区映射，必须同时补几何测试与性能对比。
 - 后台 tokenize/分析任务必须按文档版本丢弃过期结果，并在切 Tab、关 Tab、隐藏工具时取消。
+
+> 执行结果、真实性能对比与未完成边界见 `88-round69-verification.md`。
