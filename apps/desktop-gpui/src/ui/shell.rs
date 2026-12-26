@@ -6701,6 +6701,161 @@ mod tests {
     }
 
     #[gpui::test]
+    fn editor_background_analysis_debounces_for_large_documents(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let broken = format!("fn broken( {{\n{}", "    let value = 1;\n".repeat(5000));
+        assert!(broken.len() > 64 * 1024, "样例须超过异步分析阈值");
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.editor_new_tab(window, cx);
+                view.editor_test_set_language("rust");
+                view.editor_test_set_text_cursor(&broken, 0, window, cx);
+            });
+        });
+
+        let tool = cx.update(|cx| {
+            shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone()
+        });
+        let _ = cx.update_window(any, |_, _window, cx| {
+            tool.update(cx, |view, cx| view.editor_test_insert_text(" ", cx));
+        });
+        cx.run_until_parked();
+        let (dirty, text_len) = cx.update(|cx| {
+            let view = tool.read(cx);
+            (
+                view.editor_test_analysis_dirty(),
+                view.editor_test_text(cx).len(),
+            )
+        });
+        assert!(
+            dirty,
+            "输入后分析缓存应等待去抖回写（当前长度 {text_len}，原始 {}）",
+            broken.len()
+        );
+
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        cx.run_until_parked();
+        assert!(
+            cx.update(|cx| tool.read(cx).editor_test_analysis_dirty()),
+            "未到 120ms 去抖窗口不应回写分析结果"
+        );
+
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(30));
+        for _ in 0..4 {
+            cx.run_until_parked();
+        }
+        let (dirty, diagnostics) = cx.update(|cx| {
+            let view = tool.read(cx);
+            (
+                view.editor_test_analysis_dirty(),
+                view.editor_test_diagnostics(cx),
+            )
+        });
+        assert!(!dirty, "到点且后台任务完成后分析缓存应清脏");
+        assert!(diagnostics > 0, "语法错误文档应回写诊断");
+    }
+
+    #[gpui::test]
+    fn editor_background_analysis_drops_superseded_and_closed_tabs(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let broken = format!("fn broken( {{\n{}", "    let value = 1;\n".repeat(5000));
+        let valid = "fn value() -> usize { 1 }\n".repeat(5000);
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.editor_new_tab(window, cx);
+                view.editor_test_set_language("rust");
+                view.editor_test_set_text_cursor(&broken, 0, window, cx);
+            });
+        });
+        let tool = cx.update(|cx| {
+            shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone()
+        });
+        let _ = cx.update_window(any, |_, window, cx| {
+            tool.update(cx, |view, cx| {
+                // 第一次输入调度 broken 文档的后台分析。
+                view.editor_test_insert_text(" ", cx);
+                // 去抖窗口内改写为合法文档并再次输入：旧任务应被替换，最终只回写新版本。
+                view.editor_test_set_text_cursor(&valid, 0, window, cx);
+                view.editor_test_insert_text(" ", cx);
+            });
+        });
+        assert!(
+            cx.update(|cx| tool.read(cx).editor_test_analysis_dirty()),
+            "最新输入应重新进入去抖等待"
+        );
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(150));
+        for _ in 0..4 {
+            cx.run_until_parked();
+        }
+        let (dirty, diagnostics) = cx.update(|cx| {
+            let view = tool.read(cx);
+            (
+                view.editor_test_analysis_dirty(),
+                view.editor_test_diagnostics(cx),
+            )
+        });
+        assert!(!dirty, "最新版本的后台分析应完成");
+        assert_eq!(diagnostics, 0, "被替换的 broken 文档结果不得回写");
+
+        // 关闭 Tab 后未完成的去抖任务应丢弃结果且不 panic。
+        let _ = cx.update_window(any, |_, window, cx| {
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.editor_new_tab(window, cx);
+                view.editor_test_set_language("rust");
+                view.editor_test_set_text_cursor(&broken, 0, window, cx);
+                view.editor_test_insert_text(" ", cx);
+                view.editor_test_force_close_active(cx);
+                assert_eq!(view.editor_test_state(cx).1, 1, "仅关闭刚打开的大文档 Tab");
+            });
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(150));
+        for _ in 0..4 {
+            cx.run_until_parked();
+        }
+        let tabs = cx.update(|cx| tool.read(cx).editor_test_state(cx).1);
+        assert_eq!(tabs, 1, "关闭的 Tab 不应被后台任务重新创建");
+    }
+
+    #[gpui::test]
     fn editor_display_toggles_render_minimap_sticky_and_bracket_colors(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let workspace = dir.path().join("editor-workspace.json");

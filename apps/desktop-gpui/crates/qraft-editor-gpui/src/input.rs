@@ -833,7 +833,7 @@ fn dragged_selection_at(state: &CodeEditorState, position: ModelPosition) -> Opt
     Some(first)
 }
 
-/// Ctrl/Cmd+单击链接时打开 URL；返回是否已消费该点击。
+/// Ctrl/Cmd+单击链接时打开目标（http(s) 或 `mailto:`）；返回是否已消费该点击。
 pub(crate) fn open_link_at(
     state: &CodeEditorState,
     position: ModelPosition,
@@ -847,7 +847,10 @@ pub(crate) fn open_link_at(
     let Some(link) = state.link_at(position.line, position.column) else {
         return false;
     };
-    state.open_link(&link.url);
+    let Some(target) = link.open_target() else {
+        return false;
+    };
+    state.open_link(&target);
     true
 }
 

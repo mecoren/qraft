@@ -80,10 +80,7 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
             this.key_context(crate::state::actions::SHORTCUT_CAPTURE_CONTEXT)
         })
         .on_action(cx.listener(
-            |this: &mut QraftShell,
-             _: &crate::state::actions::CaptureShortcutTab,
-             window,
-             cx| {
+            |this: &mut QraftShell, _: &crate::state::actions::CaptureShortcutTab, window, cx| {
                 if let Some(field) = this.capturing_shortcut() {
                     this.set_shortcut(field, "Tab".to_string(), window, cx);
                 }
@@ -133,8 +130,7 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                     && !event.keystroke.modifiers.platform
                 {
                     this.set_shortcut(field, String::new(), window, cx);
-                } else if let Some(combo) =
-                    crate::ui::shell::combo_from_keystroke(&event.keystroke)
+                } else if let Some(combo) = crate::ui::shell::combo_from_keystroke(&event.keystroke)
                 {
                     this.set_shortcut(field, combo, window, cx);
                 }

@@ -1,8 +1,9 @@
-//! 纯文本行内 URL 检测（移植自 rscode `link_computer.rs`，对应 VS Code
+//! 纯文本行内链接检测（移植自 rscode `link_computer.rs`，对应 VS Code
 //! `editor/common/languages/linkComputer.ts`，MIT）。
 //!
 //! 列号与 rscode 一致：1 基、按 char 计数，`end_column` 为排他端。只做状态机扫描，
-//! 不发起任何网络请求；是否打开链接由宿主决定。
+//! 不发起任何网络请求；是否打开链接由宿主决定。除 rscode 的 http/https/file 外，
+//! 额外识别裸邮箱与 `mailto:`（由宿主白名单二次校验）。
 
 #![allow(clippy::match_same_arms, clippy::similar_names)]
 
@@ -16,11 +17,23 @@ pub struct Link {
 }
 
 impl Link {
-    /// 宿主打开前的最小协议白名单：仅 http / https。
+    /// 宿主打开前的最小协议白名单：http / https 与合法邮箱（裸邮箱或 `mailto:`）。
     #[must_use]
     pub fn is_openable(&self) -> bool {
+        self.open_target().is_some()
+    }
+
+    /// 交由系统 shell 打开的目标：http(s) 原样返回，邮箱规范化为 `mailto:`。
+    #[must_use]
+    pub fn open_target(&self) -> Option<String> {
         let lower = self.url.to_ascii_lowercase();
-        lower.starts_with("http://") || lower.starts_with("https://")
+        if lower.starts_with("http://") || lower.starts_with("https://") {
+            return Some(self.url.clone());
+        }
+        if let Some(address) = mailto_address(&self.url) {
+            return Some(format!("mailto:{address}"));
+        }
+        is_valid_email(&self.url).then(|| format!("mailto:{}", self.url))
     }
 
     /// 0 基的 char 列范围，供编辑器选区/下划线匹配使用。
@@ -28,6 +41,68 @@ impl Link {
     pub fn char_range(&self) -> std::ops::Range<usize> {
         self.start_column.saturating_sub(1)..self.end_column.saturating_sub(1)
     }
+}
+
+/// 解析 `mailto:` 后的邮箱地址；前缀大小写不敏感，其余部分必须通过邮箱校验。
+#[must_use]
+pub fn mailto_address(url: &str) -> Option<&str> {
+    let prefix = url.get(..7)?;
+    if !prefix.eq_ignore_ascii_case("mailto:") {
+        return None;
+    }
+    let address = &url[7..];
+    is_valid_email(address).then_some(address)
+}
+
+/// 是否为合法的 `mailto:` 目标（宿主外部链接白名单使用）。
+#[must_use]
+pub fn is_valid_mailto(url: &str) -> bool {
+    mailto_address(url).is_some()
+}
+
+/// 轻量邮箱校验：ASCII 本地部分 + 点分域名，要求字母 TLD（≥2 字符）。
+#[must_use]
+pub fn is_valid_email(email: &str) -> bool {
+    if email.is_empty()
+        || email.len() > 254
+        || email
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return false;
+    }
+    let Some((local, domain)) = email.rsplit_once('@') else {
+        return false;
+    };
+    if local.is_empty()
+        || local.len() > 64
+        || local.starts_with('.')
+        || local.ends_with('.')
+        || local.contains("..")
+        || !local
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '%' | '+' | '-'))
+    {
+        return false;
+    }
+    if domain.is_empty() || domain.len() > 253 || !domain.contains('.') {
+        return false;
+    }
+    if !domain.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+    }) {
+        return false;
+    }
+    let Some(tld) = domain.rsplit('.').next() else {
+        return false;
+    };
+    tld.len() >= 2 && tld.chars().all(|ch| ch.is_ascii_alphabetic())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,9 +197,19 @@ fn create_link(
     }
 }
 
-/// 扫描单行文本，返回其中所有 http / https / file 链接（1 基列号）。
+/// 扫描单行文本，返回其中所有 http / https / file / 邮箱 / `mailto:` 链接（1 基列号）。
 #[must_use]
 pub fn compute_links_in_line(line: &str, line_number: usize) -> Vec<Link> {
+    let mut links = compute_url_links_in_line(line, line_number);
+    if line.contains('@') {
+        let chars: Vec<char> = line.chars().collect();
+        links.extend(compute_email_links_in_line(&chars, line_number, &links));
+    }
+    links
+}
+
+/// 扫描 http / https / file URL（rscode 状态机原样移植）。
+fn compute_url_links_in_line(line: &str, line_number: usize) -> Vec<Link> {
     let mut result = Vec::new();
     if !line.contains("://") {
         return result;
@@ -223,6 +308,121 @@ pub fn compute_links_in_line(line: &str, line_number: usize) -> Vec<Link> {
     result
 }
 
+fn is_email_local_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '%' | '+' | '-')
+}
+
+/// 邮箱起始字符前的边界：避免从路径/URL/更长单词中间截出邮箱。
+fn is_forbidden_email_prefix(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '%' | '+' | '-' | '@' | '/' | ':' | '\\')
+}
+
+fn starts_with_mailto(chars: &[char], start: usize) -> bool {
+    const PREFIX: [char; 7] = ['m', 'a', 'i', 'l', 't', 'o', ':'];
+    chars.get(start..start + PREFIX.len()).is_some_and(|slice| {
+        slice
+            .iter()
+            .zip(PREFIX)
+            .all(|(actual, expected)| actual.eq_ignore_ascii_case(&expected))
+    })
+}
+
+/// 从 `start` 解析一个裸邮箱，返回排他字符下标；去掉域名尾部的句末点号。
+fn email_end_at(chars: &[char], start: usize) -> Option<usize> {
+    let len = chars.len();
+    if start >= len || !is_email_local_char(chars[start]) {
+        return None;
+    }
+    let mut index = start;
+    while index < len && is_email_local_char(chars[index]) {
+        index += 1;
+    }
+    if index >= len || chars[index] != '@' {
+        return None;
+    }
+    index += 1;
+    let domain_start = index;
+    while index < len && (chars[index].is_ascii_alphanumeric() || matches!(chars[index], '-' | '.'))
+    {
+        index += 1;
+    }
+    let mut end = index;
+    while end > domain_start && chars[end - 1] == '.' {
+        end -= 1;
+    }
+    if end == domain_start {
+        return None;
+    }
+    let email: String = chars[start..end].iter().collect();
+    if !is_valid_email(&email) {
+        return None;
+    }
+    if chars
+        .get(end)
+        .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '@' | '-'))
+    {
+        return None;
+    }
+    Some(end)
+}
+
+fn overlaps_link(links: &[Link], start: usize, end: usize) -> bool {
+    links.iter().any(|link| {
+        let link_start = link.start_column.saturating_sub(1);
+        let link_end = link.end_column.saturating_sub(1);
+        start < link_end && end > link_start
+    })
+}
+
+/// 扫描裸邮箱与 `mailto:`；与已识别的 URL 区间重叠时跳过。
+fn compute_email_links_in_line(chars: &[char], line_number: usize, existing: &[Link]) -> Vec<Link> {
+    let mut links = Vec::new();
+    let len = chars.len();
+    let mut index = 0;
+    while index < len {
+        let mailto = chars[index].eq_ignore_ascii_case(&'m')
+            && starts_with_mailto(chars, index)
+            && !(index > 0 && is_forbidden_email_prefix(chars[index - 1]));
+        if mailto && let Some(end) = email_end_at(chars, index + 7) {
+            if !overlaps_link(existing, index, end) && !overlaps_link(&links, index, end) {
+                links.push(Link {
+                    line_number,
+                    start_column: index + 1,
+                    end_column: end + 1,
+                    url: chars[index..end].iter().collect(),
+                });
+            }
+            index = end;
+            continue;
+        }
+        if chars[index] == '@' {
+            let mut start = index;
+            while start > 0 && is_email_local_char(chars[start - 1]) {
+                start -= 1;
+            }
+            if start < index
+                && !(start > 0 && is_forbidden_email_prefix(chars[start - 1]))
+                && let Some(end) = email_end_at(chars, start)
+                && end > index
+                && !overlaps_link(existing, start, end)
+                && !overlaps_link(&links, start, end)
+            {
+                links.push(Link {
+                    line_number,
+                    start_column: start + 1,
+                    end_column: end + 1,
+                    url: chars[start..end].iter().collect(),
+                });
+                index = end;
+                continue;
+            }
+        }
+        index += 1;
+    }
+    links.sort_by_key(|link| link.start_column);
+    links
+}
+
 /// 扫描多行文本（行号 1 基）。
 #[must_use]
 pub fn compute_links(lines: &[&str]) -> Vec<Link> {
@@ -315,6 +515,76 @@ mod tests {
                 ..link
             }
             .is_openable()
+        );
+    }
+
+    #[test]
+    fn detects_bare_and_mailto_emails_and_strips_punctuation() {
+        let links = link_at("contact ada@example.com, or mailto:Dev@example.org.");
+        assert_eq!(
+            links
+                .iter()
+                .map(|link| link.url.as_str())
+                .collect::<Vec<_>>(),
+            vec!["ada@example.com", "mailto:Dev@example.org"]
+        );
+        assert_eq!(links[0].char_range(), 8..23);
+        assert_eq!(links[1].char_range(), 28..50);
+        assert_eq!(
+            links[0].open_target().as_deref(),
+            Some("mailto:ada@example.com")
+        );
+        assert_eq!(
+            links[1].open_target().as_deref(),
+            Some("mailto:Dev@example.org")
+        );
+        assert!(links.iter().all(Link::is_openable));
+        assert_eq!(link_at("(dev+tag@sub.example.co.uk).").len(), 1);
+        assert_eq!(
+            link_at("(dev+tag@sub.example.co.uk).")[0].url,
+            "dev+tag@sub.example.co.uk"
+        );
+    }
+
+    #[test]
+    fn url_embedded_at_sign_does_not_duplicate_email_link() {
+        let links = link_at("https://user@example.com/path and ops@example.com");
+        assert_eq!(
+            links
+                .iter()
+                .map(|link| link.url.as_str())
+                .collect::<Vec<_>>(),
+            vec!["https://user@example.com/path", "ops@example.com"]
+        );
+        assert_eq!(
+            links[0].open_target().as_deref(),
+            Some("https://user@example.com/path")
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_emails_and_unknown_schemes() {
+        for text in [
+            "a@b",
+            "@example.com",
+            "a@@b.com",
+            "user@-bad.com",
+            "user@example..com",
+            "user@example.c",
+            "ssh://user@example.com",
+            "mailto:not-an-email",
+            "file:///tmp/x@y.com",
+        ] {
+            assert!(
+                link_at(text).iter().all(|link| !link.is_openable()),
+                "unexpected openable link in {text:?}"
+            );
+        }
+        assert!(is_valid_mailto("MAILTO:ada@example.com"));
+        assert!(!is_valid_mailto("mailto:ada@example.com?subject=x"));
+        assert_eq!(
+            mailto_address("MailTo:ada@example.com"),
+            Some("ada@example.com")
         );
     }
 }

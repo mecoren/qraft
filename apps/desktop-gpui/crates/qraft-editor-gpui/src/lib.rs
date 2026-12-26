@@ -148,10 +148,27 @@ impl Default for EditorFrame {
     }
 }
 
+/// 补全弹层文案（宿主可按界面语言本地化）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompletionLabels {
+    pub loading: gpui::SharedString,
+    pub empty: gpui::SharedString,
+}
+
+impl Default for CompletionLabels {
+    fn default() -> Self {
+        Self {
+            loading: gpui::SharedString::new_static("Loading suggestions…"),
+            empty: gpui::SharedString::new_static("No suggestions"),
+        }
+    }
+}
+
 /// 补全弹层状态。
 pub(crate) struct CompletionPopup {
     pub(crate) items: Vec<CompletionItem>,
     pub(crate) selected: usize,
+    pub(crate) loading: bool,
 }
 
 /// 折行后的一行视图：模型行 + 该段覆盖的字符列范围。
@@ -505,6 +522,8 @@ pub struct CodeEditorState {
     pub(crate) single_line: bool,
     /// 补全弹层；`None` 表示未展开。
     pub(crate) completion: Option<CompletionPopup>,
+    /// 补全请求代次：过期响应不得覆盖较新的补全请求。
+    completion_request: u64,
     /// hover 浮层与最近一次 hover 请求位置。
     pub(crate) hover: Option<HoverPopup>,
     hover_position: Option<ModelPosition>,
@@ -679,6 +698,7 @@ impl CodeEditorState {
             measured: false,
             single_line: false,
             completion: None,
+            completion_request: 0,
             hover: None,
             hover_position: None,
             hover_task: None,
@@ -1307,6 +1327,7 @@ impl CodeEditorState {
         let model = self.model.clone();
         let language_for_task = language.clone();
         let weak = cx.weak_entity();
+        let my_id = weak.entity_id();
         cx.spawn(async move |_, async_cx| {
             let doc = async_cx
                 .background_spawn(async move {
@@ -1321,6 +1342,10 @@ impl CodeEditorState {
                 if adopted {
                     let views = state.model.views();
                     for view in views {
+                        // 当前视图已在本 update 租约内，重入更新会 panic；只通知其它共享视图。
+                        if view.entity_id() == my_id {
+                            continue;
+                        }
                         let _ = view.update(cx, |_view_state, cx| cx.notify());
                     }
                     cx.notify();
@@ -3433,22 +3458,38 @@ impl CodeEditorState {
             trigger_kind: CompletionTriggerKind::INVOKED,
             trigger_character: None,
         };
+        self.completion_request = self.completion_request.wrapping_add(1);
+        let request = self.completion_request;
+        self.completion = Some(CompletionPopup {
+            items: Vec::new(),
+            selected: 0,
+            loading: true,
+        });
+        cx.notify();
         let task: Task<anyhow::Result<CompletionResponse>> =
             provider.completions(&rope, offset, context, window, cx);
         let weak = cx.weak_entity();
         cx.spawn(async move |_, async_cx| {
             let result = task.await;
             let _ = weak.update(async_cx, |state, cx| {
-                let Ok(response) = result else { return };
+                if state.completion_request != request {
+                    return;
+                }
+                let Ok(response) = result else {
+                    if state.completion.take().is_some() {
+                        cx.notify();
+                    }
+                    return;
+                };
                 let items = match response {
                     CompletionResponse::Array(items) => items,
                     CompletionResponse::List(list) => list.items,
                 };
-                if items.is_empty() {
-                    state.completion = None;
-                } else {
-                    state.completion = Some(CompletionPopup { items, selected: 0 });
-                }
+                state.completion = Some(CompletionPopup {
+                    items,
+                    selected: 0,
+                    loading: false,
+                });
                 cx.notify();
             });
         })
@@ -3459,7 +3500,7 @@ impl CodeEditorState {
         let Some(popup) = self.completion.as_mut() else {
             return false;
         };
-        if popup.items.is_empty() {
+        if popup.loading || popup.items.is_empty() {
             return false;
         }
         let len = popup.items.len() as isize;
@@ -3470,6 +3511,17 @@ impl CodeEditorState {
 
     /// 接受当前补全项：在光标处插入其 `insert_text`（提供器约定为已输入前缀后的后缀）。
     pub(crate) fn accept_completion(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(popup) = self.completion.as_ref() else {
+            return false;
+        };
+        if popup.loading {
+            return false;
+        }
+        if popup.items.is_empty() {
+            self.completion = None;
+            cx.notify();
+            return true;
+        }
         let Some(popup) = self.completion.take() else {
             return false;
         };
@@ -3493,6 +3545,7 @@ impl CodeEditorState {
     }
 
     pub(crate) fn close_completion(&mut self, cx: &mut Context<Self>) {
+        self.completion_request = self.completion_request.wrapping_add(1);
         if self.completion.take().is_some() {
             cx.notify();
         }
@@ -3637,6 +3690,7 @@ pub struct CodeEditor {
     font_size: Option<Pixels>,
     theme: Option<EditorTheme>,
     find_labels: Option<FindLabels>,
+    completion_labels: Option<CompletionLabels>,
 }
 
 impl CodeEditor {
@@ -3649,6 +3703,7 @@ impl CodeEditor {
             font_size: None,
             theme: None,
             find_labels: None,
+            completion_labels: None,
         }
     }
 
@@ -3675,6 +3730,12 @@ impl CodeEditor {
         self.find_labels = Some(labels);
         self
     }
+
+    /// 渲染期覆盖补全浮层加载/空态文案（宿主本地化）。
+    pub fn completion_labels(mut self, labels: CompletionLabels) -> Self {
+        self.completion_labels = Some(labels);
+        self
+    }
 }
 
 impl Styled for CodeEditor {
@@ -3689,17 +3750,18 @@ impl RenderOnce for CodeEditor {
     }
 }
 
+type CodeEditorParts = (
+    Entity<CodeEditorState>,
+    StyleRefinement,
+    bool,
+    Option<Pixels>,
+    Option<EditorTheme>,
+    Option<FindLabels>,
+    Option<CompletionLabels>,
+);
+
 impl CodeEditor {
-    pub(crate) fn into_parts(
-        self,
-    ) -> (
-        Entity<CodeEditorState>,
-        StyleRefinement,
-        bool,
-        Option<Pixels>,
-        Option<EditorTheme>,
-        Option<FindLabels>,
-    ) {
+    pub(crate) fn into_parts(self) -> CodeEditorParts {
         (
             self.state,
             self.style,
@@ -3707,6 +3769,7 @@ impl CodeEditor {
             self.font_size,
             self.theme,
             self.find_labels,
+            self.completion_labels,
         )
     }
 }
@@ -3827,6 +3890,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    use gpui::test::TestWindowExt as _;
     use gpui::{
         AnyWindowHandle, EntityInputHandler as _, ParentElement, Render, Styled, TestAppContext,
         div, px, size,
@@ -5125,9 +5189,187 @@ world",
         assert_eq!(opened.borrow().as_deref(), Some("https://example.com"));
         let _ = cx.update_window(any, |_, window, cx| {
             state.update(cx, |state, cx| {
+                state.set_value("mail ada@example.com", window, cx);
+                assert_eq!(state.links_for_line(0).len(), 1);
+                assert!(input::open_link_at(
+                    state,
+                    ModelPosition::new(0, 8),
+                    true,
+                    false,
+                    1
+                ));
+            });
+        });
+        assert_eq!(opened.borrow().as_deref(), Some("mailto:ada@example.com"));
+        let _ = cx.update_window(any, |_, window, cx| {
+            state.update(cx, |state, cx| {
                 state.set_value("no link", window, cx);
                 assert!(state.links_for_line(0).is_empty());
             });
+        });
+    }
+
+    #[gpui::test]
+    fn background_tokenize_completion_does_not_reenter_current_view(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let source = (0..700)
+            .map(|index| format!("fn value_{index}() -> usize {{ {index} }}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let handle = cx.open_window(size(px(420.), px(240.)), move |window, cx| {
+            let state = cx.new(|cx| {
+                let mut state = CodeEditorState::new(window, cx).line_number(true);
+                state.set_language_name("rust", cx);
+                state.set_value(source, window, cx);
+                state
+            });
+            *slot.borrow_mut() = Some(state.clone());
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let state = state_slot.borrow().clone().expect("state");
+        for _ in 0..8 {
+            cx.run_until_parked();
+        }
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let state = state.read(cx);
+            assert!(state.tokenize_inflight.is_none(), "后台预分词应已完成");
+            assert!(
+                !state.model.line_tokens_shared(0).tokens.is_empty(),
+                "预分词结果应写入共享模型"
+            );
+        });
+    }
+
+    struct DelayedCompletionProvider {
+        items: Vec<CompletionItem>,
+        delay_ms: u64,
+    }
+
+    impl gpui::component::input::CompletionProvider for DelayedCompletionProvider {
+        fn completions(
+            &self,
+            _text: &Rope,
+            _offset: usize,
+            _trigger: CompletionContext,
+            _window: &mut Window,
+            cx: &mut App,
+        ) -> Task<anyhow::Result<CompletionResponse>> {
+            let executor = cx.background_executor().clone();
+            let timer_executor = executor.clone();
+            let items = self.items.clone();
+            let delay = std::time::Duration::from_millis(self.delay_ms);
+            executor.spawn(async move {
+                timer_executor.timer(delay).await;
+                Ok(CompletionResponse::Array(items))
+            })
+        }
+
+        fn is_completion_trigger(&self, _offset: usize, _new_text: &str, _cx: &mut App) -> bool {
+            true
+        }
+    }
+
+    fn completion_item(label: &str) -> CompletionItem {
+        CompletionItem {
+            label: label.to_string(),
+            insert_text: Some("tion".to_string()),
+            kind: Some(lsp_types::CompletionItemKind::FUNCTION),
+            ..CompletionItem::default()
+        }
+    }
+
+    #[gpui::test]
+    fn completion_popup_shows_loading_items_and_empty_state(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let handle = cx.open_window(size(px(420.), px(240.)), move |window, cx| {
+            let state = cx.new(|cx| {
+                let mut state = CodeEditorState::new(window, cx);
+                state.set_value("fn ", window, cx);
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 3)), cx);
+                state.lsp_mut().completion_provider = Some(Rc::new(DelayedCompletionProvider {
+                    items: vec![completion_item("function")],
+                    delay_ms: 50,
+                }));
+                state
+            });
+            *slot.borrow_mut() = Some(state.clone());
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let state = state_slot.borrow().clone().expect("state");
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            state.update(cx, |state, cx| state.request_completion("n", window, cx));
+            assert!(
+                state
+                    .read(cx)
+                    .completion
+                    .as_ref()
+                    .is_some_and(|p| p.loading)
+            );
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("editor-completion-popup").is_some());
+            assert!(window.try_find("editor-completion-loading").is_some());
+            state.update(cx, |state, cx| {
+                assert!(!state.completion_move(1, cx), "加载中不应移动选中项");
+            });
+        });
+
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(60));
+        cx.run_until_parked();
+        let _ = cx.update_window(any, |_, window, cx| {
+            let popup = state.read(cx).completion.as_ref().expect("popup").loading;
+            assert!(!popup, "到点后加载态应结束");
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("editor-completion-loading").is_none());
+            assert!(window.try_find("editor-completion-popup").is_some());
+        });
+
+        // 空结果保留空态提示，而不是静默消失。
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            state.update(cx, |state, cx| {
+                state.lsp_mut().completion_provider = Some(Rc::new(DelayedCompletionProvider {
+                    items: Vec::new(),
+                    delay_ms: 30,
+                }));
+                state.request_completion("u", window, cx);
+            });
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(40));
+        cx.run_until_parked();
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("editor-completion-empty").is_some());
+        });
+
+        // 关闭后过期的异步响应不得重新弹出。
+        let _ = cx.update_window(any, |_, window, cx| {
+            state.update(cx, |state, cx| {
+                state.lsp_mut().completion_provider = Some(Rc::new(DelayedCompletionProvider {
+                    items: vec![completion_item("stale")],
+                    delay_ms: 50,
+                }));
+                state.request_completion("s", window, cx);
+                state.close_completion(cx);
+            });
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(60));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(
+                state.read(cx).completion.is_none(),
+                "关闭后过期响应应被丢弃"
+            );
         });
     }
 

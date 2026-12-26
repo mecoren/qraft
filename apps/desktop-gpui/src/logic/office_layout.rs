@@ -1187,7 +1187,7 @@ impl SheetStyles {
     }
 }
 
-fn builtin_sheet_format(id: u32) -> Option<&'static str> {
+const fn builtin_sheet_format(id: u32) -> Option<&'static str> {
     Some(match id {
         1 => "0",
         2 => "0.00",
@@ -1385,10 +1385,10 @@ fn group_thousands(text: &str) -> String {
         reversed.push(ch);
     }
     let grouped: String = reversed.chars().rev().collect();
-    match frac {
-        Some(frac) => format!("{sign}{grouped}.{frac}"),
-        None => format!("{sign}{grouped}"),
-    }
+    frac.map_or_else(
+        || format!("{sign}{grouped}"),
+        |frac| format!("{sign}{grouped}.{frac}"),
+    )
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -1401,10 +1401,8 @@ fn format_sheet_value(value: f64, code: &str) -> Option<String> {
         return Some(format_excel_date(value, code));
     }
     let clean = strip_format_conditions(code);
-    let first = clean.find(|ch| matches!(ch, '0' | '#' | '?'))?;
-    let last = clean
-        .rfind(|ch| matches!(ch, '0' | '#' | '?'))
-        .unwrap_or(first);
+    let first = clean.find(['0', '#', '?'])?;
+    let last = clean.rfind(['0', '#', '?']).unwrap_or(first);
     let prefix = clean[..first].to_string();
     let suffix = clean[last + 1..].to_string();
     let numeric = &clean[first..=last];

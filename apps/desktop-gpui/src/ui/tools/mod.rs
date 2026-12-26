@@ -605,6 +605,28 @@ impl ToolView {
         }
     }
 
+    /// 无头测试：向活动编辑器输入文本并触发 Change 事件。
+    pub fn editor_test_insert_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.test_insert_text(text, cx);
+        }
+    }
+
+    /// 无头测试：活动 Tab 的后台分析缓存是否待回写。
+    pub fn editor_test_analysis_dirty(&self) -> bool {
+        match self {
+            Self::TextEditor(view) => view.test_analysis_dirty(),
+            _ => false,
+        }
+    }
+
+    /// 无头测试：跳过确认态关闭当前 Tab。
+    pub fn editor_test_force_close_active(&mut self, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.test_force_close_active(cx);
+        }
+    }
+
     /// 无头测试：活动选区。
     pub fn editor_test_selection(&self, cx: &gpui::App) -> Option<std::ops::Range<usize>> {
         match self {

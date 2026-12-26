@@ -13,7 +13,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, ElementInputHandler, Entity, HighlightStyle, Hsla, InteractiveElement,
     IntoElement, MouseButton, ParentElement, Pixels, Point, SharedString, Styled, StyledText,
-    TextRun, Window, div, px,
+    TestSupportExt as _, TextRun, Window, div, px,
 };
 use qraft_editor::{Position as ModelPosition, Selection, TokenKind};
 
@@ -135,6 +135,7 @@ pub(crate) fn render_editor(
         font_size_override,
         theme_override,
         find_labels_override,
+        completion_labels_override,
     ) = editor.into_parts();
     if state_entity.read(cx).builder_readonly != readonly_override {
         state_entity.update(cx, |state, _| state.builder_readonly = readonly_override);
@@ -586,6 +587,7 @@ pub(crate) fn render_editor(
         gutter_width,
         scroll_left,
         line_height,
+        completion_labels_override.as_ref(),
     );
     root = root.children(completion_popup);
     if let Some(hover_popup) = render_hover_popup(
@@ -2453,12 +2455,12 @@ fn render_completion(
     gutter_width: Pixels,
     scroll_left: Pixels,
     line_height: Pixels,
+    labels_override: Option<&super::CompletionLabels>,
 ) -> Option<AnyElement> {
+    let labels = labels_override.cloned().unwrap_or_default();
     let state = state_entity.read(cx);
     let popup = state.completion.as_ref()?;
-    if popup.items.is_empty() {
-        return None;
-    }
+    let loading = popup.loading;
     let head = state.primary_selection().head;
     let view_line = state.view_line_for_position(head);
     let text = state.model.line(head.line);
@@ -2467,9 +2469,14 @@ fn render_completion(
     let top = line_height * view_line as f32 + px(state.view_zones.offset_before_line(head.line))
         - state.scroll_top
         + line_height;
-    let selected_item = popup.items.get(popup.selected);
+    let selected_item = (!loading)
+        .then(|| popup.items.get(popup.selected))
+        .flatten();
     let documentation = selected_item.and_then(completion_documentation);
-    let width = if documentation.is_some() {
+    let status_only = loading || popup.items.is_empty();
+    let width = if status_only {
+        220.0
+    } else if documentation.is_some() {
         360.0
     } else {
         300.0
@@ -2479,9 +2486,35 @@ fn render_completion(
     let max_top = (f32::from(viewport.height) - 180.0).max(4.0);
     let panel_left = f32::from(left).clamp(4.0, max_left);
     let panel_top = f32::from(top).clamp(4.0, max_top);
+    let mut list = div().flex().flex_col();
+    if loading {
+        list = list.child(
+            div()
+                .id("editor-completion-loading")
+                .test_support()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(24.))
+                .px(px(8.))
+                .text_color(theme.muted_foreground)
+                .child(labels.loading.clone()),
+        );
+    } else if popup.items.is_empty() {
+        list = list.child(
+            div()
+                .id("editor-completion-empty")
+                .test_support()
+                .flex()
+                .items_center()
+                .h(px(24.))
+                .px(px(8.))
+                .text_color(theme.muted_foreground)
+                .child(labels.empty.clone()),
+        );
+    }
     let first = popup.selected.saturating_sub(3);
     let last = (first + 8).min(popup.items.len());
-    let mut list = div().flex().flex_col();
     for index in first..last {
         let item = &popup.items[index];
         let selected = index == popup.selected;
@@ -2555,6 +2588,8 @@ fn render_completion(
     }
     Some(
         div()
+            .id("editor-completion-popup")
+            .test_support()
             .absolute()
             .left(px(panel_left))
             .top(px(panel_top))
