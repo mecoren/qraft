@@ -148,6 +148,14 @@ pub(crate) struct TokenizedDocument {
     stack: ScopeStack,
 }
 
+/// 增量失效时保留的旧后缀，用于在解析状态重新收敛后复用后续行。
+struct StaleSuffix {
+    start: usize,
+    tokens: Vec<Rc<LineTokens>>,
+    states: Vec<(Option<ParseState>, ScopeStack)>,
+    checkpoints: Vec<(usize, ParseState, ScopeStack)>,
+}
+
 /// 延迟、按行缓存语法 token：只在可视行需要时顺序解析到该行。
 ///
 /// 编辑时只让首行变更行之后的缓存失效，并从最近检查点恢复解析状态，避免每次
@@ -159,6 +167,8 @@ pub struct SyntaxCache {
     parse: Option<ParseState>,
     stack: ScopeStack,
     lines: Vec<Rc<LineTokens>>,
+    states: Vec<(Option<ParseState>, ScopeStack)>,
+    stale: Option<StaleSuffix>,
     checkpoints: Vec<(usize, ParseState, ScopeStack)>,
 }
 
@@ -171,6 +181,8 @@ impl Default for SyntaxCache {
             parse: None,
             stack: ScopeStack::new(),
             lines: Vec::new(),
+            states: Vec::new(),
+            stale: None,
             checkpoints: Vec::new(),
         }
     }
@@ -189,6 +201,8 @@ impl SyntaxCache {
         self.language = language.to_string();
         self.tab_size = tab_size;
         self.lines.clear();
+        self.states.clear();
+        self.stale = None;
         self.checkpoints.clear();
         self.parse = syntax_for(language).map(ParseState::new);
         self.stack = ScopeStack::new();
@@ -203,12 +217,26 @@ impl SyntaxCache {
             .find(|(index, _, _)| *index <= from_line)
             .map(|(index, parse, stack)| (*index, parse.clone(), stack.clone()));
         if let Some((line, parse, stack)) = restart {
+            if self.states.len() == self.lines.len()
+                && from_line < self.lines.len()
+                && from_line >= line
+            {
+                self.stale = Some(StaleSuffix {
+                    start: from_line,
+                    tokens: self.lines[from_line..].to_vec(),
+                    states: self.states[from_line..].to_vec(),
+                    checkpoints: self.checkpoints.clone(),
+                });
+            }
             self.lines.truncate(line);
+            self.states.truncate(line);
             self.checkpoints.retain(|(index, _, _)| *index <= line);
             self.parse = Some(parse);
             self.stack = stack;
         } else {
             self.lines.clear();
+            self.states.clear();
+            self.stale = None;
             self.checkpoints.clear();
             self.parse = syntax_for(&self.language).map(ParseState::new);
             self.stack = ScopeStack::new();
@@ -252,7 +280,34 @@ impl SyntaxCache {
             } else {
                 LineTokens::plain(expanded.len())
             };
+            let state_after = (self.parse.clone(), self.stack.clone());
+            if let Some(stale) = &self.stale
+                && index >= stale.start
+                && let Some(offset) = index.checked_sub(stale.start)
+                && let Some(old_tokens) = stale.tokens.get(offset)
+                && let Some(old_state) = stale.states.get(offset)
+                && **old_tokens == tokens
+                && *old_state == state_after
+            {
+                // 解析状态在这一行后与旧文档完全一致：后续行无需重新分词，直接复用旧缓存。
+                self.lines.extend(stale.tokens[offset..].iter().cloned());
+                self.states.extend(stale.states[offset..].iter().cloned());
+                self.checkpoints.extend(
+                    stale
+                        .checkpoints
+                        .iter()
+                        .filter(|(i, _, _)| *i > index)
+                        .cloned(),
+                );
+                if let Some((parse, stack)) = stale.states.last() {
+                    self.parse = parse.clone();
+                    self.stack = stack.clone();
+                }
+                self.stale = None;
+                break;
+            }
             self.lines.push(Rc::new(tokens));
+            self.states.push(state_after);
         }
         self.lines.get(line).cloned().unwrap_or_else(|| {
             let expanded = expand_tabs(lines.get(line).map_or("", String::as_str));
@@ -354,6 +409,8 @@ impl SyntaxCache {
         self.language = language.to_string();
         self.tab_size = tab_size;
         self.lines = doc.tokens.into_iter().map(Rc::new).collect();
+        self.states.clear();
+        self.stale = None;
         self.checkpoints = doc.checkpoints;
         self.parse = doc.parse;
         self.stack = doc.stack;
@@ -493,8 +550,8 @@ mod tests {
         let mut edited = lines;
         edited[120] = "let z = 1;".to_string();
         let _ = cache.line(2, "rust", 4, &edited, 125, 120, |line| line.to_string());
-        // 从最近的检查点 64 重新解析到 125。
-        assert_eq!(cache.cached_lines(), 126);
+        // 解析状态在 120 行后重新收敛，直接复用旧后缀，无需重建 121..130。
+        assert_eq!(cache.cached_lines(), 130);
         let _ = cache.line(2, "rust", 4, &edited, 129, 120, |line| line.to_string());
         assert_eq!(cache.cached_lines(), 130);
     }
@@ -506,7 +563,8 @@ mod tests {
         let first = cache.line_shared(1, "rust", 4, &lines, 0, 0, |line| line.to_string());
         let second = cache.line_shared(1, "rust", 4, &lines, 0, 0, |line| line.to_string());
         assert!(Rc::ptr_eq(&first, &second));
-        let changed = cache.line_shared(2, "rust", 4, &lines, 0, 0, |line| line.to_string());
+        let edited = vec!["fn other() {}".to_string()];
+        let changed = cache.line_shared(2, "rust", 4, &edited, 0, 0, |line| line.to_string());
         assert!(!Rc::ptr_eq(&first, &changed));
     }
 

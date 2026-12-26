@@ -181,10 +181,17 @@ fn draw_frame(
     update: impl FnOnce(&mut App),
 ) -> f64 {
     cx.update_window(window, |_, window, cx| {
-        let start = Instant::now();
+        let profile = std::env::var_os("QRAFT_EDITOR_PROFILE").is_some();
+        let update_start = Instant::now();
         update(cx);
+        let update_ms = update_start.elapsed().as_secs_f64() * 1000.0;
+        let draw_start = Instant::now();
         window.draw(cx).clear(cx);
-        start.elapsed().as_secs_f64() * 1000.0
+        let draw_ms = draw_start.elapsed().as_secs_f64() * 1000.0;
+        if profile {
+            eprintln!("profile frame update {update_ms:.3} ms, draw {draw_ms:.3} ms");
+        }
+        update_ms + draw_ms
     })
     .expect("window update")
 }
