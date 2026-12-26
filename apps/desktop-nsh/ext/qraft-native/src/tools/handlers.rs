@@ -2304,75 +2304,49 @@ fn sort_json_value(value: Value, mode: &str) -> Value {
 fn json_stats(value: &Value) -> Value {
     const MAX_TOP_LEVEL_KEYS: usize = 8;
 
-    fn walk(
-        value: &Value,
-        objects: &mut u64,
-        arrays: &mut u64,
-        keys: &mut u64,
-        leaves: &mut u64,
-        depth: &mut u64,
-        top_keys: &mut Vec<String>,
-        current: u64,
-    ) {
-        *depth = (*depth).max(current);
+    #[derive(Default)]
+    struct Totals {
+        objects: u64,
+        arrays: u64,
+        keys: u64,
+        leaves: u64,
+        depth: u64,
+        top_keys: Vec<String>,
+    }
+
+    fn walk(value: &Value, totals: &mut Totals, current: u64) {
+        totals.depth = totals.depth.max(current);
         match value {
             Value::Object(map) => {
-                *objects += 1;
-                *keys += map.len() as u64;
-                if current == 0 && top_keys.is_empty() {
-                    top_keys.extend(map.keys().take(MAX_TOP_LEVEL_KEYS).map(Clone::clone));
+                totals.objects += 1;
+                totals.keys += map.len() as u64;
+                if current == 0 && totals.top_keys.is_empty() {
+                    totals
+                        .top_keys
+                        .extend(map.keys().take(MAX_TOP_LEVEL_KEYS).cloned());
                 }
                 for item in map.values() {
-                    walk(
-                        item,
-                        objects,
-                        arrays,
-                        keys,
-                        leaves,
-                        depth,
-                        top_keys,
-                        current + 1,
-                    );
+                    walk(item, totals, current + 1);
                 }
             }
             Value::Array(items) => {
-                *arrays += 1;
+                totals.arrays += 1;
                 for item in items {
-                    walk(
-                        item,
-                        objects,
-                        arrays,
-                        keys,
-                        leaves,
-                        depth,
-                        top_keys,
-                        current + 1,
-                    );
+                    walk(item, totals, current + 1);
                 }
             }
-            _ => *leaves += 1,
+            _ => totals.leaves += 1,
         }
     }
-    let (mut objects, mut arrays, mut keys, mut leaves, mut depth) =
-        (0_u64, 0_u64, 0_u64, 0_u64, 0_u64);
-    let mut top_keys = Vec::new();
-    walk(
-        value,
-        &mut objects,
-        &mut arrays,
-        &mut keys,
-        &mut leaves,
-        &mut depth,
-        &mut top_keys,
-        0,
-    );
+    let mut totals = Totals::default();
+    walk(value, &mut totals, 0);
     json!({
-        "objects": objects,
-        "arrays": arrays,
-        "keys": keys,
-        "leaves": leaves,
-        "depth": depth,
-        "topLevelKeys": top_keys,
+        "objects": totals.objects,
+        "arrays": totals.arrays,
+        "keys": totals.keys,
+        "leaves": totals.leaves,
+        "depth": totals.depth,
+        "topLevelKeys": totals.top_keys,
     })
 }
 
