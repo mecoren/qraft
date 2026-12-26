@@ -1407,6 +1407,8 @@ impl EntityInputHandler for CodeEditorState {
 
     fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
         self.ime_marked = None;
+        self.ime_active_session = None;
+        self.ime_change_session = None;
         self.find.ime_marked = None;
     }
 
@@ -1422,6 +1424,7 @@ impl EntityInputHandler for CodeEditorState {
             return;
         }
         let previous_marked = self.ime_marked.take();
+        let had_marked = previous_marked.is_some();
         let range = range.or(previous_marked);
         if range.is_none() && text.chars().count() == 1 && try_auto_close(self, text, cx) {
             reveal_caret(self, cx);
@@ -1439,6 +1442,13 @@ impl EntityInputHandler for CodeEditorState {
             if !prefix.is_empty() && prefix.chars().all(|ch| ch == ' ' || ch == '\t') {
                 self.model_op(cx, |model| model.dedent_current_line());
             }
+        }
+        if had_marked || self.ime_active_session.is_some() {
+            let session = self.ime_active_session.take().unwrap_or_else(|| {
+                self.ime_session_counter = self.ime_session_counter.wrapping_add(1).max(1);
+                self.ime_session_counter
+            });
+            self.ime_change_session = Some(session);
         }
         self.replace_utf16_range(range, text, false, None, cx);
         if text.chars().count() == 1 {
@@ -1462,6 +1472,11 @@ impl EntityInputHandler for CodeEditorState {
         }
         let previous_marked = self.ime_marked.take();
         let range = range.or(previous_marked);
+        if self.ime_active_session.is_none() {
+            self.ime_session_counter = self.ime_session_counter.wrapping_add(1).max(1);
+            self.ime_active_session = Some(self.ime_session_counter);
+        }
+        self.ime_change_session = self.ime_active_session;
         self.replace_utf16_range(range, new_text, true, new_selected_range, cx);
     }
 
