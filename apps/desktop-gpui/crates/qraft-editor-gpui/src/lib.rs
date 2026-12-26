@@ -1340,13 +1340,18 @@ impl CodeEditorState {
             let _ = weak.update(async_cx, |state, cx| {
                 state.tokenize_inflight = None;
                 if adopted {
+                    // 后台分词完成后刷新 minimap，使采样行切到逐 token 语法配色。
+                    state.minimap_cache.borrow_mut().take();
                     let views = state.model.views();
                     for view in views {
                         // 当前视图已在本 update 租约内，重入更新会 panic；只通知其它共享视图。
                         if view.entity_id() == my_id {
                             continue;
                         }
-                        let _ = view.update(cx, |_view_state, cx| cx.notify());
+                        let _ = view.update(cx, |view_state, cx| {
+                            view_state.minimap_cache.borrow_mut().take();
+                            cx.notify();
+                        });
                     }
                     cx.notify();
                 }
@@ -5314,8 +5319,14 @@ world",
                     .is_some_and(|p| p.loading)
             );
             window.draw(cx).clear(cx);
-            assert!(window.try_find("editor-completion-popup").is_some());
+            let loading_bounds = window
+                .try_find("editor-completion-popup")
+                .expect("popup")
+                .bounds();
             assert!(window.try_find("editor-completion-loading").is_some());
+            assert!(loading_bounds.origin.x >= px(4.));
+            assert!(loading_bounds.origin.x + loading_bounds.size.width <= px(420.));
+            assert!(loading_bounds.origin.y + loading_bounds.size.height <= px(240.));
             state.update(cx, |state, cx| {
                 assert!(!state.completion_move(1, cx), "加载中不应移动选中项");
             });
@@ -5370,6 +5381,41 @@ world",
                 state.read(cx).completion.is_none(),
                 "关闭后过期响应应被丢弃"
             );
+        });
+    }
+
+    #[gpui::test]
+    fn hover_popup_clamps_to_viewport_and_exposes_stable_id(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let handle = cx.open_window(size(px(420.), px(240.)), move |window, cx| {
+            let state = cx.new(|cx| {
+                let mut state = CodeEditorState::new(window, cx);
+                state.set_value("line\n".repeat(80), window, cx);
+                state.hover = Some(HoverPopup {
+                    text: "documentation\n".repeat(20),
+                    line: 60,
+                    column: 0,
+                });
+                state
+            });
+            *slot.borrow_mut() = Some(state.clone());
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let state = state_slot.borrow().clone().expect("state");
+        let _ = cx.update_window(any, |_, window, cx| {
+            state.update(cx, |_, cx| cx.notify());
+            window.draw(cx).clear(cx);
+            let bounds = window
+                .try_find("editor-hover-popup")
+                .expect("hover popup")
+                .bounds();
+            assert!(bounds.origin.x >= px(4.));
+            assert!(bounds.origin.y >= px(4.));
+            assert!(bounds.origin.x + bounds.size.width <= px(420.));
+            assert!(bounds.origin.y + bounds.size.height <= px(240.));
         });
     }
 
