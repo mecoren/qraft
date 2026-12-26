@@ -626,3 +626,23 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 - 可访问性：`scripts/nsh-a11y.ps1 -JsonOut dist/nsh-a11y-r70.json` → nodes=81 / interactive=51 / unnamedInteractive=0 / passed=True（非 NVDA）。
 - 测试：`nsh check` 0 错；隔离 `nsh test` **425 passed / 0 failed ×2**（Rust 344 + TSX 81）；ext fmt/clippy/`cargo test --locked` **345 passed**；根 workspace fmt/clippy/test **719 passed / 0 failed / 2 ignored**；parity 16/16 + theme + ledger 通过。
 - 优化：`utf8Bytes` / `charCount` 单槽缓存改 8 槽有界 Map（Base64/文本处理同帧读输入与输出不再互相驱逐）；全部纵向 `Scroll` 统一 nightly `wheelMomentum`（14 个视图新增 + 侧栏/欢迎/弹层由 `smoothWheel` 迁移）；补丁补齐二维码双格式导出、证书扩展结构化与 critical 徽标、哈希/GZip/Base64/视频拖放区。
+
+## 第 74 轮编辑器帧探针（2026-12-27）
+
+> 口径：`apps/desktop-gpui` 的 `probe` profile（opt-level=2、无 LTO，比正式 release 保守），headless `frame_probe`，1200×800、100k 行（注明者除外），同机对比。完整数据、根因与边界见 `prd/gpui-migration/95-round74-verification.md`。
+> 命令：`cargo test --profile probe -p qraft-editor-gpui --test frame_probe --offline -- --ignored --nocapture --test-threads=1`。
+
+| 场景 | 优化前 median / p95（ms） | 优化后 median / p95（ms） | 预算/结论 |
+| --- | ---: | ---: | --- |
+| 普通滚动 10k 行 | 2.692 / 3.591 | 2.367 / 3.199 | 通过 < 8 ms |
+| 普通滚动 100k 行 | 2.837 / 3.916 | 2.245 / 3.038 | 通过 < 8 ms |
+| CJK 长行滚动 100k 行 | 2.039 / 2.875（存在后台分词重入 panic） | 1.791 / 2.344 | 通过 < 8 ms |
+| 富装饰 + minimap + 吸顶滚动 100k 行 | 9.826 / 12.745 | 3.592 / 4.354 | 通过 < 8 ms（p95 ≈ 2.9×） |
+| 键入 100 次（100k 行，minimap + 吸顶） | 13.835 / 15.006 | 6.943 / 7.942 | 通过 p95 < 16 ms（≈1.9×） |
+| 查找栏 96 次输入（100k 行） | 35.974 / 49.984 | 4.433 / 10.173 | 通过 p95 < 16 ms（≈4.9×） |
+| minimap 缓存重建 60 次编辑（100k 行） | 8.820 / 11.310 | 6.092 / 7.253 | 通过 p95 < 16 ms（≈1.6×） |
+
+根因与修复：查找标记在 overview/minimap 每帧遍历 2000 条并线性 `view_row_of` → 查找修订号驱动的多桶缓存 + 二分 `view_row_index`；诊断/marker 桶缓存单槽被两种桶数互相冲刷 → 按桶数分桶缓存；键入每帧重建 10 万行缩进表 → 按光标按需计算活动缩进 + 去抖期沿用吸顶标题缓存；语法缓存失效保留前缀并在状态收敛后复用旧后缀；后台分词结果携带逐行解析状态。测试：根 workspace **720 passed / 0 failed / 2 ignored**，GPUI **719 passed / 0 failed ×2**，GPUI/根 fmt+clippy 全绿，静态门禁 parity 20/20、tools 46/46、i18n 2356、capability ledger 3.7%。
+
+- 第二轮复跑 **6/6**：普通 10k p95 2.807 / 100k 2.694、CJK 2.058、富装饰 4.379、键入 7.973、查找 8.313、minimap 6.939 ms；两轮均无重入 panic。
+- Release 构建 27m16s：`qraft-gpui.exe` **76,106,240 B**；便携 zip **28,277,072 B**（sha256 1026cb5a…55f4aa）；`gpui-perf` 3 轮中位 external **350 ms** / first-frame **222 ms** / RSS **67.9 MB** / 空闲 CPU **0%**；隔离冒烟 **46/46 FAIL 0**；`check-gpui-budgets --strict` 通过（exe/zip 满足门禁预算，未达 60MB/26MB 非门禁目标）。
