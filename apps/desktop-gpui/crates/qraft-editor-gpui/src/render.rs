@@ -1242,6 +1242,36 @@ fn render_row(
     } else {
         theme.muted_foreground
     };
+    let rich_dark = theme.background.l < 0.5;
+    let before_shift = if row.first {
+        state
+            .rich_decorations
+            .iter()
+            .filter(|decoration| decoration.is_whole_line && decoration.start.line == model_line)
+            .filter_map(|decoration| {
+                let kind = state.rich_decoration_types.get(&decoration.key)?;
+                let style = kind.style(rich_dark);
+                let own = decoration
+                    .render_options
+                    .as_ref()
+                    .and_then(|options| options.attachment(rich_dark, 1));
+                let content = qraft_editor::ContentStyle::cascade(style.before.as_ref(), own);
+                content.content_text.as_ref()?;
+                if content.text().trim().is_empty() {
+                    return None;
+                }
+                let layout = content.layout(f32::from(font_size), f32::from(char_width));
+                Some(layout.width + layout.margin_left + layout.margin_right)
+            })
+            .sum()
+    } else {
+        0.0
+    };
+    state
+        .before_shifts
+        .borrow_mut()
+        .insert((model_line, row.first), before_shift);
+    let row_x = |column: usize| geometry.x(column, char_width, scroll_left) + px(before_shift);
     let mut children: Vec<AnyElement> = Vec::new();
 
     let all_empty = state.selections.iter().all(Selection::is_empty);
@@ -1304,7 +1334,6 @@ fn render_row(
     }
 
     // 富装饰背景：整行或范围着色（`define_decoration_type` / `set_rich_decorations`）。
-    let rich_dark = theme.background.l < 0.5;
     for decoration in &state.rich_decorations {
         if decoration.start.line > model_line || decoration.end.line < model_line {
             continue;
@@ -1338,7 +1367,7 @@ fn render_row(
             children.push(
                 div()
                     .absolute()
-                    .left(geometry.x(map_col(clipped_start), char_width, scroll_left))
+                    .left(row_x(map_col(clipped_start)))
                     .top_0()
                     .w(geometry.width(map_col(clipped_start), map_col(clipped_end), char_width))
                     .h(line_height)
@@ -1374,7 +1403,7 @@ fn render_row(
             continue;
         }
         let (display_start, display_end) = (map_col(clipped_start), map_col(clipped_end));
-        let left = geometry.x(display_start, char_width, scroll_left);
+        let left = row_x(display_start);
         let width = geometry.width(display_start, display_end, char_width);
         let mut block = div()
             .absolute()
@@ -1398,7 +1427,7 @@ fn render_row(
         children.push(
             div()
                 .absolute()
-                .left(geometry.x(anchor.column, char_width, scroll_left))
+                .left(row_x(anchor.column))
                 .top_0()
                 .w(px(2.))
                 .h(line_height)
@@ -1429,7 +1458,7 @@ fn render_row(
             continue;
         }
         let (display_start, display_end) = (map_col(clipped_start), map_col(clipped_end));
-        let left = geometry.x(display_start, char_width, scroll_left);
+        let left = row_x(display_start);
         let width = geometry.width(display_start, display_end, char_width);
         let block = div().absolute().left(left).top_0().w(width).h(line_height);
         children.push(if decoration.frame {
@@ -1465,7 +1494,7 @@ fn render_row(
         children.push(
             div()
                 .absolute()
-                .left(geometry.x(display_start, char_width, scroll_left))
+                .left(row_x(display_start))
                 .top(line_height - px(2.))
                 .w(geometry.width(display_start, display_end, char_width))
                 .h(px(1.5))
@@ -1497,7 +1526,7 @@ fn render_row(
         children.push(
             div()
                 .absolute()
-                .left(geometry.x(display_start, char_width, scroll_left))
+                .left(row_x(display_start))
                 .top_0()
                 .w(geometry.width(display_start, display_end, char_width))
                 .h(line_height)
@@ -1531,7 +1560,7 @@ fn render_row(
         children.push(
             div()
                 .absolute()
-                .left(geometry.x(display_start, char_width, scroll_left))
+                .left(row_x(display_start))
                 .top_0()
                 .w(geometry.width(display_start, display_end, char_width))
                 .h(line_height)
@@ -1563,7 +1592,7 @@ fn render_row(
         {
             continue;
         }
-        let left = geometry.x(clipped_start, char_width, scroll_left);
+        let left = row_x(clipped_start);
         let width = if clipped_end == clipped_start {
             char_width
         } else {
@@ -1647,10 +1676,7 @@ fn render_row(
                     children.push(
                         div()
                             .absolute()
-                            .left(
-                                geometry.x(col, char_width, scroll_left) + char_width * 0.5
-                                    - px(1.),
-                            )
+                            .left(row_x(col) + char_width * 0.5 - px(1.))
                             .top(line_height * 0.5 - px(1.))
                             .w(px(2.))
                             .h(px(2.))
@@ -1664,7 +1690,7 @@ fn render_row(
                     children.push(
                         div()
                             .absolute()
-                            .left(geometry.x(col, char_width, scroll_left))
+                            .left(row_x(col))
                             .top_0()
                             .h(line_height)
                             .text_size(font_size * 0.8)
@@ -1705,7 +1731,7 @@ fn render_row(
             children.push(
                 div()
                     .absolute()
-                    .left(geometry.x(col, char_width, scroll_left))
+                    .left(row_x(col))
                     .top_0()
                     .h(line_height)
                     .text_size(font_size * 0.85)
@@ -1725,7 +1751,7 @@ fn render_row(
             if start >= end {
                 continue;
             }
-            let left = geometry.x(start, char_width, scroll_left);
+            let left = row_x(start);
             let width = geometry.width(start, end, char_width);
             children.push(
                 div()
@@ -1835,7 +1861,7 @@ fn render_row(
             children.push(
                 div()
                     .absolute()
-                    .left(geometry.x(map_col(column), char_width, scroll_left))
+                    .left(row_x(map_col(column)))
                     .top_0()
                     .w(char_width)
                     .h(line_height)
@@ -1903,7 +1929,7 @@ fn render_row(
 
     let mut text_el = div()
         .absolute()
-        .left(char_width * geometry.indent_cols as f32 - scroll_left)
+        .left(char_width * geometry.indent_cols as f32 - scroll_left + px(before_shift))
         .top_0()
         .h(line_height)
         .whitespace_nowrap()
@@ -1924,11 +1950,18 @@ fn render_row(
         }
         let (start_col, end_col) = if decoration.is_whole_line {
             (0, raw_len)
-        } else if decoration.start.line == model_line && decoration.end.line == model_line {
-            (
-                decoration.start.column.min(raw_len),
-                decoration.end.column.min(raw_len),
-            )
+        } else if model_line >= decoration.start.line && model_line <= decoration.end.line {
+            let start = if model_line == decoration.start.line {
+                decoration.start.column
+            } else {
+                0
+            };
+            let end = if model_line == decoration.end.line {
+                decoration.end.column
+            } else {
+                raw_len
+            };
+            (start.min(raw_len), end.min(raw_len))
         } else {
             continue;
         };
@@ -1940,7 +1973,7 @@ fn render_row(
             children.push(
                 div()
                     .absolute()
-                    .left(geometry.x(left_col, char_width, scroll_left))
+                    .left(row_x(left_col))
                     .top_0()
                     .w(geometry.width(left_col, right_col, char_width))
                     .h(line_height)
@@ -1999,7 +2032,7 @@ fn render_row(
         children.push(
             div()
                 .absolute()
-                .left(geometry.x(ghost.column, char_width, scroll_left))
+                .left(row_x(ghost.column))
                 .top_0()
                 .h(line_height)
                 .whitespace_nowrap()
@@ -2023,7 +2056,7 @@ fn render_row(
             children.push(
                 div()
                     .absolute()
-                    .left(geometry.x(clipped_start, char_width, scroll_left))
+                    .left(row_x(clipped_start))
                     .bottom_0()
                     .w(geometry.width(clipped_start, clipped_end, char_width))
                     .h(px(2.))
@@ -2053,7 +2086,7 @@ fn render_row(
             } else {
                 decoration.end.column.min(raw_len)
             };
-            let left = geometry.x(map_col(after_col), char_width, scroll_left);
+            let left = row_x(map_col(after_col));
             if let Some(element) = rich_content_box(
                 content_style,
                 theme,
@@ -2095,11 +2128,11 @@ fn render_row(
             {
                 let whole = column.max(0.0) as usize;
                 let fraction = (column - whole as f32).clamp(0.0, 1.0);
-                let x0 = geometry.x(map_col(whole.min(raw_len)), char_width, scroll_left);
-                let x1 = geometry.x(map_col((whole + 1).min(raw_len)), char_width, scroll_left);
+                let x0 = row_x(map_col(whole.min(raw_len)));
+                let x1 = row_x(map_col((whole + 1).min(raw_len)));
                 x0 + (x1 - x0) * fraction
             } else {
-                geometry.x(map_col(head.column), char_width, scroll_left)
+                row_x(map_col(head.column))
             };
             let cursor = match state.cursor_style {
                 CursorStyle::Block => div()

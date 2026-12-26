@@ -59,7 +59,7 @@ mod zoom;
 
 use std::cell::{Ref, RefCell};
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash as _, Hasher as _};
 use std::ops::Range;
 use std::rc::Rc;
@@ -485,6 +485,8 @@ pub struct CodeEditorState {
     pub(crate) rich_decoration_types: BTreeMap<String, RichDecorationType>,
     /// 富装饰实例（按类型 key 覆盖）。
     pub(crate) rich_decorations: Vec<RichDecoration>,
+    /// 行首 `before` 内联内容盒占用的布局宽度（按 `(模型行, 是否折行首段)` 缓存，供渲染与鼠标命中复用）。
+    pub(crate) before_shifts: RefCell<HashMap<(usize, bool), f32>>,
     next_decoration_order: usize,
     cursor_blink_started: std::time::Instant,
     cursor_blink_hidden: bool,
@@ -619,6 +621,7 @@ impl CodeEditorState {
             color_decorators: true,
             rich_decoration_types: BTreeMap::new(),
             rich_decorations: Vec::new(),
+            before_shifts: RefCell::new(HashMap::new()),
             next_decoration_order: 0,
             cursor_blink_started: std::time::Instant::now(),
             cursor_blink_hidden: false,
@@ -2922,6 +2925,15 @@ impl CodeEditorState {
         }
     }
 
+    /// 当前行首 `before` 内联内容盒占用的布局宽度。
+    pub(crate) fn before_shift(&self, line: usize, first: bool) -> f32 {
+        self.before_shifts
+            .borrow()
+            .get(&(line, first))
+            .copied()
+            .unwrap_or(0.0)
+    }
+
     /// 当前问题标记装饰。
     #[must_use]
     pub fn marker_decorations(&self) -> &[qraft_editor::MarkerDecoration] {
@@ -3538,6 +3550,47 @@ mod tests {
         assert_eq!(wrap_line("", 4, 4), vec![(0, 0)]);
         assert_eq!(wrap_line("a\tb", 4, 4), vec![(0, 2), (2, 3)]);
         assert_eq!(wrap_line("a\tb", 4, 3), vec![(0, 1), (1, 2), (2, 3)]);
+    }
+
+    #[gpui::test]
+    fn before_decoration_reserves_inline_layout_width(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let handle = cx.open_window(size(px(420.), px(240.)), move |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value("let x = 1;", window, cx);
+                state.define_decoration_type(
+                    "blame",
+                    serde_json::json!({
+                        "isWholeLine": true,
+                        "before": { "contentText": "Ada " },
+                    }),
+                    cx,
+                );
+                state.set_rich_decorations(
+                    "blame",
+                    &serde_json::json!([{
+                        "range": {
+                            "startLineNumber": 1,
+                            "startColumn": 1,
+                            "endLineNumber": 1,
+                            "endColumn": 1
+                        }
+                    }]),
+                    cx,
+                );
+            });
+            *slot.borrow_mut() = Some(state.clone());
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let state = state_slot.borrow().clone().expect("state");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(state.read(cx).before_shift(0, true) > 0.0);
+        });
     }
 
     #[gpui::test]

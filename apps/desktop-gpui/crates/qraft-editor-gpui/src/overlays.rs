@@ -458,6 +458,22 @@ pub(crate) fn render_overview_ruler(
                         };
                         paint(y, (bottom - y).max(2.0), 4.0, 3.0, color);
                     }
+                    for decoration in &state.marker_decorations {
+                        let y = line_y(decoration.start.line);
+                        let bottom = line_y((decoration.end.line + 1).min(line_count as usize));
+                        let color = if decoration.marker.severity & qraft_editor::markers::ERROR
+                            != 0
+                        {
+                            theme.danger
+                        } else if decoration.marker.severity & qraft_editor::markers::WARNING != 0 {
+                            theme.warning
+                        } else if decoration.marker.severity & qraft_editor::markers::INFO != 0 {
+                            theme.primary
+                        } else {
+                            theme.muted_foreground
+                        };
+                        paint(y, (bottom - y).max(2.0), 4.0, 3.0, color);
+                    }
                     for decoration in state.range_decorations.values().flatten() {
                         let Some(color) = decoration.color() else {
                             continue;
@@ -744,6 +760,26 @@ pub(crate) fn render_minimap(
                             );
                             window.paint_quad(gpui::fill(mark, color));
                         }
+                    }
+                    for decoration in &state.marker_decorations {
+                        let y =
+                            bounds.top() + px(decoration.start.line as f32 / total_lines * height);
+                        let color = if decoration.marker.severity & qraft_editor::markers::ERROR
+                            != 0
+                        {
+                            cx.theme().danger
+                        } else if decoration.marker.severity & qraft_editor::markers::WARNING != 0 {
+                            cx.theme().warning
+                        } else if decoration.marker.severity & qraft_editor::markers::INFO != 0 {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().muted_foreground
+                        };
+                        let mark = Bounds::new(
+                            Point::new(bounds.left() + px(1.0), y),
+                            gpui::size(px(3.0), px(2.0)),
+                        );
+                        window.paint_quad(gpui::fill(mark, color));
                     }
                     for selection in &state.selections {
                         if selection.is_empty() {

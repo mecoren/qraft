@@ -622,7 +622,6 @@ fn position_for_point(state: &CodeEditorState, point: Point<Pixels>) -> ModelPos
     } else {
         state.view_zones.view_line_at(text_y, line_height)
     };
-    let target_col = (text_x / char_width).floor().max(0.0) as usize;
     let tab_size = state.model.tab_size();
     if state.soft_wrap {
         let width_cols = (f32::from(frame.viewport.width) / char_width.max(1.0))
@@ -633,6 +632,8 @@ fn position_for_point(state: &CodeEditorState, point: Point<Pixels>) -> ModelPos
         let Some(row) = rows.get(row_index) else {
             return ModelPosition::default();
         };
+        let target_x = (text_x - state.before_shift(row.model_line, row.first)).max(0.0);
+        let target_col = (target_x / char_width).floor() as usize;
         let line = state.model.line(row.model_line);
         let base_col = visible_column(&line, row.start_col, tab_size);
         let column = column_at_visible(&line, base_col + target_col, tab_size)
@@ -641,6 +642,8 @@ fn position_for_point(state: &CodeEditorState, point: Point<Pixels>) -> ModelPos
     }
     let view_line = view_line.min(state.folding.view_line_count().saturating_sub(1));
     let model_line = state.folding.model_line(view_line);
+    let target_x = (text_x - state.before_shift(model_line, true)).max(0.0);
+    let target_col = (target_x / char_width).floor() as usize;
     let line = state.model.line(model_line);
     let column = column_at_visible(&line, target_col, tab_size);
     ModelPosition::new(model_line, column)
