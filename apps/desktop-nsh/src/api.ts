@@ -250,13 +250,14 @@ export interface OfficeParagraphLayout {
 
 export interface OfficeTableCellLayout {
   span: number;
+  vMerge?: "restart" | "continue" | null;
   shading: string | null;
   paragraphs: OfficeParagraphLayout[];
 }
 
 export type OfficeLayoutBlock =
   | ({ kind: "paragraph" } & OfficeParagraphLayout)
-  | { kind: "table"; rows: OfficeTableCellLayout[][] };
+  | { kind: "table"; rows: OfficeTableCellLayout[][]; colWidths?: number[] };
 
 export interface OfficeWordLayout {
   truncated: boolean;
@@ -274,6 +275,7 @@ export interface OfficeMergeLayout {
 export interface OfficeSheetLayout {
   colWidths: number[];
   merges: OfficeMergeLayout[];
+  formatted?: Record<string, string>;
 }
 
 export interface OfficeLayoutDto {

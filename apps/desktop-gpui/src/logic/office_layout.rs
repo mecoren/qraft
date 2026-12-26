@@ -23,6 +23,8 @@ pub const MAX_WORD_IMAGES: usize = 64;
 pub const MAX_WORD_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 /// 工作表最多解析列数。
 pub const MAX_SHEET_COLUMNS: usize = 100;
+/// 工作表最多解析行数（格式化单元格上限与共享 `office` 模型一致）。
+const MAX_SHEET_ROWS: usize = 2000;
 /// 工作表最多解析合并区域。
 pub const MAX_SHEET_MERGES: usize = 2000;
 
@@ -107,11 +109,25 @@ pub struct LayoutParagraph {
     pub runs: Vec<Run>,
 }
 
+/// Word 单元格纵向合并状态（`w:vMerge`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VMerge {
+    /// 不参与纵向合并。
+    #[default]
+    None,
+    /// 合并起点（`w:vMerge w:val="restart"`）。
+    Restart,
+    /// 被上方合并覆盖的续接单元格（`w:vMerge`）。
+    Continue,
+}
+
 /// 表格单元格。
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayoutCell {
     /// 跨列数（`w:gridSpan`）。
     pub span: u8,
+    /// 纵向合并状态（`w:vMerge`）。
+    pub v_merge: VMerge,
     /// 单元格底纹（`#RRGGBB`）。
     pub shading: Option<String>,
     /// 单元格内段落。
@@ -122,6 +138,7 @@ impl Default for LayoutCell {
     fn default() -> Self {
         Self {
             span: 1,
+            v_merge: VMerge::None,
             shading: None,
             paragraphs: Vec::new(),
         }
@@ -137,6 +154,8 @@ pub enum LayoutBlock {
     Table {
         /// 行 → 单元格。
         rows: Vec<Vec<LayoutCell>>,
+        /// 列宽（`w:tblGrid` 的 `w:gridCol w:w`，twips，按列顺序）。
+        col_widths: Vec<u32>,
     },
 }
 
@@ -191,6 +210,8 @@ pub struct SheetLayout {
     pub col_widths: Vec<f32>,
     /// 合并区域。
     pub merges: Vec<MergeRange>,
+    /// 按单元格样式格式化后的显示文本（键 `"row:col"`）；只含带数字/日期格式的数值单元格。
+    pub formatted_cells: BTreeMap<String, String>,
 }
 
 /// Office 版式集合：Word 与各工作表版式（幻灯片/旧格式为空）。
@@ -790,9 +811,11 @@ fn parse_document<'a, 'b>(
     let mut in_text = false;
     let mut in_rpr = false;
     let mut in_tcpr = false;
+    let mut in_tbl_grid = false;
     let mut drawing: Option<DrawingInfo> = None;
     let mut table_depth = 0_usize;
     let mut current_table: Option<Vec<Vec<LayoutCell>>> = None;
+    let mut current_table_widths: Vec<u32> = Vec::new();
     let mut current_row: Vec<LayoutCell> = Vec::new();
     let mut cell_stack: Vec<LayoutCell> = Vec::new();
     let mut buf = Vec::new();
@@ -926,8 +949,17 @@ fn parse_document<'a, 'b>(
                     b"tbl" if !is_empty && table_depth == 0 => {
                         table_depth = 1;
                         current_table = Some(Vec::new());
+                        current_table_widths.clear();
                     }
                     b"tbl" if !is_empty => table_depth += 1,
+                    b"tblGrid" if !is_empty && table_depth == 1 => in_tbl_grid = true,
+                    b"gridCol" if in_tbl_grid && table_depth == 1 => {
+                        if let Some(width) = attr_u32(&reader, &element, b"w")
+                            && current_table_widths.len() < 64
+                        {
+                            current_table_widths.push(width.clamp(1, 20_000));
+                        }
+                    }
                     b"tr" if !is_empty && table_depth == 1 => current_row.clear(),
                     b"tc" if !is_empty && table_depth >= 1 => {
                         cell_stack.push(LayoutCell::default());
@@ -936,6 +968,7 @@ fn parse_document<'a, 'b>(
                         in_tcpr = true;
                         if let Some(cell) = cell_stack.last_mut() {
                             cell.span = 1;
+                            cell.v_merge = VMerge::None;
                             cell.shading = None;
                         }
                     }
@@ -944,6 +977,16 @@ fn parse_document<'a, 'b>(
                             && let Some(span) = attr_u32(&reader, &element, b"val")
                         {
                             cell.span = u8::try_from(span.clamp(1, 32)).unwrap_or(1);
+                        }
+                    }
+                    b"vMerge" if in_tcpr => {
+                        if let Some(cell) = cell_stack.last_mut() {
+                            cell.v_merge = match attr(&reader, &element, b"val") {
+                                Some(value) if value.trim().eq_ignore_ascii_case("restart") => {
+                                    VMerge::Restart
+                                }
+                                _ => VMerge::Continue,
+                            };
                         }
                     }
                     b"shd" if in_tcpr => {
@@ -959,6 +1002,7 @@ fn parse_document<'a, 'b>(
                 b"t" => in_text = false,
                 b"rPr" => in_rpr = false,
                 b"tcPr" => in_tcpr = false,
+                b"tblGrid" => in_tbl_grid = false,
                 b"drawing" | b"pict" => {
                     if let Some(info) = drawing.take() {
                         if info.r_id.is_some() {
@@ -1021,7 +1065,10 @@ fn parse_document<'a, 'b>(
                             if blocks.len() >= MAX_WORD_LAYOUT_BLOCKS {
                                 ctx.truncated = true;
                             } else {
-                                blocks.push(LayoutBlock::Table { rows: table });
+                                blocks.push(LayoutBlock::Table {
+                                    rows: table,
+                                    col_widths: std::mem::take(&mut current_table_widths),
+                                });
                             }
                         }
                     }
@@ -1128,16 +1175,290 @@ fn parse_merge_range(reference: &str) -> Option<MergeRange> {
     })
 }
 
+/// 工作表 cellXfs 数字格式（索引 → 格式代码；None 为 General/文本）。
+#[derive(Debug, Default)]
+struct SheetStyles {
+    xf_formats: Vec<Option<String>>,
+}
+
+impl SheetStyles {
+    fn format_for(&self, style: usize) -> Option<&str> {
+        self.xf_formats.get(style).and_then(Option::as_deref)
+    }
+}
+
+fn builtin_sheet_format(id: u32) -> Option<&'static str> {
+    Some(match id {
+        1 => "0",
+        2 => "0.00",
+        3 => "#,##0",
+        4 => "#,##0.00",
+        9 => "0%",
+        10 => "0.00%",
+        11 => "0.00E+00",
+        14 => "m/d/yy",
+        15 => "d-mmm-yy",
+        16 => "d-mmm",
+        17 => "mmm-yy",
+        18 => "h:mm AM/PM",
+        19 => "h:mm:ss AM/PM",
+        20 => "h:mm",
+        21 => "h:mm:ss",
+        22 => "m/d/yy h:mm",
+        45 => "mm:ss",
+        46 => "[h]:mm:ss",
+        47 => "mmss.0",
+        48 => "##0.0E+0",
+        _ => return None,
+    })
+}
+
+fn parse_sheet_styles(xml: &[u8]) -> SheetStyles {
+    let mut reader = Reader::from_reader(xml);
+    reader.config_mut().trim_text(true);
+    let mut custom: BTreeMap<u32, String> = BTreeMap::new();
+    let mut formats: Vec<Option<String>> = Vec::new();
+    let mut in_num_fmts = false;
+    let mut in_cell_xfs = false;
+    let mut buf = Vec::new();
+    loop {
+        let event = reader.read_event_into(&mut buf);
+        match event {
+            Ok(Event::Start(element) | Event::Empty(element)) => {
+                match local_name(element.name().as_ref()) {
+                    b"numFmts" => in_num_fmts = true,
+                    b"cellXfs" => in_cell_xfs = true,
+                    b"numFmt" if in_num_fmts => {
+                        if let (Some(id), Some(code)) = (
+                            attr_u32(&reader, &element, b"numFmtId"),
+                            attr(&reader, &element, b"formatCode"),
+                        ) {
+                            custom.insert(id, code);
+                        }
+                    }
+                    b"xf" if in_cell_xfs => {
+                        let id = attr_u32(&reader, &element, b"numFmtId").unwrap_or(0);
+                        let code = custom
+                            .get(&id)
+                            .cloned()
+                            .or_else(|| builtin_sheet_format(id).map(str::to_owned));
+                        let usable = code.as_deref().is_some_and(|value| {
+                            let trimmed = value.trim();
+                            !trimmed.is_empty()
+                                && !trimmed.eq_ignore_ascii_case("general")
+                                && trimmed != "@"
+                        });
+                        formats.push(if usable { code } else { None });
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::End(element)) => match local_name(element.name().as_ref()) {
+                b"numFmts" => in_num_fmts = false,
+                b"cellXfs" => in_cell_xfs = false,
+                _ => {}
+            },
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    SheetStyles {
+        xf_formats: formats,
+    }
+}
+
+/// 去掉格式代码里的引号文本之外的方括号条件块（`[Red]` 等），保留引号中的字面量。
+fn strip_format_conditions(code: &str) -> String {
+    let mut out = String::new();
+    let mut in_quote = false;
+    let mut in_bracket = false;
+    let mut chars = code.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            if let Some(next) = chars.next() {
+                out.push(next);
+            }
+            continue;
+        }
+        if ch == '"' {
+            in_quote = !in_quote;
+            continue;
+        }
+        if !in_quote {
+            if ch == '[' {
+                in_bracket = true;
+                continue;
+            }
+            if ch == ']' {
+                in_bracket = false;
+                continue;
+            }
+        }
+        if in_bracket {
+            continue;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn is_date_format(code: &str) -> bool {
+    let clean = strip_format_conditions(code).to_ascii_lowercase();
+    clean.chars().any(|ch| matches!(ch, 'y' | 'd' | 'h' | 's'))
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    let year = year + i64::from(month <= 2);
+    (year, month, day)
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
+fn format_excel_date(value: f64, code: &str) -> String {
+    let clean = strip_format_conditions(code).to_ascii_lowercase();
+    let has_date = clean.contains('y') || clean.contains('d');
+    let has_time = clean.contains('h') || clean.contains('s');
+    let days = value.floor() as i64;
+    let fraction = value - value.floor();
+    let total_seconds = (fraction * 86_400.0).round() as i64;
+    let hours = (total_seconds / 3600).rem_euclid(24);
+    let minutes = (total_seconds % 3600) / 60;
+    let seconds = total_seconds % 60;
+    let (year, month, day) = civil_from_days(days - 25_569);
+    let show_seconds = clean.contains('s');
+    if has_date {
+        let date = if clean.contains('y') {
+            format!("{year:04}-{month:02}-{day:02}")
+        } else {
+            format!("{month:02}-{day:02}")
+        };
+        if has_time {
+            if show_seconds {
+                format!("{date} {hours:02}:{minutes:02}:{seconds:02}")
+            } else {
+                format!("{date} {hours:02}:{minutes:02}")
+            }
+        } else {
+            date
+        }
+    } else if has_time {
+        if show_seconds {
+            format!("{hours:02}:{minutes:02}:{seconds:02}")
+        } else {
+            format!("{hours:02}:{minutes:02}")
+        }
+    } else {
+        value.to_string()
+    }
+}
+
+fn group_thousands(text: &str) -> String {
+    let (sign, rest) = text
+        .strip_prefix('-')
+        .map_or(("", text), |rest| ("-", rest));
+    let (int_part, frac) = rest
+        .split_once('.')
+        .map_or((rest, None), |(int, frac)| (int, Some(frac)));
+    let mut reversed = String::new();
+    for (index, ch) in int_part.chars().rev().enumerate() {
+        if index > 0 && index % 3 == 0 {
+            reversed.push(',');
+        }
+        reversed.push(ch);
+    }
+    let grouped: String = reversed.chars().rev().collect();
+    match frac {
+        Some(frac) => format!("{sign}{grouped}.{frac}"),
+        None => format!("{sign}{grouped}"),
+    }
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn format_sheet_value(value: f64, code: &str) -> Option<String> {
+    if !value.is_finite() {
+        return None;
+    }
+    let code = code.split(';').next().unwrap_or(code);
+    if is_date_format(code) {
+        return Some(format_excel_date(value, code));
+    }
+    let clean = strip_format_conditions(code);
+    let first = clean.find(|ch| matches!(ch, '0' | '#' | '?'))?;
+    let last = clean
+        .rfind(|ch| matches!(ch, '0' | '#' | '?'))
+        .unwrap_or(first);
+    let prefix = clean[..first].to_string();
+    let suffix = clean[last + 1..].to_string();
+    let numeric = &clean[first..=last];
+    let percent = code.contains('%');
+    let thousand = numeric.contains(',');
+    let lower = numeric.to_ascii_lowercase();
+    let scientific = lower.contains("e+") || lower.contains("e-");
+    let decimals = numeric
+        .split_once('.')
+        .map_or(0, |(_, frac)| {
+            frac.chars()
+                .take_while(|ch| matches!(ch, '0' | '#' | '?'))
+                .count()
+        })
+        .min(8);
+    let scaled = if percent { value * 100.0 } else { value };
+    let body = if scientific {
+        format!("{scaled:.decimals$E}")
+    } else {
+        let plain = format!("{scaled:.decimals$}");
+        if thousand {
+            group_thousands(&plain)
+        } else {
+            plain
+        }
+    };
+    let suffix = if percent && !suffix.contains('%') {
+        format!("{suffix}%")
+    } else {
+        suffix
+    };
+    Some(format!("{prefix}{body}{suffix}"))
+}
+
+struct PendingCell {
+    row: usize,
+    col: usize,
+    style: usize,
+    value: String,
+}
+
 #[allow(clippy::needless_range_loop, clippy::cast_possible_truncation)]
-fn parse_sheet_layout(xml: &[u8]) -> SheetLayout {
+fn parse_sheet_layout(xml: &[u8], styles: &SheetStyles) -> SheetLayout {
     let mut reader = Reader::from_reader(xml);
     reader.config_mut().trim_text(true);
     let mut layout = SheetLayout::default();
     let mut in_cols = false;
     let mut in_merges = false;
+    let mut in_value = false;
+    let mut cell: Option<PendingCell> = None;
     let mut buf = Vec::new();
     loop {
         let event = reader.read_event_into(&mut buf);
+        let is_empty = matches!(&event, Ok(Event::Empty(_)));
         match event {
             Ok(Event::Start(element) | Event::Empty(element)) => {
                 match local_name(element.name().as_ref()) {
@@ -1170,14 +1491,56 @@ fn parse_sheet_layout(xml: &[u8]) -> SheetLayout {
                             layout.merges.push(range);
                         }
                     }
+                    b"c" if !is_empty => {
+                        let reference = attr(&reader, &element, b"r");
+                        let style = attr_u32(&reader, &element, b"s").unwrap_or(0) as usize;
+                        let numeric = attr(&reader, &element, b"t")
+                            .is_none_or(|kind| kind.eq_ignore_ascii_case("n"));
+                        cell = if numeric
+                            && styles.format_for(style).is_some()
+                            && let Some((row, col)) = reference.as_deref().and_then(parse_cell_ref)
+                            && row < MAX_SHEET_ROWS
+                            && col < MAX_SHEET_COLUMNS
+                        {
+                            Some(PendingCell {
+                                row,
+                                col,
+                                style,
+                                value: String::new(),
+                            })
+                        } else {
+                            None
+                        };
+                    }
+                    b"v" if !is_empty && cell.is_some() => in_value = true,
                     _ => {}
                 }
             }
             Ok(Event::End(element)) => match local_name(element.name().as_ref()) {
                 b"cols" => in_cols = false,
                 b"mergeCells" => in_merges = false,
+                b"v" => in_value = false,
+                b"c" => {
+                    if let Some(current) = cell.take()
+                        && let Some(code) = styles.format_for(current.style)
+                        && let Ok(number) = current.value.trim().parse::<f64>()
+                        && let Some(formatted) = format_sheet_value(number, code)
+                    {
+                        layout
+                            .formatted_cells
+                            .insert(format!("{}:{}", current.row, current.col), formatted);
+                    }
+                }
                 _ => {}
             },
+            Ok(Event::Text(text)) => {
+                if in_value
+                    && let Some(current) = cell.as_mut()
+                    && let Ok(decoded) = text.decode()
+                {
+                    current.value.push_str(&decoded);
+                }
+            }
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
@@ -1226,12 +1589,15 @@ fn parse_sheet_layouts(bytes: &[u8]) -> Vec<SheetLayout> {
     let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes)) else {
         return Vec::new();
     };
+    let styles = read_entry(&mut archive, "xl/styles.xml")
+        .map(|xml| parse_sheet_styles(&xml))
+        .unwrap_or_default();
     let paths = workbook_sheet_paths(&mut archive);
     paths
         .iter()
         .map(|path| {
             read_entry(&mut archive, path)
-                .map(|xml| parse_sheet_layout(&xml))
+                .map(|xml| parse_sheet_layout(&xml, &styles))
                 .unwrap_or_default()
         })
         .collect()
@@ -1292,9 +1658,12 @@ mod tests {
       <w:r><w:t xml:space="preserve"> 普通</w:t></w:r>
     </w:p>
     <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:drawing><wp:extent cx="1270000" cy="635000"/><wp:docPr descr="示意图"/><a:blip r:embed="rId5"/></w:drawing></w:r></w:p>
-    <w:tbl><w:tr>
-      <w:tc><w:tcPr><w:gridSpan w:val="2"/><w:shd w:fill="DDEBF7"/></w:tcPr><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>
+    <w:tbl><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="1200"/></w:tblGrid><w:tr>
+      <w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge w:val="restart"/><w:shd w:fill="DDEBF7"/></w:tcPr><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>
       <w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc>
+    </w:tr><w:tr>
+      <w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p><w:r><w:t>C</w:t></w:r></w:p></w:tc>
+      <w:tc><w:p><w:r><w:t>D</w:t></w:r></w:p></w:tc>
     </w:tr></w:tbl>
   </w:body>
 </w:document>"#;
@@ -1344,14 +1713,18 @@ mod tests {
         assert_eq!(word.images[key].alt, "示意图");
         assert_eq!(image_run.image_width_pt, Some(100.0));
 
-        let LayoutBlock::Table { rows } = &word.blocks[3] else {
+        let LayoutBlock::Table { rows, col_widths } = &word.blocks[3] else {
             panic!("table");
         };
-        assert_eq!(rows.len(), 1);
+        assert_eq!(col_widths, &vec![2400, 1200]);
+        assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].len(), 2);
         assert_eq!(rows[0][0].span, 2);
+        assert_eq!(rows[0][0].v_merge, VMerge::Restart);
         assert_eq!(rows[0][0].shading.as_deref(), Some("#DDEBF7"));
         assert_eq!(rows[0][0].paragraphs[0].runs[0].text, "A".to_string());
+        assert_eq!(rows[1][0].v_merge, VMerge::Continue);
+        assert_eq!(rows[1][1].v_merge, VMerge::None);
     }
 
     #[test]
@@ -1360,12 +1733,17 @@ mod tests {
 <workbook xmlns="x" xmlns:r="r"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
         let rels = r#"<?xml version="1.0"?>
 <Relationships><Relationship Id="rId1" Type="ws" Target="worksheets/sheet1.xml"/></Relationships>"#;
+        let styles = r#"<?xml version="1.0"?>
+<styleSheet xmlns="x"><numFmts count="2"><numFmt numFmtId="164" formatCode="0.00%"/><numFmt numFmtId="165" formatCode="yyyy-mm-dd"/></numFmts><cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="4"/></cellXfs></styleSheet>"#;
         let sheet = r#"<?xml version="1.0"?>
 <worksheet xmlns="x"><cols><col min="1" max="2" width="18.5"/><col min="3" max="3" width="6"/></cols>
-<mergeCells count="2"><mergeCell ref="A1:C1"/><mergeCell ref="B2:B4"/></mergeCells><sheetData/></worksheet>"#;
+<mergeCells count="2"><mergeCell ref="A1:C1"/><mergeCell ref="B2:B4"/></mergeCells><sheetData><row r="1">
+<c r="A1" s="1"><v>0.256</v></c><c r="B1" s="2"><v>45292</v></c><c r="C1" s="3"><v>12345.6</v></c><c r="D1" s="0"><v>5</v></c>
+</row></sheetData></worksheet>"#;
         let bytes = zip_bytes(&[
             ("xl/workbook.xml", workbook.as_bytes()),
             ("xl/_rels/workbook.xml.rels", rels.as_bytes()),
+            ("xl/styles.xml", styles.as_bytes()),
             ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
         ]);
         let layout = parse_office_layout(&bytes, "xlsx").expect("layout");
@@ -1373,6 +1751,19 @@ mod tests {
         assert_eq!(layout.sheets.len(), 1);
         let sheet = &layout.sheets[0];
         assert_eq!(sheet.col_widths, vec![18.5, 18.5, 6.0]);
+        assert_eq!(
+            sheet.formatted_cells.get("0:0").map(String::as_str),
+            Some("25.60%")
+        );
+        assert_eq!(
+            sheet.formatted_cells.get("0:1").map(String::as_str),
+            Some("2024-01-01")
+        );
+        assert_eq!(
+            sheet.formatted_cells.get("0:2").map(String::as_str),
+            Some("12,345.60")
+        );
+        assert!(!sheet.formatted_cells.contains_key("0:3"));
         assert_eq!(
             sheet.merges,
             vec![

@@ -1166,8 +1166,9 @@ fn office_layout_json(layout: &crate::logic::office_layout::OfficeLayout) -> Val
                     }
                     value
                 }
-                LayoutBlock::Table { rows } => json!({
+                LayoutBlock::Table { rows, col_widths } => json!({
                     "kind": "table",
+                    "colWidths": col_widths,
                     "rows": rows
                         .iter()
                         .map(|row| {
@@ -1175,6 +1176,11 @@ fn office_layout_json(layout: &crate::logic::office_layout::OfficeLayout) -> Val
                                 .map(|cell| {
                                     json!({
                                         "span": cell.span,
+                                        "vMerge": match cell.v_merge {
+                                            crate::logic::office_layout::VMerge::None => Value::Null,
+                                            crate::logic::office_layout::VMerge::Restart => Value::String("restart".to_owned()),
+                                            crate::logic::office_layout::VMerge::Continue => Value::String("continue".to_owned()),
+                                        },
                                         "shading": cell.shading,
                                         "paragraphs": cell
                                             .paragraphs
@@ -1214,6 +1220,7 @@ fn office_layout_json(layout: &crate::logic::office_layout::OfficeLayout) -> Val
         .map(|sheet| {
             json!({
                 "colWidths": sheet.col_widths,
+                "formatted": sheet.formatted_cells,
                 "merges": sheet
                     .merges
                     .iter()
@@ -1543,7 +1550,7 @@ mod tests {
 <w:p><w:pPr><w:pStyle w:val="Heading1"/><w:jc w:val="center"/></w:pPr><w:r><w:t>标题</w:t></w:r></w:p>
 <w:p><w:pPr><w:ind w:left="360"/><w:spacing w:before="120" w:after="60"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="28"/><w:color w:val="C00000"/></w:rPr><w:t>粗体</w:t></w:r><w:r><w:t xml:space="preserve"> 普通</w:t></w:r></w:p>
 <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:drawing><wp:extent cx="1270000" cy="635000"/><wp:docPr descr="示意图"/><a:blip r:embed="rId5"/></w:drawing></w:r></w:p>
-<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:shd w:fill="DDEBF7"/></w:tcPr><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+<w:tbl><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="1200"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge w:val="restart"/><w:shd w:fill="DDEBF7"/></w:tcPr><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p><w:r><w:t>C</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>D</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
 </w:body></w:document>"#;
         let docx = zip_bytes(&[
             ("word/document.xml", document.as_bytes()),
@@ -1571,7 +1578,10 @@ mod tests {
             .expect("image uri");
         assert!(image_uri.starts_with("data:image/png;base64,"));
         assert_eq!(blocks[3]["kind"], "table");
+        assert_eq!(blocks[3]["colWidths"], json!([2400, 1200]));
         assert_eq!(blocks[3]["rows"][0][0]["span"], 2);
+        assert_eq!(blocks[3]["rows"][0][0]["vMerge"], "restart");
+        assert_eq!(blocks[3]["rows"][1][0]["vMerge"], "continue");
         assert_eq!(blocks[3]["rows"][0][0]["shading"], "#DDEBF7");
         let payload_id = payload["id"].as_u64().expect("id");
         office_close(payload_id);
@@ -1580,18 +1590,22 @@ mod tests {
 <workbook xmlns="x" xmlns:r="r"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
         let rels = r#"<?xml version="1.0"?>
 <Relationships><Relationship Id="rId1" Type="ws" Target="worksheets/sheet1.xml"/></Relationships>"#;
+        let styles = r#"<?xml version="1.0"?>
+<styleSheet xmlns="x"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.00%"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>"#;
         let sheet = r#"<?xml version="1.0"?>
 <worksheet xmlns="x"><cols><col min="1" max="2" width="18.5"/><col min="3" max="3" width="6"/></cols>
-<mergeCells count="1"><mergeCell ref="A1:C1"/></mergeCells><sheetData/></worksheet>"#;
+<mergeCells count="1"><mergeCell ref="A1:C1"/></mergeCells><sheetData><row r="1"><c r="A1" s="1"><v>0.25</v></c></row></sheetData></worksheet>"#;
         let xlsx = zip_bytes(&[
             ("xl/workbook.xml", workbook.as_bytes()),
             ("xl/_rels/workbook.xml.rels", rels.as_bytes()),
+            ("xl/styles.xml", styles.as_bytes()),
             ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
         ]);
         let layout = office_layout_for(&xlsx, "xlsx");
         assert_eq!(layout["sheets"][0]["colWidths"], json!([18.5, 18.5, 6.0]));
         assert_eq!(layout["sheets"][0]["merges"][0]["row"], 0);
         assert_eq!(layout["sheets"][0]["merges"][0]["colSpan"], 3);
+        assert_eq!(layout["sheets"][0]["formatted"]["0:0"], "25.00%");
     }
 
     #[test]
