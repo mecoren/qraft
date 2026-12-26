@@ -70,7 +70,7 @@
 | 节点 | 交付 | 验收 | 状态 |
 | --- | --- | --- | --- |
 | N3.1 性能优化落地 | 文本比较语言推断缓存（路径/扩展名 → 语言 Map 缓存，减少每帧重复推断）；证书扩展解析/二维码导出路径按需派生；复核既有 `wordTableGrid` / JSON 转义 / 文本处理统计缓存回归 | 定向用例 + 全量 `nsh test`；代码审阅 | 通过（`utf8Bytes` / `charCount` 由单槽改 8 槽有界 Map，Base64/文本处理同帧读输入与输出不再互相驱逐；语言推断仅在打开文件时调用无热路径，复核既有缓存回归仍在；`nsh check` 0） |
-| N3.2 全量测试与静态门禁 | 隔离 `nsh test` ×2；ext fmt/clippy/test；根 workspace fmt/clippy/test；parity/theme/ledger | 全绿 | 通过（隔离 `nsh test` **425 passed / 0 failed ×2**（6m37s / 4m5s）；ext **345 passed** + fmt/clippy；根 **716 passed / 0 failed / 2 ignored** + fmt/clippy；parity 16/16 + theme + ledger） |
+| N3.2 全量测试与静态门禁 | 隔离 `nsh test` ×2；ext fmt/clippy/test；根 workspace fmt/clippy/test；parity/theme/ledger | 全绿 | 通过（隔离 `nsh test` **425 passed / 0 failed ×2**（6m37s / 4m5s）；ext **345 passed** + fmt/clippy；根 **719 passed / 0 failed / 2 ignored** + fmt/clippy；parity 16/16 + theme + ledger） |
 | N3.3 Release 与门禁 | `nsh package --target windows` 重建 + `package-windows.mjs` 便携/SBOM/签名清单 + NSIS Setup；`check-nsh-release-assets`；`nsh-perf.ps1 -Enforce`、`nsh-long-session.ps1 -Enforce`、视觉矩阵、`nsh-a11y.ps1`、`check-three-shell-external.mjs` | 验收记录 `27-round70-verification.md`：资产 9/9 PASS、perf/长会话 BUDGET_OK、视觉/UIA 通过、测试全绿 | 通过（runner 14m31s / bundle 800.3KB js + 1.0MB bytecode；exe 56,764,416B / zip 22,324,409B / archive 23,840,970B / Setup 16,993,599B / SBOM 477 / sig 89B；资产 9/9；perf 中位 497.7ms / 80.55MB / 0% BUDGET_OK；长会话 +1.35MB 1.7%；视觉 16/16 RMSE 0%；UIA 81/51/0；external PASS 0 / BLOCKED 13） |
 | N3.4 交付收口 | README/verification/ledger/performance-baseline 同步；隔离 `nsh test` ×2；提交合并推送 | `main == origin/main`；工作区干净 | 通过（收口文档提交合并推送） |
 

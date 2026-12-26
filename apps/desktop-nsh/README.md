@@ -11,7 +11,7 @@ Qraft 的第四原生桌面壳：基于 **Native Shell (nsh) nightly `64ccb79`**
 - **工具链**：复核互联网最新 `nightly` 频道 `64ccb79`（2026-12-26T12:22:32Z 发布，`nsh 0.11.1 (64ccb79
   nightly 2026-12-26)`；上游 `main` 领先的 82 个提交尚未发布 nightly 包）；crates.io `nsh-core` / `nsh-base`
   最新 `0.11.1`，ext 与 `.nsh/rust` 30 处 git rev 一致；隔离 `nsh test` 全量 **425 passed / 0 failed ×2**
-  （Rust 344 + TSX 81），ext `cargo test --locked` **345 passed**，根 workspace **716 passed / 0 failed /
+  （Rust 344 + TSX 81），ext `cargo test --locked` **345 passed**，根 workspace **719 passed / 0 failed /
   2 ignored**，`nsh check` 0 类型错误，static parity/theme/ledger 通过。计划与验收见
   `prd/nsh-migration/26-round70-full-pipeline-plan.md`、`prd/nsh-migration/27-round70-verification.md`。
 - **功能对齐**：二维码生成预览标题栏新增 PNG / SVG 双导出（不改当前预览格式），修复粘贴/拖放图片自动切到
