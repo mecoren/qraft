@@ -10,6 +10,18 @@ data class ChangelogEntry(
 /** 应用内更新日志，与 `apps/mobile-cmp/CHANGELOG.md` 同源维护，中英文成对。 */
 val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "1.10.0",
+        date = "2026-12-27",
+        summary = LText("性能、表现力与功能覆盖收口，BLAKE3/文件能力与 1.10.0 正式发版", "Performance, expressiveness and feature closure with BLAKE3, file capabilities and the 1.10.0 release"),
+        changes = listOf(
+            LText("差异引擎改为线性空间 Myers 并去除词级 DP 上限，语法高亮后台防抖、搜索命中高亮与编辑器/Markdown 渲染缓存", "Diff engine now uses linear-space Myers without word-level DP caps, syntax highlighting runs debounced off the main thread, and search hits plus editor/Markdown renders are highlighted and cached"),
+            LText("热路径消除正则重复编译；默认开启 OS4 栏模糊并对齐顶栏渐变遮罩", "Hot paths stop recompiling regexes; OS4 bar blur is enabled by default and the top bar gradient mask is aligned"),
+            LText("新增 BLAKE3 与 JWT EdDSA；哈希支持文件摘要，Base64 支持文件编码与解码另存，HTML 实体扩展至约 190 个", "Added BLAKE3 and JWT EdDSA; hashing supports file digests, Base64 supports file encoding and decoded file export, and HTML entities expand to about 190"),
+            LText("8 分类新增明暗识别色，按压缩放弹簧微动效、首页列表 animateItem 与搜索胶囊聚焦反馈", "Eight categories gain light/dark accents, with spring press-scale feedback, home list animateItem motion and search pill focus feedback"),
+            LText("升级 Okio 3.19.0 与 kotlinx-datetime 0.9.1；版本升至 1.10.0 / 12，单测 207 → 235 项", "Upgraded Okio 3.19.0 and kotlinx-datetime 0.9.1; version bumped to 1.10.0 / 12 with 235 unit tests"),
+        ),
+    ),
+    ChangelogEntry(
         version = "1.9.0",
         date = "2026-12-21",
         summary = LText("触感与预测返回真实接线、英文错误本地化与发布门禁加固", "Wired haptics and predictive back, localized errors and hardened release gates"),
