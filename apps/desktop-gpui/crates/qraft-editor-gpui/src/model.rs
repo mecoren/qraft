@@ -136,6 +136,13 @@ impl EditorModel {
         self.borrow().text.document().line_count()
     }
 
+    /// 当前版本的语法 token 是否已覆盖全文（后台预分词已完成或惰性解析到底）。
+    #[must_use]
+    pub(crate) fn token_cache_ready(&self) -> bool {
+        let inner = self.borrow();
+        inner.tokens.cached_lines() >= inner.text.document().line_count()
+    }
+
     #[must_use]
     pub fn line(&self, line: usize) -> String {
         self.borrow().text.document().line(line).to_string()

@@ -216,7 +216,8 @@ impl EditorTab {
             .map_or_else(String::new, |editor| editor.read(cx).value().to_string())
     }
 
-    /// 取缓存的诊断结果；仅在内容/语言变化后的首次访问重算。
+    /// 取缓存的诊断结果；小文档仅在内容/语言变化后的首次访问重算，
+    /// 超过异步阈值时保持旧值，等待 120ms 去抖后台任务回写，避免渲染线程同步扫描大文档。
     pub(super) fn cached_diagnostics(
         &self,
         editor: &gpui::Entity<EditorState>,
@@ -225,6 +226,9 @@ impl EditorTab {
         let mut cache = self.analysis.borrow_mut();
         if cache.dirty {
             let state = editor.read(cx);
+            if state.document_byte_len() > ASYNC_ANALYSIS_BYTES {
+                return cache.diagnostics.clone();
+            }
             let value = state.value();
             cache.diagnostics = if value.len() <= model::EDITOR_ANALYSIS_MAX_BYTES {
                 crate::logic::lang_service::diagnostics(&value, Some(&self.language))
@@ -2357,8 +2361,16 @@ impl TextEditorView {
         });
     }
 
-    /// 按当前文本重算某个 Tab 的括号配对着色装饰集合。
+    /// 按当前文本重算某个 Tab 的括号配对着色装饰集合；大文档交给后台去抖分析。
     fn refresh_tab_bracket_colors(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        let large_document = self
+            .tab(id)
+            .and_then(|tab| tab.editor.as_ref())
+            .is_some_and(|editor| editor.read(cx).document_byte_len() > ASYNC_ANALYSIS_BYTES);
+        if large_document {
+            self.schedule_analysis(id, cx);
+            return;
+        }
         self.refresh_tab_diagnostics(id, cx);
         let Some(tab) = self.tab(id) else {
             return;
@@ -4536,6 +4548,28 @@ impl TextEditorView {
         self.active_content(cx)
     }
 
+    /// 无头测试：通过编辑器输入触发真实的 Change 事件（用于后台分析调度）。
+    pub fn test_insert_text(&mut self, text: &str, cx: &mut Context<ToolView>) {
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        editor.update(cx, |state, cx| state.insert_text(text, cx));
+    }
+
+    /// 无头测试：活动 Tab 的后台分析缓存是否仍待回写。
+    pub fn test_analysis_dirty(&self) -> bool {
+        self.active_tab()
+            .is_some_and(|tab| tab.analysis.borrow().dirty)
+    }
+
+    /// 无头测试：直接关闭当前 Tab（跳过确认态）。
+    pub fn test_force_close_active(&mut self, cx: &mut Context<ToolView>) {
+        let Some(id) = self.active_tab().map(|tab| tab.id) else {
+            return;
+        };
+        self.force_close(id, cx);
+    }
+
     /// 无头测试：活动选区。
     pub fn test_active_selection(&self, cx: &gpui::App) -> Option<Range<usize>> {
         self.active_editor()
@@ -4848,6 +4882,7 @@ pub(super) fn editor_element(tab: &EditorTab, font_size: f32) -> AnyElement {
     };
     CodeEditor::new(editor)
         .find_labels(crate::ui::tools::config::current_editor_find_labels())
+        .completion_labels(crate::ui::tools::config::current_editor_completion_labels())
         .h_full()
         .w_full()
         .text_size(px(font_size))

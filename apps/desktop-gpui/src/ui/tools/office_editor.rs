@@ -530,7 +530,7 @@ impl OfficeEditorView {
     fn effective_rows<'a>(&'a self, sheet_index: usize, sheet: &'a SheetData) -> &'a [Vec<String>] {
         self.edit_sheets
             .get(&sheet_index)
-            .map_or_else(|| sheet.rows.as_slice(), Vec::as_slice)
+            .map_or(sheet.rows.as_slice(), Vec::as_slice)
     }
 
     /// 写入单元格：首次编辑时克隆整表，短行按需补空列。

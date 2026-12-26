@@ -151,6 +151,52 @@ fn minimap_row_kind(trimmed: &str) -> u8 {
     }
 }
 
+/// 语法 token 类别 → minimap RGB；复用编辑器高亮色并合成到当前主题背景上。
+fn minimap_token_rgb(kind: qraft_editor::TokenKind, theme: &gpui::component::Theme) -> [u8; 3] {
+    let background = gpui::Rgba::from(theme.background);
+    let style = super::render::token_highlight(kind, theme);
+    let foreground = gpui::Rgba::from(style.color.unwrap_or(theme.foreground));
+    let alpha = foreground.a.clamp(0.0, 1.0);
+    let blend = |back: f32, front: f32| (back + (front - back) * alpha).clamp(0.0, 1.0);
+    [
+        (blend(background.r, foreground.r) * 255.0).round() as u8,
+        (blend(background.g, foreground.g) * 255.0).round() as u8,
+        (blend(background.b, foreground.b) * 255.0).round() as u8,
+    ]
+}
+
+/// 把一行 token 转成 `render_line` 需要的 `(run 结束字节, RGB)`；空隙与尾段回落普通文本色。
+fn minimap_token_runs(
+    tokens: &qraft_editor::LineTokens,
+    line_len: usize,
+    theme: &gpui::component::Theme,
+) -> Vec<(usize, [u8; 3])> {
+    if line_len == 0 {
+        return Vec::new();
+    }
+    let plain = minimap_token_rgb(qraft_editor::TokenKind::Plain, theme);
+    let mut runs = Vec::with_capacity(tokens.tokens.len() + 1);
+    for token in &tokens.tokens {
+        let start = token.start.min(line_len);
+        let end = token.end.min(line_len);
+        if start >= end {
+            continue;
+        }
+        let last_end = runs.last().map_or(0, |(run_end, _)| *run_end);
+        if start > last_end {
+            runs.push((start, plain));
+        }
+        let last_end = runs.last().map_or(0, |(run_end, _)| *run_end);
+        if end > last_end {
+            runs.push((end, minimap_token_rgb(token.kind, theme)));
+        }
+    }
+    if runs.last().map_or(0, |(run_end, _)| *run_end) < line_len {
+        runs.push((line_len, plain));
+    }
+    runs
+}
+
 pub(crate) fn render_sticky_scroll(
     state_entity: &Entity<CodeEditorState>,
     cx: &mut App,
@@ -665,11 +711,24 @@ pub(crate) fn render_minimap(
                         let defer_rebuild =
                             stale && state.minimap_refresh_deferred() && cache.is_some();
                         if stale && !defer_rebuild {
-                            let inner = state.model.borrow();
-                            let document = inner.text.document();
                             let sampled = qraft_editor::minimap::sample_lines(view_lines, rows);
-                            let wrap_rows =
-                                state.soft_wrap.then(|| state.wrap_rows(state.width_cols()));
+                            let model_lines: Vec<usize> = if state.soft_wrap {
+                                let wrap_rows = state.wrap_rows(state.width_cols());
+                                sampled
+                                    .iter()
+                                    .map(|&view_line| {
+                                        wrap_rows.get(view_line).map_or(0, |row| row.model_line)
+                                    })
+                                    .collect()
+                            } else {
+                                sampled
+                                    .iter()
+                                    .map(|&view_line| state.folding.model_line(view_line))
+                                    .collect()
+                            };
+                            let tab_size = state.model.tab_size();
+                            let use_tokens =
+                                state.model.line_count() <= 512 || state.model.token_cache_ready();
                             let renderer = qraft_editor::minimap::CharRenderer::create(1);
                             let glyph_width = (width.floor() as usize).max(8);
                             let glyph_height = renderer.char_height().max(1);
@@ -679,31 +738,28 @@ pub(crate) fn render_minimap(
                                 [0, 0, 0, 0],
                             );
                             let mut data = Vec::with_capacity(rows);
-                            for (row, view_line) in sampled.into_iter().enumerate() {
-                                let Some(model_line) = wrap_rows
-                                    .as_ref()
-                                    .and_then(|rows| rows.get(view_line).map(|row| row.model_line))
-                                    .or_else(|| {
-                                        (!state.soft_wrap)
-                                            .then(|| state.folding.model_line(view_line))
-                                    })
-                                else {
-                                    continue;
-                                };
-                                let text = document.line(model_line);
+                            for (row, model_line) in model_lines.into_iter().enumerate() {
+                                let text = state.model.line_shared(model_line);
+                                let text = text.as_ref();
                                 let trimmed = text.trim_start();
                                 if trimmed.is_empty() {
                                     continue;
                                 }
                                 let indent = minimap_row_indent(text);
                                 let kind = minimap_row_kind(trimmed);
-                                let color = match kind {
-                                    1 => [108, 112, 122],
-                                    2 => [196, 154, 92],
-                                    3 => [112, 152, 224],
-                                    _ => [142, 148, 160],
+                                let expanded = qraft_editor::expand_tabs(text.trim_end(), tab_size);
+                                let colors = if use_tokens {
+                                    let tokens = state.model.line_tokens_shared(model_line);
+                                    minimap_token_runs(&tokens, expanded.len(), &theme)
+                                } else {
+                                    let color = match kind {
+                                        1 => [108, 112, 122],
+                                        2 => [196, 154, 92],
+                                        3 => [112, 152, 224],
+                                        _ => [142, 148, 160],
+                                    };
+                                    vec![(expanded.len().saturating_add(1), color)]
                                 };
-                                let trimmed_end = text.trim_end();
                                 let style = qraft_editor::minimap::LineStyle {
                                     renderer: &renderer,
                                     render_characters: true,
@@ -714,14 +770,14 @@ pub(crate) fn render_minimap(
                                     font_scale: 1,
                                     char_width: renderer.char_width(),
                                     minimap_line_height: glyph_height as f64,
-                                    tab_size: state.model.tab_size(),
+                                    tab_size,
                                 };
                                 qraft_editor::minimap::render_line(
                                     &mut canvas,
                                     &style,
                                     row * glyph_height,
-                                    trimmed_end,
-                                    &[(trimmed_end.len() + 1, color)],
+                                    &expanded,
+                                    &colors,
                                 );
                                 data.push(MinimapRow {
                                     row,
@@ -931,5 +987,37 @@ mod tests {
         assert_eq!(minimap_row_kind("value + 1"), 0);
         assert_eq!(minimap_row_indent("    x"), 4);
         assert_eq!(minimap_row_indent("\tx"), 4);
+    }
+
+    #[test]
+    fn minimap_token_runs_follow_syntax_boundaries() {
+        use qraft_editor::{LineTokens, Token, TokenKind};
+        let mut theme = gpui::component::Theme::default();
+        theme.background = gpui::Hsla::from(gpui::rgb(0x10_1014));
+        theme.foreground = gpui::Hsla::from(gpui::rgb(0xE6_E6EE));
+        theme.primary = gpui::Hsla::from(gpui::rgb(0x7C_8CF8));
+        theme.success = gpui::Hsla::from(gpui::rgb(0x62_C38B));
+        theme.warning = gpui::Hsla::from(gpui::rgb(0xD9_A35F));
+        theme.muted_foreground = gpui::Hsla::from(gpui::rgb(0x8A_8F98));
+        let tokens = LineTokens {
+            tokens: vec![
+                Token::new(0, 2, TokenKind::Keyword),
+                Token::new(2, 5, TokenKind::String),
+            ],
+        };
+        let runs = minimap_token_runs(&tokens, 5, &theme);
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0], (2, minimap_token_rgb(TokenKind::Keyword, &theme)));
+        assert_eq!(runs[1], (5, minimap_token_rgb(TokenKind::String, &theme)));
+        assert_ne!(runs[0].1, runs[1].1, "关键字与字符串应有不同语法色");
+
+        let plain = minimap_token_rgb(TokenKind::Plain, &theme);
+        let padded = minimap_token_runs(&tokens, 7, &theme);
+        assert_eq!(padded.last().copied(), Some((7, plain)));
+        assert_eq!(
+            minimap_token_runs(&LineTokens::default(), 4, &theme),
+            vec![(4, plain)]
+        );
+        assert!(minimap_token_runs(&tokens, 0, &theme).is_empty());
     }
 }

@@ -13,7 +13,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, ElementInputHandler, Entity, HighlightStyle, Hsla, InteractiveElement,
     IntoElement, MouseButton, ParentElement, Pixels, Point, SharedString, Styled, StyledText,
-    TextRun, Window, div, px,
+    TestSupportExt as _, TextRun, Window, div, px,
 };
 use qraft_editor::{Position as ModelPosition, Selection, TokenKind};
 
@@ -135,6 +135,7 @@ pub(crate) fn render_editor(
         font_size_override,
         theme_override,
         find_labels_override,
+        completion_labels_override,
     ) = editor.into_parts();
     if state_entity.read(cx).builder_readonly != readonly_override {
         state_entity.update(cx, |state, _| state.builder_readonly = readonly_override);
@@ -586,6 +587,7 @@ pub(crate) fn render_editor(
         gutter_width,
         scroll_left,
         line_height,
+        completion_labels_override.as_ref(),
     );
     root = root.children(completion_popup);
     if let Some(hover_popup) = render_hover_popup(
@@ -2331,7 +2333,8 @@ fn render_hover_popup(
         - state.scroll_top
         + line_height;
     let cleaned = hover.text.replace("**", "").replace('`', "");
-    let lines: Vec<String> = cleaned.lines().take(16).map(str::to_string).collect();
+    let lines: Vec<String> = cleaned.lines().take(10).map(str::to_string).collect();
+    let line_count = lines.len().max(1);
     let mut content = div().flex().flex_col().gap(px(2.));
     for line in lines {
         content = content.child(
@@ -2346,20 +2349,28 @@ fn render_hover_popup(
         );
     }
     let viewport = state.frame.viewport;
+    let panel_height = (16.0 + 17.0 * line_count as f32 + 2.0 * (line_count - 1) as f32).min(220.0);
     let max_left = (f32::from(viewport.width) - 360.0 - 4.0).max(4.0);
-    let max_top = (f32::from(viewport.height) - 120.0).max(4.0);
+    let max_top = (f32::from(viewport.height) - panel_height - 4.0).max(4.0);
     Some(
         div()
+            .id("editor-hover-popup")
+            .test_support()
+            .occlude()
             .absolute()
             .left(px(f32::from(left.max(px(4.))).min(max_left)))
             .top(px(f32::from(top.max(px(4.))).min(max_top)))
             .w(px(360.))
             .max_h(px(220.))
             .overflow_hidden()
-            .rounded(px(6.))
+            .rounded(px(8.))
             .border_1()
-            .border_color(theme.border)
+            .border_color(theme.border.opacity(0.9))
             .bg(theme.popover)
+            .shadow(vec![
+                gpui::BoxShadow::new(px(0.), px(4.), gpui::black().opacity(0.28))
+                    .blur_radius(px(8.)),
+            ])
             .p(px(8.))
             .text_size(px(12.))
             .line_height(px(17.))
@@ -2437,7 +2448,7 @@ fn completion_documentation(item: &lsp_types::CompletionItem) -> Option<String> 
         lsp_types::Documentation::MarkupContent(markup) => markup.value.clone(),
     };
     let cleaned = raw.replace("**", "").replace('`', "");
-    let lines: Vec<&str> = cleaned.lines().take(8).collect();
+    let lines: Vec<&str> = cleaned.lines().take(6).collect();
     (!lines.is_empty()).then(|| {
         lines.join(
             "
@@ -2453,12 +2464,12 @@ fn render_completion(
     gutter_width: Pixels,
     scroll_left: Pixels,
     line_height: Pixels,
+    labels_override: Option<&super::CompletionLabels>,
 ) -> Option<AnyElement> {
+    let labels = labels_override.cloned().unwrap_or_default();
     let state = state_entity.read(cx);
     let popup = state.completion.as_ref()?;
-    if popup.items.is_empty() {
-        return None;
-    }
+    let loading = popup.loading;
     let head = state.primary_selection().head;
     let view_line = state.view_line_for_position(head);
     let text = state.model.line(head.line);
@@ -2467,21 +2478,61 @@ fn render_completion(
     let top = line_height * view_line as f32 + px(state.view_zones.offset_before_line(head.line))
         - state.scroll_top
         + line_height;
-    let selected_item = popup.items.get(popup.selected);
+    let selected_item = (!loading)
+        .then(|| popup.items.get(popup.selected))
+        .flatten();
     let documentation = selected_item.and_then(completion_documentation);
-    let width = if documentation.is_some() {
+    let status_only = loading || popup.items.is_empty();
+    let width = if status_only {
+        220.0
+    } else if documentation.is_some() {
         360.0
     } else {
         300.0
     };
-    let viewport = state.frame.viewport;
-    let max_left = (f32::from(viewport.width) - width - 4.0).max(4.0);
-    let max_top = (f32::from(viewport.height) - 180.0).max(4.0);
-    let panel_left = f32::from(left).clamp(4.0, max_left);
-    let panel_top = f32::from(top).clamp(4.0, max_top);
     let first = popup.selected.saturating_sub(3);
     let last = (first + 8).min(popup.items.len());
+    let visible_rows = if status_only { 1 } else { last - first };
+    let docs_height = documentation.as_ref().map_or(0.0, |docs| {
+        (14.0 + docs.lines().count() as f32 * 18.0).min(120.0)
+    });
+    let panel_height = 8.0 + visible_rows as f32 * 22.0 + docs_height;
+    let viewport = state.frame.viewport;
+    let max_left = (f32::from(viewport.width) - width - 4.0).max(4.0);
+    let max_top = (f32::from(viewport.height) - panel_height - 4.0).max(4.0);
+    let panel_left = f32::from(left).clamp(4.0, max_left);
+    let panel_top = f32::from(top).clamp(4.0, max_top);
+    let status_accent = theme.primary.opacity(if loading { 0.85 } else { 0.45 });
     let mut list = div().flex().flex_col();
+    if loading {
+        list = list.child(
+            div()
+                .id("editor-completion-loading")
+                .test_support()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(24.))
+                .px(px(8.))
+                .text_color(theme.foreground.opacity(0.85))
+                .child(div().w(px(2.)).h(px(12.)).rounded(px(1.)).bg(status_accent))
+                .child(labels.loading.clone()),
+        );
+    } else if popup.items.is_empty() {
+        list = list.child(
+            div()
+                .id("editor-completion-empty")
+                .test_support()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(24.))
+                .px(px(8.))
+                .text_color(theme.muted_foreground)
+                .child(div().w(px(2.)).h(px(12.)).rounded(px(1.)).bg(status_accent))
+                .child(labels.empty.clone()),
+        );
+    }
     for index in first..last {
         let item = &popup.items[index];
         let selected = index == popup.selected;
@@ -2494,15 +2545,29 @@ fn render_completion(
                     "editor-completion-item-{:?}-{index}",
                     state_entity.entity_id()
                 )))
+                .relative()
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .h(px(22.))
                 .px(px(8.))
-                .rounded(px(4.))
-                .when(selected, |this| this.bg(theme.primary.opacity(0.22)))
+                .rounded(px(5.))
+                .when(selected, |this| {
+                    this.bg(theme.primary.opacity(0.16)).child(
+                        div()
+                            .absolute()
+                            .left(px(1.))
+                            .top(px(4.))
+                            .bottom(px(4.))
+                            .w(px(2.))
+                            .rounded(px(1.))
+                            .bg(theme.primary),
+                    )
+                })
                 .text_color(theme.foreground)
-                .hover(|style| style.bg(theme.accent))
+                .when(!selected, |this| {
+                    this.hover(|style| style.bg(theme.foreground.opacity(0.06)))
+                })
                 .on_mouse_down(MouseButton::Left, move |_, _window, cx| {
                     state_for_click.update(cx, |state, cx| {
                         if let Some(popup) = state.completion.as_mut() {
@@ -2517,7 +2582,8 @@ fn render_completion(
                         div()
                             .w(px(42.))
                             .flex_shrink_0()
-                            .text_color(theme.muted_foreground.opacity(0.85))
+                            .text_size(px(11.))
+                            .text_color(theme.muted_foreground.opacity(0.9))
                             .child(kind),
                     )
                 })
@@ -2538,15 +2604,16 @@ fn render_completion(
                 }),
         );
     }
-    let mut panel = div().flex().flex_col().gap(px(4.)).child(list);
+    let mut panel = div().flex().flex_col().gap(px(0.)).child(list);
     if let Some(docs) = documentation {
         panel = panel.child(
             div()
                 .border_t_1()
                 .border_color(theme.border.opacity(0.7))
-                .px(px(8.))
-                .pt(px(4.))
-                .max_h(px(84.))
+                .px(px(10.))
+                .pt(px(6.))
+                .pb(px(2.))
+                .max_h(px(120.))
                 .overflow_hidden()
                 .text_color(theme.muted_foreground)
                 .whitespace_normal()
@@ -2555,16 +2622,23 @@ fn render_completion(
     }
     Some(
         div()
+            .id("editor-completion-popup")
+            .test_support()
+            .occlude()
             .absolute()
             .left(px(panel_left))
             .top(px(panel_top))
             .w(px(width))
-            .max_h(px(220.))
+            .max_h(px(360.))
             .overflow_hidden()
-            .rounded(px(6.))
+            .rounded(px(8.))
             .border_1()
-            .border_color(theme.border)
+            .border_color(theme.border.opacity(0.9))
             .bg(theme.popover)
+            .shadow(vec![
+                gpui::BoxShadow::new(px(0.), px(4.), gpui::black().opacity(0.28))
+                    .blur_radius(px(8.)),
+            ])
             .py(px(4.))
             .text_size(px(12.))
             .line_height(px(18.))
