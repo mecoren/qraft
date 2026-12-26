@@ -1028,6 +1028,6 @@ mod tests {
             minimap_token_runs(&LineTokens::default(), 4, &theme),
             vec![(4, plain)]
         );
-        assert!(minimap_token_runs(&tokens, 0, &theme).is_empty());
+        assert_eq!(minimap_token_runs(&tokens, 0, &theme), Vec::new());
     }
 }
