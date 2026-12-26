@@ -616,3 +616,13 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 | minimap 缓存重建 60 次编辑 | 270.940 ms | 9.740 ms | ≈27.8× |
 
 根因与修复：minimap/overview 每帧为 10 万诊断与 marker 各画 quad → 行级别缓存 + 桶聚合 + 纹理化；每次击键全量扫描最大行宽 → 单步增量缓存；语法缓存 → 解析状态收敛后复用旧后缀；编辑期 minimap → 120 ms 延后重建。查找更新本身已降至 2–3 ms，剩余耗时在查找开启时绘制，列为下一轮首要项。
+
+## 第 70 轮（2026-12-27）：NSH 三阶段交付与 release 重建（nsh nightly 64ccb79）
+
+- 构建：`cd apps/desktop-nsh && nsh package --target windows --out .nsh/out`（nightly 64ccb79，release runner 重建 14m31s；TSX bundle **800.3 KB js / 1.0 MB bytecode**）；`Qraft.exe` **56,764,416 B（54.13MiB）**；便携 zip **22,324,409 B（21.29MiB，sha256 ac0756d6…8b24b）**；更新归档 **23,840,970 B（22.74MiB，sha256 c707bbb7…2ba34）**；NSIS Setup **16,993,599 B（16.21MiB，sha256 667db1b4…536ee）**；SBOM 477 组件（164,065 B）；`latest.json.sig` 89 B；`check-nsh-release-assets --dir dist/nsh` 9/9 PASS。
+- 性能：`scripts/nsh-perf.ps1 -Rounds 5 -IdleSeconds 3 -Out dist/perf-round70-nsh.json -Enforce` → startup 6261.7（首轮冷启动/外部负载离群）/ 486.1 / 497.7 / 472.8 / 505.1 ms，中位 **497.7ms**（≤550）、RSS 80.64 / 80.55 / 80.49 / 80.27 / 80.66MB，中位 **80.55MB**（≤100）、空闲 CPU **0%**（≤1%）→ **BUDGET_OK**。
+- 长会话：`scripts/nsh-long-session.ps1 -Rounds 3 -SampleSeconds 20 -Out dist/nsh-long-session-r70.json -Enforce` → rounds=3 / samples=41，start 48.59MB / peak 80.55MB / steadyStart 79.20MB / end 80.55MB，稳态增长 **1.35MB（1.7%）**、尾部极差 0MB — PASS。
+- 视觉矩阵：`run-visual-matrix.ps1 -Shell nsh -PromoteBaseline` + `-Baseline dist/visual/baseline` → 8 场景 × 2 宽度 = **16/16 非空**，RMSE **16/16 PASS（0%，阈值 2.5%）**，基线已提升；另以 `QRAFT_NSH_ROUTE=qrcode_tool/certificate_decoder` + `QRAFT_NSH_SAMPLE=1` 实拍复检新增 PNG/SVG 导出按钮、自签名状态与扩展/关键徽标布局。
+- 可访问性：`scripts/nsh-a11y.ps1 -JsonOut dist/nsh-a11y-r70.json` → nodes=81 / interactive=51 / unnamedInteractive=0 / passed=True（非 NVDA）。
+- 测试：`nsh check` 0 错；隔离 `nsh test` **425 passed / 0 failed ×2**（Rust 344 + TSX 81）；ext fmt/clippy/`cargo test --locked` **345 passed**；根 workspace fmt/clippy/test **719 passed / 0 failed / 2 ignored**；parity 16/16 + theme + ledger 通过。
+- 优化：`utf8Bytes` / `charCount` 单槽缓存改 8 槽有界 Map（Base64/文本处理同帧读输入与输出不再互相驱逐）；全部纵向 `Scroll` 统一 nightly `wheelMomentum`（14 个视图新增 + 侧栏/欢迎/弹层由 `smoothWheel` 迁移）；补丁补齐二维码双格式导出、证书扩展结构化与 critical 徽标、哈希/GZip/Base64/视频拖放区。

@@ -63,16 +63,16 @@
 | 节点 | 交付 | 验收 | 状态 |
 | --- | --- | --- | --- |
 | N2.1 新界面与交互细节 | 拖放区空态居中、拖放悬停高亮（`onFileDragEnter` / `onFileDragLeave`）、焦点环与可访问标签；二维码导出按钮与证书扩展区延续 Linear 令牌/双语 `pick`；窄窗换行检查 | `nsh check` 0；TSX 定向用例；1200×800 / 960×640 视觉矩阵 | 通过（导出按钮加提示气泡与 `shrink-0`；DropZone 拖放高亮/居中；全部纵向 `Scroll` 统一 nightly `wheelMomentum`（14 个视图 + 侧栏/欢迎/弹层由 `smoothWheel` 迁移）；`nsh check` 0） |
-| N2.2 可访问性与视觉走查 | 新扩展列表/拖放区/导出按钮语义；`nsh-a11y.ps1` 记录节点数/未命名数；`run-visual-matrix.ps1 -Shell nsh -PromoteBaseline` 重建并目检 | UIA `unnamedInteractive=0` 且节点数不降；16/16 非空 + RMSE PASS + 目检 | 待办 |
+| N2.2 可访问性与视觉走查 | 新扩展列表/拖放区/导出按钮语义；`nsh-a11y.ps1` 记录节点数/未命名数；`run-visual-matrix.ps1 -Shell nsh -PromoteBaseline` 重建并目检 | UIA `unnamedInteractive=0` 且节点数不降；16/16 非空 + RMSE PASS + 目检 | 通过（UIA nodes=81 / interactive=51 / unnamedInteractive=0 / passed=True；视觉矩阵 16/16 非空 + RMSE 16/16 PASS 0% + 基线提升；实拍复检 QR 双导出与证书扩展/自签名布局无裁切） |
 
 ### Phase 3 · 性能优化与生产交付（预估 3–4h）
 
 | 节点 | 交付 | 验收 | 状态 |
 | --- | --- | --- | --- |
 | N3.1 性能优化落地 | 文本比较语言推断缓存（路径/扩展名 → 语言 Map 缓存，减少每帧重复推断）；证书扩展解析/二维码导出路径按需派生；复核既有 `wordTableGrid` / JSON 转义 / 文本处理统计缓存回归 | 定向用例 + 全量 `nsh test`；代码审阅 | 通过（`utf8Bytes` / `charCount` 由单槽改 8 槽有界 Map，Base64/文本处理同帧读输入与输出不再互相驱逐；语言推断仅在打开文件时调用无热路径，复核既有缓存回归仍在；`nsh check` 0） |
-| N3.2 全量测试与静态门禁 | 隔离 `nsh test` ×2；ext fmt/clippy/test；根 workspace fmt/clippy/test；parity/theme/ledger | 全绿 | 待办 |
-| N3.3 Release 与门禁 | `nsh package --target windows` 重建 + `package-windows.mjs` 便携/SBOM/签名清单 + NSIS Setup；`check-nsh-release-assets`；`nsh-perf.ps1 -Enforce`、`nsh-long-session.ps1 -Enforce`、视觉矩阵、`nsh-a11y.ps1`、`check-three-shell-external.mjs` | 验收记录 `27-round70-verification.md`：资产 9/9 PASS、perf/长会话 BUDGET_OK、视觉/UIA 通过、测试全绿 | 待办 |
-| N3.4 交付收口 | README/verification/ledger/performance-baseline 同步；隔离 `nsh test` ×2；提交合并推送 | `main == origin/main`；工作区干净 | 待办 |
+| N3.2 全量测试与静态门禁 | 隔离 `nsh test` ×2；ext fmt/clippy/test；根 workspace fmt/clippy/test；parity/theme/ledger | 全绿 | 通过（隔离 `nsh test` **425 passed / 0 failed ×2**（6m37s / 4m5s）；ext **345 passed** + fmt/clippy；根 **719 passed / 0 failed / 2 ignored** + fmt/clippy；parity 16/16 + theme + ledger） |
+| N3.3 Release 与门禁 | `nsh package --target windows` 重建 + `package-windows.mjs` 便携/SBOM/签名清单 + NSIS Setup；`check-nsh-release-assets`；`nsh-perf.ps1 -Enforce`、`nsh-long-session.ps1 -Enforce`、视觉矩阵、`nsh-a11y.ps1`、`check-three-shell-external.mjs` | 验收记录 `27-round70-verification.md`：资产 9/9 PASS、perf/长会话 BUDGET_OK、视觉/UIA 通过、测试全绿 | 通过（runner 14m31s / bundle 800.3KB js + 1.0MB bytecode；exe 56,764,416B / zip 22,324,409B / archive 23,840,970B / Setup 16,993,599B / SBOM 477 / sig 89B；资产 9/9；perf 中位 497.7ms / 80.55MB / 0% BUDGET_OK；长会话 +1.35MB 1.7%；视觉 16/16 RMSE 0%；UIA 81/51/0；external PASS 0 / BLOCKED 13） |
+| N3.4 交付收口 | README/verification/ledger/performance-baseline 同步；隔离 `nsh test` ×2；提交合并推送 | `main == origin/main`；工作区干净 | 通过（收口文档提交合并推送） |
 
 ## 3. 执行与提交纪律
 

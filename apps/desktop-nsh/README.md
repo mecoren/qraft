@@ -6,6 +6,26 @@ Qraft 的第四原生桌面壳：基于 **Native Shell (nsh) nightly `64ccb79`**
 文档工作区与平台能力收在应用自带的 Rust nshm `ext/qraft-native`（`nsh-core 0.11.1` + `qraft-core` +
 `qraft-runtime`）。布局对齐 Qraft Tauri / GPUI，组件工艺以现有 Linear 设计语言为准。
 
+## 第 70 轮（nsh nightly 64ccb79 / 0.11.1 · 功能对齐 → UI 优化 → 性能优化）
+
+- **工具链**：复核互联网最新 `nightly` 频道 `64ccb79`（2026-12-26T12:22:32Z 发布，`nsh 0.11.1 (64ccb79
+  nightly 2026-12-26)`；上游 `main` 领先的 82 个提交尚未发布 nightly 包）；crates.io `nsh-core` / `nsh-base`
+  最新 `0.11.1`，ext 与 `.nsh/rust` 30 处 git rev 一致；隔离 `nsh test` 全量 **425 passed / 0 failed ×2**
+  （Rust 344 + TSX 81），ext `cargo test --locked` **345 passed**，根 workspace **719 passed / 0 failed /
+  2 ignored**，`nsh check` 0 类型错误，static parity/theme/ledger 通过。计划与验收见
+  `prd/nsh-migration/26-round70-full-pipeline-plan.md`、`prd/nsh-migration/27-round70-verification.md`。
+- **功能对齐**：二维码生成预览标题栏新增 PNG / SVG 双导出（不改当前预览格式），修复粘贴/拖放图片自动切到
+  读取模式（含当前工具窗口拖放路由）；证书解析新增结构化扩展区与 `critical` 徽标、状态条补自签名标记；
+  哈希 / GZip / Base64 / 视频转 GIF 新增拖放区（空态居中、悬停高亮、点击选择），窗口拖放路由纳入这些工具
+  （GZip 按 `.gz` 自动推断解压、Base64 按扩展名切 image/audio/video/pdf/binary 并编码、哈希切文件模式流式
+  计算、二维码图片拖放切读取）。
+- **UI 优化**：新增导出按钮提示气泡与 `shrink-0`；DropZone 与证书扩展区延续 Linear 令牌/双语 `pick`；全部
+  纵向 `Scroll` 统一 nightly `wheelMomentum`（14 个工具/设置视图 + 侧栏/欢迎/弹层由 `smoothWheel` 迁移）；
+  release 重建后视觉矩阵与 UIA 走查见验收记录。
+- **性能**：`utf8Bytes` / `charCount` 从单槽缓存改为 8 槽有界 Map（Base64/文本处理同帧读输入与输出不再
+  互相驱逐）；复核既有 `wordTableGrid` / JSON 转义 / 文本输出统计缓存未回归；release 重建与 perf/长会话
+  读数见验收记录与 `docs/performance-baseline.md`。
+
 ## 第 69 轮（nsh nightly 64ccb79 / 0.11.1 · 功能对齐 → UI 优化 → 性能优化）
 
 - **工具链**：升级到互联网最新 `nightly` 通道 `64ccb79`（2026-12-26T12:22:32Z 发布，`nsh 0.11.1 (64ccb79
