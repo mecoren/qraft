@@ -17,7 +17,7 @@ import { pick, t } from "../i18n";
 import { SendToMenu } from "../send-to-menu";
 import { shell } from "../state";
 import { copyText, runTool, sessionOf, setInput, setParam } from "../tool-session";
-import { Btn, Icon, SmallField } from "../ui";
+import { Btn, Icon, SmallField, Tip } from "../ui";
 import { ToolHeader } from "../workspace-chrome";
 
 /* 模块级瞬时状态：组件重渲染不重建信号 / 计时器。 */
@@ -126,6 +126,7 @@ export function TimestampView(props: { entry: api.CatalogEntry }) {
   const timezone = () => session().params.timezone ?? "local";
   const extra = () => (session().extra as Record<string, unknown> | null) ?? {};
   const nowSeconds = () => Math.floor(Date.now() / 1000);
+  const nowMillis = () => Date.now();
   const weekdayNames = () =>
     shell().language === "en-US"
       ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -187,17 +188,19 @@ export function TimestampView(props: { entry: api.CatalogEntry }) {
       <View class="shrink-0 w-full flex-row flex-wrap items-center gap-2 px-3 py-2 border-b border-border bg-muted">
         <Text class="text-[12px] text-muted-foreground">{pick("当前时间", "Now")}</Text>
         <Text class="text-[13px] font-mono text-foreground" testID="timestamp-now">
-          {`${nowSeconds()} · ${formatNow()}`}
+          {`${nowSeconds()} / ${nowMillis()} · ${formatNow()}`}
         </Text>
         <Btn
           variant="action"
-          onPress={() => void copyText(String(nowSeconds()))}
+          onPress={() => void copyText(String(nowMillis()))}
           class="h-[22px] px-1.5"
+          accessibilityLabel={pick("复制当前毫秒时间戳", "Copy current millisecond timestamp")}
+          testID="timestamp-now-copy"
         >
           <Icon name="copy" size={12} />
         </Btn>
         <Btn
-          onPress={() => setInput("timestamp_converter", String(nowSeconds()))}
+          onPress={() => setInput("timestamp_converter", String(nowMillis()))}
           class="h-7 px-2 rounded-[6px] border border-border hover:bg-accent"
           testID="timestamp-now-fill"
         >
@@ -456,14 +459,14 @@ export function ColorView(props: { entry: api.CatalogEntry }) {
 /* ------------------------------- Cron ------------------------------- */
 
 const CRON_PRESETS = [
-  { expr: "* * * * *", label: "* * * * *" },
-  { expr: "*/5 * * * *", label: "*/5 * * * *" },
-  { expr: "0 * * * *", label: "0 * * * *" },
-  { expr: "0 0 * * *", label: "0 0 * * *" },
-  { expr: "0 9 * * 1-5", label: "0 9 * * 1-5" },
-  { expr: "0 0 * * 0", label: "0 0 * * 0" },
-  { expr: "0 0 1 * *", label: "0 0 1 * *" },
-  { expr: "0 0 1 1 *", label: "0 0 1 1 *" },
+  { expr: "* * * * *", zh: "每分钟", en: "Every minute" },
+  { expr: "*/5 * * * *", zh: "每 5 分钟", en: "Every 5 minutes" },
+  { expr: "0 * * * *", zh: "每小时", en: "Every hour" },
+  { expr: "0 0 * * *", zh: "每天 0 点", en: "Every day at midnight" },
+  { expr: "0 9 * * 1-5", zh: "工作日 9 点", en: "Weekdays at 9:00" },
+  { expr: "0 0 * * 0", zh: "每周日 0 点", en: "Sundays at midnight" },
+  { expr: "0 0 1 * *", zh: "每月 1 日 0 点", en: "1st of every month" },
+  { expr: "0 0 1 1 *", zh: "每年 1 月 1 日", en: "January 1st" },
 ];
 
 export function CronView(props: { entry: api.CatalogEntry }) {
@@ -526,10 +529,11 @@ export function CronView(props: { entry: api.CatalogEntry }) {
             {(preset) => (
               <Btn
                 onPress={() => setInput("cron_parser", presetExpr(preset().expr))}
+                tooltip={<Tip text={preset().expr} />}
                 class="h-[24px] px-2 rounded-[6px] border border-border hover:bg-accent"
                 testID={`cron-preset-${preset().expr}`}
               >
-                <Text class="text-[11px] font-mono text-ink-2">{preset().expr}</Text>
+                <Text class="text-[11px] text-ink-2">{pick(preset().zh, preset().en)}</Text>
               </Btn>
             )}
           </Each>

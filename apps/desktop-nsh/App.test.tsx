@@ -2022,6 +2022,42 @@ test("default editor excludes favorite actions", async () => {
   await app.waitFor("id:palette-input");
 });
 
+test("tool quick actions cover ms timestamp, cron labels, text stats and image drop", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+
+  await openPaletteTool(app, "日期转换", "timestamp_converter");
+  await app.waitFor("id:timestamp-input");
+  await app.press("id:timestamp-now-fill");
+  await app.waitUntil(() => /^\d{13}$/.test(app.value("id:timestamp-input") ?? ""));
+  await app.press("id:timestamp-now-copy");
+  await app.waitUntil(() => /^\d{13}$/.test(app.clipboard() ?? ""));
+  expect(app.texts("id:timestamp-now").some((text) => /\d{10} \/ \d{13}/.test(text))).toBe(true);
+
+  await openPaletteTool(app, "Cron", "cron_parser");
+  await app.waitFor("id:cron-input");
+  await app.waitUntil(() => app.texts().includes("每 5 分钟"));
+
+  await openPaletteTool(app, "文本处理工具", "json_minifier");
+  await app.waitFor("id:textproc-input");
+  await app.type("id:textproc-input", "HELLO");
+  await app.press("id:textproc-btn-uppercase");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("没有变化")));
+  await app.waitUntil(() =>
+    app.texts("id:textproc-output-stats").some((text) => text.includes("5")),
+  );
+
+  await openPaletteTool(app, "图片格式", "image_converter");
+  await app.waitFor("id:img-input");
+  await app.dropFiles("id:img-input", [fixtureUrl("sample.gif")]);
+  await app.waitUntil(() => (app.value("id:img-input") ?? "").includes("sample.gif"));
+  await app.waitFor("id:img-preview");
+  await app.press("id:img-clear");
+  await app.waitUntil(() => (app.value("id:img-input") ?? "") === "");
+  await app.waitUntil(() =>
+    app.texts().some((text) => text.includes("选择图片并执行后显示预览")),
+  );
+});
+
 test("json input context menu opens", async () => {
   await Qraft.request(
     "prefs.save_tool",

@@ -6,6 +6,7 @@ import { Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import * as api from "../api";
 import { consumeHandoff, handoff } from "../handoff";
 import { pick, t } from "../i18n";
+import { toast } from "../state";
 import { copyText, registerToolActions } from "../tool-session";
 import { SendToMenu } from "../send-to-menu";
 import { Btn, Icon, SmallField } from "../ui";
@@ -140,14 +141,20 @@ export function TextProcessorView(props: { entry: api.CatalogEntry }) {
   });
   const stats = () => statsSig();
   const apply = async (params: Record<string, string>): Promise<void> => {
+    const source = inputSig();
+    if (source.trim() === "") {
+      toast("info", pick("请先输入内容", "Enter some text first"));
+      return;
+    }
     try {
       const result = await api.request<TextOpResult>("text.op", {
-        input: inputSig(),
+        input: source,
         params,
       });
       outputSig.set(result.output);
       statsSig.set(result.stats);
       errorSig.set(null);
+      if (result.output === source) toast("info", pick("内容没有变化", "No change"));
     } catch (error) {
       errorSig.set(error instanceof Error ? error.message : String(error));
     }
@@ -157,11 +164,13 @@ export function TextProcessorView(props: { entry: api.CatalogEntry }) {
     value
       ? `${pick("字符", "Chars")} ${value.chars} · ${pick("不含空格", "No space")} ${value.charsNoSpaces} · ${pick("单词", "Words")} ${value.words} · ${pick("行", "Lines")} ${value.lines} · ${pick("字节", "Bytes")} ${value.bytes} · ${pick("句子", "Sentences")} ${value.sentences} · ${pick("段落", "Paragraphs")} ${value.paragraphs}`
       : pick("等待输入…", "Waiting for input…");
+  const outputStats = () => (outputSig() === "" ? null : statsOf(outputSig()));
   const transformButton = (item: TransformDef) => (
     <Btn
       onPress={() => transform(item.id)}
+      disabled={inputSig().trim() === ""}
       testID={`textproc-btn-${item.id}`}
-      class="h-[26px] px-2 rounded-[6px] border border-border hover:bg-accent"
+      class="h-[26px] px-2 rounded-[6px] border border-border hover:bg-accent disabled:opacity-40"
     >
       <Text class="text-[12px] text-foreground">{pick(item.zh, item.en)}</Text>
     </Btn>
@@ -458,6 +467,22 @@ export function TextProcessorView(props: { entry: api.CatalogEntry }) {
               testID="textproc-output"
               class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground"
             />
+          </View>
+          <View class="h-[24px] shrink-0 w-full flex-row items-center gap-2 px-2 border-t border-border">
+            <Text
+              class="flex-1 text-[11px] font-mono text-muted-foreground truncate"
+              testID="textproc-output-stats"
+            >
+              {statsLine(outputStats())}
+            </Text>
+            <Btn
+              variant="action"
+              onPress={() => void copyText(statsLine(outputStats()))}
+              class="h-[20px] px-1"
+              testID="textproc-output-stats-copy"
+            >
+              <Icon name="copy" size={11} />
+            </Btn>
           </View>
         </ResizablePanel>
       </ResizablePanelGroup>
