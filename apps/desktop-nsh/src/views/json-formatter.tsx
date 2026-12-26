@@ -1,7 +1,8 @@
 //! JSON 格式化器：实时格式化 / 压缩 / 排序 / 多格式转换 / 修复 / 树视图 / JSONPath / 历史。
 
 import { Clipboard, Scroll, Text, View, effect, signal } from "nsh";
-import { Input, ResizablePanel, ResizablePanelGroup, Select } from "nsh/base";
+import { Menu, type MenuItem } from "nsh/desktop";
+import { Input, ResizablePanel, ResizablePanelGroup, Select, type InputProps } from "nsh/base";
 
 import * as api from "../api";
 import { consumeHandoff, handoff } from "../handoff";
@@ -9,7 +10,7 @@ import { pick, t, tFmt } from "../i18n";
 import { copyText, registerToolActions } from "../tool-session";
 import { SendToMenu } from "../send-to-menu";
 import { shell, toast } from "../state";
-import { Btn, Icon, SearchAnchor, SmallField } from "../ui";
+import { Btn, Icon, SearchAnchor, SmallField, Tip } from "../ui";
 import { TabStrip, ToolHeader } from "../workspace-chrome";
 import {
   collectExpandablePaths,
@@ -59,6 +60,10 @@ interface JsonStats {
   objects?: number;
   arrays?: number;
   keys?: number;
+  leaves?: number;
+  maxDepth?: number;
+  topLevelKeys?: string[];
+  /** 兼容旧字段名。 */
   depth?: number;
 }
 
@@ -66,6 +71,8 @@ interface HistoryItem {
   text: string;
   ts: number;
   pinned?: boolean;
+  /** 关闭标签快照等独立条目：不被后续同会话自动记录覆盖。 */
+  fresh?: boolean;
 }
 
 interface JsonDiagnostic {
@@ -101,8 +108,80 @@ const queryOutSig = signal<JsonQueryOutcome | null>(null);
 const querySeqRef = { value: 0 };
 const historySig = signal<HistoryItem[]>([]);
 const historyOpenSig = signal(false);
+const historyConfirmSig = signal<
+  { kind: "clear" } | { kind: "remove"; ts: number } | null
+>(null);
+const clipboardCandidateSig = signal<string | null>(null);
+const clipboardDismissed = new Set<string>();
+/** 手动转义/去转义后暂停自动格式化，直到输入或配置再次变化。 */
+const manualOutputSig = signal(false);
 const expandedSig = signal<Record<string, boolean>>({ $: true });
 const seqRef = { value: 0 };
+let formatDebounce: ReturnType<typeof setTimeout> | null = null;
+
+let outputByteCache: { text: string; bytes: number } | null = null;
+
+/** 输出文本 UTF-8 字节数（按文本缓存，避免渲染期反复编码）。 */
+function outputBytes(text: string): number {
+  if (outputByteCache && outputByteCache.text === text) return outputByteCache.bytes;
+  const bytes = new TextEncoder().encode(text).length;
+  outputByteCache = { text, bytes };
+  return bytes;
+}
+
+/** 输入是否为「JSON 字符串包裹的 JSON 容器」（提示一键去转义）。 */
+let escapedHintCache: { text: string; value: boolean } | null = null;
+
+function looksLikeEscapedJson(text: string): boolean {
+  if (escapedHintCache && escapedHintCache.text === text) return escapedHintCache.value;
+  const value = computeLooksLikeEscapedJson(text);
+  escapedHintCache = { text, value };
+  return value;
+}
+
+function computeLooksLikeEscapedJson(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length < 4 || !trimmed.startsWith('"') || !trimmed.endsWith('"')) return false;
+  try {
+    const value: unknown = JSON.parse(trimmed);
+    if (typeof value !== "string") return false;
+    const inner = value.trim();
+    if (!inner.startsWith("{") && !inner.startsWith("[")) return false;
+    JSON.parse(inner);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 输入区右键原生菜单：格式化/压缩/转义/去转义/排序/转 TypeScript。 */
+function showJsonContextMenu(
+  x: number,
+  y: number,
+  actions: {
+    format: () => void;
+    minify: () => void;
+    escape: () => void;
+    unescape: () => void;
+    sortAsc: () => void;
+    sortDesc: () => void;
+    toTypeScript: () => void;
+  },
+): void {
+  const items: MenuItem[] = [
+    { label: pick("格式化 JSON", "Format JSON"), onSelect: actions.format },
+    { label: pick("压缩 JSON", "Minify JSON"), onSelect: actions.minify },
+    { type: "separator" },
+    { label: pick("转义", "Escape"), onSelect: actions.escape },
+    { label: pick("去转义", "Unescape"), onSelect: actions.unescape },
+    { type: "separator" },
+    { label: pick("排序 A→Z", "Sort A-Z"), onSelect: actions.sortAsc },
+    { label: pick("排序 Z→A", "Sort Z-A"), onSelect: actions.sortDesc },
+    { type: "separator" },
+    { label: pick("转为 TypeScript", "To TypeScript"), onSelect: actions.toTypeScript },
+  ];
+  void Menu.popup(items, { x, y }).catch(() => {});
+}
 
 interface JsonDoc {
   id: number;
@@ -288,7 +367,9 @@ export async function reloadJsonFormatterWorkspace(): Promise<void> {
 function setActiveContent(text: string): void {
   const state = docsState();
   const id = state.active;
+  const changed = inputSig() !== text;
   inputSig.set(text);
+  if (changed) manualOutputSig.set(false);
   if (id === null) return;
   const doc = state.docs.find((item) => item.id === id);
   if (!doc) return;
@@ -333,6 +414,8 @@ function confirmCloseJsonDoc(): void {
   const state = docsState();
   const id = state.closeConfirm;
   if (id === null) return;
+  const closingDoc = state.docs.find((doc) => doc.id === id);
+  if (closingDoc && closingDoc.content.trim()) recordHistory(closingDoc.content, true);
   let docs = state.docs.filter((doc) => doc.id !== id);
   let active = state.active;
   if (docs.length === 0) {
@@ -425,23 +508,27 @@ function persistHistory(list: HistoryItem[]): void {
  * 自动记录格式化成功的内容：与 Tauri 同口径——完全相同内容提升到最前；
  * 同一编辑会话（30s 内）且最新条目未固定时原位覆盖，避免边输入边刷条目。
  */
-function recordHistory(content: string): void {
+function recordHistory(content: string, fresh = false): void {
   const trimmed = content.trim();
   if (!trimmed || trimmed.length > HISTORY_MAX_CHARS) return;
   const list = historySig();
   const now = Date.now();
   const existing = list.findIndex((item) => item.text === content);
   if (existing >= 0) {
-    const promoted = { ...list[existing], ts: now };
+    const promoted = {
+      ...list[existing],
+      ts: now,
+      ...(fresh ? { fresh: true } : {}),
+    };
     const next = [promoted, ...list.filter((_, index) => index !== existing)];
     historySig.set(next);
     persistHistory(next);
     return;
   }
   const newest = list[0];
-  const entry: HistoryItem = { text: content, ts: now };
+  const entry: HistoryItem = fresh ? { text: content, ts: now, fresh: true } : { text: content, ts: now };
   const next =
-    newest && !newest.pinned && now - newest.ts < HISTORY_SESSION_MS
+    !fresh && newest && !newest.pinned && !newest.fresh && now - newest.ts < HISTORY_SESSION_MS
       ? [entry, ...list.slice(1)]
       : [entry, ...list];
   const trimmedList = next.slice(0, HISTORY_MAX_ITEMS);
@@ -451,6 +538,7 @@ function recordHistory(content: string): void {
 
 async function runFormat(): Promise<void> {
   const seq = ++seqRef.value;
+  manualOutputSig.set(false);
   const input = inputSig();
   if (input.trim() === "") {
     outputSig.set("");
@@ -679,6 +767,7 @@ function JsonNode(props: { value: unknown; label?: string; path: string; depth: 
 }
 
 export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
+  let inputRef!: Extract<NonNullable<InputProps["ref"]>, { setSelection: unknown }>;
   effect(() =>
     registerToolActions("json_formatter", {
       execute: () => void runFormat(),
@@ -704,14 +793,36 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
     minifySig();
     sortSig();
     convertSig();
-    const timer = setTimeout(() => void runFormat(), 260);
-    return () => clearTimeout(timer);
+    if (manualOutputSig()) return;
+    const timer = setTimeout(() => {
+      formatDebounce = null;
+      void runFormat();
+    }, 260);
+    formatDebounce = timer;
+    return () => {
+      if (formatDebounce === timer) formatDebounce = null;
+      clearTimeout(timer);
+    };
   });
   effect(() => {
     const timer = setTimeout(() => {
       void api
         .request<HistoryItem[] | null>("prefs.load_tool", { key: "json_formatter_history_v1" })
-        .then((items) => historySig.set(Array.isArray(items) ? items : []))
+        .then((items) => {
+          const loaded = Array.isArray(items) ? items : [];
+          const current = historySig();
+          if (current.length === 0) {
+            historySig.set(loaded);
+            return;
+          }
+          if (loaded.length === 0) return;
+          const seen = new Set(current.map((item) => item.text));
+          const merged = [
+            ...current,
+            ...loaded.filter((item) => !seen.has(item.text)),
+          ].slice(0, HISTORY_MAX_ITEMS);
+          historySig.set(merged);
+        })
         .catch(() => {});
     }, 0);
     return () => clearTimeout(timer);
@@ -722,6 +833,32 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
     const timer = setTimeout(() => {
       const text = consumeHandoff("json_formatter");
       if (text !== null) setActiveContent(text);
+    }, 0);
+    return () => clearTimeout(timer);
+  });
+  effect(() => {
+    const smart = shell().smartDetection;
+    const empty = inputSig().trim() === "";
+    const timer = setTimeout(() => {
+      if (!smart || !empty) {
+        clipboardCandidateSig.set(null);
+        return;
+      }
+      void Clipboard.readText()
+        .then((raw) => {
+          const text = (raw ?? "").trim();
+          if (!text || clipboardDismissed.has(text)) {
+            clipboardCandidateSig.set(null);
+            return;
+          }
+          try {
+            const parsed: unknown = JSON.parse(text);
+            clipboardCandidateSig.set(parsed !== null && typeof parsed === "object" ? text : null);
+          } catch {
+            clipboardCandidateSig.set(null);
+          }
+        })
+        .catch(() => {});
     }, 0);
     return () => clearTimeout(timer);
   });
@@ -790,15 +927,40 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
     persistHistory(list);
   };
   const removeHistoryEntry = (ts: number) => {
+    const pending = historyConfirmSig();
+    if (pending?.kind !== "remove" || pending.ts !== ts) {
+      historyConfirmSig.set({ kind: "remove", ts });
+      return;
+    }
     const list = historySig().filter((entry) => entry.ts !== ts);
     historySig.set(list);
     persistHistory(list);
+    historyConfirmSig.set(null);
   };
   const clearHistory = () => {
+    if (historyConfirmSig()?.kind !== "clear") {
+      historyConfirmSig.set({ kind: "clear" });
+      return;
+    }
     // 固定条目受保护：清空只丢弃未固定历史。
     const list = historySig().filter((item) => item.pinned);
     historySig.set(list);
     persistHistory(list);
+    historyConfirmSig.set(null);
+  };
+  const confirmHistoryAction = () => {
+    const pending = historyConfirmSig();
+    if (!pending) return;
+    if (pending.kind === "clear") {
+      const list = historySig().filter((item) => item.pinned);
+      historySig.set(list);
+      persistHistory(list);
+    } else {
+      const list = historySig().filter((entry) => entry.ts !== pending.ts);
+      historySig.set(list);
+      persistHistory(list);
+    }
+    historyConfirmSig.set(null);
   };
   const selectTrigger = (value: string, title: string, testID: string) => (
     <View
@@ -830,6 +992,12 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
   const escapeInput = () => {
     const raw = inputSig();
     if (!raw) return;
+    if (formatDebounce) {
+      clearTimeout(formatDebounce);
+      formatDebounce = null;
+    }
+    seqRef.value += 1;
+    manualOutputSig.set(true);
     outputSig.set(escapeJsonString(raw));
     statsSig.set(null);
     errorSig.set(null);
@@ -838,6 +1006,12 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
     const raw = inputSig().trim();
     if (!raw) return;
     try {
+      if (formatDebounce) {
+        clearTimeout(formatDebounce);
+        formatDebounce = null;
+      }
+      seqRef.value += 1;
+      manualOutputSig.set(true);
       outputSig.set(unescapeJsonString(raw));
       statsSig.set(null);
       errorSig.set(null);
@@ -880,6 +1054,77 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
     } catch (error) {
       errorSig.set(error instanceof Error ? error.message : String(error));
     }
+  };
+  const loadJsonFile = async (path: string): Promise<void> => {
+    try {
+      const file = await api.request<{ content: string }>("files.read_text_encoded", {
+        path,
+        maxBytes: 10 * 1024 * 1024,
+        encoding: "",
+      });
+      setActiveContent(file.content);
+      const state = docsState();
+      if (state.active !== null) {
+        patchDocs({
+          docs: state.docs.map((doc) =>
+            doc.id === state.active
+              ? { ...doc, title: api.fileTitle(path), autoTitle: null }
+              : doc,
+          ),
+        });
+        schedulePersist();
+      }
+    } catch (error) {
+      errorSig.set(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const openJsonFile = async () => {
+    try {
+      const paths = await api.request<string[]>("files.pick", {
+        title: pick("打开文件", "Open file"),
+        filterName: pick("JSON 文件", "JSON files"),
+        extensions: [],
+        multiple: false,
+      });
+      const path = paths[0];
+      if (path) await loadJsonFile(path);
+    } catch (error) {
+      errorSig.set(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const acceptClipboardCandidate = () => {
+    const candidate = clipboardCandidateSig();
+    if (!candidate) return;
+    clipboardDismissed.add(candidate);
+    clipboardCandidateSig.set(null);
+    setActiveContent(candidate);
+  };
+  const dismissClipboardCandidate = () => {
+    const candidate = clipboardCandidateSig();
+    if (candidate) clipboardDismissed.add(candidate);
+    clipboardCandidateSig.set(null);
+  };
+  const jumpToJsonError = (diag: JsonDiagnostic) => {
+    const text = inputSig();
+    const lines = text.split("\n");
+    const line = Math.max(1, Math.min(lines.length, diag.line));
+    let offset = 0;
+    for (let index = 0; index < line - 1; index += 1) {
+      offset += (lines[index]?.length ?? 0) + 1;
+    }
+    const column = Math.max(1, Math.min((lines[line - 1]?.length ?? 0) + 1, diag.column));
+    const start = offset + column - 1;
+    inputRef?.focus();
+    inputRef?.setSelection(start, Math.min(text.length, start + 1));
+  };
+  const escHintVisible = () => looksLikeEscapedJson(inputSig());
+  const statsDepth = () => {
+    const stats = statsSig();
+    return stats ? (stats.maxDepth ?? stats.depth ?? 0) : 0;
+  };
+  const statsTooltip = () => {
+    const keys = statsSig()?.topLevelKeys ?? [];
+    return keys.length > 0 ? `${pick("顶层键", "Top keys")}: ${keys.join(", ")}` : "";
   };
   const expandTree = () => {
     const root = parsed();
@@ -1099,17 +1344,24 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
             {errorSig() ?? ""}
           </Text>
           <If when={diagSig() !== null}>
-            <Text
-              class="text-[11px] font-mono text-muted-foreground"
-              testID="json-error-loc"
-            >
-              {(() => {
-                const diag = diagSig();
-                if (!diag) return "";
-                const label = t(`tools.json_formatter.diag_${diag.kind}`);
-                return `L${diag.line}:C${diag.column} · ${label.replace("{{detail}}", diag.detail)}`;
-              })()}
-            </Text>
+            {() => {
+              const diag = diagSig();
+              if (!diag) return <View />;
+              const label = t(`tools.json_formatter.diag_${diag.kind}`);
+              return (
+                <Btn
+                  variant="action"
+                  onPress={() => jumpToJsonError(diag)}
+                  class="h-[22px] px-1.5"
+                  testID="json-error-loc"
+                  accessibilityLabel={pick("跳转到错误位置", "Jump to error location")}
+                >
+                  <Text class="text-[11px] font-mono text-destructive">
+                    {`L${diag.line}:C${diag.column} · ${label.replace("{{detail}}", diag.detail)}`}
+                  </Text>
+                </Btn>
+              );
+            }}
           </If>
         </View>
       </If>
@@ -1137,6 +1389,21 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
           )} (${precisionIssues().slice(0, 3).map((issue) => issue.token).join(", ")})`}
         </Text>
       </If>
+      <If when={escHintVisible()}>
+        <View class="shrink-0 w-full flex-row items-center px-3 py-1 border-b border-border">
+          <Btn
+            variant="action"
+            onPress={unescapeInput}
+            class="h-[22px] px-1.5"
+            testID="json-escaped-hint"
+          >
+            <Icon name="zap" size={11} color="accent-ink" />
+            <Text class="text-[11px] text-muted-foreground">
+              {pick("检测到转义 JSON，点击去转义", "Escaped JSON detected — click to unescape")}
+            </Text>
+          </Btn>
+        </View>
+      </If>
       <If when={historyOpenSig()}>
         <View class="shrink-0 w-full max-h-[140px] flex-col border-b border-border bg-muted">
           <View class="h-7 shrink-0 flex-row items-center gap-2 px-3">
@@ -1146,10 +1413,51 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
             <Btn variant="action" onPress={saveHistory} class="h-[22px] px-1.5" testID="json-history-save">
               <Text class="text-[11px] text-muted-foreground">{pick("保存当前", "Save current")}</Text>
             </Btn>
-            <Btn variant="action" onPress={clearHistory} class="h-[22px] px-1.5" testID="json-history-clear">
-              <Text class="text-[11px] text-muted-foreground">{pick("清空", "Clear")}</Text>
+            <Btn
+              variant="action"
+              onPress={clearHistory}
+              class="h-[22px] px-1.5"
+              testID={
+                historyConfirmSig()?.kind === "clear"
+                  ? "json-history-clear-confirm"
+                  : "json-history-clear"
+              }
+            >
+              <Text class="text-[11px] text-muted-foreground">
+                {historyConfirmSig()?.kind === "clear"
+                  ? pick("确认清空？", "Confirm clear?")
+                  : pick("清空", "Clear")}
+              </Text>
             </Btn>
           </View>
+          <If when={historyConfirmSig() !== null}>
+            <View
+              class="shrink-0 w-full h-8 flex-row items-center gap-2 px-3 border-b border-border bg-secondary"
+              testID="json-history-confirm"
+            >
+              <Text class="flex-1 min-w-0 text-[11px] text-foreground truncate">
+                {historyConfirmSig()?.kind === "clear"
+                  ? pick("确认清空未固定的历史？", "Clear unpinned history?")
+                  : pick("确认删除这条历史？", "Delete this history entry?")}
+              </Text>
+              <Btn
+                variant="primary"
+                onPress={confirmHistoryAction}
+                class="h-6 px-2"
+                testID="json-history-confirm-ok"
+              >
+                <Text class="text-[11px] text-primary-foreground">{pick("确认", "Confirm")}</Text>
+              </Btn>
+              <Btn
+                variant="action"
+                onPress={() => historyConfirmSig.set(null)}
+                class="h-6 px-2"
+                testID="json-history-confirm-cancel"
+              >
+                <Text class="text-[11px] text-muted-foreground">{t("取消")}</Text>
+              </Btn>
+            </View>
+          </If>
           <Scroll class="flex-1 min-h-0 w-full">
             <View class="w-full flex-col px-2 pb-1">
               <Each of={historySig()} key={(item, index) => `${index}-${item.ts}`}>
@@ -1182,6 +1490,8 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
                       variant="action"
                       onPress={() => removeHistoryEntry(item().ts)}
                       class="h-[20px] px-1"
+                      accessibilityLabel={pick("删除历史", "Delete history entry")}
+                      testID={`json-history-remove-${item().ts}`}
                     >
                       <Icon name="x" size={11} />
                     </Btn>
@@ -1199,18 +1509,91 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
         handleAccessibilityLabel={t("调整分栏")}
       >
         <ResizablePanel minSize={200} class="min-w-0 min-h-0 flex-col border-r border-border">
+          <If when={clipboardCandidateSig() !== null}>
+            <View
+              class="shrink-0 w-full flex-row items-center gap-1.5 px-2 py-1 border-b border-border bg-primary/5"
+              testID="json-clipboard-fill-bar"
+            >
+              <Icon name="sparkles" size={12} color="primary" />
+              <Text class="flex-1 min-w-0 text-[11px] text-muted-foreground truncate">
+                {pick("剪贴板中有 JSON，是否填入当前文档？", "Clipboard has JSON — fill the current document?")}
+              </Text>
+              <Btn
+                variant="action"
+                onPress={acceptClipboardCandidate}
+                class="h-[22px] px-1.5"
+                testID="json-clipboard-fill-ok"
+              >
+                <Text class="text-[11px] text-primary">{pick("填入", "Fill")}</Text>
+              </Btn>
+              <Btn
+                variant="action"
+                onPress={dismissClipboardCandidate}
+                class="h-[22px] px-1"
+                accessibilityLabel={pick("忽略剪贴板提示", "Dismiss clipboard prompt")}
+                testID="json-clipboard-fill-dismiss"
+              >
+                <Icon name="x" size={11} />
+              </Btn>
+            </View>
+          </If>
           <SearchAnchor
             anchor="json_formatter:input"
             class="flex-1 min-h-0 min-w-0 flex-col"
           >
           <View class="h-7 shrink-0 w-full flex-row items-center gap-2 px-2 border-b border-input">
             <Text class="flex-1 text-[12px] font-medium text-foreground">{pick("输入", "Input")}</Text>
+            <Btn
+              variant="action"
+              onPress={() => void openJsonFile()}
+              class="h-[22px] px-1.5"
+              testID="json-open-file"
+            >
+              <Icon name="folder-open" size={12} />
+              <Text class="text-[11px] text-muted-foreground">{pick("打开", "Open")}</Text>
+            </Btn>
             <Text class="text-[11px] font-mono text-muted-foreground">
               {`${charCount(inputSig())} ${t("字符")}`}
             </Text>
           </View>
-          <View class="flex-1 min-h-0 w-full p-1.5">
+          <View
+            class="flex-1 min-h-0 w-full p-1.5"
+            testID="json-input-wrap"
+            onContextMenu={(event: { pagePosition: { x: number; y: number } }) => {
+              showJsonContextMenu(event.pagePosition.x, event.pagePosition.y, {
+                format: () => {
+                  minifySig.set(false);
+                  void runFormat();
+                },
+                minify: () => {
+                  minifySig.set(true);
+                  void runFormat();
+                },
+                escape: escapeInput,
+                unescape: unescapeInput,
+                sortAsc: () => {
+                  sortSig.set("alpha_asc");
+                  void runFormat();
+                },
+                sortDesc: () => {
+                  sortSig.set("alpha_desc");
+                  void runFormat();
+                },
+                toTypeScript: () => {
+                  convertSig.set("typescript");
+                  void runFormat();
+                },
+              });
+            }}
+            onFileDrop={({ uris }) => {
+              const path = (uris ?? [])
+                .map((uri) => api.decodeDropUri(uri))
+                .find((item) => item !== "");
+              if (path) void loadJsonFile(path);
+            }}
+          >
             <Input autoCorrect={false}
+              ref={inputRef}
               multiline
               value={inputSig()}
               onChange={({ value }) => setActiveContent(value)}
@@ -1272,9 +1655,15 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
               </Btn>
             </If>
             <If when={statsSig() !== null}>
-              <Text class="text-[11px] font-mono text-muted-foreground" testID="json-stats">
-                {`{${statsSig()?.objects ?? 0}} [${statsSig()?.arrays ?? 0}] k${statsSig()?.keys ?? 0} d${statsSig()?.depth ?? 0}`}
-              </Text>
+              <View
+                class="flex-row items-center"
+                tooltip={statsTooltip() !== "" ? <Tip text={statsTooltip()} /> : undefined}
+                testID="json-stats-badge"
+              >
+                <Text class="text-[11px] font-mono text-muted-foreground" testID="json-stats">
+                  {`{${statsSig()?.objects ?? 0}} [${statsSig()?.arrays ?? 0}] k${statsSig()?.keys ?? 0} d${statsDepth()} · ${api.formatBytes(outputBytes(output()))}`}
+                </Text>
+              </View>
             </If>
             <SendToMenu id="json_formatter" text={() => output()} />
             <Btn variant="action" onPress={() => void copyText(output())} class="h-[22px] px-1.5" testID="json-copy">
@@ -1294,7 +1683,7 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
             </View>
           </If>
           <If when={viewSig() === "tree"}>
-            <Scroll class="flex-1 min-h-0 w-full">
+            <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
               <View class="w-full p-2" testID="json-tree">
                 <If
                   when={parsed() !== null}

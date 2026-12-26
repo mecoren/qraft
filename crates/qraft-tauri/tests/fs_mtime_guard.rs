@@ -46,7 +46,7 @@ fn temp_file(name: &str, content: &str) -> std::path::PathBuf {
 fn rewind_mtime(path: &std::path::Path, back: Duration) {
     let past = SystemTime::now()
         .checked_sub(back)
-        .unwrap_or(SystemTime::UNIX_EPOCH + Duration::from_secs(1));
+        .unwrap_or_else(|| SystemTime::UNIX_EPOCH + Duration::from_secs(1));
     std::fs::File::options()
         .write(true)
         .open(path)

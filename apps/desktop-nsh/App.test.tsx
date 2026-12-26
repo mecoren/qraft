@@ -17,7 +17,7 @@ import {
 } from "./src/workspaces/editor-language";
 import { editorWordCompletions } from "./src/workspaces/editor";
 import { decodeHtmlBlocks, encodeHtmlBlocks } from "./src/workspaces/markdown";
-import { sheetGridLayout } from "./src/workspaces/office";
+import { sheetGridLayout, wordTableGrid } from "./src/workspaces/office";
 
 const DESKTOP = { width: 1200, height: 800, platform: "windows" as const };
 
@@ -1971,6 +1971,53 @@ test("markdown tab switch clears rename and conflict bars", async () => {
   await app.waitUntil(() => !app.shows("id:md-rename-input"));
 });
 
+test("office word table grid resolves vertical merges and column weights", () => {
+  const paragraph = {
+    level: 0,
+    align: "left" as const,
+    indentLeftTwips: 0,
+    spaceBeforeTwips: 0,
+    spaceAfterTwips: 0,
+    list: false,
+    runs: [],
+  };
+  const rows = [
+    [
+      { span: 1, vMerge: "restart" as const, shading: null, paragraphs: [paragraph] },
+      { span: 1, vMerge: null, shading: null, paragraphs: [paragraph] },
+    ],
+    [
+      { span: 1, vMerge: "continue" as const, shading: null, paragraphs: [paragraph] },
+      { span: 1, vMerge: null, shading: null, paragraphs: [paragraph] },
+    ],
+  ];
+  const widths = [2400, 1200];
+  const grid = wordTableGrid(rows, widths);
+  expect(wordTableGrid(rows, widths)).toBe(grid);
+  expect(grid.cols).toBe(2);
+  expect(grid.weights).toEqual([2400, 1200]);
+  expect(grid.rows.length).toBe(2);
+  expect(grid.rows[0].length).toBe(2);
+  expect(grid.rows[0][0].rowSpan).toBe(2);
+  expect(grid.rows[1].length).toBe(1);
+  expect(grid.rows[1][0].col).toBe(1);
+});
+
+test("office layout renders vMerge tables and xlsx number formats", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.dropFiles("id:app-root", [fixtureUrl("r69-vmerge.docx")]);
+  await app.waitFor("id:office-word-layout");
+  await app.waitFor("id:office-layout-cell-0-0");
+  expect(app.shows("id:office-layout-cell-1-0")).toBe(false);
+  expect(app.shows("id:office-layout-cell-1-1")).toBe(true);
+  await app.waitUntil(() => app.texts().includes("Merged"));
+  expect(app.texts().some((text) => text.includes("Hidden"))).toBe(false);
+
+  await app.dropFiles("id:app-root", [fixtureUrl("r69-format.xlsx")]);
+  await app.waitUntil(() => app.texts().join(" ").includes("25.60%"), { timeout: 8000 });
+  await app.waitUntil(() => app.texts().join(" ").includes("2024-01-01"), { timeout: 8000 });
+});
+
 test("office sheet grid windows large workbooks", () => {
   const rows = Array.from({ length: 2000 }, (_, r) => [
     `r${r}`,
@@ -2020,5 +2067,361 @@ test("default editor excludes favorite actions", async () => {
   expect(app.shows("id:sidebar-ctx-favorite-text_editor")).toBe(false);
   await app.keyboard.press("ctrl+k");
   await app.waitFor("id:palette-input");
+});
+
+test("tool quick actions cover ms timestamp, cron labels, text stats and image drop", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+
+  await openPaletteTool(app, "日期转换", "timestamp_converter");
+  await app.waitFor("id:timestamp-input");
+  await app.press("id:timestamp-now-fill");
+  await app.waitUntil(() => /^\d{13}$/.test(app.value("id:timestamp-input") ?? ""));
+  await app.press("id:timestamp-now-copy");
+  await app.waitUntil(() => /^\d{13}$/.test(app.clipboard() ?? ""));
+  expect(app.texts("id:timestamp-now").some((text) => /\d{10} \/ \d{13}/.test(text))).toBe(true);
+
+  await openPaletteTool(app, "Cron", "cron_parser");
+  await app.waitFor("id:cron-input");
+  await app.waitUntil(() => app.texts().includes("每 5 分钟"));
+
+  await openPaletteTool(app, "文本处理工具", "json_minifier");
+  await app.waitFor("id:textproc-input");
+  await app.type("id:textproc-input", "HELLO");
+  await app.press("id:textproc-btn-uppercase");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("没有变化")));
+  await app.waitUntil(() =>
+    app.texts("id:textproc-output-stats").some((text) => text.includes("5")),
+  );
+
+  await openPaletteTool(app, "图片格式", "image_converter");
+  await app.waitFor("id:img-input");
+  await app.dropFiles("id:img-input", [fixtureUrl("sample.gif")]);
+  await app.waitUntil(() => (app.value("id:img-input") ?? "").includes("sample.gif"));
+  await app.waitFor("id:img-preview");
+  await app.press("id:img-clear");
+  await app.waitUntil(() => (app.value("id:img-input") ?? "") === "");
+  await app.waitUntil(() =>
+    app.texts().some((text) => text.includes("选择图片并执行后显示预览")),
+  );
+});
+
+test("json input context menu opens", async () => {
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "json_formatter_docs_v1", value: null }),
+  );
+  const app = await open("./App.tsx", DESKTOP);
+  await openPaletteTool(app, "JSON 格式化", "json_formatter");
+  await app.waitFor("id:json-input");
+  await app.rightClick("id:json-input");
+  await app.waitUntil(() => app.menu() !== null);
+  expect((app.menu() ?? []).map((entry) => entry.label)).toContain("压缩 JSON");
+});
+
+test("json formatter file load, history confirm, error jump, stats and menu work", async () => {
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "json_formatter_docs_v1", value: null }),
+  );
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "json_formatter_history_v1", value: null }),
+  );
+  const filePath = await writeTempFixture(
+    "r69-json-open.json",
+    '{"alpha":{"beta":1},"gamma":[1,2,3]}',
+  );
+  const app = await open("./App.tsx", DESKTOP);
+  const stepWait = async (label: string, cond: () => boolean): Promise<void> => {
+    try {
+      await app.waitUntil(cond);
+    } catch (error) {
+      throw new Error(`STEP ${label}: ${String(error)}`);
+    }
+  };
+  await openPaletteTool(app, "JSON 格式化", "json_formatter");
+  await app.waitFor("id:json-input");
+
+  await app.dropFiles("id:json-input-wrap", [fileUrlFor(filePath)]);
+  await stepWait("input-gamma", () => (app.value("id:json-input") ?? "").includes("gamma"));
+  await stepWait("file-name", () => app.texts().some((text) => text.includes("r69-json-open.json")));
+  await stepWait("output-beta", () => (app.value("id:json-output") ?? "").includes('"beta": 1'));
+  await stepWait("stats-d2", () => app.texts("id:json-stats").some((text) => text.includes("d2")));
+  expect(app.texts("id:json-stats").some((text) => text.includes("B"))).toBe(true);
+
+  await app.clear("id:json-input");
+  await app.type("id:json-input", '{"a" 1}');
+  await app.waitFor("id:json-error-loc");
+  await app.press("id:json-error-loc");
+
+  await app.clear("id:json-input");
+  await app.paste("id:json-input", { text: '"{\\"x\\": 1}"' });
+  await app.waitFor("id:json-escaped-hint");
+  await app.press("id:json-escaped-hint");
+  await stepWait("hint-output", () => (app.value("id:json-output") ?? "").includes('"x": 1'));
+
+  await app.clear("id:json-input");
+  await app.paste("id:json-input", { text: '{"x": 1, "a": 2}' });
+  await stepWait("plain-input", () => (app.value("id:json-output") ?? "").includes('"x": 1'));
+  await app.rightClick("id:json-input");
+  await stepWait("context-menu", () => app.menu() !== null);
+  const menuLabels = (app.menu() ?? []).map((entry) => entry.label);
+  for (const label of [
+    "格式化 JSON",
+    "压缩 JSON",
+    "转义",
+    "去转义",
+    "排序 A→Z",
+    "排序 Z→A",
+    "转为 TypeScript",
+  ]) {
+    expect(menuLabels).toContain(label);
+  }
+  await app.chooseMenuItem("压缩 JSON");
+  await stepWait("minified", () => (app.value("id:json-output") ?? "").includes('"x":1'));
+
+  // 关闭非空标签前记录历史快照；清空历史需要二次确认
+  await app.press("id:json-new-doc");
+  await app.waitFor("id:tab-item-1");
+  expect(app.value("id:json-input") ?? "").toBe("");
+  await app.paste("id:json-input", { text: '{"close":"snapshot"}' });
+  await stepWait("new-doc-output", () => (app.value("id:json-output") ?? "").includes('"snapshot"'));
+  expect(app.value("id:json-input") ?? "").toBe('{"close":"snapshot"}');
+  await app.press("id:tab-close-1");
+  await app.waitFor("id:json-close-confirm");
+  await app.press("id:json-close-confirm-close");
+  await stepWait("tab-closed", () => !app.shows("id:tab-item-1"));
+  await app.press("id:json-history");
+  await stepWait("history-snapshot", () => app.texts().some((text) => text.includes("snapshot")));
+  await app.press("id:json-history-clear");
+  await app.waitFor("id:json-history-confirm");
+  await app.press("id:json-history-confirm-cancel");
+  expect(app.texts().some((text) => text.includes("snapshot"))).toBe(true);
+  await app.press("id:json-history-clear");
+  await app.press("id:json-history-confirm-ok");
+  await stepWait("history-cleared", () => !app.texts().some((text) => text.includes("snapshot")));
+
+  await deleteTempFixture(filePath);
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "json_formatter_docs_v1", value: null }),
+  );
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "json_formatter_history_v1", value: null }),
+  );
+});
+
+test("json formatter offers clipboard fill prompt when smart detection is enabled", async () => {
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "json_formatter_docs_v1", value: null }),
+  );
+  const app = await open("./App.tsx", { ...DESKTOP, clipboard: '{"from":"clipboard"}' });
+  await app.keyboard.press("ctrl+,");
+  await app.waitFor("id:settings-nav-general");
+  await app.press("id:settings-nav-general");
+  await app.waitFor("id:smart-detect-toggle");
+  if (app.accessibility("id:smart-detect-toggle")?.checked !== "true") {
+    await app.press("id:smart-detect-toggle");
+  }
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:overlay-scrim"));
+  await openPaletteTool(app, "JSON 格式化", "json_formatter");
+  await app.waitFor("id:json-input");
+  await app.press("id:json-new-doc");
+  await app.waitFor("id:json-clipboard-fill-bar");
+  await app.press("id:json-clipboard-fill-ok");
+  await app.waitUntil(() => (app.value("id:json-input") ?? "").includes("clipboard"));
+  await app.waitUntil(() => !app.shows("id:json-clipboard-fill-bar"));
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "json_formatter_docs_v1", value: null }),
+  );
+});
+
+test("text compare tracks per-side files, drop, paste and language", async () => {
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_docs_v1", value: null }),
+  );
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_options_v1", value: null }),
+  );
+  const leftPath = await writeTempFixture("r69-compare-left.json", "{\"alpha\":1}\n");
+  const rightPath = await writeTempFixture("r69-compare-right.rs", "fn main() {}\n");
+  const app = await open("./App.tsx", { ...DESKTOP, clipboard: "pasted compare line" });
+  await openPaletteTool(app, "文本比较", "text_compare");
+  await app.waitFor("id:compare-input-left");
+
+  await app.dropFiles("id:compare-pane-left", [fileUrlFor(leftPath)]);
+  await app.waitUntil(() => (app.value("id:compare-input-left") ?? "").includes("alpha"));
+  await app.waitUntil(() =>
+    app.texts("id:compare-file-left").some((text) => text.includes("r69-compare-left.json")),
+  );
+
+  await app.dropFiles("id:compare-pane-right", [fileUrlFor(rightPath)]);
+  await app.waitUntil(() => (app.value("id:compare-input-right") ?? "").includes("fn main"));
+  expect(
+    app.texts("id:compare-file-right").some((text) => text.includes("r69-compare-right.rs")),
+  ).toBe(true);
+  await app.waitFor("id:compare-diffview");
+
+  await app.press("id:compare-paste-left");
+  await app.waitUntil(() => (app.value("id:compare-input-left") ?? "").includes("pasted compare line"));
+
+  await app.press("id:compare-clear-right");
+  await app.waitUntil(() => !app.shows("id:compare-file-right"));
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_docs_v1", value: null }),
+  );
+  await Qraft.request(
+    "prefs.save_tool",
+    JSON.stringify({ key: "text_compare_options_v1", value: null }),
+  );
+  await deleteTempFixture(leftPath);
+  await deleteTempFixture(rightPath);
+});
+
+test("editor tab context menu supports bulk close, save, history and path actions", async () => {
+  await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
+  const filePath = await writeTempFixture("r69-editor-tab.txt", "alpha\nbeta\n");
+  const app = await open("./App.tsx", DESKTOP);
+  await app.press("id:sidebar-tool-text_editor");
+  await app.waitFor("id:editor-workspace");
+  expect(app.shows("id:tab-strip-scroll")).toBe(true);
+
+  await app.press("id:editor-new");
+  await app.waitFor("id:tab-item-1");
+  await app.dropFiles("id:app-root", [fileUrlFor(filePath)]);
+  await app.waitUntil(() => app.texts().some((text) => text.includes("r69-editor-tab.txt")));
+  await app.press("id:editor-new");
+  await app.waitFor("id:tab-item-3");
+  await app.paste("id:editor-workspace", { text: "draft" });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("draft")));
+
+  await app.rightClick("id:tab-item-2");
+  await app.waitUntil(() => app.texts().includes("复制路径"));
+  for (const label of [
+    "保存",
+    "历史版本",
+    "在资源管理器中显示",
+    "复制路径",
+    "关闭其他",
+    "关闭右侧",
+    "关闭已保存",
+    "全部关闭",
+  ]) {
+    expect(app.texts()).toContain(label);
+  }
+  await app.press("text:复制路径");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("已复制路径")));
+
+  await app.rightClick("id:tab-item-2");
+  await app.waitUntil(() => app.texts().includes("历史版本"));
+  await app.press("text:历史版本");
+  await app.waitFor("id:editor-history-bar");
+  await app.press("id:editor-history-close");
+  await app.waitUntil(() => !app.shows("id:editor-history-bar"));
+  await app.waitFor("id:editor-workspace");
+
+  await app.rightClick("id:tab-item-2");
+  await app.waitUntil(() => app.texts().includes("关闭其他"));
+  await app.press("text:关闭其他");
+  await app.waitFor("id:close-confirm-bar");
+  await app.press("text:不保存");
+  await app.waitUntil(() => !app.shows("id:tab-item-1") && !app.shows("id:tab-item-3"));
+  expect(app.shows("id:tab-item-0")).toBe(true);
+
+  await app.press("id:editor-new");
+  await app.waitFor("id:tab-item-1");
+  await app.paste("id:editor-workspace", { text: "dirty" });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("dirty")));
+  await app.rightClick("id:tab-item-0");
+  await app.waitUntil(() => app.texts().includes("关闭已保存"));
+  await app.press("text:关闭已保存");
+  await app.waitUntil(() => !app.texts().some((text) => text.includes("r69-editor-tab.txt")));
+  await deleteTempFixture(filePath);
+});
+
+test("editor tab menu, indent follow, folding, full preview and folder collapse work", async () => {
+  await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
+  const app = await open("./App.tsx", DESKTOP);
+  await app.press("id:sidebar-tool-text_editor");
+  await app.waitFor("id:editor-workspace");
+
+  await app.waitUntil(() => app.texts().some((text) => text.includes("尚未打开文件夹")));
+  await app.press("id:editor-folder-toggle");
+  await app.waitUntil(() => !app.texts().some((text) => text.includes("尚未打开文件夹")));
+  await app.press("id:editor-folder-toggle");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("尚未打开文件夹")));
+
+  await app.paste("id:editor-workspace", { text: "line one\nline two\nline three" });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("line three")));
+  await app.rightClick("id:editor-input");
+  await app.waitUntil(() => app.menu() !== null);
+  const labels = (app.menu() ?? []).map((entry) => entry.label);
+  for (const label of ["折叠", "展开", "全部折叠", "全部展开", "自动换行"]) {
+    expect(labels).toContain(label);
+  }
+  await app.chooseMenuItem("自动换行");
+  await app.waitUntil(() => app.menu() === null);
+
+  const ensureFormatPopover = async (): Promise<void> => {
+    if (!app.shows("id:editor-format-popover")) {
+      await app.press("id:editor-format-trigger");
+      await app.waitFor("id:editor-format-popover");
+    }
+  };
+  await ensureFormatPopover();
+  await app.press("id:editor-indent-trigger");
+  await app.wait(120);
+  await app.press("text:Tab");
+  await app.wait(120);
+  await ensureFormatPopover();
+  await app.press("id:editor-indent-trigger");
+  await app.wait(120);
+  await app.waitUntil(() => app.texts().includes("跟随设置"));
+  await app.press("text:跟随设置");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("跟随设置")));
+
+  await ensureFormatPopover();
+  await app.press("id:editor-language-trigger");
+  await app.wait(120);
+  await app.press("text:Markdown");
+  await app.waitFor("id:editor-md-preview");
+  await app.press("id:editor-md-preview");
+  await app.waitFor("id:editor-md-preview-pane");
+  await app.press("id:editor-md-preview-full");
+  await app.waitUntil(() => !app.shows("id:editor-workspace"));
+  expect(app.shows("id:editor-md-preview-pane")).toBe(true);
+  await app.press("id:editor-md-preview-full");
+  await app.waitFor("id:editor-workspace");
+});
+
+test("editor save conflict supports disk compare panel", async () => {
+  await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
+  const filePath = await writeTempFixture("r69-editor-conflict.txt", "base\n");
+  const app = await open("./App.tsx", DESKTOP);
+  await app.dropFiles("id:app-root", [fileUrlFor(filePath)]);
+  await app.waitFor("id:editor-workspace");
+  await app.paste("id:editor-workspace", { text: "local edit" });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("local edit")));
+  await app.wait(50);
+  await Qraft.request(
+    "files.write_text",
+    JSON.stringify({ path: filePath, content: "disk edit\n" }),
+  );
+  await app.press("id:editor-save");
+  await app.waitFor("id:editor-conflict-bar");
+  await app.press("id:editor-conflict-compare");
+  await app.waitFor("id:editor-conflict-diff");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("磁盘版本")));
+  await app.press("id:editor-conflict-diff-overwrite");
+  await app.waitUntil(() => !app.shows("id:editor-conflict-diff"));
+  await app.waitFor("id:editor-workspace");
+  await deleteTempFixture(filePath);
 });
 

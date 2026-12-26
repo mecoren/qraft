@@ -1956,7 +1956,7 @@ fn word_layout_body(
                     .child(element)
                     .into_any_element()
             }
-            LayoutBlock::Table { rows } => word_layout_table(rows, images, cx)
+            LayoutBlock::Table { rows, .. } => word_layout_table(rows, images, cx)
                 .id(SharedString::from(format!("office-word-block-{index}")))
                 .test_support()
                 .into_any_element(),

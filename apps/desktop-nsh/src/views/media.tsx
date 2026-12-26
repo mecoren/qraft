@@ -12,6 +12,8 @@ import { charCount } from "./shared";
 import { shell, toast, toastError } from "../state";
 import {
   chooseInputFile,
+  clearInput,
+  clearOutput,
   copyOutput,
   copyText,
   fillSample,
@@ -552,7 +554,7 @@ function ImageMetaView(props: { entry: api.CatalogEntry; session: () => ToolSess
   const exif = () =>
     (extra().exif as Array<{ tag: string; name: string; value: string }> | undefined) ?? [];
   const texts = () =>
-    (extra().textEntries as Array<{ keyword: string; text: string }> | undefined) ?? [];
+    (extra().textEntries as Array<{ keyword: string; text: string; compressed?: boolean }> | undefined) ?? [];
   const chunks = () =>
     (extra().pngChunks as Array<{ type: string; bytes: number }> | undefined) ?? [];
   return (
@@ -589,7 +591,10 @@ function ImageMetaView(props: { entry: api.CatalogEntry; session: () => ToolSess
                 {`${pick("文本块", "Text entries")} (${texts().length})`}
               </Text>
               <MetaRows
-                rows={texts().map((item) => ({ label: item.keyword, value: item.text }))}
+                rows={texts().map((item) => ({
+                  label: item.keyword,
+                  value: item.compressed ? `${item.text} (zlib)` : item.text,
+                }))}
               />
             </View>
           </If>
@@ -659,8 +664,32 @@ function ImageWorkbench(props: {
     return parts.join(" · ") || pick("就绪", "Ready");
   };
   const supportsBatch = id === "image_converter" || id === "png_compressor";
+  const bgPresets = (): api.ChoiceSpec[] => {
+    const items: Array<[string, string, string]> = [
+      ["#ffffff", "白色", "White"],
+      ["#000000", "黑色", "Black"],
+      ["#f5f5f5", "浅灰", "Light gray"],
+      ["#1e1e1e", "深灰", "Dark gray"],
+      ["#5e6ad2", "靛蓝", "Indigo"],
+    ];
+    return items.map(([value, zh, en]) => {
+      const label = pick(zh, en);
+      return { value, zh: label, en: label };
+    });
+  };
   return (
-    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+    <View
+      class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden"
+      testID="img-workbench"
+      onFileDrop={({ uris }) => {
+        const path = (uris ?? [])
+          .map((uri) => api.decodeDropUri(uri))
+          .find((item) => item !== "");
+        if (!path) return;
+        setInput(id, path);
+        if (!spec().live) void runTool(id);
+      }}
+    >
       <ToolHeader entry={props.entry} />
       <View class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border">
         <View class="w-full flex-row flex-wrap items-center gap-x-3 gap-y-2">
@@ -691,6 +720,12 @@ function ImageWorkbench(props: {
                   onChange={(value) => setParam(id, "bg_color", value)}
                   class="w-[92px] font-mono"
                   testID="img-bg-color"
+                />
+                <ChoiceSelect
+                  value={params().bg_color ?? "#ffffff"}
+                  choices={bgPresets()}
+                  onChange={(value) => setParam(id, "bg_color", value)}
+                  testID="img-bg-preset"
                 />
               </If>
             </If>
@@ -773,6 +808,17 @@ function ImageWorkbench(props: {
             <Text class="text-[12px] text-foreground">{pick("粘贴图片", "Paste image")}</Text>
           </Btn>
           <If when={supportsBatch}>
+            <Btn
+              variant="ghost"
+              onPress={() => {
+                clearInput(id);
+                clearOutput(id);
+              }}
+              class="h-7 px-2"
+              testID="img-clear"
+            >
+              <Text class="text-[12px] text-foreground">{pick("清空", "Clear")}</Text>
+            </Btn>
             <Btn
               variant="ghost"
               onPress={startBatch}

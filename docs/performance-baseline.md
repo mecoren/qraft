@@ -592,6 +592,15 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 - 测试：`nsh check` 0 错；隔离 `nsh test` **414 passed / 0 failed ×2**（Rust 344 + TSX 70，1m40s / 1m34s）；ext fmt/clippy/`cargo test --locked` **344 passed**；根 workspace fmt/clippy/test **709 passed / 0 failed / 2 ignored**；parity 16/16 + theme + ledger 通过。
 - 优化：新增 Mermaid 缓存版本号驱动编辑器分栏与 Markdown 预览源缓存（按内容/主题/资产/图表版本复用）；文本比较回退可见行缓存（按 rows/ignoreCase/fold 复用）；全局功能搜索索引缓存（按 query+语言复用）；叠加 nightly d5c9c3c 编辑器超长行/富文本滚动/DiffView/UIA 改进。
 
+## 第 69 轮（2026-12-27）：NSH 三阶段交付与 release 重建（nsh nightly 64ccb79 / 0.11.1）
+
+- 构建：`cd apps/desktop-nsh && nsh package --target windows --out .nsh/out`（nightly 64ccb79 / 0.11.1，release runner 首建 21m38s；TSX bundle 791.3 KB js / 1011.1 KB bytecode，628ms）；`Qraft.exe` **56,760,832 B（54.13MiB）**；便携 zip **22,319,323 B（21.29MiB，sha256 8189502e…72031）**；更新归档 **23,833,601 B（22.73MiB）**；NSIS Setup **16,985,880 B（16.20MiB，sha256 2a75309a…d040）**；SBOM 477 组件（164,065 B）；`latest.json.sig` 89 B；`check-nsh-release-assets --dir dist/nsh` 9/9 PASS。
+- 性能：`scripts/nsh-perf.ps1 -Rounds 5 -IdleSeconds 3 -Out dist/perf-round69-nsh.json -Enforce`（测量时同机 CPU 负载 94%）→ startup 740.3 / 494.4 / 468.4 / 486.8 / 500.2 ms（中位 **494.4ms**，≤550；首轮冷启动离群）、RSS 80.44 / 80.40 / 79.98 / 80.27 / 80.54 MB（中位 **80.40MB**，≤100）、空闲 CPU **0%** → **BUDGET_OK**（对比第 68 轮 436.7ms / 79.63MB / 0%；外部负载差异大，仅趋势参考）。
+- 长会话：`scripts/nsh-long-session.ps1 -Rounds 3 -SampleSeconds 20 -Out dist/nsh-long-session-r69.json -Enforce` → rounds=3 / samples=41，start 48.68MB / peak 80.47MB / steadyStart 80.19MB / end 80.39MB，稳态增长 **0.20MB（0.25%）**、尾部极差 0.08MB — PASS。
+- 视觉矩阵：`run-visual-matrix.ps1 -Shell nsh -PromoteBaseline` + `-Baseline dist/visual/baseline` → 8 场景 × 2 宽度 = **16/16 非空**（30,216–80,916 B），RMSE **16/16 PASS（0%）**，基线已提升；UIA `nsh-a11y.ps1` → nodes=81 / interactive=51 / unnamedInteractive=0 / passed=True（非 NVDA）。
+- 测试：`nsh check` 0 错；隔离 `nsh test` **424 passed / 0 failed ×2**（Rust 344 + TSX 80，1m15s / 2m23s）；ext fmt/clippy/`cargo test --locked` **344 passed**；根 workspace fmt/clippy/test **709 passed / 0 failed / 2 ignored**；parity 16/16 + theme + ledger 通过。
+- 优化：`wordTableGrid` 按 rows/colWidths 引用缓存、JSON 转义判定按输入缓存、文本处理输出统计按输出缓存；`wheelMomentum` 滚动动量接入 PDF/Office/Markdown/编辑器/大文件/比较回退/JSON 树；标签条 `fadingEdgeLength` 边缘渐隐。
+
 ## 第 73 轮编辑器帧探针（2026-12-27）
 
 > 口径：`apps/desktop-gpui` 的 `probe` profile（opt-level=2、无 LTO，比正式 release 保守），headless `frame_probe`，1200×800、100k 行（注明者除外），同机对比。完整数据与未达标项见 `prd/gpui-migration/93-round73-verification.md`。

@@ -1,6 +1,6 @@
 //! 文本比较：双输入实时 diff（忽略空白/大小写/换行）、交换、统计与统一补丁复制。
 
-import { Scroll, Text, View, effect, signal } from "nsh";
+import { Clipboard, Scroll, Text, View, effect, signal } from "nsh";
 import {
   DiffView,
   Input,
@@ -187,6 +187,11 @@ interface CompareDoc {
   pinned: boolean;
   original: string;
   modified: string;
+  /** 左右两侧最近打开的本地文件路径（用于显示文件名与推断高亮语言）。 */
+  leftPath?: string | null;
+  rightPath?: string | null;
+  leftLanguage?: string;
+  rightLanguage?: string;
 }
 
 interface CompareDocsState {
@@ -288,6 +293,10 @@ async function persistCompareDocsNow(): Promise<void> {
       pinned: doc.pinned,
       original: doc.original,
       modified: doc.modified,
+      leftPath: doc.leftPath ?? null,
+      rightPath: doc.rightPath ?? null,
+      leftLanguage: doc.leftLanguage ?? "plaintext",
+      rightLanguage: doc.rightLanguage ?? "plaintext",
     })),
     activeDocId: state.active === null ? null : String(state.active),
   };
@@ -328,6 +337,10 @@ async function ensureCompareHydrated(): Promise<void> {
           pinned?: boolean;
           original?: string;
           modified?: string;
+          leftPath?: string | null;
+          rightPath?: string | null;
+          leftLanguage?: string;
+          rightLanguage?: string;
         }>;
         activeDocId?: string | null;
       } | null>("prefs.load_tool", { key: DOCS_PREF_KEY }),
@@ -347,6 +360,10 @@ async function ensureCompareHydrated(): Promise<void> {
           pinned: doc.pinned === true,
           original: typeof doc.original === "string" ? doc.original : "",
           modified: typeof doc.modified === "string" ? doc.modified : "",
+          leftPath: typeof doc.leftPath === "string" && doc.leftPath ? doc.leftPath : null,
+          rightPath: typeof doc.rightPath === "string" && doc.rightPath ? doc.rightPath : null,
+          leftLanguage: typeof doc.leftLanguage === "string" ? doc.leftLanguage : "plaintext",
+          rightLanguage: typeof doc.rightLanguage === "string" ? doc.rightLanguage : "plaintext",
         };
       });
     const current = compareDocsState();
@@ -570,6 +587,75 @@ function splitHandoff(text: string): [string, string] {
   return [text, ""];
 }
 
+/** 打开文件写入单侧内容，同时记录路径与推断的语法语言。 */
+function setActiveCompareFile(side: "left" | "right", next: string, path: string): void {
+  if (side === "left") leftSig.set(next);
+  else rightSig.set(next);
+  const state = compareDocsState();
+  const doc = state.docs.find((item) => item.id === state.active);
+  if (!doc) return;
+  const language = api.languageForPath(path);
+  const nextOriginal = side === "left" ? next : doc.original;
+  const patchDoc: Partial<CompareDoc> =
+    side === "left"
+      ? { original: next, leftPath: path, leftLanguage: language }
+      : { modified: next, rightPath: path, rightLanguage: language };
+  if (doc.autoTitle !== null) {
+    patchDoc.title = deriveCompareTitle(nextOriginal) ?? doc.autoTitle;
+  }
+  patchCompareDocs({
+    docs: state.docs.map((item) => (item.id === doc.id ? { ...item, ...patchDoc } : item)),
+  });
+  scheduleComparePersist();
+}
+
+/** 单侧文本文件名（无路径时为空串）。 */
+function compareFileName(path: string | null | undefined): string {
+  if (!path) return "";
+  const parts = path.split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
+/** 清空单侧内容并解除文件身份（恢复为手工文本）。 */
+function clearCompareSide(side: "left" | "right"): void {
+  setActiveCompareSide(side, "");
+  const state = compareDocsState();
+  const doc = state.docs.find((item) => item.id === state.active);
+  if (!doc) return;
+  const patchDoc: Partial<CompareDoc> =
+    side === "left"
+      ? { leftPath: null, leftLanguage: "plaintext" }
+      : { rightPath: null, rightLanguage: "plaintext" };
+  patchCompareDocs({
+    docs: state.docs.map((item) => (item.id === doc.id ? { ...item, ...patchDoc } : item)),
+  });
+  scheduleComparePersist();
+}
+
+async function pasteCompareSide(side: "left" | "right"): Promise<void> {
+  try {
+    const text = await Clipboard.readText();
+    if (typeof text !== "string") return;
+    setActiveCompareSide(side, text);
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+/** 把指定路径的本地文本文件读入一侧（打开对话框与拖放共用）。 */
+async function openCompareFilePath(side: "left" | "right", path: string): Promise<void> {
+  try {
+    const file = await api.request<{ content: string }>("files.read_text_encoded", {
+      path,
+      maxBytes: 2 * 1024 * 1024,
+      encoding: "",
+    });
+    setActiveCompareFile(side, file.content, path);
+  } catch (error) {
+    toastError(error);
+  }
+}
+
 /** 单侧打开本地文本文件（与 Tauri 文本比较的逐侧打开文件入口一致）。 */
 async function openCompareFile(side: "left" | "right"): Promise<void> {
   try {
@@ -581,12 +667,7 @@ async function openCompareFile(side: "left" | "right"): Promise<void> {
     });
     const path = paths[0];
     if (!path) return;
-    const file = await api.request<{ content: string }>("files.read_text_encoded", {
-      path,
-      maxBytes: 2 * 1024 * 1024,
-      encoding: "",
-    });
-    setActiveCompareSide(side, file.content);
+    await openCompareFilePath(side, path);
   } catch (error) {
     toastError(error);
   }
@@ -702,6 +783,11 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
   const extra = () => diffSig();
   const stats = () => extra()?.stats;
   const rows = () => extra()?.rows ?? [];
+  const compareLanguage = () => {
+    const state = compareDocsState();
+    const doc = state.docs.find((item) => item.id === state.active);
+    return doc?.leftLanguage || doc?.rightLanguage || "plaintext";
+  };
   const fallback = () => fallbackBlocks(rows());
   const visibleFallbackRows = () => visibleFallbackItems(rows(), ignoreCaseSig(), foldSig());
   const diffOld = () => {
@@ -732,12 +818,47 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
   const inputPanel = (side: "left" | "right") => {
     const value = () => (side === "left" ? leftSig() : rightSig());
     const setValue = (next: string) => setActiveCompareSide(side, next);
+    const activeDoc = () => {
+      const state = compareDocsState();
+      return state.docs.find((item) => item.id === state.active) ?? null;
+    };
+    const file = () =>
+      compareFileName(side === "left" ? activeDoc()?.leftPath : activeDoc()?.rightPath);
     return (
-      <View class={`flex-1 min-h-0 min-w-0 flex-col ${side === "left" ? "border-b border-border" : ""}`}>
+      <View
+        class={`flex-1 min-h-0 min-w-0 flex-col ${side === "left" ? "border-b border-border" : ""}`}
+        onFileDrop={({ uris }) => {
+          const path = (uris ?? [])
+            .map((uri) => api.decodeDropUri(uri))
+            .find((item) => item !== "");
+          if (path) void openCompareFilePath(side, path);
+        }}
+        testID={`compare-pane-${side}`}
+      >
         <View class="h-7 shrink-0 w-full flex-row items-center gap-2 px-2 border-b border-input">
-          <Text class="flex-1 text-[12px] font-medium text-foreground">
+          <Text class="shrink-0 text-[12px] font-medium text-foreground">
             {side === "left" ? pick("原始文本 A", "Original A") : pick("修改文本 B", "Modified B")}
           </Text>
+          <If when={file() !== ""}>
+            <Text
+              class="flex-1 min-w-0 truncate text-[11px] font-mono text-muted-foreground"
+              testID={`compare-file-${side}`}
+              accessibilityLabel={file()}
+            >
+              {file()}
+            </Text>
+          </If>
+          <If when={file() === ""}>
+            <View class="flex-1" />
+          </If>
+          <Btn
+            variant="action"
+            onPress={() => void pasteCompareSide(side)}
+            class="h-[22px] px-1.5"
+            testID={`compare-paste-${side}`}
+          >
+            <Text class="text-[11px] text-muted-foreground">{pick("粘贴", "Paste")}</Text>
+          </Btn>
           <Btn
             variant="action"
             onPress={() => void openCompareFile(side)}
@@ -749,7 +870,7 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
           </Btn>
           <Btn
             variant="action"
-            onPress={() => setValue("")}
+            onPress={() => clearCompareSide(side)}
             class="h-[22px] px-1.5"
             testID={`compare-clear-${side}`}
           >
@@ -955,7 +1076,7 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
             <Text class="text-[12px] text-destructive px-2 py-1">{errorSig() ?? ""}</Text>
           </If>
           <If when={ignoreCaseSig()}>
-            <Scroll class="flex-1 min-h-0 w-full" testID="compare-rows">
+            <Scroll class="flex-1 min-h-0 w-full" wheelMomentum testID="compare-rows">
               <View class="w-full flex-col py-1">
                 <Each
                   of={visibleFallbackRows()}
@@ -1031,7 +1152,7 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
                 newValue={diffNew()}
                 ignoreWhitespace={ignoreWsSig()}
                 layout={layoutSig()}
-                language="plaintext"
+                language={compareLanguage()}
                 fontSize={12}
                 lineHeight={18}
                 expandAll={!foldSig()}

@@ -1,10 +1,40 @@
 # Qraft · desktop-nsh
 
-Qraft 的第四原生桌面壳：基于 **Native Shell (nsh) nightly `d5c9c3c`**（`nsh 0.11.0 (d5c9c3c nightly 2026-12-24)`）
+Qraft 的第四原生桌面壳：基于 **Native Shell (nsh) nightly `64ccb79`**（`nsh 0.11.1 (64ccb79 nightly 2026-12-26)`）
 与 **nsh Kit**（TSX 界面 + `nsh/base` 组件层，`nsh-core` / `nsh-base` / `nsh-testing` / `nsh-updater` 同源 git rev）
 的 Windows 桌面实现，无 WebView；界面与交互全部写在 TSX（`App.tsx` + `src/`），工具引擎、文件、
-文档工作区与平台能力收在应用自带的 Rust nshm `ext/qraft-native`（`nsh-core 0.11.0` + `qraft-core` +
+文档工作区与平台能力收在应用自带的 Rust nshm `ext/qraft-native`（`nsh-core 0.11.1` + `qraft-core` +
 `qraft-runtime`）。布局对齐 Qraft Tauri / GPUI，组件工艺以现有 Linear 设计语言为准。
+
+## 第 69 轮（nsh nightly 64ccb79 / 0.11.1 · 功能对齐 → UI 优化 → 性能优化）
+
+- **工具链**：升级到互联网最新 `nightly` 通道 `64ccb79`（2026-12-26T12:22:32Z 发布，`nsh 0.11.1 (64ccb79
+  nightly 2026-12-26)`，晚于同日 `v0.11.1` release 与上轮 `d5c9c3c`）；ext `nsh-core` / `nsh-macros` 升至
+  `0.11.1`；生成 Rust workspace 的 `nsh-core` / `nsh-base` / `nsh-testing` / `nsh-updater` 全部解析到 git rev
+  `64ccb79`；隔离 `nsh test` 全量 **424 passed / 0 failed ×2**（Rust 344 + TSX 80），ext `cargo test --locked`
+  **344 passed**，`nsh check` 0 类型错误，static parity/theme/ledger 通过。计划、审计与验收见
+  `prd/nsh-migration/24-round69-full-pipeline-plan.md`、`prd/nsh-migration/25-round69-verification.md`。
+- **功能对齐**：编辑器与共享 `TabStrip`——标签条横向滚动、激活标签自动滚入、尾部「新建」固定、边缘渐隐；
+  标签右键批量关闭（关闭其他/右侧/已保存/全部）、保存、历史版本、在资源管理器中显示、复制路径（无路径禁用）；
+  编辑器右键补折叠/展开/全部折叠/全部展开/自动换行复选；保存冲突条新增「对比」面板（磁盘版本 ↔ 当前编辑，
+  可直接覆盖保存或重新载入）；每标签缩进「跟随设置」；Markdown 全宽预览（隐藏源码区）；文件夹分组可折叠；
+  未命名文档语言自动检测入口。文本比较——每侧记录文件路径与扩展名推断语言并按语言高亮、头部显示文件名、
+  逐侧拖放文件与粘贴按钮。JSON 格式化器——打开/拖入本地文件并更新标题；关闭非空标签前记录独立历史快照
+  （不被同会话自动记录覆盖）；错误位置可点击跳转（`InputRef.setSelection`）；历史清空/删除二次确认条；
+  统计补 leaves/depth/字节数与顶层键 tooltip；剪贴板 JSON 提示条（受智能检测开关）；转义 JSON 一键提示；
+  输入右键菜单（格式化/压缩/转义/去转义/排序 A→Z/Z→A/转 TypeScript）；手动转义/去转义暂停自动格式化消除
+  竞态；历史加载与新增合并。工具级——时间戳 Now 条补毫秒显示/复制/填入；Cron 预设中英描述标签与表达式
+  tooltip；图片元数据压缩文本 `(zlib)` 标记；图片转换/压缩单图清空、背景预设色、工作台拖放图片；文本处理
+  输出侧统计与复制、空输入禁用按钮与「内容没有变化」提示。Office——Word 表格 `vMerge` 纵向合并展开为
+  `rowSpan`（续接格隐藏）与 `tblGrid` 列宽权重；xlsx 按单元格样式显示数字/百分比/日期（自定义 `numFmts` +
+  内建格式映射，不改变编辑/保存原值）；共享 `office_layout.rs` 同步 GPUI 消费者。
+- **UI 优化**：接入 nightly `wheelMomentum` 滚动动量（PDF / Office / Markdown / 编辑器/大文件 / 比较回退 /
+  JSON 树）；标签条 `fadingEdgeLength` 边缘渐隐；新按钮/提示条/确认条延续现有 Linear 令牌、焦点环与
+  双语 `pick` 文案；`nsh-a11y.ps1` 与视觉矩阵走查见验收记录。
+- **性能**：`wordTableGrid` 按 rows/colWidths 引用缓存、JSON 转义判定按输入文本缓存、文本处理输出统计按
+  输出文本缓存；叠加 nightly `64ccb79` 的选区自动滚动、单行输入滚轮透传、memo 计算修正与富文本/SVG/Diff
+  修复。release 重建与 perf/长会话/视觉/UIA 读数见 `prd/nsh-migration/25-round69-verification.md` 与
+  `docs/performance-baseline.md`。
 
 ## 第 68 轮（nsh nightly d5c9c3c · 功能对齐 → UI 优化 → 性能优化）
 
@@ -107,14 +137,14 @@ Rust nshm 自检：
 cd apps/desktop-nsh/ext/qraft-native
 cargo fmt -- --check
 cargo clippy --all-targets -- -D warnings
-cargo test --locked          # 276 项：纯逻辑 / 共享 lang_service·office_layout / 46 工具样例冒烟 / PDF·Office·Markdown / 偏好契约
+cargo test --locked          # 344 项：纯逻辑 / 共享 lang_service·office_layout / 46 工具样例冒烟 / PDF·Office·Markdown / 偏好契约
 ```
 
 TSX 无头测试：
 
 ```bash
 cd apps/desktop-nsh
-nsh test                     # 341 项（Rust 283 + TSX 58）：页面 / 工具 / 工作区 / 语言服务 / 版式 / 主题 / 原生桥接
+nsh test                     # 424 项（Rust 344 + TSX 80）：页面 / 工具 / 工作区 / 语言服务 / 版式 / 主题 / 原生桥接
 ```
 
 ## 功能
@@ -206,7 +236,7 @@ nsh test                     # 341 项（Rust 283 + TSX 58）：页面 / 工具 
 
 - 静态/对齐门禁：`node scripts/check-nsh-theme.mjs` + `node scripts/check-nsh-ledger.mjs` + `node scripts/check-nsh-parity.mjs`（第 67 轮 16/16，含 CLI nightly 断言）
 - 能力台账：`prd/nsh-migration/10-capability-ledger.md`（46/46 工具、101 行、已实现 94 / 降级 7 / 砍掉 0 = 6.9% ≤30%）
-- 无头测试（第 67 轮隔离复跑）：`nsh test` **407 passed / 0 failed ×2**（Rust 344 + TSX 63，2m06s / 1m20s）；ext `cargo test --locked` **344 passed**；根 workspace **542 passed / 1 ignored**
+- 无头测试（第 69 轮隔离复跑）：`nsh test` **424 passed / 0 failed ×2**（Rust 344 + TSX 80，1m15s / 2m23s）；ext `cargo test --locked` **344 passed**；根 workspace **709 passed / 2 ignored**
 - 可访问性 UIA 走查：`powershell -File scripts/nsh-a11y.ps1 -JsonOut dist/nsh-a11y-r67.json`（81 节点 / 51 交互 / 0 未命名；非 NVDA）
 - 视觉矩阵：`powershell -File scripts/run-visual-matrix.ps1 -Shell nsh -PromoteBaseline` / `-Shell nsh -Baseline dist/visual/baseline`
   （8 场景 × 2 宽度 = 16 张非空截图 30–81KB + RMSE 16/16 PASS 0%，CI 见 `.github/workflows/visual-regression.yml`）
@@ -229,11 +259,12 @@ nsh test                     # 341 项（Rust 283 + TSX 58）：页面 / 工具 
   `prd/nsh-migration/11-a11y-checklist.md`、`prd/nsh-migration/12-round61-verification.md`、
   `prd/nsh-migration/18-round66-full-pipeline-plan.md`、`prd/nsh-migration/19-round66-verification.md`、
   `prd/nsh-migration/20-round67-full-pipeline-plan.md`、`prd/nsh-migration/21-round67-verification.md`、
-  `prd/nsh-migration/22-round68-full-pipeline-plan.md`
+  `prd/nsh-migration/22-round68-full-pipeline-plan.md`、`prd/nsh-migration/24-round69-full-pipeline-plan.md`、
+  `prd/nsh-migration/25-round69-verification.md`
 
 ## 已登记边界
 
-- 仅 Windows x64 发布资产（`nsh 0.11.0 nightly d5c9c3c` 桌面后端）；`nsh-hosted-compile.yml` 在 Ubuntu / macOS 做
+- 仅 Windows x64 发布资产（`nsh 0.11.1 nightly 64ccb79` 桌面后端）；`nsh-hosted-compile.yml` 在 Ubuntu / macOS 做
   `cargo check` 诊断（continue-on-error），Linux / macOS 真正运行与发布需对应 nsh 后端 runner 验收。
 - 安装器未签名；不消费系统默认打开方式（仅 OpenWith 注册，可撤销）；更新清单已配置 `updater.publicKey`
   并由本地签名链路生成 `latest.json.sig`（真实 GitHub Release 下载→验签→安装仍需发布端到端执行，外部 gate）。
@@ -249,9 +280,10 @@ nsh test                     # 341 项（Rust 283 + TSX 58）：页面 / 工具 
   nsh 语义返回无更新；真实 Release 下载安装与验签端到端链路未在本机实测，界面保留 Releases 页回退。
 - 剩余边界：Markdown 打印导出（NSH 无系统打印通道；粘贴图片本地资产/HTML 导出已实现）、PDF 加密读取与页级缩略图、
   Base64 音视频/PDF 内嵌播放（MIME 卡片 + 另存入口）、非 Windows 视频转 GIF、旧 Office 二进制格式版式还原与 Word
-  编号类型/超链接/分页/页眉页脚、Office Word 表格列宽/纵向合并与日期/数字格式显示、编辑器每标签撤销栈常驻/右键菜单/
-  标签对比忽略大小写、文本比较 inline/同步滚动/复制块、PDF 分块异步打开、popout 关闭回写主窗、工具专用搜索锚点、
-  正则外部 LSP 进程等见 `prd/nsh-migration/10-capability-ledger.md` 与 `prd/nsh-migration/21-round67-verification.md`；
+  编号类型/超链接/分页/页眉页脚、Office 完整 OOXML 版式/公式重建、编辑器每标签撤销栈常驻、标签对比忽略大小写、
+  JSON 输出区保持只读纯文本（未换语法高亮编辑器）、文本比较 inline/同步滚动/复制块、PDF 分块异步打开、
+  popout 打开期间实时双向同步（维持关闭回写快照语义）、正则外部 LSP 进程等见
+  `prd/nsh-migration/10-capability-ledger.md` 与 `prd/nsh-migration/25-round69-verification.md`；
   图片工具以「粘贴图片」按钮读取剪贴板图片（未注册全局 Ctrl+V 捕获）；颜色取色器使用 `nsh/base`
   ColorPicker + 预设色块替代原生 `<input type="color">`。
 - 可访问性：WCAG/焦点环/角色标签自动断言 + `scripts/nsh-a11y.ps1` 真实 UIA 树走查（81 节点 / 51 交互 / 0 未命名）通过；浮层使用 `nsh/base` 原生 `Dialog`（焦点陷阱/自动聚焦/关闭归还焦点/点背景关闭）；NVDA 屏幕阅读器与中文 IME 真机走查依赖外部运行环境，
