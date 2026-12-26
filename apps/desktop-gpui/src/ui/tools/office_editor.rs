@@ -10,10 +10,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::component::Sizable as _;
+use gpui::component::{ActiveTheme, Icon};
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::{ActiveTheme, Icon};
+use gpui::component::Sizable as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, Focusable as _, FontStyle, FontWeight, HighlightStyle,
@@ -22,6 +22,7 @@ use gpui::{
     Subscription, Task, TestSupportExt as _, UnderlineStyle, Window, div, img, px, uniform_list,
 };
 
+use qraft_editor_gpui::CodeEditorState as EditorState;
 use crate::i18n::{self, Lang};
 use crate::logic::office::{
     self, MAX_OFFICE_BYTES, OfficeDoc, OfficeFormat, SheetData, SlidesDoc, WordBlock, WordDoc,
@@ -34,7 +35,6 @@ use crate::logic::office_layout::{
 use crate::logic::units::human_bytes;
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
-use qraft_editor_gpui::CodeEditorState as EditorState;
 
 const OFFICE_EXTENSIONS: [&str; 11] = [
     "docx", "docm", "xlsx", "xlsm", "xlsb", "ods", "pptx", "pptm", "doc", "xls", "ppt",
@@ -125,10 +125,9 @@ fn same_office_path(a: &Path, b: &Path) -> bool {
 
 /// 由路径派生标签标题：文件名超过 40 字符截断。
 fn title_from_office_path(path: &Path) -> String {
-    let name = path.file_name().map_or_else(
-        || path.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    );
+    let name = path
+        .file_name()
+        .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
     let mut chars = name.chars();
     let head: String = chars.by_ref().take(40).collect();
     if chars.next().is_some() {
@@ -212,7 +211,12 @@ pub struct OfficeEditorView {
 #[allow(clippy::needless_pass_by_ref_mut)]
 impl OfficeEditorView {
     /// 切换语言后更新视图语言字段，保留已打开文档与编辑态。
-    pub fn relocalize(&mut self, lang: Lang, _window: &mut Window, cx: &mut Context<ToolView>) {
+    pub fn relocalize(
+        &mut self,
+        lang: Lang,
+        _window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
         self.lang = lang;
         cx.notify();
     }
@@ -316,11 +320,10 @@ impl OfficeEditorView {
                     let doc = std::panic::catch_unwind(|| office::load_office(&bytes, &extension))
                         .map_err(|_| OfficeError::Parse("Office parser panicked".to_string()))?
                         .map_err(OfficeError::Parse)?;
-                    let layout = std::panic::catch_unwind(|| {
-                        office_layout::parse_office_layout(&bytes, &extension)
-                    })
-                    .ok()
-                    .flatten();
+                    let layout =
+                        std::panic::catch_unwind(|| office_layout::parse_office_layout(&bytes, &extension))
+                            .ok()
+                            .flatten();
                     let word_images = decode_word_images(layout.as_ref());
                     let slide_images = decode_slide_images(&doc);
                     Ok::<_, OfficeError>(LoadedOffice {
@@ -895,11 +898,8 @@ impl OfficeEditorView {
             let active = self.active_tab == Some(tab.id);
             let tab_id = tab.id;
             let title = tab.title.clone();
-            let close_label = i18n::t_with(
-                lang,
-                "tools.office_editor.close_tab_aria",
-                &[("title", &title)],
-            );
+            let close_label =
+                i18n::t_with(lang, "tools.office_editor.close_tab_aria", &[("title", &title)]);
             let focus = self.tab_focus_handle(tab.id, false, cx);
             let close_focus = self.tab_focus_handle(tab.id, true, cx);
             let close_focused = close_focus.is_focused(window);
@@ -910,57 +910,59 @@ impl OfficeEditorView {
                 title,
                 human_bytes(u64::try_from(tab.size).unwrap_or(u64::MAX))
             );
-            let item =
-                qraft_editor_gpui::EditorTab::new(format!("office-doc-tab-{index}"), title.clone())
-                    .close_id(format!("office-doc-tab-close-{index}"))
-                    .close_label(close_label)
-                    .icon(crate::ui::icon_path(tab.icon))
-                    .active(active)
-                    .on_select(cx.listener(move |this: &mut ToolView, _, window, cx| {
-                        window.focus(&click_focus, cx);
+            let item = qraft_editor_gpui::EditorTab::new(
+                format!("office-doc-tab-{index}"),
+                title.clone(),
+            )
+            .close_id(format!("office-doc-tab-close-{index}"))
+            .close_label(close_label)
+            .icon(crate::ui::icon_path(tab.icon))
+            .active(active)
+            .on_select(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                window.focus(&click_focus, cx);
+                if let Some(view) = this.office_mut() {
+                    view.activate_tab(tab_id, cx);
+                }
+            }))
+            .on_middle_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.office_mut() {
+                    view.close_tab(tab_id, cx);
+                }
+            }))
+            .on_close(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.office_mut() {
+                    view.close_tab(tab_id, cx);
+                }
+            }))
+            .close_focus(close_focus, close_focused, move |_window, cx| {
+                close_entity.update(cx, |this, cx| {
+                    if let Some(view) = this.office_mut() {
+                        view.close_tab(tab_id, cx);
+                    }
+                });
+            })
+            .render(cx)
+            .test_support()
+            .role(gpui::Role::Tab)
+            .aria_selected(active)
+            .aria_label(title)
+            .track_focus(&focus)
+            .on_key_down(cx.listener(
+                move |this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
+                    if crate::ui::interaction::handle_tab(event, window, cx) {
+                        return;
+                    }
+                    if crate::ui::interaction::is_activate_key(event) {
+                        cx.stop_propagation();
                         if let Some(view) = this.office_mut() {
                             view.activate_tab(tab_id, cx);
                         }
-                    }))
-                    .on_middle_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
-                        if let Some(view) = this.office_mut() {
-                            view.close_tab(tab_id, cx);
-                        }
-                    }))
-                    .on_close(cx.listener(move |this: &mut ToolView, _, _, cx| {
-                        if let Some(view) = this.office_mut() {
-                            view.close_tab(tab_id, cx);
-                        }
-                    }))
-                    .close_focus(close_focus, close_focused, move |_window, cx| {
-                        close_entity.update(cx, |this, cx| {
-                            if let Some(view) = this.office_mut() {
-                                view.close_tab(tab_id, cx);
-                            }
-                        });
-                    })
-                    .render(cx)
-                    .test_support()
-                    .role(gpui::Role::Tab)
-                    .aria_selected(active)
-                    .aria_label(title)
-                    .track_focus(&focus)
-                    .on_key_down(cx.listener(
-                        move |this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
-                            if crate::ui::interaction::handle_tab(event, window, cx) {
-                                return;
-                            }
-                            if crate::ui::interaction::is_activate_key(event) {
-                                cx.stop_propagation();
-                                if let Some(view) = this.office_mut() {
-                                    view.activate_tab(tab_id, cx);
-                                }
-                            }
-                        },
-                    ))
-                    .tooltip(move |window, cx| {
-                        crate::ui::tooltip(tooltip_title.clone()).build(window, cx)
-                    });
+                    }
+                },
+            ))
+            .tooltip(move |window, cx| {
+                crate::ui::tooltip(tooltip_title.clone()).build(window, cx)
+            });
             let item = item.when(focus.is_focused(window), |this| {
                 this.child(crate::ui::interaction::focus_ring_inside(
                     theme.primary.opacity(0.6),
@@ -1422,8 +1424,7 @@ impl OfficeEditorView {
             );
         }
         for (image_index, image) in slide.images.iter().enumerate() {
-            let Some(Some(decoded)) = decoded_images.and_then(|images| images.get(image_index))
-            else {
+            let Some(Some(decoded)) = decoded_images.and_then(|images| images.get(image_index)) else {
                 continue;
             };
             let alt = if image.alt.trim().is_empty() {
@@ -1433,9 +1434,7 @@ impl OfficeEditorView {
             };
             right_body = right_body.child(
                 div()
-                    .id(SharedString::from(format!(
-                        "office-slide-image-{image_index}"
-                    )))
+                    .id(SharedString::from(format!("office-slide-image-{image_index}")))
                     .test_support()
                     .role(gpui::Role::Image)
                     .aria_label(alt)
@@ -2020,11 +2019,7 @@ fn word_layout_paragraph(
     let text_runs: Vec<&Run> = paragraph
         .runs
         .iter()
-        .filter(|run| {
-            !visible_images
-                .iter()
-                .any(|shown| std::ptr::eq(*shown, *run))
-        })
+        .filter(|run| !visible_images.iter().any(|shown| std::ptr::eq(*shown, *run)))
         .collect();
 
     let mut content = div().w_full();
@@ -2038,7 +2033,9 @@ fn word_layout_paragraph(
             .when(matches!(align, Alignment::Center), |this| {
                 this.items_center()
             })
-            .when(matches!(align, Alignment::Right), |this| this.items_end());
+            .when(matches!(align, Alignment::Right), |this| {
+                this.items_end()
+            });
         for image_run in visible_images {
             let Some(key) = image_run.image.as_deref() else {
                 continue;
@@ -2114,11 +2111,9 @@ fn word_runs_element(
 ) -> AnyElement {
     let theme = cx.theme();
     let run_size = |run: &Run| {
-        run.style
-            .size_half_points
-            .map_or(default_size, |half_points| {
-                (f32::from(half_points) / 2. * 1.25).clamp(9., 48.)
-            })
+        run.style.size_half_points.map_or(default_size, |half_points| {
+            (f32::from(half_points) / 2. * 1.25).clamp(9., 48.)
+        })
     };
     let uniform = runs
         .iter()
@@ -2209,7 +2204,11 @@ fn word_highlight(
         color: Some(color),
         font_weight: weight,
         font_style: run.style.italic.then_some(FontStyle::Italic),
-        background_color: run.style.highlight.as_deref().and_then(office_hex_color),
+        background_color: run
+            .style
+            .highlight
+            .as_deref()
+            .and_then(office_hex_color),
         underline: run.style.underline.then_some(UnderlineStyle {
             thickness: px(1.),
             color: Some(color),
@@ -2228,9 +2227,7 @@ fn office_hex_color(value: &str) -> Option<gpui::Hsla> {
     if raw.len() != 6 || !raw.chars().all(|ch| ch.is_ascii_hexdigit()) {
         return None;
     }
-    u32::from_str_radix(raw, 16)
-        .ok()
-        .map(|hex| gpui::rgb(hex).into())
+    u32::from_str_radix(raw, 16).ok().map(|hex| gpui::rgb(hex).into())
 }
 
 fn word_layout_table(
