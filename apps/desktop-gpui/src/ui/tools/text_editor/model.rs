@@ -912,6 +912,9 @@ pub struct WorkspaceFile {
     pub sidebar_visible: bool,
     #[serde(default)]
     pub sidebar_width: f32,
+    /// `ViewStates` LRU memento（按资源保存最近 100 份视图状态）；旧文件缺省。
+    #[serde(default)]
+    pub view_states: Option<String>,
 }
 
 /// 持久化的折叠区间（0 基闭区间）。
@@ -1334,6 +1337,46 @@ pub fn bracket_color_spans(text: &str) -> Vec<BracketSpan> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn view_states_memento_roundtrips_resource_states() {
+        let mut states = qraft_editor::ViewStates::default();
+        let original = WorkspaceViewState {
+            anchor_line: 2,
+            anchor_column: 1,
+            head_line: 4,
+            head_column: 6,
+            scroll_top: 42.0,
+            folds: vec![WorkspaceFold { start: 1, end: 3 }],
+        };
+        states.save(
+            "file:///a.rs",
+            serde_json::to_value(&original).expect("serialize state"),
+        );
+        let file = WorkspaceFile {
+            view_states: Some(states.to_memento()),
+            ..WorkspaceFile::default()
+        };
+        let json = serde_json::to_string(&file).expect("serialize workspace");
+        let parsed: WorkspaceFile = serde_json::from_str(&json).expect("parse workspace");
+        assert!(parsed.tabs.is_empty());
+        let mut restored = qraft_editor::ViewStates::from_memento(
+            parsed.view_states.as_deref().expect("memento"),
+        );
+        let value = restored.load("file:///a.rs").expect("resource state");
+        let decoded: WorkspaceViewState = serde_json::from_value(value).expect("decode state");
+        assert_eq!(
+            (
+                decoded.anchor_line,
+                decoded.anchor_column,
+                decoded.head_line,
+                decoded.head_column,
+                decoded.scroll_top
+            ),
+            (2, 1, 4, 6, 42.0)
+        );
+        assert_eq!(decoded.folds, original.folds);
+    }
 
     #[test]
     fn workspace_view_state_roundtrips_and_old_files_default_none() {

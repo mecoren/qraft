@@ -3095,6 +3095,10 @@ impl TextEditorView {
         let Ok(state) = serde_json::from_str::<WorkspaceFile>(&raw) else {
             return;
         };
+        let mut view_states = state
+            .view_states
+            .clone()
+            .map(|raw| qraft_editor::ViewStates::from_memento(&raw));
         self.sidebar_visible = state.sidebar_visible;
         if state.sidebar_width >= 180. {
             self.sidebar_width = state.sidebar_width.clamp(180., 1200.);
@@ -3120,6 +3124,14 @@ impl TextEditorView {
         let mut active_index = state.active;
         for (saved_index, saved) in state.tabs.into_iter().enumerate() {
             let file_path = saved.path.map(PathBuf::from);
+            let resource = file_path.as_ref().map_or_else(
+                || format!("untitled:{}", saved.title.clone().unwrap_or_default()),
+                |path| path.to_string_lossy().into_owned(),
+            );
+            let memento_view_state = view_states
+                .as_mut()
+                .and_then(|states| states.load(&resource))
+                .and_then(|value| serde_json::from_value::<WorkspaceViewState>(value).ok());
             if let Some(path) = &file_path
                 && !seen_paths.insert(path.clone())
             {
@@ -3187,7 +3199,7 @@ impl TextEditorView {
                 cx,
             );
             let sub = Self::subscribe_editor(&editor, id, cx);
-            if let Some(view_state) = saved.view_state.as_ref() {
+            if let Some(view_state) = memento_view_state.as_ref().or(saved.view_state.as_ref()) {
                 let anchor = qraft_editor::Position::new(
                     usize::try_from(view_state.anchor_line).unwrap_or(usize::MAX),
                     usize::try_from(view_state.anchor_column).unwrap_or(usize::MAX),
@@ -3249,6 +3261,7 @@ impl TextEditorView {
     /// 原子写工作区；活跃 Tab 用编辑器实时内容，其余同样直接读取（每 Tab 独立编辑器）。
     fn persist_workspace(&mut self, cx: &gpui::App) {
         let mut tabs = Vec::with_capacity(self.tabs.len());
+        let mut view_states = qraft_editor::ViewStates::default();
         for tab in &self.tabs {
             let content: String = tab.content(cx).chars().take(WORKSPACE_MAX_CHARS).collect();
             let view_state = tab.editor.as_ref().map(|editor| {
@@ -3272,6 +3285,15 @@ impl TextEditorView {
                         .collect(),
                 }
             });
+            if let Some(view_state) = &view_state {
+                let resource = tab.path.as_ref().map_or_else(
+                    || format!("untitled:{}", tab.title),
+                    |path| path.to_string_lossy().into_owned(),
+                );
+                if let Ok(value) = serde_json::to_value(view_state) {
+                    view_states.save(&resource, value);
+                }
+            }
             tabs.push(WorkspaceTab {
                 path: tab.path.as_ref().map(|path| path.to_string_lossy().into_owned()),
                 draft: content,
@@ -3306,6 +3328,7 @@ impl TextEditorView {
                 .collect(),
             sidebar_visible: self.sidebar_visible,
             sidebar_width: self.sidebar_width,
+            view_states: Some(view_states.to_memento()),
         };
         let Ok(json) = serde_json::to_vec_pretty(&state) else {
             return;
