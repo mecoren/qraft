@@ -15,7 +15,7 @@
 
 ## 2. 验证
 
-- `qraft-editor-gpui`：59 tests（58 passed + 1 ignored，含新增 release 基准）；
+- `qraft-editor-gpui`：60 tests（58 passed + 2 ignored，含新增 release 基准）；
 - `qraft-gpui`：716 passed；
 - `tree::tests::file_ops_undo_and_redo_roundtrip`、`edit_stack::tests::typing_steps_coalesce_but_word_edits_and_newlines_do_not` 通过；fmt/clippy 通过（使用本机已安装的 rustc 1.100.0 工具链）。
 
