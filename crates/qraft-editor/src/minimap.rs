@@ -571,9 +571,455 @@ pub fn scroll_top_at(
     top / usable * max_scroll
 }
 
+/// minimap 字形图集的字符基准宽度（3×5 点阵，可缩放）。
+pub const BASE_CHAR_WIDTH: usize = 3;
+/// minimap 字形图集的字符基准高度。
+pub const BASE_CHAR_HEIGHT: usize = 5;
+
+/// RGBA 像素缓冲（rscode `MinimapImage`）。
+pub struct MinimapImage {
+    pub width: usize,
+    pub height: usize,
+    pub data: Vec<u8>,
+}
+
+impl MinimapImage {
+    /// 以背景色填充的新画布。
+    #[must_use]
+    pub fn new(width: usize, height: usize, background: [u8; 4]) -> Self {
+        Self {
+            width,
+            height,
+            data: background.repeat(width.saturating_mul(height)),
+        }
+    }
+
+    /// 读取某像素；越界返回 `None`。
+    #[must_use]
+    pub fn pixel(&self, x: usize, y: usize) -> Option<[u8; 4]> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let offset = (y * self.width + x) * 4;
+        self.data
+            .get(offset..offset + 4)
+            .and_then(|bytes| bytes.try_into().ok())
+    }
+}
+
+fn clamped(value: f64) -> u8 {
+    value.clamp(0.0, 255.0).round() as u8
+}
+
+/// 可打印 ASCII 的 3×5 点阵行（bit2..bit0 从左到右）；小写复用大写轮廓。
+fn glyph_rows(code: u32) -> [u8; 5] {
+    let code = char::from_u32(code).map_or(' ', |ch| ch.to_ascii_uppercase());
+    match code {
+        'A' => [0b010, 0b101, 0b111, 0b101, 0b101],
+        'B' => [0b110, 0b101, 0b110, 0b101, 0b110],
+        'C' => [0b011, 0b100, 0b100, 0b100, 0b011],
+        'D' => [0b110, 0b101, 0b101, 0b101, 0b110],
+        'E' => [0b111, 0b100, 0b110, 0b100, 0b111],
+        'F' => [0b111, 0b100, 0b110, 0b100, 0b100],
+        'G' => [0b011, 0b100, 0b101, 0b101, 0b011],
+        'H' => [0b101, 0b101, 0b111, 0b101, 0b101],
+        'I' => [0b111, 0b010, 0b010, 0b010, 0b111],
+        'J' => [0b001, 0b001, 0b001, 0b101, 0b010],
+        'K' => [0b101, 0b101, 0b110, 0b101, 0b101],
+        'L' => [0b100, 0b100, 0b100, 0b100, 0b111],
+        'M' => [0b101, 0b111, 0b111, 0b101, 0b101],
+        'N' => [0b111, 0b101, 0b101, 0b101, 0b101],
+        'O' => [0b010, 0b101, 0b101, 0b101, 0b010],
+        'P' => [0b110, 0b101, 0b110, 0b100, 0b100],
+        'Q' => [0b010, 0b101, 0b101, 0b111, 0b011],
+        'R' => [0b110, 0b101, 0b110, 0b101, 0b101],
+        'S' => [0b011, 0b100, 0b010, 0b001, 0b110],
+        'T' => [0b111, 0b010, 0b010, 0b010, 0b010],
+        'U' => [0b101, 0b101, 0b101, 0b101, 0b111],
+        'V' => [0b101, 0b101, 0b101, 0b101, 0b010],
+        'W' => [0b101, 0b101, 0b111, 0b111, 0b101],
+        'X' => [0b101, 0b101, 0b010, 0b101, 0b101],
+        'Y' => [0b101, 0b101, 0b010, 0b010, 0b010],
+        'Z' => [0b111, 0b001, 0b010, 0b100, 0b111],
+        '1' => [0b010, 0b110, 0b010, 0b010, 0b111],
+        '2' => [0b110, 0b001, 0b010, 0b100, 0b111],
+        '3' => [0b110, 0b001, 0b010, 0b001, 0b110],
+        '4' => [0b101, 0b101, 0b111, 0b001, 0b001],
+        '5' => [0b111, 0b100, 0b110, 0b001, 0b110],
+        '6' => [0b011, 0b100, 0b110, 0b101, 0b010],
+        '7' => [0b111, 0b001, 0b010, 0b010, 0b010],
+        '8' => [0b010, 0b101, 0b010, 0b101, 0b010],
+        '9' => [0b010, 0b101, 0b011, 0b001, 0b110],
+        ' ' => [0, 0, 0, 0, 0],
+        '.' => [0, 0, 0, 0, 0b010],
+        ',' => [0, 0, 0, 0b010, 0b100],
+        ':' => [0, 0b010, 0, 0b010, 0],
+        ';' => [0, 0b010, 0, 0b010, 0b100],
+        '!' => [0b010, 0b010, 0b010, 0, 0b010],
+        '?' => [0b110, 0b001, 0b010, 0, 0b010],
+        '-' => [0, 0, 0b111, 0, 0],
+        '_' | '|' => [0, 0, 0, 0, 0b111],
+        '(' => [0b001, 0b010, 0b010, 0b010, 0b001],
+        ')' => [0b100, 0b010, 0b010, 0b010, 0b100],
+        '[' => [0b011, 0b010, 0b010, 0b010, 0b011],
+        ']' => [0b110, 0b010, 0b010, 0b010, 0b110],
+        '{' => [0b001, 0b010, 0b110, 0b010, 0b001],
+        '}' => [0b100, 0b010, 0b011, 0b010, 0b100],
+        '/' => [0b001, 0b001, 0b010, 0b100, 0b100],
+        '\\' => [0b100, 0b100, 0b010, 0b001, 0b001],
+        '\'' | '`' => [0b010, 0b010, 0, 0, 0],
+        '"' => [0b101, 0b101, 0, 0, 0],
+        '<' => [0b001, 0b010, 0b100, 0b010, 0b001],
+        '>' => [0b100, 0b010, 0b001, 0b010, 0b100],
+        '=' => [0, 0b111, 0, 0b111, 0],
+        '+' => [0, 0b010, 0b111, 0b010, 0],
+        '*' => [0b101, 0b010, 0b101, 0, 0],
+        '#' => [0b101, 0b111, 0b101, 0b111, 0b101],
+        '$' => [0b011, 0b110, 0b011, 0b110, 0b010],
+        '%' => [0b101, 0b001, 0b010, 0b100, 0b101],
+        '&' => [0b010, 0b101, 0b010, 0b101, 0b011],
+        '@' => [0b111, 0b101, 0b111, 0b100, 0b011],
+        '^' => [0b010, 0b101, 0, 0, 0],
+        '~' => [0, 0, 0b101, 0b010, 0],
+        _ => [0b111, 0b101, 0b101, 0b101, 0b111],
+    }
+}
+
+/// minimap 字符渲染器：3×5 点阵的预生成 alpha 掩码，按 `scale` 放大（rscode
+/// `CharRenderer` / `minimapCharRenderer.ts` 的可移植替代实现）。
+pub struct CharRenderer {
+    width: usize,
+    height: usize,
+    glyphs: Vec<u8>,
+}
+
+impl CharRenderer {
+    /// 创建指定缩放倍率的字符图集（1 倍为 3×5 像素）。
+    #[must_use]
+    pub fn create(scale: usize) -> Self {
+        let scale = scale.max(1);
+        let width = BASE_CHAR_WIDTH * scale;
+        let height = BASE_CHAR_HEIGHT * scale;
+        let count = (0x7e - 0x20 + 1) as usize;
+        let mut glyphs = vec![0u8; count * width * height];
+        for code in 0x20..=0x7e {
+            let index = (code - 0x20) as usize;
+            let rows = glyph_rows(code);
+            for (row, bits) in rows.iter().enumerate() {
+                for col in 0..BASE_CHAR_WIDTH {
+                    if bits & (1 << (BASE_CHAR_WIDTH - 1 - col)) == 0 {
+                        continue;
+                    }
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            let x = col * scale + sx;
+                            let y = row * scale + sy;
+                            glyphs[index * width * height + y * width + x] = 255;
+                        }
+                    }
+                }
+            }
+        }
+        Self {
+            width,
+            height,
+            glyphs,
+        }
+    }
+
+    /// 字符单元宽度（像素）。
+    #[must_use]
+    pub const fn char_width(&self) -> usize {
+        self.width
+    }
+
+    /// 字符单元高度（像素）。
+    #[must_use]
+    pub const fn char_height(&self) -> usize {
+        self.height
+    }
+
+    fn glyph(&self, code: u32) -> &[u8] {
+        let index = if (0x20..=0x7e).contains(&code) {
+            (code - 0x20) as usize
+        } else {
+            (u8::try_from(code % 95).unwrap_or(0)) as usize
+        };
+        let offset = index * self.width * self.height;
+        &self.glyphs[offset..offset + self.width * self.height]
+    }
+
+    /// 把一个字符渲染到目标画布；越界静默裁掉。
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_char(
+        &self,
+        target: &mut MinimapImage,
+        dx: usize,
+        dy: usize,
+        code: u32,
+        color: [u8; 3],
+        foreground_alpha: u8,
+        background: [u8; 3],
+        background_alpha: u8,
+        _font_scale: usize,
+        use_lighter_font: bool,
+        force_1px_height: bool,
+    ) {
+        let render_height = if force_1px_height { 1 } else { self.height };
+        let glyph = self.glyph(code);
+        let foreground_scale = if use_lighter_font { 0.82 } else { 1.0 };
+        let dest_alpha = foreground_alpha.max(background_alpha);
+        for y in 0..render_height {
+            if dy + y >= target.height {
+                break;
+            }
+            for x in 0..self.width {
+                if dx + x >= target.width {
+                    break;
+                }
+                let mask = f64::from(glyph[y * self.width + x]) / 255.0
+                    * f64::from(foreground_alpha)
+                    / 255.0
+                    * foreground_scale;
+                let offset = ((dy + y) * target.width + dx + x) * 4;
+                for channel in 0..3 {
+                    target.data[offset + channel] = clamped(
+                        f64::from(color[channel])
+                            .mul_add(mask, f64::from(background[channel]) * (1.0 - mask)),
+                    );
+                }
+                target.data[offset + 3] = dest_alpha;
+            }
+        }
+    }
+
+    /// `renderCharacters=false`：以半透明实心块代替字形。
+    #[allow(clippy::too_many_arguments)]
+    pub fn block_render_char(
+        &self,
+        target: &mut MinimapImage,
+        dx: usize,
+        dy: usize,
+        color: [u8; 3],
+        foreground_alpha: u8,
+        background: [u8; 3],
+        background_alpha: u8,
+        force_1px_height: bool,
+    ) {
+        let render_height = if force_1px_height { 1 } else { self.height };
+        let blend = 0.5 * (f64::from(foreground_alpha) / 255.0);
+        let pixel: [u8; 3] = std::array::from_fn(|channel| {
+            clamped(
+                f64::from(color[channel])
+                    .mul_add(blend, f64::from(background[channel]) * (1.0 - blend)),
+            )
+        });
+        let dest_alpha = foreground_alpha.max(background_alpha);
+        for y in 0..render_height {
+            if dy + y >= target.height {
+                break;
+            }
+            for x in 0..self.width {
+                if dx + x >= target.width {
+                    break;
+                }
+                let offset = ((dy + y) * target.width + dx + x) * 4;
+                target.data[offset..offset + 3].copy_from_slice(&pixel);
+                target.data[offset + 3] = dest_alpha;
+            }
+        }
+    }
+}
+
+/// 单行 minimap 渲染参数（rscode `LineStyle`）。
+pub struct LineStyle<'a> {
+    pub renderer: &'a CharRenderer,
+    pub render_characters: bool,
+    pub background: [u8; 3],
+    pub background_alpha: u8,
+    pub foreground_alpha: u8,
+    pub use_lighter_font: bool,
+    pub font_scale: usize,
+    pub char_width: usize,
+    pub minimap_line_height: f64,
+    pub tab_size: usize,
+}
+
+/// 把一行文本按语法颜色 run 渲染到 minimap 画布（rscode `render_line`）。
+#[allow(clippy::too_many_arguments)]
+pub fn render_line(
+    target: &mut MinimapImage,
+    style: &LineStyle<'_>,
+    dy: usize,
+    text: &str,
+    colors: &[(usize, [u8; 3])],
+) {
+    let char_width = style.char_width.max(1);
+    let max_dx = target.width.saturating_sub(char_width);
+    let force_1px_height = (style.minimap_line_height - 1.0).abs() < f64::EPSILON;
+    let mut dx = MINIMAP_GUTTER_WIDTH as usize;
+    let mut run = 0usize;
+    let mut column = 0usize;
+    let mut tabs_char_delta = 0usize;
+    for (offset, ch) in text.char_indices() {
+        while run + 1 < colors.len() && colors[run].0 <= offset {
+            run += 1;
+        }
+        let Some(&(_, color)) = colors.get(run) else {
+            return;
+        };
+        let mut utf16 = [0u16; 2];
+        for unit in ch.encode_utf16(&mut utf16).iter().copied() {
+            if dx > max_dx {
+                return;
+            }
+            if ch == '\t' {
+                let tab_size = style.tab_size.max(1);
+                let insert = tab_size - (column + tabs_char_delta) % tab_size;
+                tabs_char_delta += insert - 1;
+                dx += insert * char_width;
+            } else if ch == ' ' {
+                dx += char_width;
+            } else {
+                let width_units = if crate::word_wrap::is_full_width_character(u32::from(unit)) {
+                    2
+                } else {
+                    1
+                };
+                for _ in 0..width_units {
+                    if style.render_characters {
+                        style.renderer.render_char(
+                            target,
+                            dx,
+                            dy,
+                            u32::from(unit),
+                            color,
+                            style.foreground_alpha,
+                            style.background,
+                            style.background_alpha,
+                            style.font_scale,
+                            style.use_lighter_font,
+                            force_1px_height,
+                        );
+                    } else {
+                        style.renderer.block_render_char(
+                            target,
+                            dx,
+                            dy,
+                            color,
+                            style.foreground_alpha,
+                            style.background,
+                            style.background_alpha,
+                            force_1px_height,
+                        );
+                    }
+                    dx += char_width;
+                    if dx > max_dx {
+                        return;
+                    }
+                }
+            }
+            column += 1;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn minimap_image_blends_and_clips_glyphs() {
+        let renderer = CharRenderer::create(1);
+        assert_eq!(renderer.char_width(), 3);
+        assert_eq!(renderer.char_height(), 5);
+        let mut image = MinimapImage::new(12, 7, [16, 16, 16, 255]);
+        renderer.render_char(
+            &mut image,
+            0,
+            0,
+            u32::from('A'),
+            [240, 240, 240],
+            255,
+            [16, 16, 16],
+            255,
+            1,
+            false,
+            false,
+        );
+        let lit = image
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| pixel[0] > 40)
+            .count();
+        assert!(lit > 0, "glyph should draw lit pixels");
+        assert_eq!(image.pixel(11, 6), Some([16, 16, 16, 255]));
+
+        let mut clipped = MinimapImage::new(2, 2, [0, 0, 0, 0]);
+        renderer.render_char(
+            &mut clipped,
+            2,
+            0,
+            u32::from('A'),
+            [255, 255, 255],
+            255,
+            [0, 0, 0],
+            0,
+            1,
+            false,
+            false,
+        );
+        assert!(clipped.data.iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn minimap_render_line_expands_tabs_and_respects_runs() {
+        let renderer = CharRenderer::create(1);
+        let style = LineStyle {
+            renderer: &renderer,
+            render_characters: true,
+            background: [0, 0, 0],
+            background_alpha: 255,
+            foreground_alpha: 255,
+            use_lighter_font: false,
+            font_scale: 1,
+            char_width: 3,
+            minimap_line_height: 5.0,
+            tab_size: 4,
+        };
+        let mut image = MinimapImage::new(40, 5, [0, 0, 0, 255]);
+        render_line(
+            &mut image,
+            &style,
+            0,
+            "a\tb",
+            &[(1, [255, 0, 0]), (3, [0, 255, 0])],
+        );
+        let red = image
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[0] > 60 && pixel[1] < 40);
+        let green = image
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[1] > 60 && pixel[0] < 40);
+        assert!(red && green, "both color runs should be rendered");
+    }
+
+    #[test]
+    fn minimap_block_renderer_fills_character_cell() {
+        let renderer = CharRenderer::create(1);
+        let mut image = MinimapImage::new(8, 5, [0, 0, 0, 255]);
+        renderer.block_render_char(&mut image, 0, 0, [200, 100, 50], 255, [0, 0, 0], 255, false);
+        assert_eq!(image.pixel(0, 0), Some([100, 50, 25, 255]));
+        assert_eq!(image.pixel(3, 0), Some([0, 0, 0, 255]));
+    }
 
     #[test]
     fn sampling_covers_document_edges() {
