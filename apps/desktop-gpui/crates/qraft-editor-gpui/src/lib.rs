@@ -62,6 +62,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::hash::{Hash as _, Hasher as _};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::component::input::{FoldRange, Lsp, Rope, TabSize};
 use gpui::{
@@ -383,6 +384,8 @@ pub struct CodeEditorState {
     pub(crate) wrapping_indent: WrappingIndent,
     pub(crate) indent_guides: bool,
     pub(crate) read_only: bool,
+    /// `CodeEditor::readonly(true)` 在本次渲染期的覆盖；不改写宿主设置。
+    pub(crate) builder_readonly: bool,
     pub(crate) disabled: bool,
     pub(crate) lsp: Lsp,
     pub(crate) folding: FoldingModel,
@@ -427,6 +430,8 @@ pub struct CodeEditorState {
     pub(crate) ghost_text: Option<GhostText>,
     /// 宿主注入的诊断标记。
     pub(crate) diagnostics: Vec<Diagnostic>,
+    /// 宿主注入的问题标记装饰（1 基行列，随编辑跟踪）。
+    pub(crate) marker_decorations: Vec<qraft_editor::MarkerDecoration>,
     /// 宿主注入的语义高亮 token。
     pub(crate) semantic_tokens: Vec<SemanticToken>,
     pub(crate) semantic_highlighting: bool,
@@ -540,6 +545,7 @@ impl CodeEditorState {
             wrapping_indent: WrappingIndent::Same,
             indent_guides: true,
             read_only: false,
+            builder_readonly: false,
             disabled: false,
             lsp: Lsp::default(),
             folding,
@@ -569,6 +575,7 @@ impl CodeEditorState {
             hover_task: None,
             ghost_text: None,
             diagnostics: Vec::new(),
+            marker_decorations: Vec::new(),
             semantic_tokens: Vec::new(),
             semantic_highlighting: true,
             unicode_highlights: Vec::new(),
@@ -854,6 +861,9 @@ impl CodeEditorState {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_read_only() || self.disabled {
+            return;
+        }
         let value = value.into();
         {
             let mut inner = self.model.borrow_mut();
@@ -877,7 +887,7 @@ impl CodeEditorState {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.read_only || self.disabled {
+        if self.is_read_only() || self.disabled {
             return;
         }
         let text = text.into();
@@ -896,7 +906,7 @@ impl CodeEditorState {
 
     /// 粘贴文本：列块粘贴、多光标分发、自动缩进与普通粘贴。
     pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        if self.read_only || self.disabled {
+        if self.is_read_only() || self.disabled {
             return false;
         }
         let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -937,7 +947,7 @@ impl CodeEditorState {
 
     /// 在当前选区插入文本（可撤销）。
     pub fn insert_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        if self.read_only || self.disabled {
+        if self.is_read_only() || self.disabled {
             return;
         }
         if self.single_line && text.contains(['\n', '\r']) {
@@ -949,14 +959,14 @@ impl CodeEditorState {
     }
 
     pub fn backspace(&mut self, cx: &mut Context<Self>) {
-        if self.read_only || self.disabled {
+        if self.is_read_only() || self.disabled {
             return;
         }
         self.edit_text(cx, TextModel::backspace);
     }
 
     pub fn delete_forward(&mut self, cx: &mut Context<Self>) {
-        if self.read_only || self.disabled {
+        if self.is_read_only() || self.disabled {
             return;
         }
         self.edit_text(cx, TextModel::delete_forward);
@@ -974,7 +984,7 @@ impl CodeEditorState {
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
-        if self.read_only || self.disabled {
+        if self.is_read_only() || self.disabled {
             return;
         }
         let (before, changed) = {
@@ -990,7 +1000,7 @@ impl CodeEditorState {
     }
 
     pub fn redo(&mut self, cx: &mut Context<Self>) {
-        if self.read_only || self.disabled {
+        if self.is_read_only() || self.disabled {
             return;
         }
         let (after, changed) = {
@@ -1249,6 +1259,25 @@ impl CodeEditorState {
         }
     }
 
+    /// 按编辑日志移动问题标记装饰范围（`NeverGrowsWhenTypingAtEdges`）。
+    fn track_marker_decorations(
+        &mut self,
+        edits: Option<&[(ModelPosition, ModelPosition, ModelPosition)]>,
+    ) {
+        let Some(edits) = edits else {
+            return;
+        };
+        for &(start, end, new_end) in edits {
+            for decoration in &mut self.marker_decorations {
+                decoration.start =
+                    qraft_editor::folding::tracked(decoration.start, start, end, new_end, false);
+                decoration.end =
+                    qraft_editor::folding::tracked(decoration.end, start, end, new_end, true)
+                        .max(decoration.start);
+            }
+        }
+    }
+
     /// 添加行后视图空白区（`after_line` 为 `None` 时位于第一行之上）。
     pub fn add_view_zone(
         &mut self,
@@ -1333,6 +1362,9 @@ impl CodeEditorState {
         for range in &mut self.unicode_highlights {
             *range = track(range);
         }
+        if let Some(scope) = &mut self.find.scope {
+            *scope = track(scope);
+        }
     }
 
     fn after_model_changed(&mut self, cx: &mut Context<Self>, emit_change: bool) {
@@ -1353,6 +1385,7 @@ impl CodeEditorState {
             drop(inner);
             self.track_injected_texts(position_edits.as_deref());
             self.track_view_zones(position_edits.as_deref());
+            self.track_marker_decorations(position_edits.as_deref());
             self.track_decorations_with_edits(byte_edits.as_deref(), byte_len);
         }
         self.refresh_folding();
@@ -1769,7 +1802,7 @@ impl CodeEditorState {
         if !cursor_blink::should_animate_cursor(
             self.cursor_blinking,
             self.cursor_blink_focused,
-            self.read_only,
+            self.is_read_only(),
             self.disabled,
         ) {
             self.cursor_blink_task = None;
@@ -1789,7 +1822,7 @@ impl CodeEditorState {
                                 || !cursor_blink::should_animate_cursor(
                                     state.cursor_blinking,
                                     state.cursor_blink_focused,
-                                    state.read_only,
+                                    state.is_read_only(),
                                     state.disabled,
                                 )
                             {
@@ -1817,7 +1850,7 @@ impl CodeEditorState {
                                 || !cursor_blink::should_animate_cursor(
                                     state.cursor_blinking,
                                     state.cursor_blink_focused,
-                                    state.read_only,
+                                    state.is_read_only(),
                                     state.disabled,
                                 )
                             {
@@ -1838,7 +1871,7 @@ impl CodeEditorState {
 
     /// 当前帧的光标外观：闪烁隐藏或平滑/相位/展开动画。
     pub(crate) fn cursor_look(&self, focused: bool) -> cursor_blink::CursorLook {
-        if !focused || self.read_only || self.disabled {
+        if !focused || self.is_read_only() || self.disabled {
             return cursor_blink::SOLID;
         }
         match self.cursor_blinking {
@@ -2789,6 +2822,29 @@ impl CodeEditorState {
         &self.diagnostics
     }
 
+    /// 设置问题标记（1 基行列）；装饰范围随编辑日志跟踪。
+    pub fn set_markers(&mut self, markers: &[Arc<qraft_editor::Marker>], cx: &mut Context<Self>) {
+        let changed = {
+            let inner = self.model.borrow();
+            let lines = inner.text.document().lines();
+            qraft_editor::update_markers(
+                &mut self.marker_decorations,
+                markers,
+                lines,
+                &|position| word_range_at(lines, position),
+            )
+        };
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// 当前问题标记装饰。
+    #[must_use]
+    pub fn marker_decorations(&self) -> &[qraft_editor::MarkerDecoration] {
+        &self.marker_decorations
+    }
+
     /// 设置语义高亮 token（字节范围）。
     pub fn set_semantic_tokens(&mut self, tokens: Vec<SemanticToken>, cx: &mut Context<Self>) {
         self.semantic_tokens = tokens;
@@ -2922,7 +2978,7 @@ impl CodeEditorState {
 
     /// 接受幽灵文本：仅在主光标为空选区且仍位于建议位置时插入。
     pub fn accept_ghost_text(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.read_only || self.disabled {
+        if self.is_read_only() || self.disabled {
             return false;
         }
         let Some(ghost) = self.ghost_text.clone() else {
@@ -2949,7 +3005,7 @@ impl CodeEditorState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.read_only || self.disabled || self.single_line {
+        if self.is_read_only() || self.disabled || self.single_line {
             return;
         }
         let Some(provider) = self.lsp.completion_provider.clone() else {
@@ -3152,8 +3208,12 @@ impl CodeEditorState {
         ranges
     }
 
+    pub(crate) fn is_read_only(&self) -> bool {
+        self.read_only || self.builder_readonly
+    }
+
     pub(crate) fn editable(&self) -> bool {
-        !self.read_only && !self.disabled
+        !self.is_read_only() && !self.disabled
     }
 }
 
@@ -3329,6 +3389,30 @@ fn char_to_byte_offset(text: &str, char_index: usize) -> usize {
         .map_or(text.len(), |(byte, _)| byte)
 }
 
+/// 标记空范围扩词时使用的简单标识符范围（char 列）。
+fn word_range_at(lines: &[String], position: ModelPosition) -> Option<Range<usize>> {
+    let line = lines.get(position.line)?;
+    let chars: Vec<char> = line.chars().collect();
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let column = position.column;
+    let probe = if column < chars.len() && is_word(chars[column]) {
+        column
+    } else if column > 0 && is_word(chars[column - 1]) {
+        column - 1
+    } else {
+        return None;
+    };
+    let mut start = probe;
+    while start > 0 && is_word(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = probe + 1;
+    while end < chars.len() && is_word(chars[end]) {
+        end += 1;
+    }
+    Some(start..end)
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -3353,12 +3437,54 @@ mod tests {
         }
     }
 
+    struct ReadonlyHost {
+        state: Entity<CodeEditorState>,
+    }
+
+    impl Render for ReadonlyHost {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(CodeEditor::new(&self.state).readonly(true).h(px(200.)))
+        }
+    }
+
     #[test]
     fn wrap_line_splits_by_display_columns() {
         assert_eq!(wrap_line("abcdef", 4, 4), vec![(0, 4), (4, 6)]);
         assert_eq!(wrap_line("", 4, 4), vec![(0, 0)]);
         assert_eq!(wrap_line("a\tb", 4, 4), vec![(0, 2), (2, 3)]);
         assert_eq!(wrap_line("a\tb", 4, 3), vec![(0, 1), (1, 2), (2, 3)]);
+    }
+
+    #[gpui::test]
+    fn builder_readonly_blocks_edits_after_render(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let handle = cx.open_window(size(px(480.), px(320.)), move |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value("abc", window, cx);
+            });
+            *slot.borrow_mut() = Some(state.clone());
+            let view = cx.new(|_| ReadonlyHost { state });
+            gpui::base::Root::new(view, window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        let state = state_slot.borrow().clone().expect("state");
+        let _ = cx.update_window(any, |_, window, cx| {
+            state.update(cx, |state, cx| {
+                assert!(!state.editable());
+                state.insert_text("x", cx);
+                state.backspace(cx);
+                state.replace_text_in_range(None, "y", window, cx);
+                assert_eq!(state.value().as_ref(), "abc");
+            });
+        });
     }
 
     #[gpui::test]
@@ -3507,6 +3633,25 @@ one"
                 assert_eq!(state.value().as_ref(), "foo bar foo");
                 state.toggle_find_in_selection(cx);
                 assert!(!state.find_snapshot().in_selection);
+
+                state.set_value("a one b one c", window, cx);
+                state.set_selection_raw(
+                    Selection {
+                        anchor: ModelPosition::new(0, 2),
+                        head: ModelPosition::new(0, 5),
+                    },
+                    cx,
+                );
+                state.open_find(false, cx);
+                state.set_find_query("one", cx);
+                state.toggle_find_in_selection(cx);
+                assert_eq!(state.find_snapshot().match_count, 1);
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 0)), cx);
+                state.insert_text("x ", cx);
+                assert_eq!(state.find_snapshot().match_count, 1);
+                state.set_find_replacement("X", cx);
+                state.replace_all_find(cx);
+                assert_eq!(state.value().as_ref(), "x a X b one c");
 
                 state.close_find(cx);
                 assert!(!state.find_snapshot().open);
@@ -4075,6 +4220,49 @@ world",
     }
 
     #[gpui::test]
+    fn markers_convert_from_utf16_and_track_edits(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let window = cx.open_window(size(px(420.), px(240.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value("let abc = 1;", window, cx);
+                let marker = Arc::new(
+                    qraft_editor::Marker::new(
+                        "owner",
+                        "file:///a",
+                        &serde_json::json!({
+                            "severity": qraft_editor::markers::WARNING,
+                            "message": "warn",
+                            "startLineNumber": 1,
+                            "startColumn": 5,
+                            "endLineNumber": 1,
+                            "endColumn": 8,
+                        }),
+                    )
+                    .expect("marker"),
+                );
+                state.set_markers(std::slice::from_ref(&marker), cx);
+                assert_eq!(state.marker_decorations().len(), 1);
+                assert_eq!(
+                    state.marker_decorations()[0].start,
+                    ModelPosition::new(0, 4)
+                );
+                assert_eq!(state.marker_decorations()[0].end, ModelPosition::new(0, 7));
+
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 0)), cx);
+                state.insert_text("x ", cx);
+                assert_eq!(
+                    state.marker_decorations()[0].start,
+                    ModelPosition::new(0, 6)
+                );
+                assert_eq!(state.marker_decorations()[0].end, ModelPosition::new(0, 9));
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let _ = window;
+    }
+
+    #[gpui::test]
     fn rich_decorations_define_set_and_clear(cx: &mut TestAppContext) {
         cx.update(gpui::init);
         let window = cx.open_window(size(px(420.), px(240.)), |window, cx| {
@@ -4085,6 +4273,8 @@ world",
                     serde_json::json!({
                         "isWholeLine": true,
                         "backgroundColor": "#11223344",
+                        "textDecoration": "none; display: none",
+                        "before": { "contentText": "▸ " },
                         "after": { "contentText": " (main)" },
                     }),
                     cx,
@@ -4104,7 +4294,11 @@ world",
                 );
                 assert_eq!(state.rich_decorations.len(), 1);
                 assert!(state.rich_decorations[0].is_whole_line);
+                assert!(state.rich_decorations[0].hides_text);
                 assert_eq!(state.rich_decorations[0].start, ModelPosition::new(0, 0));
+                let kind = state.rich_decoration_types.get("blame").expect("kind");
+                assert!(kind.style(true).hides_text);
+                assert!(kind.style(true).before.is_some());
                 state.clear_rich_decorations("blame", cx);
                 assert_eq!(state.rich_decorations.len(), 0);
                 assert!(!state.rich_decoration_types.contains_key("blame"));

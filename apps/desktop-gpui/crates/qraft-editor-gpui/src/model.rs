@@ -23,13 +23,13 @@ pub fn expand_tabs(line: &str, tab_size: usize) -> String {
 /// 字符列转显示列（Tab 按制表位展开，全角字符占两列）。
 #[must_use]
 pub fn visible_column(line: &str, column: usize, tab_size: usize) -> usize {
-    qraft_editor::line_visible_column(line, column, tab_size)
+    qraft_editor::cursor::visible_column_from_column(line, column, tab_size)
 }
 
-/// 显示列转最接近的字符列（用于鼠标命中）。
+/// 显示列转最接近的字符列（用于鼠标命中；只在 grapheme 簇边界落点）。
 #[must_use]
 pub fn column_at_visible(line: &str, target: usize, tab_size: usize) -> usize {
-    qraft_editor::column_at_visible(line, target, tab_size)
+    qraft_editor::cursor::column_from_visible(line, target, tab_size)
 }
 
 /// 共享模型内部状态；仅在 crate 内通过 [`EditorModel::borrow_mut`] 访问。
@@ -296,6 +296,27 @@ impl EditorModel {
         )
     }
 
+    /// 按模型行上下文解析展示行（含注入文本），不污染模型行 token 缓存。
+    pub(crate) fn display_line_tokens_shared(&self, line: usize, display: &str) -> Rc<LineTokens> {
+        let mut inner = self.borrow_mut();
+        let tab_size = inner.tab_size.max(1);
+        let version = inner.text.version();
+        let syntax = inner.syntax.clone();
+        let EditorModelInner { text, tokens, .. } = &mut *inner;
+        let lines = text.document().lines();
+        let change_line = text.last_edit_line();
+        tokens.display_line_shared(
+            version,
+            &syntax,
+            tab_size,
+            lines,
+            line,
+            change_line,
+            |line_text| expand_tabs(line_text, tab_size),
+            display,
+        )
+    }
+
     /// 给定字符列的 token 类别。
     #[must_use]
     pub fn token_kind_at(&self, line: usize, column: usize) -> TokenKind {
@@ -362,6 +383,11 @@ mod tests {
         assert_eq!(expand_tabs("汉\tb", 4), "汉  b");
         assert_eq!(visible_column("汉a", 2, 4), 3);
         assert_eq!(column_at_visible("汉a", 2, 4), 1);
+
+        let family = "👨‍👩‍👧‍👦a";
+        assert_eq!(visible_column(family, 2, 4), 2);
+        assert_eq!(column_at_visible(family, 1, 4), 0);
+        assert_eq!(column_at_visible(family, 2, 4), 7);
     }
 
     #[test]

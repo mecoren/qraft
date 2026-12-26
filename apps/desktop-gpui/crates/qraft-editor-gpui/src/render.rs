@@ -49,6 +49,40 @@ fn resolve_css_color(value: &qraft_editor::CssValue) -> Option<Hsla> {
     }
 }
 
+/// 问题标记严重级别 → 诊断同序 rank（error < warning < info < hint）。
+fn marker_rank(severity: u8) -> u8 {
+    if severity & qraft_editor::markers::ERROR != 0 {
+        0
+    } else if severity & qraft_editor::markers::WARNING != 0 {
+        1
+    } else if severity & qraft_editor::markers::INFO != 0 {
+        2
+    } else {
+        3
+    }
+}
+
+/// 每条模型行 → 问题标记最严重 rank；跨行展开并限制异常范围。
+fn marker_line_severities(decorations: &[qraft_editor::MarkerDecoration]) -> HashMap<usize, u8> {
+    let mut result = HashMap::new();
+    for decoration in decorations {
+        let rank = marker_rank(decoration.marker.severity);
+        let start = decoration.start.line;
+        let end = decoration
+            .end
+            .line
+            .min(start.saturating_add(500))
+            .max(start);
+        for line in start..=end {
+            result
+                .entry(line)
+                .and_modify(|existing: &mut u8| *existing = (*existing).min(rank))
+                .or_insert(rank);
+        }
+    }
+    result
+}
+
 /// 每条被诊断覆盖的模型行 → 最严重级别；跨行诊断逐行展开并设上限防止异常范围。
 fn diagnostic_line_severities(
     diagnostics: &[Diagnostic],
@@ -98,6 +132,9 @@ pub(crate) fn render_editor(
         theme_override,
         find_labels_override,
     ) = editor.into_parts();
+    if state_entity.read(cx).builder_readonly != readonly_override {
+        state_entity.update(cx, |state, _| state.builder_readonly = readonly_override);
+    }
     let mut theme = cx.theme().clone();
     if let Some(custom) = theme_override {
         if let Some(family) = custom.font_family {
@@ -161,7 +198,6 @@ pub(crate) fn render_editor(
         )
     };
     let minimap_width = if show_minimap { px(64.) } else { px(0.) };
-    let _ = readonly_override;
     let (line_count, is_empty_doc) = {
         let model = state_entity.read(cx).model.borrow();
         (
@@ -871,10 +907,16 @@ fn render_gutter(
     let warning = cx.theme().warning;
     let information = cx.theme().primary;
     let hint = cx.theme().muted_foreground;
-    let severities = {
+    let mut severities = {
         let inner = state.model.borrow();
         diagnostic_line_severities(&state.diagnostics, inner.text.document())
     };
+    for (line, rank) in marker_line_severities(&state.marker_decorations) {
+        severities
+            .entry(line)
+            .and_modify(|existing| *existing = (*existing).min(rank))
+            .or_insert(rank);
+    }
     let mut rows = Vec::with_capacity(specs.len());
     for (offset, row) in specs.iter().enumerate() {
         let view_line = first_row + offset;
@@ -1062,6 +1104,53 @@ fn row_geometry(row: &WrapRow, raw_line: impl Into<SharedString>, tab_size: usiz
     }
 }
 
+/// 富装饰 `before` / `after` 内容盒：统一文字、颜色、背景与内边距渲染。
+fn rich_content_box(
+    content_style: qraft_editor::ContentStyle,
+    theme: &gpui::component::Theme,
+    font_size: Pixels,
+    char_width: Pixels,
+    line_height: Pixels,
+    left: Pixels,
+) -> Option<AnyElement> {
+    content_style.content_text.as_ref()?;
+    let text = content_style.text().into_owned();
+    if text.trim().is_empty() {
+        return None;
+    }
+    let layout = content_style.layout(f32::from(font_size), f32::from(char_width));
+    let content_height = layout
+        .height
+        .unwrap_or_else(|| f32::from(line_height) * 0.8);
+    let mut content = div()
+        .absolute()
+        .left(left)
+        .top(line_height * 0.5 - px(content_height) * 0.5)
+        .h(px(content_height))
+        .flex()
+        .items_center()
+        .whitespace_nowrap()
+        .text_size(px(layout.font_size))
+        .text_color(
+            content_style
+                .color
+                .as_ref()
+                .and_then(resolve_css_color)
+                .unwrap_or(theme.foreground)
+                .opacity(content_style.opacity.unwrap_or(1.0)),
+        )
+        .child(text);
+    if let Some(background) = content_style
+        .background_color
+        .as_ref()
+        .and_then(resolve_css_color)
+    {
+        content = content.bg(background);
+    }
+    content = content.pl(px(layout.padding[3])).pr(px(layout.padding[1]));
+    Some(content.into_any_element())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_row(
     state_entity: &Entity<CodeEditorState>,
@@ -1165,6 +1254,34 @@ fn render_row(
                 .top_0()
                 .h(line_height)
                 .bg(diagnostic.color.opacity(0.08))
+                .into_any_element(),
+        );
+    }
+
+    // 问题标记整行弱背景：severity 决定颜色。
+    if let Some(rank) = state
+        .marker_decorations
+        .iter()
+        .filter(|decoration| {
+            decoration.start.line <= model_line && model_line <= decoration.end.line
+        })
+        .map(|decoration| marker_rank(decoration.marker.severity))
+        .min()
+    {
+        let color = match rank {
+            0 => theme.danger,
+            1 => theme.warning,
+            2 => theme.primary,
+            _ => theme.muted_foreground,
+        };
+        children.push(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top_0()
+                .h(line_height)
+                .bg(color.opacity(0.08))
                 .into_any_element(),
         );
     }
@@ -1715,10 +1832,7 @@ fn render_row(
 
     // 语法高亮 run（裁剪到当前折行段）；非注入行复用共享 token 缓存，避免每帧复制。
     let tokens: Rc<qraft_editor::LineTokens> = if injected.is_some() {
-        Rc::new(super::syntax::tokenize_display_line(
-            &geometry.expanded,
-            &model.syntax(),
-        ))
+        model.display_line_tokens_shared(model_line, geometry.expanded.as_ref())
     } else {
         model.line_tokens_shared(model_line)
     };
@@ -1786,6 +1900,76 @@ fn render_row(
     }
     children.push(text_el.into_any_element());
 
+    // 富装饰 `hidden_text`：用编辑区背景覆盖被隐藏的模型文本（不改变列宽与命中映射）。
+    for decoration in &state.rich_decorations {
+        if !decoration.hides_text {
+            continue;
+        }
+        let (start_col, end_col) = if decoration.is_whole_line {
+            (0, raw_len)
+        } else if decoration.start.line == model_line && decoration.end.line == model_line {
+            (
+                decoration.start.column.min(raw_len),
+                decoration.end.column.min(raw_len),
+            )
+        } else {
+            continue;
+        };
+        let clipped_start = start_col.max(raw_seg_start);
+        let clipped_end = end_col.min(raw_seg_end);
+        if clipped_start < clipped_end {
+            let left_col = map_col(clipped_start);
+            let right_col = map_col(clipped_end);
+            children.push(
+                div()
+                    .absolute()
+                    .left(geometry.x(left_col, char_width, scroll_left))
+                    .top_0()
+                    .w(geometry.width(left_col, right_col, char_width))
+                    .h(line_height)
+                    .bg(theme.background)
+                    .into_any_element(),
+            );
+        }
+    }
+
+    // 富装饰 `before` 内联内容盒：在装饰起始位置绘制（整行装饰贴在行首）。
+    for decoration in &state.rich_decorations {
+        if decoration.start.line != model_line {
+            continue;
+        }
+        let Some(kind) = state.rich_decoration_types.get(&decoration.key) else {
+            continue;
+        };
+        let before_col = if decoration.is_whole_line {
+            0
+        } else {
+            decoration.start.column.min(raw_len)
+        };
+        let owns_start =
+            before_col >= raw_seg_start && (before_col < raw_seg_end || raw_seg_end >= raw_len);
+        if !owns_start {
+            continue;
+        }
+        let style = kind.style(rich_dark);
+        let own = decoration
+            .render_options
+            .as_ref()
+            .and_then(|options| options.attachment(rich_dark, 1));
+        let content_style = qraft_editor::ContentStyle::cascade(style.before.as_ref(), own);
+        let left = geometry.x(map_col(before_col), char_width, scroll_left);
+        if let Some(element) = rich_content_box(
+            content_style,
+            theme,
+            font_size,
+            char_width,
+            line_height,
+            left,
+        ) {
+            children.push(element);
+        }
+    }
+
     // 幽灵文本（inline completion）：仅主光标为空选区且位于建议位置时绘制。
     if let Some(ghost) = &state.ghost_text
         && injected.is_none()
@@ -1847,49 +2031,22 @@ fn render_row(
                 .as_ref()
                 .and_then(|options| options.attachment(rich_dark, 1));
             let content_style = qraft_editor::ContentStyle::cascade(style.after.as_ref(), own);
-            if content_style.content_text.is_none() {
-                continue;
-            }
-            let text = content_style.text().into_owned();
-            if text.trim().is_empty() {
-                continue;
-            }
-            let layout = content_style.layout(f32::from(font_size), f32::from(char_width));
             let after_col = if decoration.is_whole_line {
                 raw_len
             } else {
                 decoration.end.column.min(raw_len)
             };
-            let content_height = layout
-                .height
-                .unwrap_or_else(|| f32::from(line_height) * 0.8);
-            let mut content = div()
-                .absolute()
-                .left(geometry.x(map_col(after_col), char_width, scroll_left))
-                .top(line_height * 0.5 - px(content_height) * 0.5)
-                .h(px(content_height))
-                .flex()
-                .items_center()
-                .whitespace_nowrap()
-                .text_size(px(layout.font_size))
-                .text_color(
-                    content_style
-                        .color
-                        .as_ref()
-                        .and_then(resolve_css_color)
-                        .unwrap_or(theme.foreground)
-                        .opacity(content_style.opacity.unwrap_or(1.0)),
-                )
-                .child(text);
-            if let Some(background) = content_style
-                .background_color
-                .as_ref()
-                .and_then(resolve_css_color)
-            {
-                content = content.bg(background);
+            let left = geometry.x(map_col(after_col), char_width, scroll_left);
+            if let Some(element) = rich_content_box(
+                content_style,
+                theme,
+                font_size,
+                char_width,
+                line_height,
+                left,
+            ) {
+                children.push(element);
             }
-            content = content.pl(px(layout.padding[3])).pr(px(layout.padding[1]));
-            children.push(content.into_any_element());
         }
     }
 
@@ -2283,6 +2440,35 @@ mod tests {
         assert_eq!(geometry.seg_start_byte, 0);
         assert_eq!(geometry.seg_end_byte, 5);
         assert_eq!(geometry.x(2, px(8.), px(0.)), px(32.));
+    }
+
+    #[test]
+    fn markers_map_to_line_severity_and_expand_ranges() {
+        let marker = std::sync::Arc::new(
+            qraft_editor::Marker::new(
+                "owner",
+                "file:///a",
+                &serde_json::json!({
+                    "severity": qraft_editor::markers::ERROR,
+                    "message": "err",
+                    "startLineNumber": 3,
+                    "startColumn": 1,
+                    "endLineNumber": 5,
+                    "endColumn": 1,
+                }),
+            )
+            .expect("marker"),
+        );
+        let decoration = qraft_editor::MarkerDecoration {
+            marker,
+            start: ModelPosition::new(2, 0),
+            end: ModelPosition::new(4, 0),
+        };
+        let map = marker_line_severities(&[decoration]);
+        assert_eq!(map.get(&2), Some(&0));
+        assert_eq!(map.get(&3), Some(&0));
+        assert_eq!(map.get(&4), Some(&0));
+        assert_eq!(map.get(&1), None);
     }
 
     #[test]

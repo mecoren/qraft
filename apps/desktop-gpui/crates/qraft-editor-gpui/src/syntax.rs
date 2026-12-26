@@ -137,38 +137,6 @@ fn tokenize_lines(lines: &[String], language: &str) -> Vec<LineTokens> {
     result
 }
 
-/// 对单行（已展开 Tab、可能含注入文本）做独立高亮，用于含注入文本的行。
-pub(crate) fn tokenize_display_line(line: &str, language: &str) -> LineTokens {
-    let Some(syntax) = SYNTAXES
-        .find_syntax_by_token(syntax_token(language))
-        .or_else(|| SYNTAXES.find_syntax_by_extension(syntax_token(language)))
-    else {
-        return LineTokens::plain(line.len());
-    };
-    let mut state = ParseState::new(syntax);
-    let mut stack = ScopeStack::new();
-    let mut source = line.to_string();
-    source.push('\n');
-    let ops = state.parse_line(&source, &SYNTAXES).unwrap_or_default();
-    let mut tokens = Vec::new();
-    let mut start = 0usize;
-    for (byte, op) in ops {
-        let byte = byte.min(line.len());
-        if byte > start {
-            tokens.push(Token::new(start, byte, classify(&stack)));
-        }
-        let _ = stack.apply(&op);
-        start = byte.max(start);
-    }
-    if start < line.len() {
-        tokens.push(Token::new(start, line.len(), classify(&stack)));
-    }
-    if tokens.is_empty() {
-        tokens.push(Token::new(0, line.len(), TokenKind::Plain));
-    }
-    LineTokens { tokens }
-}
-
 /// 每隔多少行保存一份解析状态检查点。
 const CHECKPOINT_INTERVAL: usize = 64;
 
@@ -290,6 +258,51 @@ impl SyntaxCache {
             let expanded = expand_tabs(lines.get(line).map_or("", String::as_str));
             Rc::new(LineTokens::plain(expanded.len()))
         })
+    }
+
+    /// 以模型行的语法上下文解析展示行（含注入文本/展开 Tab），不污染后续模型行的缓存状态。
+    #[allow(clippy::too_many_arguments)]
+    pub fn display_line_shared(
+        &mut self,
+        version: u32,
+        language: &str,
+        tab_size: usize,
+        lines: &[String],
+        line: usize,
+        change_line_hint: usize,
+        expand_tabs: impl Fn(&str) -> String,
+        display: &str,
+    ) -> Rc<LineTokens> {
+        let last_line = lines.len().saturating_sub(1);
+        let _ = self.line_shared(
+            version,
+            language,
+            tab_size,
+            lines,
+            line.min(last_line),
+            change_line_hint,
+            &expand_tabs,
+        );
+        let Some((checkpoint_index, checkpoint_parse, checkpoint_stack)) = self
+            .checkpoints
+            .iter()
+            .rev()
+            .find(|(index, _, _)| *index <= line)
+            .map(|(index, parse, stack)| (*index, parse.clone(), stack.clone()))
+        else {
+            return Rc::new(LineTokens::plain(display.len()));
+        };
+        let mut parse = checkpoint_parse;
+        let mut stack = checkpoint_stack;
+        for raw in lines
+            .iter()
+            .take(line.min(lines.len()))
+            .skip(checkpoint_index)
+        {
+            let expanded = expand_tabs(raw);
+            let _ = parse_line_tokens(&mut parse, &mut stack, &expanded);
+        }
+        Rc::new(parse_line_tokens(&mut parse, &mut stack, display))
     }
 
     /// 获取指定行 token 的副本；渲染热路径应改用 [`Self::line_shared`]。
@@ -495,6 +508,34 @@ mod tests {
         assert!(Rc::ptr_eq(&first, &second));
         let changed = cache.line_shared(2, "rust", 4, &lines, 0, 0, |line| line.to_string());
         assert!(!Rc::ptr_eq(&first, &changed));
+    }
+
+    #[test]
+    fn display_line_keeps_multiline_comment_context() {
+        let mut cache = SyntaxCache::default();
+        let lines = vec![
+            "/* start".to_string(),
+            "still comment".to_string(),
+            "end */".to_string(),
+        ];
+        let tokens = cache.display_line_shared(
+            1,
+            "rust",
+            4,
+            &lines,
+            1,
+            0,
+            |line| line.to_string(),
+            "still comment",
+        );
+        assert!(
+            tokens
+                .tokens
+                .iter()
+                .all(|token| token.kind == TokenKind::Comment),
+            "{:?}",
+            tokens
+        );
     }
 
     #[test]
