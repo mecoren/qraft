@@ -112,6 +112,16 @@ function statsOf(text: string): TextStats {
   };
 }
 
+let outputStatsCache: { text: string; stats: TextStats | null } | null = null;
+
+/** 输出侧统计按文本缓存，避免每次渲染重新扫描整段文本。 */
+function cachedOutputStats(text: string): TextStats | null {
+  if (outputStatsCache && outputStatsCache.text === text) return outputStatsCache.stats;
+  const stats = text === "" ? null : statsOf(text);
+  outputStatsCache = { text, stats };
+  return stats;
+}
+
 export function TextProcessorView(props: { entry: api.CatalogEntry }) {
   effect(() =>
     registerToolActions("json_minifier", {
@@ -164,7 +174,7 @@ export function TextProcessorView(props: { entry: api.CatalogEntry }) {
     value
       ? `${pick("字符", "Chars")} ${value.chars} · ${pick("不含空格", "No space")} ${value.charsNoSpaces} · ${pick("单词", "Words")} ${value.words} · ${pick("行", "Lines")} ${value.lines} · ${pick("字节", "Bytes")} ${value.bytes} · ${pick("句子", "Sentences")} ${value.sentences} · ${pick("段落", "Paragraphs")} ${value.paragraphs}`
       : pick("等待输入…", "Waiting for input…");
-  const outputStats = () => (outputSig() === "" ? null : statsOf(outputSig()));
+  const outputStats = () => cachedOutputStats(outputSig());
   const transformButton = (item: TransformDef) => (
     <Btn
       onPress={() => transform(item.id)}

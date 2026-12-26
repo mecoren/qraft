@@ -130,7 +130,16 @@ function outputBytes(text: string): number {
 }
 
 /** 输入是否为「JSON 字符串包裹的 JSON 容器」（提示一键去转义）。 */
+let escapedHintCache: { text: string; value: boolean } | null = null;
+
 function looksLikeEscapedJson(text: string): boolean {
+  if (escapedHintCache && escapedHintCache.text === text) return escapedHintCache.value;
+  const value = computeLooksLikeEscapedJson(text);
+  escapedHintCache = { text, value };
+  return value;
+}
+
+function computeLooksLikeEscapedJson(text: string): boolean {
   const trimmed = text.trim();
   if (trimmed.length < 4 || !trimmed.startsWith('"') || !trimmed.endsWith('"')) return false;
   try {
