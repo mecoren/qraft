@@ -138,5 +138,5 @@ bash scripts/promote-release.sh --version 1.9.0 --status             # 查看已
 - 常态化对标报告 `docs/PARITY_REPORT.md` 由 `scripts/parity-report.sh` 生成，包含目录一致性、能力矩阵 ✅/◐ 统计与保留差异、
   单测规模、UI 依赖约束与发布产物清单；其中源码扫描对 `Material` / `SaltUI` / 原生 `BasicText(Field)` / `AndroidView` / `android.widget` 零容忍，`check.sh` 会校验它未过期。
 - 每季度复跑 `docs/PERF.md` 的采样命令，与上一次中位数对比；有设备时用 `scripts/perf-sample.sh` 输出标准表。
-- 依赖升级前查询 Maven Central `maven-metadata.xml`（当前核对日期 2026-12-21：Miuix 0.9.5-rc06、
-  Compose MP 1.13.0、Kotlin 2.5.0、AGP 9.5.3、Gradle 9.9.4、BouncyCastle 1.87 均为最新稳定/候选版本）。
+- 依赖升级前查询 Maven Central `maven-metadata.xml` / Google Maven / Gradle 官方版本接口（当前核对日期 2026-12-27：Miuix 0.9.5-rc06、
+  Compose MP 1.13.0、Kotlin 2.5.0、AGP 9.5.3、Gradle 9.9.4、BouncyCastle 1.87、kotlinx-datetime 0.9.1、Okio 3.19.0 均为最新稳定/候选版本）。

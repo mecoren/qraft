@@ -25,7 +25,7 @@
 | 节点 | 交付物 | 验收条件 | 预估 | 状态 |
 | --- | --- | --- | --- | --- |
 | R0 基线与计划 | 分支 `feat/mobile-cmp-v1.10-release`；发版收口节点与账本落档；基线门禁与依赖核对 | 基线 `check.sh` 通过（235 项）；最新稳定依赖清单确认 | 0.5h | ✅ |
-| R1 依赖升级 | Okio 3.18.2→3.19.0、kotlinx-datetime 0.9.0→0.9.1；处理升级兼容并同步文档 | 版本引用与文档一致；单测与 `check.sh` 通过 | 1.0h | ⏳ |
+| R1 依赖升级 | Okio 3.18.2→3.19.0、kotlinx-datetime 0.9.0→0.9.1；处理升级兼容并同步文档 | 版本引用与文档一致；单测与 `check.sh` 通过 | 1.0h | ✅ |
 | R2 版本与文档 | `bump-version.sh 1.10.0`（versionCode 12）；`CHANGELOG.md` 与应用内 `Changelog.kt` 双语日志；README/PARITY/RELEASE/PLAN 与 `PARITY_REPORT.md` 同步 | 版本四处一致；双日志存在；`check-parity.sh` 与 `parity-report --check` 通过 | 1.2h | ⏳ |
 | R3 全量门禁与发布 | `check.sh`×2 + `testDebugUnitTest --rerun-tasks`；`release.sh` 签名通用/4 ABI APK 与 AAB；`verify-release.sh`×2；灰度 `internal→closed→staged→production` 与临时副本回滚演练 | 235+ 单测 0 失败；lint/Debug/Release 全绿；产物签名/ABI/权限/白名单/预算/清单通过；灰度与回滚记录落盘 | 2.5h | ⏳ |
 | R4 设备走查与性能 | 隔离模拟器安装 release 通用包走查首页/搜索/工具/设置/返回；`perf-sample.sh --rounds 3` 采样并回填 `PERF.md` | 无崩溃/溢出；冷/温启动与 PSS 数据回填，对比 1.9.0 基线 | 1.5h | ⏳ |

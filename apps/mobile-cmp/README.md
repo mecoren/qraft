@@ -40,13 +40,13 @@ JDK 17+）、Android SDK（compileSdk 37.2）、Gradle wrapper 9.9.4；AGP 9.5.3
 - Compose Multiplatform 1.13.0 / Kotlin 2.5.0 / AGP 9.5.3 / Gradle 9.9.4
 - Miuix UI 0.9.5-rc06（ui / icons-symbol / blur / glass / material / preference，OS4 顶栏、底栏、卡片与偏好项）
 - 无其它 UI 框架；源码门禁禁止 Material、SaltUI、原生 `BasicText`/`BasicTextField`、`AndroidView`/`android.widget`，`check.sh`/`release.sh` 纳入 Android Lint
-- kotlinx-coroutines 1.11.0 / kotlinx-serialization 1.13.0 / kotlinx-datetime 0.9.0 / Okio 3.18.2
+- kotlinx-coroutines 1.11.0 / kotlinx-serialization 1.13.0 / kotlinx-datetime 0.9.1 / Okio 3.19.0
 - AndroidX Activity Compose 1.13.1 / Core KTX 1.20.0 / DocumentFile 1.1.0 / ZXing 3.6.0 / desugar_jdk_libs 2.1.5
 - BouncyCastle 1.87（bcprov / bcpkix，加密私钥与证书扩展解析）
 - PDFBox-Android 2.0.27.0（非 UI 功能库，PDF 表单填写与批注写回；排除其旧版 BouncyCastle）
 - 无其它 UI 框架；无遥测；默认零网络访问。仅 IP 解析器在用户显式点击归属地查询时访问白名单域名 `ip-api.com`（`network_security_config` 明文白名单仅该域名），其余工具完全离线
 
-以上依赖在 2026-12-21 通过 Maven Central / Google Maven `maven-metadata.xml` 复核，UI 与核心依赖保持当前最新稳定版（Miuix 最新发布为 0.9.5-rc06）。
+以上依赖在 2026-12-27 通过 Maven Central / Google Maven `maven-metadata.xml` 与 Gradle 官方版本接口复核，UI 与核心依赖保持当前最新稳定版（Miuix 最新发布为 0.9.5-rc06，Compose/Kotlin/AGP 仅有 alpha/beta/RC 预发布更新）。
 
 ## 目录
 
