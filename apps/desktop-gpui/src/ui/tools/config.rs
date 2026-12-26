@@ -17,7 +17,9 @@ use crate::catalog;
 use crate::i18n::{self, Lang};
 use crate::state::actions::SendToTool;
 use crate::ui::tools::ToolView;
-use qraft_editor_gpui::{CodeEditor, CodeEditorState, CodeEditorState as EditorState, FindLabels};
+use qraft_editor_gpui::{
+    CodeEditor, CodeEditorState, CodeEditorState as EditorState, CompletionLabels, FindLabels,
+};
 
 /// 工具内代码编辑器的全局字号（由设置页 `editor.display.fontSize` 同步）。
 ///
@@ -69,10 +71,30 @@ pub fn current_editor_find_labels() -> FindLabels {
     editor_find_labels(i18n::current())
 }
 
+/// 补全浮层加载/空态文案（跟随界面语言）。
+#[must_use]
+pub fn editor_completion_labels(lang: Lang) -> CompletionLabels {
+    CompletionLabels {
+        loading: i18n::t(lang, "tools.text_editor.completion_loading")
+            .to_string()
+            .into(),
+        empty: i18n::t(lang, "tools.text_editor.completion_empty")
+            .to_string()
+            .into(),
+    }
+}
+
+/// 当前界面语言下的补全浮层文案。
+#[must_use]
+pub fn current_editor_completion_labels() -> CompletionLabels {
+    editor_completion_labels(i18n::current())
+}
+
 /// 统一的代码编辑器元素：跟随设置页字号，可选只读。
 pub fn editor(state: &gpui::Entity<EditorState>, readonly: bool) -> AnyElement {
     let editor = CodeEditor::new(state)
         .find_labels(current_editor_find_labels())
+        .completion_labels(current_editor_completion_labels())
         .h_full()
         .w_full()
         .text_size(px(editor_font_size()));

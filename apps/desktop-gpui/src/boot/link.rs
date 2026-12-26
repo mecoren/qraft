@@ -1,11 +1,23 @@
 //! 外部链接打开（Windows `ShellExecuteW` / macOS `open` / Linux `xdg-open`）。
 //!
-//! 与 Tauri `app_open_external` 同一语义：只打开 `https://` / `http://` 链接，
-//! 其余 scheme 一律拒绝，避免被网页内容诱导执行本地程序。
+//! 与 Tauri `app_open_external` 同一语义：只打开 `https://` / `http://` 链接；
+//! 编辑器链接额外允许通过严格邮箱校验的 `mailto:`，其余 scheme 一律拒绝，
+//! 避免被网页内容诱导执行本地程序。
 
-/// 打开外部 URL；非 http(s) 或调用失败返回 false。
+/// 外部链接目标白名单：http(s) 原样放行，`mailto:` 必须是合法裸邮箱目标。
+pub fn is_allowed_external_target(url: &str) -> bool {
+    if url.chars().any(char::is_control) {
+        return false;
+    }
+    if url.starts_with("https://") || url.starts_with("http://") {
+        return true;
+    }
+    qraft_editor::links::is_valid_mailto(url)
+}
+
+/// 打开外部链接；不在白名单或调用失败返回 false。
 pub fn open_external(url: &str) -> bool {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
+    if !is_allowed_external_target(url) {
         return false;
     }
     #[cfg(windows)]
@@ -51,5 +63,25 @@ pub fn open_external(url: &str) -> bool {
     #[cfg(not(any(windows, unix)))]
     {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_allowed_external_target;
+
+    #[test]
+    fn external_target_whitelist_allows_only_http_and_mailto() {
+        assert!(is_allowed_external_target("https://example.com/docs"));
+        assert!(is_allowed_external_target("http://example.com"));
+        assert!(is_allowed_external_target("mailto:ada@example.com"));
+        assert!(is_allowed_external_target("MAILTO:ada@example.com"));
+        assert!(!is_allowed_external_target("mailto:not-an-email"));
+        assert!(!is_allowed_external_target(
+            "mailto:ada@example.com?subject=x"
+        ));
+        assert!(!is_allowed_external_target("file:///tmp/x"));
+        assert!(!is_allowed_external_target("javascript:alert(1)"));
+        assert!(!is_allowed_external_target("https://example.com/\ncalc"));
     }
 }
