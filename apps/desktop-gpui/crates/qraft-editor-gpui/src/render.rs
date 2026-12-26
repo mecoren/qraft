@@ -2356,11 +2356,14 @@ fn render_hover_popup(
                 }),
         );
     }
+    let viewport = state.frame.viewport;
+    let max_left = (f32::from(viewport.width) - 360.0 - 4.0).max(4.0);
+    let max_top = (f32::from(viewport.height) - 120.0).max(4.0);
     Some(
         div()
             .absolute()
-            .left(left.max(px(4.)))
-            .top(top.max(px(4.)))
+            .left(px(f32::from(left.max(px(4.))).min(max_left)))
+            .top(px(f32::from(top.max(px(4.))).min(max_top)))
             .w(px(360.))
             .max_h(px(220.))
             .overflow_hidden()
@@ -2408,6 +2411,52 @@ fn marked_columns_on_line(
     ))
 }
 
+fn completion_kind_label(kind: Option<lsp_types::CompletionItemKind>) -> &'static str {
+    use lsp_types::CompletionItemKind as Kind;
+    match kind {
+        Some(Kind::METHOD | Kind::FUNCTION) => "fn",
+        Some(Kind::VARIABLE) => "var",
+        Some(Kind::FIELD) => "field",
+        Some(Kind::STRUCT) => "struct",
+        Some(Kind::CLASS) => "class",
+        Some(Kind::MODULE) => "mod",
+        Some(Kind::KEYWORD) => "kw",
+        Some(Kind::SNIPPET) => "snip",
+        Some(Kind::CONSTANT) => "const",
+        Some(Kind::ENUM) => "enum",
+        Some(Kind::INTERFACE) => "iface",
+        Some(Kind::PROPERTY) => "prop",
+        Some(Kind::UNIT) => "unit",
+        Some(Kind::VALUE) => "val",
+        Some(Kind::ENUM_MEMBER) => "variant",
+        Some(Kind::TYPE_PARAMETER) => "type",
+        Some(Kind::OPERATOR) => "op",
+        Some(Kind::TEXT) => "text",
+        Some(Kind::COLOR) => "color",
+        Some(Kind::FILE) => "file",
+        Some(Kind::REFERENCE) => "ref",
+        Some(Kind::FOLDER) => "dir",
+        Some(Kind::CONSTRUCTOR) => "ctor",
+        Some(Kind::EVENT) => "event",
+        _ => "",
+    }
+}
+
+fn completion_documentation(item: &lsp_types::CompletionItem) -> Option<String> {
+    let raw = match item.documentation.as_ref()? {
+        lsp_types::Documentation::String(text) => text.clone(),
+        lsp_types::Documentation::MarkupContent(markup) => markup.value.clone(),
+    };
+    let cleaned = raw.replace("**", "").replace('`', "");
+    let lines: Vec<&str> = cleaned.lines().take(8).collect();
+    (!lines.is_empty()).then(|| {
+        lines.join(
+            "
+",
+        )
+    })
+}
+
 fn render_completion(
     state_entity: &Entity<CodeEditorState>,
     cx: &mut App,
@@ -2429,6 +2478,18 @@ fn render_completion(
     let top = line_height * view_line as f32 + px(state.view_zones.offset_before_line(head.line))
         - state.scroll_top
         + line_height;
+    let selected_item = popup.items.get(popup.selected);
+    let documentation = selected_item.and_then(completion_documentation);
+    let width = if documentation.is_some() {
+        360.0
+    } else {
+        300.0
+    };
+    let viewport = state.frame.viewport;
+    let max_left = (f32::from(viewport.width) - width - 4.0).max(4.0);
+    let max_top = (f32::from(viewport.height) - 180.0).max(4.0);
+    let panel_left = f32::from(left).clamp(4.0, max_left);
+    let panel_top = f32::from(top).clamp(4.0, max_top);
     let first = popup.selected.saturating_sub(3);
     let last = (first + 8).min(popup.items.len());
     let mut list = div().flex().flex_col();
@@ -2436,6 +2497,7 @@ fn render_completion(
         let item = &popup.items[index];
         let selected = index == popup.selected;
         let detail = item.detail.clone().unwrap_or_default();
+        let kind = completion_kind_label(item.kind);
         let state_for_click = state_entity.clone();
         list = list.child(
             div()
@@ -2445,7 +2507,6 @@ fn render_completion(
                 )))
                 .flex()
                 .items_center()
-                .justify_between()
                 .gap(px(8.))
                 .h(px(22.))
                 .px(px(8.))
@@ -2462,7 +2523,22 @@ fn render_completion(
                     });
                     cx.stop_propagation();
                 })
-                .child(div().min_w_0().truncate().child(item.label.clone()))
+                .when(!kind.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .w(px(42.))
+                            .flex_shrink_0()
+                            .text_color(theme.muted_foreground.opacity(0.85))
+                            .child(kind),
+                    )
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .child(item.label.clone()),
+                )
                 .when(!detail.is_empty(), |this| {
                     this.child(
                         div()
@@ -2473,13 +2549,28 @@ fn render_completion(
                 }),
         );
     }
+    let mut panel = div().flex().flex_col().gap(px(4.)).child(list);
+    if let Some(docs) = documentation {
+        panel = panel.child(
+            div()
+                .border_t_1()
+                .border_color(theme.border.opacity(0.7))
+                .px(px(8.))
+                .pt(px(4.))
+                .max_h(px(84.))
+                .overflow_hidden()
+                .text_color(theme.muted_foreground)
+                .whitespace_normal()
+                .child(docs),
+        );
+    }
     Some(
         div()
             .absolute()
-            .left(left)
-            .top(top)
-            .w(px(280.))
-            .max_h(px(188.))
+            .left(px(panel_left))
+            .top(px(panel_top))
+            .w(px(width))
+            .max_h(px(220.))
             .overflow_hidden()
             .rounded(px(6.))
             .border_1()
@@ -2487,7 +2578,8 @@ fn render_completion(
             .bg(theme.popover)
             .py(px(4.))
             .text_size(px(12.))
-            .child(list)
+            .line_height(px(18.))
+            .child(panel)
             .into_any_element(),
     )
 }

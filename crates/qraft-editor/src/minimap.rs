@@ -571,10 +571,13 @@ pub fn scroll_top_at(
     top / usable * max_scroll
 }
 
-/// minimap 字形图集的字符基准宽度（3×5 点阵，可缩放）。
-pub const BASE_CHAR_WIDTH: usize = 3;
+/// minimap 字形图集的字符基准宽度（scale=1，像素；rscode `minimapCharSheet.ts`）。
+pub const BASE_CHAR_WIDTH: usize = 1;
 /// minimap 字形图集的字符基准高度。
-pub const BASE_CHAR_HEIGHT: usize = 5;
+pub const BASE_CHAR_HEIGHT: usize = 2;
+const START_CH_CODE: u32 = 32;
+const END_CH_CODE: u32 = 126;
+const CHAR_COUNT: u32 = END_CH_CODE - START_CH_CODE + 2;
 
 /// RGBA 像素缓冲（rscode `MinimapImage`）。
 pub struct MinimapImage {
@@ -608,145 +611,83 @@ impl MinimapImage {
 }
 
 fn clamped(value: f64) -> u8 {
-    value.clamp(0.0, 255.0).round() as u8
+    value.clamp(0.0, 255.0).round_ties_even() as u8
 }
 
-/// 可打印 ASCII 的 3×5 点阵行（bit2..bit0 从左到右）；小写复用大写轮廓。
-fn glyph_rows(code: u32) -> [u8; 5] {
-    let code = char::from_u32(code).map_or(' ', |ch| ch.to_ascii_uppercase());
-    match code {
-        'A' => [0b010, 0b101, 0b111, 0b101, 0b101],
-        'B' => [0b110, 0b101, 0b110, 0b101, 0b110],
-        'C' => [0b011, 0b100, 0b100, 0b100, 0b011],
-        'D' => [0b110, 0b101, 0b101, 0b101, 0b110],
-        'E' => [0b111, 0b100, 0b110, 0b100, 0b111],
-        'F' => [0b111, 0b100, 0b110, 0b100, 0b100],
-        'G' => [0b011, 0b100, 0b101, 0b101, 0b011],
-        'H' => [0b101, 0b101, 0b111, 0b101, 0b101],
-        'I' => [0b111, 0b010, 0b010, 0b010, 0b111],
-        'J' => [0b001, 0b001, 0b001, 0b101, 0b010],
-        'K' => [0b101, 0b101, 0b110, 0b101, 0b101],
-        'L' => [0b100, 0b100, 0b100, 0b100, 0b111],
-        'M' => [0b101, 0b111, 0b111, 0b101, 0b101],
-        'N' => [0b111, 0b101, 0b101, 0b101, 0b101],
-        'O' => [0b010, 0b101, 0b101, 0b101, 0b010],
-        'P' => [0b110, 0b101, 0b110, 0b100, 0b100],
-        'Q' => [0b010, 0b101, 0b101, 0b111, 0b011],
-        'R' => [0b110, 0b101, 0b110, 0b101, 0b101],
-        'S' => [0b011, 0b100, 0b010, 0b001, 0b110],
-        'T' => [0b111, 0b010, 0b010, 0b010, 0b010],
-        'U' => [0b101, 0b101, 0b101, 0b101, 0b111],
-        'V' => [0b101, 0b101, 0b101, 0b101, 0b010],
-        'W' => [0b101, 0b101, 0b111, 0b111, 0b101],
-        'X' => [0b101, 0b101, 0b010, 0b101, 0b101],
-        'Y' => [0b101, 0b101, 0b010, 0b010, 0b010],
-        'Z' => [0b111, 0b001, 0b010, 0b100, 0b111],
-        '1' => [0b010, 0b110, 0b010, 0b010, 0b111],
-        '2' => [0b110, 0b001, 0b010, 0b100, 0b111],
-        '3' => [0b110, 0b001, 0b010, 0b001, 0b110],
-        '4' => [0b101, 0b101, 0b111, 0b001, 0b001],
-        '5' => [0b111, 0b100, 0b110, 0b001, 0b110],
-        '6' => [0b011, 0b100, 0b110, 0b101, 0b010],
-        '7' => [0b111, 0b001, 0b010, 0b010, 0b010],
-        '8' => [0b010, 0b101, 0b010, 0b101, 0b010],
-        '9' => [0b010, 0b101, 0b011, 0b001, 0b110],
-        ' ' => [0, 0, 0, 0, 0],
-        '.' => [0, 0, 0, 0, 0b010],
-        ',' => [0, 0, 0, 0b010, 0b100],
-        ':' => [0, 0b010, 0, 0b010, 0],
-        ';' => [0, 0b010, 0, 0b010, 0b100],
-        '!' => [0b010, 0b010, 0b010, 0, 0b010],
-        '?' => [0b110, 0b001, 0b010, 0, 0b010],
-        '-' => [0, 0, 0b111, 0, 0],
-        '_' | '|' => [0, 0, 0, 0, 0b111],
-        '(' => [0b001, 0b010, 0b010, 0b010, 0b001],
-        ')' => [0b100, 0b010, 0b010, 0b010, 0b100],
-        '[' => [0b011, 0b010, 0b010, 0b010, 0b011],
-        ']' => [0b110, 0b010, 0b010, 0b010, 0b110],
-        '{' => [0b001, 0b010, 0b110, 0b010, 0b001],
-        '}' => [0b100, 0b010, 0b011, 0b010, 0b100],
-        '/' => [0b001, 0b001, 0b010, 0b100, 0b100],
-        '\\' => [0b100, 0b100, 0b010, 0b001, 0b001],
-        '\'' | '`' => [0b010, 0b010, 0, 0, 0],
-        '"' => [0b101, 0b101, 0, 0, 0],
-        '<' => [0b001, 0b010, 0b100, 0b010, 0b001],
-        '>' => [0b100, 0b010, 0b001, 0b010, 0b100],
-        '=' => [0, 0b111, 0, 0b111, 0],
-        '+' => [0, 0b010, 0b111, 0b010, 0],
-        '*' => [0b101, 0b010, 0b101, 0, 0],
-        '#' => [0b101, 0b111, 0b101, 0b111, 0b101],
-        '$' => [0b011, 0b110, 0b011, 0b110, 0b010],
-        '%' => [0b101, 0b001, 0b010, 0b100, 0b101],
-        '&' => [0b010, 0b101, 0b010, 0b101, 0b011],
-        '@' => [0b111, 0b101, 0b111, 0b100, 0b011],
-        '^' => [0b010, 0b101, 0, 0, 0],
-        '~' => [0, 0, 0b101, 0b010, 0],
-        _ => [0b111, 0b101, 0b101, 0b101, 0b111],
+/// `minimapCharSheet.ts getCharIndex`：ASCII 外字符在 scale≤2 复用 ASCII 形状，
+/// 更大的 scale 用末尾盒子。
+fn char_index(code: u32, font_scale: usize) -> usize {
+    let code = i64::from(code) - i64::from(START_CH_CODE);
+    if code < 0 || code >= i64::from(CHAR_COUNT) {
+        if font_scale <= 2 {
+            return (code + i64::from(CHAR_COUNT)).rem_euclid(i64::from(CHAR_COUNT)) as usize;
+        }
+        return CHAR_COUNT as usize - 1;
     }
+    code as usize
 }
 
-/// minimap 字符渲染器：3×5 点阵的预生成 alpha 掩码，按 `scale` 放大（rscode
-/// `CharRenderer` / `minimapCharRenderer.ts` 的可移植替代实现）。
+/// minimap 字符渲染器：rscode `CharRenderer` 的预烘焙 alpha 掩码（VS Code
+/// `minimapPreBaked.ts`，MIT），按 scale=1/2 直接取表，更大 scale 由 scale=2 放大。
 pub struct CharRenderer {
-    width: usize,
-    height: usize,
-    glyphs: Vec<u8>,
+    scale: usize,
+    normal: Vec<u8>,
+    light: Vec<u8>,
 }
 
 impl CharRenderer {
-    /// 创建指定缩放倍率的字符图集（1 倍为 3×5 像素）。
+    /// 创建指定缩放倍率的字符图集。
     #[must_use]
     pub fn create(scale: usize) -> Self {
+        let decode = |hex: &str| -> Vec<u8> {
+            (0..hex.len())
+                .step_by(2)
+                .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).unwrap_or(0))
+                .collect()
+        };
         let scale = scale.max(1);
-        let width = BASE_CHAR_WIDTH * scale;
-        let height = BASE_CHAR_HEIGHT * scale;
-        let count = (0x7e - 0x20 + 1) as usize;
-        let mut glyphs = vec![0u8; count * width * height];
-        for code in 0x20..=0x7e {
-            let index = (code - 0x20) as usize;
-            let rows = glyph_rows(code);
-            for (row, bits) in rows.iter().enumerate() {
-                for col in 0..BASE_CHAR_WIDTH {
-                    if bits & (1 << (BASE_CHAR_WIDTH - 1 - col)) == 0 {
-                        continue;
-                    }
-                    for sy in 0..scale {
-                        for sx in 0..scale {
-                            let x = col * scale + sx;
-                            let y = row * scale + sy;
-                            glyphs[index * width * height + y * width + x] = 255;
+        match scale {
+            1 => Self::new(decode(PREBAKED_SCALE_1), 1),
+            2 => Self::new(decode(PREBAKED_SCALE_2), 2),
+            _ => {
+                let source = decode(PREBAKED_SCALE_2);
+                let (width, height) = (BASE_CHAR_WIDTH * scale, BASE_CHAR_HEIGHT * scale);
+                let mut data = Vec::with_capacity(CHAR_COUNT as usize * width * height);
+                for glyph in source.as_chunks::<8>().0 {
+                    for y in 0..height {
+                        for x in 0..width {
+                            data.push(glyph[y * 4 / height * 2 + x * 2 / width]);
                         }
                     }
                 }
+                Self::new(data, scale)
             }
         }
+    }
+
+    fn new(data: Vec<u8>, scale: usize) -> Self {
+        let soften = |ratio: f64| -> Vec<u8> {
+            data.iter()
+                .map(|&value| (f64::from(value) * ratio).clamp(0.0, 255.0) as u8)
+                .collect()
+        };
         Self {
-            width,
-            height,
-            glyphs,
+            scale,
+            normal: soften(12.0 / 15.0),
+            light: soften(50.0 / 60.0),
         }
     }
 
     /// 字符单元宽度（像素）。
     #[must_use]
     pub const fn char_width(&self) -> usize {
-        self.width
+        BASE_CHAR_WIDTH * self.scale
     }
 
     /// 字符单元高度（像素）。
     #[must_use]
     pub const fn char_height(&self) -> usize {
-        self.height
-    }
-
-    fn glyph(&self, code: u32) -> &[u8] {
-        let index = if (0x20..=0x7e).contains(&code) {
-            (code - 0x20) as usize
-        } else {
-            (u8::try_from(code % 95).unwrap_or(0)) as usize
-        };
-        let offset = index * self.width * self.height;
-        &self.glyphs[offset..offset + self.width * self.height]
+        BASE_CHAR_HEIGHT * self.scale
     }
 
     /// 把一个字符渲染到目标画布；越界静默裁掉。
@@ -761,34 +702,37 @@ impl CharRenderer {
         foreground_alpha: u8,
         background: [u8; 3],
         background_alpha: u8,
-        _font_scale: usize,
+        font_scale: usize,
         use_lighter_font: bool,
         force_1px_height: bool,
     ) {
-        let render_height = if force_1px_height { 1 } else { self.height };
-        let glyph = self.glyph(code);
-        let foreground_scale = if use_lighter_font { 0.82 } else { 1.0 };
+        let char_width = BASE_CHAR_WIDTH * self.scale;
+        let char_height = BASE_CHAR_HEIGHT * self.scale;
+        let render_height = if force_1px_height { 1 } else { char_height };
+        if dx + char_width > target.width || dy + render_height > target.height {
+            return;
+        }
+        let char_data = if use_lighter_font {
+            &self.light
+        } else {
+            &self.normal
+        };
+        let mut source = char_index(code, font_scale) * char_width * char_height;
         let dest_alpha = foreground_alpha.max(background_alpha);
         for y in 0..render_height {
-            if dy + y >= target.height {
-                break;
-            }
-            for x in 0..self.width {
-                if dx + x >= target.width {
-                    break;
-                }
-                let mask = f64::from(glyph[y * self.width + x]) / 255.0
-                    * f64::from(foreground_alpha)
-                    / 255.0
-                    * foreground_scale;
-                let offset = ((dy + y) * target.width + dx + x) * 4;
+            let mut column = ((dy + y) * target.width + dx) * 4;
+            for _ in 0..char_width {
+                let c =
+                    (f64::from(char_data[source]) / 255.0) * (f64::from(foreground_alpha) / 255.0);
+                source += 1;
                 for channel in 0..3 {
-                    target.data[offset + channel] = clamped(
-                        f64::from(color[channel])
-                            .mul_add(mask, f64::from(background[channel]) * (1.0 - mask)),
+                    target.data[column + channel] = clamped(
+                        (f64::from(color[channel]) - f64::from(background[channel]))
+                            .mul_add(c, f64::from(background[channel])),
                     );
                 }
-                target.data[offset + 3] = dest_alpha;
+                target.data[column + 3] = dest_alpha;
+                column += 4;
             }
         }
     }
@@ -806,30 +750,34 @@ impl CharRenderer {
         background_alpha: u8,
         force_1px_height: bool,
     ) {
-        let render_height = if force_1px_height { 1 } else { self.height };
+        let char_width = BASE_CHAR_WIDTH * self.scale;
+        let char_height = BASE_CHAR_HEIGHT * self.scale;
+        let render_height = if force_1px_height { 1 } else { char_height };
+        if dx + char_width > target.width || dy + render_height > target.height {
+            return;
+        }
         let blend = 0.5 * (f64::from(foreground_alpha) / 255.0);
         let pixel: [u8; 3] = std::array::from_fn(|channel| {
             clamped(
-                f64::from(color[channel])
-                    .mul_add(blend, f64::from(background[channel]) * (1.0 - blend)),
+                (f64::from(color[channel]) - f64::from(background[channel]))
+                    .mul_add(blend, f64::from(background[channel])),
             )
         });
         let dest_alpha = foreground_alpha.max(background_alpha);
         for y in 0..render_height {
-            if dy + y >= target.height {
-                break;
-            }
-            for x in 0..self.width {
-                if dx + x >= target.width {
-                    break;
-                }
-                let offset = ((dy + y) * target.width + dx + x) * 4;
-                target.data[offset..offset + 3].copy_from_slice(&pixel);
-                target.data[offset + 3] = dest_alpha;
+            let mut column = ((dy + y) * target.width + dx) * 4;
+            for _ in 0..char_width {
+                target.data[column..column + 3].copy_from_slice(&pixel);
+                target.data[column + 3] = dest_alpha;
+                column += 4;
             }
         }
     }
 }
+
+// VS Code `minimapPreBaked.ts`（MIT），与 rscode 相同的预烘焙字形表。
+const PREBAKED_SCALE_1: &str = "0000511D6300CF609C709645A78432005642574171487021003C451900274D35D762755E8B629C5BA856AF57BA649530C167D1512A272A3F6038604460398526BCA2A968DB6F8957C768BE5FBE2FB467CF5D8D5B795DC7625B5DFF50DE64C466DB2FC47CD860A65E9A2EB96CB54CE06DA763AB2EA26860524D3763536601005116008177A8705E53AB738E6A982F88BAA35B5F5B626D9C636B449B737E5B7B678598869A662F6B5B8542706C704C80736A607578685B70594A49715A4522E792";
+const PREBAKED_SCALE_2: &str = "000000000000000055394F383D2800008B8B1F210002000081B1CBCBCC820000847AAF6B9AAF2119BE08B8881AD60000A44FD07DCCF107015338130C00000000385972265F390B406E2437634B4B48031B12B8A0847000001E15B29A402F0000000000004B33460B00007A752C2A0000000000004D3900000084394B82013400ABA5CFC7AD9C0302A45A3E5A98AB000089A43382D97900008BA54AA087A70A0248A6A7AE6DBE0000BF6F94987EA40A01A06DCFA7A7A9030496C32F77891D0000A99FB1A0AFA80603B29AB9CA75930D010C0948354D3900000C0948354F37460D0028BE673D8400000000AF9D7B6E00002B007AA8933400007AA642675C2700007984CFB9C3985B768772A8A6B7B20000CAAECAAFC4B700009F94A6009F840009D09F9BA4CA9C0000CC8FC76DC87F0000C991C472A2000000A894A48CA7B501079BA2C9C69BA20000B19A5D3FA89000005CA6009DA2960901B0A7F0669FB200009D009E00B7890000DAD0F5D092820000D294D4C48BD10000B5A7A4A3B1A50402CAB6CBA6A2000000B5A7A4A3B1A8044FCDADD19D9CB00000B7778F7B8AAE0803C9AB5D3F5D3F00009EA09EA0BAB006039EA0989A8C7900009B9EF4D6B7C00000A9A7816CACA80000ABAC84705D3F000096DA635CDC8C00006F486F266F263D4784006124097B00374F6D2D6D2D6D4A3A95872322000000030000000000008D8939130000000000002E22A5C9CBC70600AB25C0B5C9B400061A2DB04CA67001082AA6BEBEBFC606002321DACBC19E03087AA08B6768380000282FBAC0B8CA7A88AD25BBA5A29900004C396C5894A6000040485A6E356E9442A32CD17EADA70000B4237923628600003E2DE9C1D7B500002F25BBA5A2990000231DB6AFB4A804023025C0B5CAB588062B2CBDBEC0C706882435A75CA20000002326BD6A82A908048B4B9A5A668000002423A09CB4BB060025259C9D8A7900001C1FCAB2C7C700002A2A9387ABA200002626A4A47D6E9D14333163A0C87500004B6F9C2D643A257049364936493647358A34438355497F1A0000A24C1D590000D38DFFBDD4CD3126";
 
 /// 单行 minimap 渲染参数（rscode `LineStyle`）。
 pub struct LineStyle<'a> {
@@ -931,8 +879,8 @@ mod tests {
     #[test]
     fn minimap_image_blends_and_clips_glyphs() {
         let renderer = CharRenderer::create(1);
-        assert_eq!(renderer.char_width(), 3);
-        assert_eq!(renderer.char_height(), 5);
+        assert_eq!(renderer.char_width(), 1);
+        assert_eq!(renderer.char_height(), 2);
         let mut image = MinimapImage::new(12, 7, [16, 16, 16, 255]);
         renderer.render_char(
             &mut image,
@@ -985,11 +933,11 @@ mod tests {
             foreground_alpha: 255,
             use_lighter_font: false,
             font_scale: 1,
-            char_width: 3,
-            minimap_line_height: 5.0,
+            char_width: 1,
+            minimap_line_height: 2.0,
             tab_size: 4,
         };
-        let mut image = MinimapImage::new(40, 5, [0, 0, 0, 255]);
+        let mut image = MinimapImage::new(40, 2, [0, 0, 0, 255]);
         render_line(
             &mut image,
             &style,
