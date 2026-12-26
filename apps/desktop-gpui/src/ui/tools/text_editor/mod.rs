@@ -42,8 +42,8 @@ use crate::i18n::{self, Lang};
 use crate::logic::naming;
 use qraft_editor_gpui::{
     CodeEditor, CodeEditorEvent as InputEvent, CodeEditorState as EditorState, EditorCommand,
-    RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, TextDecoration,
-    TextDecorationCollection, apply_fold_candidates,
+    RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, SharedEditStack,
+    TextDecoration, TextDecorationCollection, apply_fold_candidates,
 };
 use crate::ui::tools::ToolView;
 use crate::ui::tools::diff::{DiffOptions, DiffResult, compute_diff};
@@ -198,6 +198,8 @@ pub(super) struct EditorTab {
     pub(super) bracket_color_decorations: Option<TextDecorationCollection>,
     /// 缩略图 / 吸顶作用域 / 括号配对的分析缓存。
     analysis: RefCell<AnalysisCache>,
+    /// 最近一次已记入共享撤销栈的内容；用于计算下一次编辑的 `before` 快照。
+    last_undo_content: String,
     _sub: Option<EditorSub>,
 }
 
@@ -285,6 +287,8 @@ pub struct TextEditorView {
     locations: LocationHistory,
     /// 大文档诊断/括号着色后台去抖任务；新输入或关闭视图时替换/取消。
     analysis_task: Option<Task<()>>,
+    /// 跨标签统一撤销栈（所有 Tab 编辑器共享）。
+    edit_stack: SharedEditStack,
     last_sample_ms: u64,
     external_task: Option<Task<()>>,
 }
@@ -386,6 +390,7 @@ impl TextEditorView {
             workspace_dirty: false,
             locations: LocationHistory::default(),
             analysis_task: None,
+            edit_stack: SharedEditStack::default(),
             last_sample_ms: 0,
             external_task: None,
         };
@@ -614,6 +619,7 @@ impl TextEditorView {
         indent_guides: bool,
         show_minimap: bool,
         show_sticky_scroll: bool,
+        edit_stack: SharedEditStack,
         window: &mut Window,
         cx: &mut Context<ToolView>,
     ) -> gpui::Entity<EditorState> {
@@ -623,7 +629,8 @@ impl TextEditorView {
             let mut state = EditorState::new(window, cx)
                 .line_number(true)
                 .minimap(show_minimap)
-                .sticky_scroll(show_sticky_scroll);
+                .sticky_scroll(show_sticky_scroll)
+                .shared_edit_stack(edit_stack);
             completion::install(&mut state, language);
             state.set_tab_size(
                 TabSize {
@@ -673,6 +680,26 @@ impl TextEditorView {
 
     /// 内容变化：标脏、未命名 Tab 按首行派生标题、刷新查找匹配。
     fn on_change(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        let snapshot = self.tab(id).and_then(|tab| {
+            let editor = tab.editor.as_ref()?;
+            Some((
+                tab.last_undo_content.clone(),
+                editor.read(cx).value().to_string(),
+                editor.downgrade(),
+            ))
+        });
+        if let Some((before, now, editor)) = snapshot {
+            if self.edit_stack.is_applying() {
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.last_undo_content = now;
+                }
+            } else if now != before {
+                self.edit_stack.push(editor, before, now.clone());
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.last_undo_content = now;
+                }
+            }
+        }
         if let Some(tab) = self.tab_mut(id) {
             tab.dirty = true;
             tab.analysis.get_mut().dirty = true;
@@ -727,10 +754,12 @@ impl TextEditorView {
             self.global_indent_guides,
             self.global_minimap,
             self.global_sticky_scroll,
+            self.edit_stack.clone(),
             window,
             cx,
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
+        let last_undo_content = editor.read(cx).value().to_string();
         self.tabs.push(EditorTab {
             id,
             path: None,
@@ -752,6 +781,7 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            last_undo_content,
             _sub: Some(sub),
         });
         self.refresh_tab_bracket_colors(id, cx);
@@ -783,10 +813,12 @@ impl TextEditorView {
             self.global_indent_guides,
             self.global_minimap && text.len() <= model::MINIMAP_DISABLE_CHARS,
             self.global_sticky_scroll,
+            self.edit_stack.clone(),
             window,
             cx,
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
+        let last_undo_content = editor.read(cx).value().to_string();
         let dirty = !text.is_empty();
         self.tabs.push(EditorTab {
             id,
@@ -809,6 +841,7 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            last_undo_content,
             _sub: Some(sub),
         });
         self.refresh_tab_bracket_colors(id, cx);
@@ -918,10 +951,12 @@ impl TextEditorView {
             self.global_indent_guides,
             self.global_minimap && text.len() <= model::MINIMAP_DISABLE_CHARS,
             self.global_sticky_scroll,
+            self.edit_stack.clone(),
             window,
             cx,
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
+        let last_undo_content = editor.read(cx).value().to_string();
         self.tabs.push(EditorTab {
             id,
             path: Some(path),
@@ -943,6 +978,7 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            last_undo_content,
             _sub: Some(sub),
         });
         self.refresh_tab_bracket_colors(id, cx);
@@ -1011,6 +1047,7 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            last_undo_content: String::new(),
             _sub: Some(EditorSub::Plain { _subscription: search_sub }),
         };
         self.tabs.push(tab);
@@ -1691,10 +1728,12 @@ impl TextEditorView {
             self.global_indent_guides,
             self.global_minimap && snapshot.content.len() <= model::MINIMAP_DISABLE_CHARS,
             self.global_sticky_scroll,
+            self.edit_stack.clone(),
             window,
             cx,
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
+        let last_undo_content = editor.read(cx).value().to_string();
         self.tabs.push(EditorTab {
             id,
             path: snapshot.original_path,
@@ -1720,6 +1759,7 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            last_undo_content,
             _sub: Some(sub),
         });
         self.refresh_tab_bracket_colors(id, cx);
@@ -2925,10 +2965,12 @@ impl TextEditorView {
             self.global_indent_guides,
             self.global_minimap && content.len() <= model::MINIMAP_DISABLE_CHARS,
             self.global_sticky_scroll,
+            self.edit_stack.clone(),
             window,
             cx,
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
+        let last_undo_content = editor.read(cx).value().to_string();
         self.tabs.push(EditorTab {
             id,
             path: None,
@@ -2950,6 +2992,7 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            last_undo_content,
             _sub: Some(sub),
         });
         self.refresh_tab_bracket_colors(id, cx);
@@ -3195,10 +3238,12 @@ impl TextEditorView {
                 self.global_indent_guides,
                 self.global_minimap && content.len() <= model::MINIMAP_DISABLE_CHARS,
                 self.global_sticky_scroll,
+                self.edit_stack.clone(),
                 window,
                 cx,
             );
             let sub = Self::subscribe_editor(&editor, id, cx);
+        let last_undo_content = editor.read(cx).value().to_string();
             if let Some(view_state) = memento_view_state.as_ref().or(saved.view_state.as_ref()) {
                 let anchor = qraft_editor::Position::new(
                     usize::try_from(view_state.anchor_line).unwrap_or(usize::MAX),
@@ -3247,6 +3292,7 @@ impl TextEditorView {
                 bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+                last_undo_content,
                 _sub: Some(sub),
             });
         }
