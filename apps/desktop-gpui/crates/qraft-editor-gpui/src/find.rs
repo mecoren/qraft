@@ -81,6 +81,8 @@ pub(crate) struct FindState {
     pub(crate) regex: bool,
     pub(crate) preserve_case: bool,
     pub(crate) matches: Vec<FindMatch>,
+    /// 匹配集合修订号；每次重算/清空递增，供 minimap/overview 标记桶缓存失效。
+    pub(crate) revision: u64,
     pub(crate) current: Option<usize>,
     pub(crate) error: Option<String>,
     pub(crate) focus: FindFocus,
@@ -392,6 +394,7 @@ impl CodeEditorState {
         if self.find.query.is_empty() {
             self.find.matches.clear();
             self.find.current = None;
+            self.find.revision = self.find.revision.wrapping_add(1);
             return;
         }
         let options = self.find.options();
@@ -437,6 +440,7 @@ impl CodeEditorState {
                             && matched.byte_range.end <= scope.end
                     });
                 }
+                self.find.revision = self.find.revision.wrapping_add(1);
                 if self.find.matches.is_empty() {
                     self.find.current = None;
                     return;
@@ -461,6 +465,7 @@ impl CodeEditorState {
             Err(error) => {
                 self.find.matches.clear();
                 self.find.current = None;
+                self.find.revision = self.find.revision.wrapping_add(1);
                 self.find.error = Some(error);
             }
         }

@@ -143,6 +143,7 @@ const CHECKPOINT_INTERVAL: usize = 64;
 /// 一次完整后台 tokenize 的结果。
 pub(crate) struct TokenizedDocument {
     tokens: Vec<LineTokens>,
+    states: Vec<(Option<ParseState>, ScopeStack)>,
     checkpoints: Vec<(usize, ParseState, ScopeStack)>,
     parse: Option<ParseState>,
     stack: ScopeStack,
@@ -208,8 +209,32 @@ impl SyntaxCache {
         self.stack = ScopeStack::new();
     }
 
-    /// 让 `from_line` 及之后的 token 失效；回到最近的检查点（最多回退 64 行）。
+    /// 让 `from_line` 及之后的 token 失效；已有完整缓存时保留此前前缀，
+    /// 仅从编辑行重新解析并在解析状态收敛后复用旧后缀。
     fn invalidate_from(&mut self, from_line: usize) {
+        if self.states.len() == self.lines.len() && from_line <= self.lines.len() {
+            if from_line < self.lines.len() {
+                self.stale = Some(StaleSuffix {
+                    start: from_line,
+                    tokens: self.lines[from_line..].to_vec(),
+                    states: self.states[from_line..].to_vec(),
+                    checkpoints: self.checkpoints.clone(),
+                });
+            } else {
+                self.stale = None;
+            }
+            self.lines.truncate(from_line);
+            self.states.truncate(from_line);
+            self.checkpoints.retain(|(index, _, _)| *index <= from_line);
+            if let Some((parse, stack)) = self.states.last().cloned() {
+                self.parse = parse;
+                self.stack = stack;
+            } else {
+                self.parse = syntax_for(&self.language).map(ParseState::new);
+                self.stack = ScopeStack::new();
+            }
+            return;
+        }
         let restart = self
             .checkpoints
             .iter()
@@ -217,17 +242,6 @@ impl SyntaxCache {
             .find(|(index, _, _)| *index <= from_line)
             .map(|(index, parse, stack)| (*index, parse.clone(), stack.clone()));
         if let Some((line, parse, stack)) = restart {
-            if self.states.len() == self.lines.len()
-                && from_line < self.lines.len()
-                && from_line >= line
-            {
-                self.stale = Some(StaleSuffix {
-                    start: from_line,
-                    tokens: self.lines[from_line..].to_vec(),
-                    states: self.states[from_line..].to_vec(),
-                    checkpoints: self.checkpoints.clone(),
-                });
-            }
             self.lines.truncate(line);
             self.states.truncate(line);
             self.checkpoints.retain(|(index, _, _)| *index <= line);
@@ -397,6 +411,12 @@ impl SyntaxCache {
         self.version == version && self.language == language && self.tab_size == tab_size
     }
 
+    /// 语法语言与缩进档位是否仍与缓存一致（编辑不会改变它们，版本变化不算）。
+    #[must_use]
+    pub fn language_matches(&self, language: &str, tab_size: usize) -> bool {
+        self.language == language && self.tab_size == tab_size
+    }
+
     /// 接收后台完整分词的成果（调用方已确认版本、语言、缩进仍匹配）。
     pub(crate) fn adopt(
         &mut self,
@@ -409,7 +429,7 @@ impl SyntaxCache {
         self.language = language.to_string();
         self.tab_size = tab_size;
         self.lines = doc.tokens.into_iter().map(Rc::new).collect();
-        self.states.clear();
+        self.states = doc.states;
         self.stale = None;
         self.checkpoints = doc.checkpoints;
         self.parse = doc.parse;
@@ -434,6 +454,7 @@ pub(crate) fn tokenize_document(
     let mut parse = syntax.map(ParseState::new);
     let mut stack = ScopeStack::new();
     let mut tokens = Vec::with_capacity(lines.len());
+    let mut states = Vec::with_capacity(lines.len());
     let mut checkpoints = Vec::with_capacity(lines.len() / CHECKPOINT_INTERVAL + 1);
     for (index, line) in lines.iter().enumerate() {
         if index.is_multiple_of(CHECKPOINT_INTERVAL)
@@ -448,9 +469,11 @@ pub(crate) fn tokenize_document(
             LineTokens::plain(expanded.len())
         };
         tokens.push(line_tokens);
+        states.push((parse.clone(), stack.clone()));
     }
     TokenizedDocument {
         tokens,
+        states,
         checkpoints,
         parse,
         stack,

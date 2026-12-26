@@ -190,24 +190,69 @@ pub fn active_indent_guide(
     levels: &[usize],
     line: usize,
 ) -> (std::ops::RangeInclusive<usize>, usize) {
-    if levels.is_empty() {
+    active_indent_range(levels.len(), line, |index| levels[index])
+}
+
+/// 不分配整篇缩进层级表的活动缩进参考线：按光标附近按需解析行缩进，
+/// 避免每次编辑都为 10 万行文档重建整张 `levels` 表。
+#[must_use]
+pub fn active_indent_guide_for_lines(
+    lines: &[String],
+    tab_size: usize,
+    indent_size: usize,
+    line: usize,
+    off_side: bool,
+) -> (std::ops::RangeInclusive<usize>, usize) {
+    let indent_size = indent_size.max(1);
+    active_indent_range(lines.len(), line, |index| {
+        if let Some(indent) = indent_level(&lines[index], tab_size) {
+            return indent.div_ceil(indent_size);
+        }
+        let Some(above) = (0..index)
+            .rev()
+            .find_map(|i| indent_level(&lines[i], tab_size))
+        else {
+            return 0;
+        };
+        let Some(indent) = (index + 1..lines.len()).find_map(|i| indent_level(&lines[i], tab_size))
+        else {
+            return 0;
+        };
+        let level = indent.div_ceil(indent_size);
+        if above < indent {
+            1 + above / indent_size
+        } else if above == indent || off_side {
+            level
+        } else {
+            1 + indent / indent_size
+        }
+    })
+}
+
+fn active_indent_range(
+    len: usize,
+    line: usize,
+    mut level_at: impl FnMut(usize) -> usize,
+) -> (std::ops::RangeInclusive<usize>, usize) {
+    if len == 0 {
         return (0..=0, 0);
     }
-    let line = line.min(levels.len() - 1);
-    let initial = levels[line];
-    let (mut start, mut end, indent, up, down) = if levels.get(line + 1) == Some(&(initial + 1)) {
-        (line + 1, line + 1, initial + 1, false, true)
-    } else if line > 0 && levels[line - 1] == initial + 1 {
-        (line - 1, line - 1, initial + 1, true, false)
-    } else if initial == 0 {
-        return (line..=line, 0);
-    } else {
-        (line, line, initial, true, true)
-    };
-    while up && start > 0 && levels[start - 1] >= indent {
+    let line = line.min(len - 1);
+    let initial = level_at(line);
+    let (mut start, mut end, indent, up, down) =
+        if line + 1 < len && level_at(line + 1) == initial + 1 {
+            (line + 1, line + 1, initial + 1, false, true)
+        } else if line > 0 && level_at(line - 1) == initial + 1 {
+            (line - 1, line - 1, initial + 1, true, false)
+        } else if initial == 0 {
+            return (line..=line, 0);
+        } else {
+            (line, line, initial, true, true)
+        };
+    while up && start > 0 && level_at(start - 1) >= indent {
         start -= 1;
     }
-    while down && end + 1 < levels.len() && levels[end + 1] >= indent {
+    while down && end + 1 < len && level_at(end + 1) >= indent {
         end += 1;
     }
     (start..=end, indent)
@@ -342,6 +387,40 @@ mod tests {
             .map(|line| (*line).to_string())
             .collect();
         assert_eq!(indent_guides(&lines, 4, 2, false), vec![0, 1, 1, 1, 2]);
+    }
+
+    #[test]
+    fn lazy_active_indent_matches_precomputed_levels() {
+        let docs = [
+            vec![
+                "fn main() {",
+                "    let x = 1;",
+                "",
+                "    if x > 0 {",
+                "        run();",
+                "    }",
+                "}",
+            ],
+            vec!["", "a", "    b", "", "", "  c", "", "d", ""],
+            vec!["\tif a {", "\t\tb();", "\t}"],
+        ];
+        for lines in docs {
+            let lines: Vec<String> = lines.into_iter().map(str::to_string).collect();
+            for off_side in [false, true] {
+                let levels = indent_guides(&lines, 4, 2, off_side);
+                for line in 0..=lines.len() {
+                    assert_eq!(
+                        active_indent_guide_for_lines(&lines, 4, 2, line, off_side),
+                        active_indent_guide(&levels, line),
+                        "line {line} off_side={off_side} lines={lines:?}"
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            active_indent_guide_for_lines(&[], 4, 2, 0, false),
+            (0..=0, 0)
+        );
     }
 
     #[test]
