@@ -29,7 +29,7 @@
 | R2 版本与文档 | `bump-version.sh 1.10.0`（versionCode 12）；`CHANGELOG.md` 与应用内 `Changelog.kt` 双语日志；README/PARITY/RELEASE/PLAN 与 `PARITY_REPORT.md` 同步 | 版本四处一致；双日志存在；`check-parity.sh` 与 `parity-report --check` 通过 | 1.2h | ✅ |
 | R3 全量门禁与发布 | `check.sh`×2 + `testDebugUnitTest --rerun-tasks`；`release.sh` 签名通用/4 ABI APK 与 AAB；`verify-release.sh`×2；灰度 `internal→closed→staged→production` 与临时副本回滚演练 | 235+ 单测 0 失败；lint/Debug/Release 全绿；产物签名/ABI/权限/白名单/预算/清单通过；灰度与回滚记录落盘 | 2.5h | ✅ |
 | R4 设备走查与性能 | 隔离模拟器安装 release 通用包走查首页/搜索/工具/设置/返回；`perf-sample.sh --rounds 3` 采样并回填 `PERF.md` | 无崩溃/溢出；冷/温启动与 PSS 数据回填，对比 1.9.0 基线 | 1.5h | ✅ |
-| R5 交付收口 | 证据回填 PLAN/RELEASE/账本；分阶段提交并合并 `main`；final gate | 全部 Oracle 退出 0；工作区干净；`main` 含全部提交；无临时产物入库 | 0.5h | ⏳ |
+| R5 交付收口 | 证据回填 PLAN/RELEASE/账本；分阶段提交并合并 `main`；final gate | 全部 Oracle 退出 0；工作区干净；`main` 含全部提交；无临时产物入库 | 0.5h | ✅ |
 
 ### 1.10.0 发版交付结论（2026-12-27）
 
