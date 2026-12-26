@@ -104,6 +104,8 @@ pub enum EditorCommand {
     FoldAll,
     UnfoldAll,
     ToggleFold,
+    Fold,
+    Unfold,
     FoldRecursively,
     UnfoldRecursively,
     ToggleFoldRecursively,
@@ -145,15 +147,19 @@ pub fn command_for_keystroke(keystroke: &Keystroke) -> Option<EditorCommand> {
     match (key.as_str(), cmd, shift, alt) {
         ("f", true, false, false) => Some(EditorCommand::Find),
         ("h", true, false, false) => Some(EditorCommand::Replace),
+        ("f3", false, false, true) => Some(EditorCommand::SelectHighlights),
         ("f3", _, true, _) => Some(EditorCommand::FindPrevious),
         ("f3", _, false, _) => Some(EditorCommand::FindNext),
         ("d", true, false, false) => Some(EditorCommand::SelectNextOccurrence),
+        ("i", false, true, true) => Some(EditorCommand::InsertCursorAtEndOfEachLineSelected),
         ("l", true, true, false) => Some(EditorCommand::SelectAllOccurrences),
         ("l", true, false, false) => Some(EditorCommand::ExpandLineSelection),
         ("enter" | "return", true, false, false) => Some(EditorCommand::InsertLineAfter),
         ("enter" | "return", true, true, false) => Some(EditorCommand::InsertLineBefore),
         ("a", false, true, true) => Some(EditorCommand::BlockComment),
         ("k", true, true, false) => Some(EditorCommand::DeleteLines),
+        ("[", true, true, false) => Some(EditorCommand::Fold),
+        ("]", true, true, false) => Some(EditorCommand::Unfold),
         ("/", true, _, _) => Some(EditorCommand::ToggleLineComment),
         ("z", false, _, true) => Some(EditorCommand::ToggleWordWrap),
         ("z", true, false, false) => Some(EditorCommand::Undo),
@@ -506,6 +512,16 @@ impl CodeEditorState {
             }
             EditorCommand::ToggleFold => {
                 self.toggle_fold_at_cursor(cx);
+                true
+            }
+            EditorCommand::Fold => {
+                let line = self.primary_selection().head.line;
+                self.set_folded(line, true, cx);
+                true
+            }
+            EditorCommand::Unfold => {
+                let line = self.primary_selection().head.line;
+                self.set_folded(line, false, cx);
                 true
             }
             EditorCommand::FoldRecursively
@@ -1303,6 +1319,16 @@ mod tests {
         assert_eq!(
             command_for_keystroke(&column_page),
             Some(EditorCommand::CursorColumnSelectPageDown)
+        );
+        let insert_line_ends = Keystroke::parse("shift-alt-i").unwrap();
+        assert_eq!(
+            command_for_keystroke(&insert_line_ends),
+            Some(EditorCommand::InsertCursorAtEndOfEachLineSelected)
+        );
+        let highlights = Keystroke::parse("alt-f3").unwrap();
+        assert_eq!(
+            command_for_keystroke(&highlights),
+            Some(EditorCommand::SelectHighlights)
         );
     }
 }

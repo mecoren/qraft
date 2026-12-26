@@ -35,16 +35,16 @@ use gpui::component::input::{InputState, TabSize};
 use gpui::component::resizable::ResizableState;
 use gpui::component::ActiveTheme;
 use gpui::{
-    AnyElement, AppContext as _, Bounds, Context, HighlightStyle, IntoElement, Pixels, ScrollHandle,
-    Styled, Subscription, Task, Window, div, px, rgb,
+    AnyElement, AppContext as _, Context, HighlightStyle, IntoElement, ScrollHandle, Styled,
+    Subscription, Task, Window, div, px, rgb,
 };
 
 use crate::i18n::{self, Lang};
 use crate::logic::naming;
 use qraft_editor_gpui::{
     CodeEditor, CodeEditorEvent as InputEvent, CodeEditorState as EditorState, EditorCommand,
-    RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, TextDecoration,
-    TextDecorationCollection, apply_fold_candidates,
+    RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, SharedEditStack,
+    TextDecoration, TextDecorationCollection, apply_fold_candidates,
 };
 use crate::ui::tools::ToolView;
 use crate::ui::tools::diff::{DiffOptions, DiffResult, compute_diff};
@@ -140,10 +140,13 @@ struct ClosedTab {
     encoding: String,
 }
 
-/// 编辑器内容分析缓存；`dirty` 在每次文本/语言变化时置位，渲染/装饰刷新时重算。
+/// 超过该字节数后，诊断/括号着色改为后台去抖计算，避免大文档按键阻塞 UI 线程。
+const ASYNC_ANALYSIS_BYTES: usize = 64 * 1024;
+const ANALYSIS_DEBOUNCE_MS: u64 = 120;
+
+/// 编辑器诊断缓存；`dirty` 在每次文本/语言变化时置位，首次访问时重算。
 struct AnalysisCache {
     dirty: bool,
-    data: Rc<model::EditorAnalysis>,
     diagnostics: Vec<crate::logic::lang_service::Diagnostic>,
 }
 
@@ -151,7 +154,6 @@ impl Default for AnalysisCache {
     fn default() -> Self {
         Self {
             dirty: true,
-            data: Rc::new(model::EditorAnalysis::default()),
             diagnostics: Vec::new(),
         }
     }
@@ -197,6 +199,9 @@ pub(super) struct EditorTab {
     pub(super) bracket_color_decorations: Option<TextDecorationCollection>,
     /// 缩略图 / 吸顶作用域 / 括号配对的分析缓存。
     analysis: RefCell<AnalysisCache>,
+    /// 最近一次已记入共享撤销栈的内容与选区；用于计算下一次编辑的 `before` 快照。
+    last_undo_content: String,
+    last_undo_selection: Option<qraft_editor::Selection>,
     _sub: Option<EditorSub>,
 }
 
@@ -211,47 +216,24 @@ impl EditorTab {
             .map_or_else(String::new, |editor| editor.read(cx).value().to_string())
     }
 
-    /// 取当前内容分析（首次使用或内容变化后重算）。
-    pub(super) fn analysis(
-        &self,
-        editor: &gpui::Entity<EditorState>,
-        cx: &gpui::App,
-    ) -> Rc<model::EditorAnalysis> {
-        let mut cache = self.analysis.borrow_mut();
-        if !cache.dirty {
-            return cache.data.clone();
-        }
-        let state = editor.read(cx);
-        let text_len = state.text().len();
-        let (data, diagnostics) = if text_len <= model::EDITOR_ANALYSIS_MAX_BYTES {
-            let value = state.value();
-            (
-                Rc::new(model::analyze(&value)),
-                crate::logic::lang_service::diagnostics(&value, Some(&self.language)),
-            )
-        } else {
-            (
-                Rc::new(model::EditorAnalysis {
-                    text_len,
-                    ..model::EditorAnalysis::default()
-                }),
-                Vec::new(),
-            )
-        };
-        cache.data = data.clone();
-        cache.diagnostics = diagnostics;
-        cache.dirty = false;
-        data
-    }
-
     /// 取缓存的诊断结果；仅在内容/语言变化后的首次访问重算。
     pub(super) fn cached_diagnostics(
         &self,
         editor: &gpui::Entity<EditorState>,
         cx: &gpui::App,
     ) -> Vec<crate::logic::lang_service::Diagnostic> {
-        let _ = self.analysis(editor, cx);
-        self.analysis.borrow().diagnostics.clone()
+        let mut cache = self.analysis.borrow_mut();
+        if cache.dirty {
+            let state = editor.read(cx);
+            let value = state.value();
+            cache.diagnostics = if value.len() <= model::EDITOR_ANALYSIS_MAX_BYTES {
+                crate::logic::lang_service::diagnostics(&value, Some(&self.language))
+            } else {
+                Vec::new()
+            };
+            cache.dirty = false;
+        }
+        cache.diagnostics.clone()
     }
 }
 
@@ -268,8 +250,6 @@ pub struct TextEditorView {
     pub(super) global_bracket_pair_colorization: bool,
     pub(super) global_sticky_scroll: bool,
     pub(super) global_minimap: bool,
-    /// Minimap 画布边界（画布 prepaint 写入，点击/拖动时把指针位置换算成滚动比例）。
-    pub(super) minimap_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Tab 栏水平滚动状态与最近一次滚动的活动 Tab id（避免每帧重置用户滚动）。
     pub(super) tabs_scroll: ScrollHandle,
     pub(super) tab_scroll_target: Cell<Option<u64>>,
@@ -307,6 +287,10 @@ pub struct TextEditorView {
     pub(super) error: Option<String>,
     workspace_dirty: bool,
     locations: LocationHistory,
+    /// 大文档诊断/括号着色后台去抖任务；新输入或关闭视图时替换/取消。
+    analysis_task: Option<Task<()>>,
+    /// 跨标签统一撤销栈（所有 Tab 编辑器共享）。
+    edit_stack: SharedEditStack,
     last_sample_ms: u64,
     external_task: Option<Task<()>>,
 }
@@ -378,7 +362,6 @@ impl TextEditorView {
             global_bracket_pair_colorization: defaults.bracket_pair_colorization,
             global_sticky_scroll: defaults.sticky_scroll,
             global_minimap: defaults.minimap,
-            minimap_bounds: Rc::new(Cell::new(None)),
             tabs_scroll: ScrollHandle::new(),
             tab_scroll_target: Cell::new(None),
             find_visible: false,
@@ -408,6 +391,8 @@ impl TextEditorView {
             error: None,
             workspace_dirty: false,
             locations: LocationHistory::default(),
+            analysis_task: None,
+            edit_stack: SharedEditStack::default(),
             last_sample_ms: 0,
             external_task: None,
         };
@@ -627,21 +612,31 @@ impl TextEditorView {
     }
 
     /// 创建 Tab 专属编辑器实体并订阅内容变化。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     fn build_editor(
         text: &str,
         language: &str,
         word_wrap: bool,
         indent: IndentStyle,
         indent_guides: bool,
+        show_minimap: bool,
+        show_sticky_scroll: bool,
+        edit_stack: SharedEditStack,
         window: &mut Window,
         cx: &mut Context<ToolView>,
     ) -> gpui::Entity<EditorState> {
         let highlight = highlight_language(language);
         let text = text.to_string();
         cx.new(|cx| {
-            let mut state = EditorState::new(window, cx).line_number(true);
+            let mut state = EditorState::new(window, cx)
+                .line_number(true)
+                .minimap(show_minimap)
+                .sticky_scroll(show_sticky_scroll)
+                .shared_edit_stack(edit_stack);
             completion::install(&mut state, language);
+            state.set_link_opener(|url| {
+                let _ = crate::boot::link::open_external(url);
+            });
             state.set_tab_size(
                 TabSize {
                     tab_size: indent.tab_size,
@@ -690,6 +685,42 @@ impl TextEditorView {
 
     /// 内容变化：标脏、未命名 Tab 按首行派生标题、刷新查找匹配。
     fn on_change(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        let ime_session = self
+            .tab(id)
+            .and_then(|tab| tab.editor.as_ref())
+            .and_then(|editor| editor.update(cx, |state, _| state.take_ime_session()));
+        let snapshot = self.tab(id).and_then(|tab| {
+            let editor = tab.editor.as_ref()?;
+            let state = editor.read(cx);
+            Some((
+                tab.last_undo_content.clone(),
+                state.value().to_string(),
+                editor.downgrade(),
+                tab.last_undo_selection,
+                Some(state.primary_selection()),
+            ))
+        });
+        if let Some((before, now, editor, before_selection, after_selection)) = snapshot {
+            if self.edit_stack.is_applying() {
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.last_undo_content = now;
+                    tab.last_undo_selection = after_selection;
+                }
+            } else if now != before {
+                self.edit_stack.push_with_session(
+                    editor,
+                    before,
+                    now.clone(),
+                    before_selection,
+                    after_selection,
+                    ime_session,
+                );
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.last_undo_content = now;
+                    tab.last_undo_selection = after_selection;
+                }
+            }
+        }
         if let Some(tab) = self.tab_mut(id) {
             tab.dirty = true;
             tab.analysis.get_mut().dirty = true;
@@ -714,7 +745,15 @@ impl TextEditorView {
         }
         self.status = None;
         self.workspace_dirty = true;
-        self.refresh_tab_bracket_colors(id, cx);
+        let large_document = self
+            .tab(id)
+            .and_then(|tab| tab.editor.as_ref())
+            .is_some_and(|editor| editor.read(cx).document_byte_len() > ASYNC_ANALYSIS_BYTES);
+        if large_document {
+            self.schedule_analysis(id, cx);
+        } else {
+            self.refresh_tab_bracket_colors(id, cx);
+        }
         if self
             .active_compare
             .and_then(|id| self.compare_ids(id))
@@ -734,10 +773,15 @@ impl TextEditorView {
             self.global_word_wrap,
             self.global_indent,
             self.global_indent_guides,
+            self.global_minimap,
+            self.global_sticky_scroll,
+            self.edit_stack.clone(),
             window,
             cx,
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
+        let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_selection = Some(editor.read(cx).primary_selection());
         self.tabs.push(EditorTab {
             id,
             path: None,
@@ -759,6 +803,8 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            last_undo_content,
+            last_undo_selection,
             _sub: Some(sub),
         });
         self.refresh_tab_bracket_colors(id, cx);
@@ -788,10 +834,15 @@ impl TextEditorView {
             self.global_word_wrap,
             self.global_indent,
             self.global_indent_guides,
+            self.global_minimap && text.len() <= model::MINIMAP_DISABLE_CHARS,
+            self.global_sticky_scroll,
+            self.edit_stack.clone(),
             window,
             cx,
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
+        let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_selection = Some(editor.read(cx).primary_selection());
         let dirty = !text.is_empty();
         self.tabs.push(EditorTab {
             id,
@@ -814,6 +865,8 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            last_undo_content,
+            last_undo_selection,
             _sub: Some(sub),
         });
         self.refresh_tab_bracket_colors(id, cx);
@@ -921,10 +974,15 @@ impl TextEditorView {
             true,
             self.global_indent,
             self.global_indent_guides,
+            self.global_minimap && text.len() <= model::MINIMAP_DISABLE_CHARS,
+            self.global_sticky_scroll,
+            self.edit_stack.clone(),
             window,
             cx,
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
+        let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_selection = Some(editor.read(cx).primary_selection());
         self.tabs.push(EditorTab {
             id,
             path: Some(path),
@@ -946,6 +1004,8 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            last_undo_content,
+            last_undo_selection,
             _sub: Some(sub),
         });
         self.refresh_tab_bracket_colors(id, cx);
@@ -1014,6 +1074,8 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            last_undo_content: String::new(),
+            last_undo_selection: None,
             _sub: Some(EditorSub::Plain { _subscription: search_sub }),
         };
         self.tabs.push(tab);
@@ -1692,10 +1754,15 @@ impl TextEditorView {
             self.global_word_wrap,
             indent,
             self.global_indent_guides,
+            self.global_minimap && snapshot.content.len() <= model::MINIMAP_DISABLE_CHARS,
+            self.global_sticky_scroll,
+            self.edit_stack.clone(),
             window,
             cx,
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
+        let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_selection = Some(editor.read(cx).primary_selection());
         self.tabs.push(EditorTab {
             id,
             path: snapshot.original_path,
@@ -1721,6 +1788,8 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            last_undo_content,
+            last_undo_selection,
             _sub: Some(sub),
         });
         self.refresh_tab_bracket_colors(id, cx);
@@ -2229,12 +2298,23 @@ impl TextEditorView {
     /// 运行时切换吸顶滚动（设置页开关）。
     pub fn set_sticky_scroll(&mut self, enabled: bool, cx: &mut Context<ToolView>) {
         self.global_sticky_scroll = enabled;
+        for tab in &self.tabs {
+            if let Some(editor) = tab.editor.as_ref() {
+                editor.update(cx, |state, cx| state.set_sticky_scroll(enabled, cx));
+            }
+        }
         cx.notify();
     }
 
     /// 运行时切换 Minimap（设置页开关）。
     pub fn set_minimap(&mut self, enabled: bool, cx: &mut Context<ToolView>) {
         self.global_minimap = enabled;
+        for tab in &self.tabs {
+            if let Some(editor) = tab.editor.as_ref() {
+                let show = enabled && editor.read(cx).document_byte_len() <= model::MINIMAP_DISABLE_CHARS;
+                editor.update(cx, |state, cx| state.set_minimap(show, cx));
+            }
+        }
         cx.notify();
     }
 
@@ -2289,7 +2369,8 @@ impl TextEditorView {
         let enabled = self.global_bracket_pair_colorization;
         let collection = tab.bracket_color_decorations.clone();
         let spans = if enabled {
-            tab.analysis(&editor, cx).bracket_spans.clone()
+            let content = tab.content(cx);
+            model::bracket_color_spans(&content)
         } else {
             Vec::new()
         };
@@ -2307,55 +2388,105 @@ impl TextEditorView {
             }
             collection
         };
-        let decorations = spans
-            .into_iter()
-            .flat_map(|span| {
-                let style = HighlightStyle {
-                    color: Some(bracket_depth_color(span.depth)),
-                    ..HighlightStyle::default()
-                };
-                [
-                    TextDecoration::new(span.start..span.start + 1, style),
-                    TextDecoration::new(span.end..span.end + 1, style),
-                ]
-            })
-            .collect();
-        collection.set(decorations, cx);
+        collection.set(bracket_decorations(spans), cx);
     }
 
-    /// Minimap 点击/拖动：按指针纵向位置滚动当前活动编辑器。
-    pub(super) fn minimap_scroll_to(
-        &mut self,
-        position: gpui::Point<Pixels>,
-        cx: &mut Context<ToolView>,
-    ) {
-        let Some(bounds) = self.minimap_bounds.get() else {
-            return;
-        };
-        if bounds.size.height <= px(0.) {
-            return;
-        }
-        let Some(tab) = self.active_tab() else {
+    /// 大文档：去抖后在后台重算诊断、语义/Unicode 标记与括号着色，再按版本校验回写。
+    fn schedule_analysis(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.tab(id) else {
             return;
         };
         let Some(editor) = tab.editor.clone() else {
             return;
         };
-        let analysis = tab.analysis(&editor, cx);
-        let line_count = analysis.line_count.max(1);
-        let line_height = editor.read(cx).line_height().map_or(20., f32::from);
-        let total_height = f64::from(u32::try_from(line_count).unwrap_or(u32::MAX))
-            * f64::from(line_height);
-        let viewport_height = f64::from(f32::from(bounds.size.height));
-        let max_scroll = (total_height - viewport_height).max(0.0);
-        if max_scroll <= 0.0 {
-            return;
-        }
-        let local_y = f32::from(position.y - bounds.origin.y);
-        let fraction = (local_y / f32::from(bounds.size.height)).clamp(0., 1.);
-        let target = -f64::from(fraction) * max_scroll;
-        editor.update(cx, |state, cx| state.set_scroll_y_f64(target, cx));
-        cx.notify();
+        let content = tab.content(cx);
+        let language = tab.language.clone();
+        let version = editor.read(cx).version();
+        let colorize = self.global_bracket_pair_colorization;
+        let weak = cx.weak_entity();
+        self.analysis_task = Some(cx.spawn(async move |_, async_cx| {
+            async_cx
+                .background_executor()
+                .timer(std::time::Duration::from_millis(ANALYSIS_DEBOUNCE_MS))
+                .await;
+            let language_task = language.clone();
+            let (diagnostics, converted, semantic, unicode, spans) = async_cx
+                .background_spawn(async move {
+                    let within_limit = content.len() <= model::EDITOR_ANALYSIS_MAX_BYTES;
+                    let diagnostics = if within_limit {
+                        crate::logic::lang_service::diagnostics(&content, Some(&language_task))
+                    } else {
+                        Vec::new()
+                    };
+                    let converted = if within_limit {
+                        editor_diagnostics(&content, &diagnostics)
+                    } else {
+                        Vec::new()
+                    };
+                    let semantic = if within_limit {
+                        editor_semantic_tokens(&content, &language_task)
+                    } else {
+                        Vec::new()
+                    };
+                    let unicode = if within_limit {
+                        editor_unicode_highlights(&content)
+                    } else {
+                        Vec::new()
+                    };
+                    let spans = if colorize {
+                        model::bracket_color_spans(&content)
+                    } else {
+                        Vec::new()
+                    };
+                    (diagnostics, converted, semantic, unicode, spans)
+                })
+                .await;
+            let _ = weak.update(async_cx, |tool, cx| {
+                let Some(view) = tool.text_editor_mut() else {
+                    return;
+                };
+                let Some(tab) = view.tab(id) else {
+                    return;
+                };
+                if tab.editor.as_ref() != Some(&editor)
+                    || editor.read(cx).version() != version
+                    || tab.language != language
+                {
+                    return;
+                }
+                let enabled = view.global_bracket_pair_colorization;
+                let collection = tab.bracket_color_decorations.clone();
+                if enabled || collection.is_some() {
+                    let collection = collection.unwrap_or_else(|| {
+                        let collection = editor.update(cx, |state, cx| {
+                            state.create_decorations_collection(Vec::new(), cx)
+                        });
+                        if let Some(tab) = view.tab_mut(id) {
+                            tab.bracket_color_decorations = Some(collection.clone());
+                        }
+                        collection
+                    });
+                    collection.set(bracket_decorations(spans), cx);
+                }
+                if let Some(tab) = view.tab_mut(id) {
+                    let mut cache = tab.analysis.borrow_mut();
+                    cache.diagnostics = diagnostics;
+                    cache.dirty = false;
+                }
+                editor.update(cx, |state, cx| {
+                    if state.diagnostics() != converted.as_slice() {
+                        state.set_diagnostics(converted, cx);
+                    }
+                    if state.semantic_tokens() != semantic.as_slice() {
+                        state.set_semantic_tokens(semantic, cx);
+                    }
+                    if state.unicode_highlights() != unicode.as_slice() {
+                        state.set_unicode_highlights(unicode, cx);
+                    }
+                });
+                cx.notify();
+            });
+        }));
     }
 
     /// 跳转到全局文本搜索命中，并把查询词写入查找栏高亮全部命中。
@@ -2862,10 +2993,15 @@ impl TextEditorView {
             true,
             self.global_indent,
             self.global_indent_guides,
+            self.global_minimap && content.len() <= model::MINIMAP_DISABLE_CHARS,
+            self.global_sticky_scroll,
+            self.edit_stack.clone(),
             window,
             cx,
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
+        let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_selection = Some(editor.read(cx).primary_selection());
         self.tabs.push(EditorTab {
             id,
             path: None,
@@ -2887,6 +3023,8 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            last_undo_content,
+            last_undo_selection,
             _sub: Some(sub),
         });
         self.refresh_tab_bracket_colors(id, cx);
@@ -3032,6 +3170,10 @@ impl TextEditorView {
         let Ok(state) = serde_json::from_str::<WorkspaceFile>(&raw) else {
             return;
         };
+        let mut view_states = state
+            .view_states
+            .clone()
+            .map(|raw| qraft_editor::ViewStates::from_memento(&raw));
         self.sidebar_visible = state.sidebar_visible;
         if state.sidebar_width >= 180. {
             self.sidebar_width = state.sidebar_width.clamp(180., 1200.);
@@ -3057,6 +3199,14 @@ impl TextEditorView {
         let mut active_index = state.active;
         for (saved_index, saved) in state.tabs.into_iter().enumerate() {
             let file_path = saved.path.map(PathBuf::from);
+            let resource = file_path.as_ref().map_or_else(
+                || format!("untitled:{}", saved.title.clone().unwrap_or_default()),
+                |path| path.to_string_lossy().into_owned(),
+            );
+            let memento_view_state = view_states
+                .as_mut()
+                .and_then(|states| states.load(&resource))
+                .and_then(|value| serde_json::from_value::<WorkspaceViewState>(value).ok());
             if let Some(path) = &file_path
                 && !seen_paths.insert(path.clone())
             {
@@ -3118,11 +3268,16 @@ impl TextEditorView {
                 word_wrap,
                 indent,
                 self.global_indent_guides,
+                self.global_minimap && content.len() <= model::MINIMAP_DISABLE_CHARS,
+                self.global_sticky_scroll,
+                self.edit_stack.clone(),
                 window,
                 cx,
             );
             let sub = Self::subscribe_editor(&editor, id, cx);
-            if let Some(view_state) = saved.view_state.as_ref() {
+        let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_selection = Some(editor.read(cx).primary_selection());
+            if let Some(view_state) = memento_view_state.as_ref().or(saved.view_state.as_ref()) {
                 let anchor = qraft_editor::Position::new(
                     usize::try_from(view_state.anchor_line).unwrap_or(usize::MAX),
                     usize::try_from(view_state.anchor_column).unwrap_or(usize::MAX),
@@ -3170,6 +3325,8 @@ impl TextEditorView {
                 bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+                last_undo_content,
+                last_undo_selection,
                 _sub: Some(sub),
             });
         }
@@ -3184,6 +3341,7 @@ impl TextEditorView {
     /// 原子写工作区；活跃 Tab 用编辑器实时内容，其余同样直接读取（每 Tab 独立编辑器）。
     fn persist_workspace(&mut self, cx: &gpui::App) {
         let mut tabs = Vec::with_capacity(self.tabs.len());
+        let mut view_states = qraft_editor::ViewStates::default();
         for tab in &self.tabs {
             let content: String = tab.content(cx).chars().take(WORKSPACE_MAX_CHARS).collect();
             let view_state = tab.editor.as_ref().map(|editor| {
@@ -3207,6 +3365,15 @@ impl TextEditorView {
                         .collect(),
                 }
             });
+            if let Some(view_state) = &view_state {
+                let resource = tab.path.as_ref().map_or_else(
+                    || format!("untitled:{}", tab.title),
+                    |path| path.to_string_lossy().into_owned(),
+                );
+                if let Ok(value) = serde_json::to_value(view_state) {
+                    view_states.save(&resource, value);
+                }
+            }
             tabs.push(WorkspaceTab {
                 path: tab.path.as_ref().map(|path| path.to_string_lossy().into_owned()),
                 draft: content,
@@ -3241,6 +3408,7 @@ impl TextEditorView {
                 .collect(),
             sidebar_visible: self.sidebar_visible,
             sidebar_width: self.sidebar_width,
+            view_states: Some(view_states.to_memento()),
         };
         let Ok(json) = serde_json::to_vec_pretty(&state) else {
             return;
@@ -3522,6 +3690,13 @@ impl TextEditorView {
             Picker::CreateEntry { parent, is_dir } => {
                 match tree::create_entry(&self.folder_tree, &parent, &value, is_dir) {
                     Ok(path) => {
+                        self.push_file_undo(
+                            tree::FileOp::Create {
+                                path: path.clone(),
+                                is_dir,
+                            },
+                            cx,
+                        );
                         self.folder_tree.expand(&parent);
                         self.folder_tree.prune();
                         self.folder_tree.refresh();
@@ -3547,6 +3722,13 @@ impl TextEditorView {
             Picker::RenameEntry { path, name, is_dir } => {
                 match tree::rename_entry(&self.folder_tree, &path, &value) {
                     Ok(new_path) => {
+                        self.push_file_undo(
+                            tree::FileOp::Rename {
+                                old: path.clone(),
+                                new: new_path.clone(),
+                            },
+                            cx,
+                        );
                         self.retarget_tab_paths(&path, &new_path);
                         self.folder_tree.prune();
                         self.folder_tree.refresh();
@@ -3611,13 +3793,65 @@ impl TextEditorView {
         }
     }
 
+    /// 把文件操作登记到统一撤销栈（重命名/新建/删除）。
+    fn push_file_undo(&mut self, op: tree::FileOp, cx: &mut Context<ToolView>) {
+        let weak_undo = cx.weak_entity();
+        let op_undo = op.clone();
+        let undo: Rc<dyn Fn(&mut gpui::App) -> bool> = Rc::new(move |app| {
+            weak_undo
+                .update(app, |tool, cx| {
+                    tool.text_editor_mut()
+                        .is_some_and(|view| view.apply_file_op(&op_undo, true, cx))
+                })
+                .unwrap_or(false)
+        });
+        let weak_redo = cx.weak_entity();
+        let op_redo = op;
+        let redo: Rc<dyn Fn(&mut gpui::App) -> bool> = Rc::new(move |app| {
+            weak_redo
+                .update(app, |tool, cx| {
+                    tool.text_editor_mut()
+                        .is_some_and(|view| view.apply_file_op(&op_redo, false, cx))
+                })
+                .unwrap_or(false)
+        });
+        self.edit_stack.push_host(undo, redo);
+    }
+
+    /// 执行/撤销一个文件操作并刷新树与打开 Tab 的路径。
+    fn apply_file_op(
+        &mut self,
+        op: &tree::FileOp,
+        undo: bool,
+        cx: &mut Context<ToolView>,
+    ) -> bool {
+        if let Err(error) = if undo { op.undo() } else { op.redo() } {
+            self.error = Some(error);
+            cx.notify();
+            return false;
+        }
+        if let tree::FileOp::Rename { old, new } = op {
+            let (from, to) = if undo { (new, old) } else { (old, new) };
+            self.retarget_tab_paths(from, to);
+        }
+        self.folder_tree.prune();
+        self.folder_tree.refresh();
+        self.workspace_dirty = true;
+        cx.notify();
+        true
+    }
+
     /// 确认删除文件/目录。
     fn confirm_delete_entry(&mut self, cx: &mut Context<ToolView>) {
         let Some(Picker::DeleteEntry { path, name, is_dir }) = self.picker.take() else {
             return;
         };
+        let delete_snapshot = tree::delete_snapshot(&path, is_dir);
         match tree::delete_entry(&self.folder_tree, &path, is_dir) {
             Ok(()) => {
+                if let Some(op) = delete_snapshot {
+                    self.push_file_undo(op, cx);
+                }
                 if is_dir {
                     let ids: Vec<u64> = self
                         .tabs
@@ -4588,6 +4822,23 @@ fn bracket_depth_color(depth: usize) -> gpui::Hsla {
         0xD1_4D_4D,
     ];
     gpui::Hsla::from(rgb(COLORS[depth % COLORS.len()]))
+}
+
+/// 括号配对区间 → 编辑器文本装饰（按嵌套深度着色）。
+fn bracket_decorations(spans: Vec<model::BracketSpan>) -> Vec<TextDecoration> {
+    spans
+        .into_iter()
+        .flat_map(|span| {
+            let style = HighlightStyle {
+                color: Some(bracket_depth_color(span.depth)),
+                ..HighlightStyle::default()
+            };
+            [
+                TextDecoration::new(span.start..span.start + 1, style),
+                TextDecoration::new(span.end..span.end + 1, style),
+            ]
+        })
+        .collect()
 }
 
 /// 编辑器需要调用编辑器组件的 `Editor`（供 render 使用）。

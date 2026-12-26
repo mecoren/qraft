@@ -43,6 +43,8 @@
 
 mod command;
 mod cursor_blink;
+mod cursor_glide;
+mod edit_stack;
 mod find;
 mod find_view;
 mod input;
@@ -58,10 +60,11 @@ mod zoom;
 
 use std::cell::{Ref, RefCell};
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash as _, Hasher as _};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::component::input::{FoldRange, Lsp, Rope, TabSize};
 use gpui::{
@@ -81,6 +84,7 @@ use qraft_editor::{
 
 pub use command::{EditorCommand, command_for_keystroke};
 pub use cursor_blink::CursorBlinkStyle;
+pub use edit_stack::SharedEditStack;
 pub use find::{FindLabels, FindSnapshot};
 pub use model::EditorModel;
 pub use tabs::EditorTab;
@@ -167,8 +171,24 @@ struct WrapCache {
     rows: Vec<WrapRow>,
     /// 折行计算只依赖的行宽/缩进/开关；变化时清空逐行缓存。
     metrics: (usize, usize, bool, WrappingIndent),
-    /// 每个模型行的折行结果缓存（行文本 + 段范围），未变行不重算。
-    lines: Vec<(String, Vec<Range<usize>>)>,
+    /// 每个模型行的折行结果缓存（行文本 + 共享段范围），未变行不重算。
+    lines: Vec<(String, Rc<Vec<Range<usize>>>)>,
+}
+
+/// 若自 `old_version` 以来的编辑都只落在同一模型行且未改变行数，返回该行号。
+fn single_changed_line(text: &TextModel, old_version: u32) -> Option<usize> {
+    let edits = text.edits_since(old_version)?;
+    let mut line = None;
+    for (start, end, new_end) in edits {
+        if start.line != end.line || start.line != new_end.line {
+            return None;
+        }
+        if line.is_some_and(|previous| previous != start.line) {
+            return None;
+        }
+        line = Some(start.line);
+    }
+    line
 }
 
 /// 选区相同文本的其余命中高亮缓存（键：版本 + 主选区起止位置）。
@@ -364,6 +384,67 @@ pub struct SemanticToken {
     pub kind: qraft_editor::TokenKind,
 }
 
+/// minimap 采样缓存：(版本, 采样行数, 视图行数, 折叠签名, 采样数据)。
+pub(crate) type MinimapCacheEntry = (
+    u32,
+    usize,
+    usize,
+    u64,
+    Vec<overlays::MinimapRow>,
+    Option<Arc<gpui::RenderImage>>,
+);
+
+type LinkOpener = Rc<dyn Fn(&str)>;
+
+/// 一行内 `before` 富装饰的布局偏移：整行前缀 + 非整行内联内容盒。
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RowShiftLayout {
+    /// 整行 `before` 的宽度（仅折行首段生效）。
+    pub(crate) whole_line: f32,
+    /// `(模型列, 像素宽度)`，按列升序；列 c 的内容盒插在字符 c 之前。
+    pub(crate) atoms: Vec<(usize, f32)>,
+}
+
+impl RowShiftLayout {
+    /// 列 `column` 边界（光标/选区端点）相对原始布局的偏移。
+    pub(crate) fn shift_before(&self, column: usize) -> f32 {
+        self.whole_line
+            + self
+                .atoms
+                .iter()
+                .filter(|(atom_column, _)| *atom_column < column)
+                .map(|(_, width)| *width)
+                .sum::<f32>()
+    }
+
+    /// 列 `column` 处内联内容盒的总宽度（同列多个盒子累加）。
+    pub(crate) fn width_at(&self, column: usize) -> f32 {
+        self.atoms
+            .iter()
+            .filter(|(atom_column, _)| *atom_column == column)
+            .map(|(_, width)| *width)
+            .sum()
+    }
+
+    /// 整行总偏移（整行前缀 + 所有内联盒子）。
+    pub(crate) fn total(&self) -> f32 {
+        self.whole_line + self.atoms.iter().map(|(_, width)| *width).sum::<f32>()
+    }
+}
+
+pub(crate) type LineRankMap = Rc<HashMap<usize, u8>>;
+type SeverityCache = Option<(u32, u64, LineRankMap, LineRankMap)>;
+pub(crate) type DiagnosticSpan = (ModelPosition, ModelPosition, DiagnosticSeverity);
+pub(crate) type DiagnosticLineMap = Rc<HashMap<usize, Vec<DiagnosticSpan>>>;
+type DiagnosticLineCache = Option<(u32, u64, DiagnosticLineMap)>;
+type MinimapMarksCache = Option<(u32, u64, usize, usize, u64, Rc<Vec<(usize, u8)>>)>;
+
+#[derive(Default)]
+pub(crate) struct LinkCache {
+    pub(crate) version: u32,
+    pub(crate) lines: HashMap<usize, Rc<Vec<qraft_editor::Link>>>,
+}
+
 /// 可复用编辑器状态。
 pub struct CodeEditorState {
     /// 共享文档模型。
@@ -383,6 +464,8 @@ pub struct CodeEditorState {
     pub(crate) wrapping_indent: WrappingIndent,
     pub(crate) indent_guides: bool,
     pub(crate) read_only: bool,
+    /// `CodeEditor::readonly(true)` 在本次渲染期的覆盖；不改写宿主设置。
+    pub(crate) builder_readonly: bool,
     pub(crate) disabled: bool,
     pub(crate) lsp: Lsp,
     pub(crate) folding: FoldingModel,
@@ -396,6 +479,9 @@ pub struct CodeEditorState {
     next_decoration_id: usize,
     /// IME 组合区间，UTF-16 偏移（完整文档）。
     pub(crate) ime_marked: Option<Range<usize>>,
+    ime_session_counter: u64,
+    ime_active_session: Option<u64>,
+    ime_change_session: Option<u64>,
     /// 鼠标拖拽选区时的锚点（主光标）。
     pub(crate) drag_anchor: Option<ModelPosition>,
     /// 双击/三击后拖拽扩选记录：(起始词/行范围, 当时生成的选区)。
@@ -427,6 +513,18 @@ pub struct CodeEditorState {
     pub(crate) ghost_text: Option<GhostText>,
     /// 宿主注入的诊断标记。
     pub(crate) diagnostics: Vec<Diagnostic>,
+    /// 诊断/标记行级别缓存代次（setter 变更时递增）。
+    severity_epoch: u64,
+    /// `(version, epoch, 诊断行级别, marker 行级别)` 缓存；避免每帧重扫全部诊断/标记。
+    severity_cache: RefCell<SeverityCache>,
+    /// minimap 概览标记桶缓存（版本/代次/桶数/视图行数/折叠代次 → `(桶, rank)`）。
+    minimap_marks_cache: RefCell<MinimapMarksCache>,
+    /// 诊断按行分桶缓存（版本/代次 → 行 → 位置与严重级别），避免每帧遍历全部诊断。
+    diagnostic_line_cache: RefCell<DiagnosticLineCache>,
+    /// 宿主注入的问题标记装饰（1 基行列，随编辑跟踪）。
+    pub(crate) marker_decorations: Vec<qraft_editor::MarkerDecoration>,
+    /// 工作区共享的跨标签文本撤销栈；`None` 时使用模型本地撤销。
+    pub(crate) shared_edit_stack: Option<SharedEditStack>,
     /// 宿主注入的语义高亮 token。
     pub(crate) semantic_tokens: Vec<SemanticToken>,
     pub(crate) semantic_highlighting: bool,
@@ -451,12 +549,23 @@ pub struct CodeEditorState {
     pub(crate) whitespace_mode: WhitespaceMode,
     pub(crate) cursor_style: CursorStyle,
     pub(crate) cursor_blinking: CursorBlinkStyle,
+    /// 光标移动平滑插值（80ms，`editor.cursorSmoothCaretAnimation`）。
+    pub(crate) cursor_smooth_caret_animation: bool,
+    pub(crate) cursor_glide: RefCell<cursor_glide::CursorGlide>,
     /// 是否绘制行内颜色字面量的色块装饰器。
     pub(crate) color_decorators: bool,
     /// 富装饰类型定义（扩展 `createTextEditorDecorationType`）。
     pub(crate) rich_decoration_types: BTreeMap<String, RichDecorationType>,
     /// 富装饰实例（按类型 key 覆盖）。
     pub(crate) rich_decorations: Vec<RichDecoration>,
+    /// 一行内 `before` 富装饰的布局偏移（按 `(模型行, 是否折行首段)` 缓存，供渲染与鼠标命中复用）。
+    pub(crate) before_shifts: RefCell<HashMap<(usize, bool), RowShiftLayout>>,
+    /// 宿主注入的链接打开回调（仅接收已通过协议白名单的 http/https URL）。
+    link_opener: Option<LinkOpener>,
+    /// Ctrl/Cmd 修饰键状态，用于绘制链接下划线。
+    pub(crate) link_modifier_down: bool,
+    /// 按文档版本缓存的可见行 URL 扫描结果。
+    pub(crate) link_cache: RefCell<LinkCache>,
     next_decoration_order: usize,
     cursor_blink_started: std::time::Instant,
     cursor_blink_hidden: bool,
@@ -464,7 +573,9 @@ pub struct CodeEditorState {
     /// 按文档版本缓存的区块标题（`#region` / `MARK:`）。
     pub(crate) section_headers_cache: RefCell<Option<(u32, Rc<Vec<qraft_editor::SectionHeader>>)>>,
     /// 按文档版本缓存的 minimap 采样行。
-    pub(crate) minimap_cache: RefCell<Option<(u32, usize, Vec<overlays::MinimapRow>)>>,
+    pub(crate) minimap_cache: RefCell<Option<MinimapCacheEntry>>,
+    /// 最近一次编辑时间：编辑后短窗口内延后 minimap 重建，避免逐键全量重绘画布。
+    minimap_refresh_at: Option<std::time::Instant>,
     /// 缩进参考线层级缓存（版本 / tab / 缩进步长）。
     indent_guides_cache: RefCell<Option<IndentGuidesCache>>,
     /// 括号匹配缓存：(版本, 行, 列, 语言签名) → 匹配结果。
@@ -540,6 +651,7 @@ impl CodeEditorState {
             wrapping_indent: WrappingIndent::Same,
             indent_guides: true,
             read_only: false,
+            builder_readonly: false,
             disabled: false,
             lsp: Lsp::default(),
             folding,
@@ -551,6 +663,9 @@ impl CodeEditorState {
             match_highlights: Vec::new(),
             next_decoration_id: 0,
             ime_marked: None,
+            ime_session_counter: 0,
+            ime_active_session: None,
+            ime_change_session: None,
             drag_anchor: None,
             word_select_start: None,
             line_select_start: None,
@@ -569,6 +684,12 @@ impl CodeEditorState {
             hover_task: None,
             ghost_text: None,
             diagnostics: Vec::new(),
+            severity_epoch: 0,
+            severity_cache: RefCell::new(None),
+            minimap_marks_cache: RefCell::new(None),
+            diagnostic_line_cache: RefCell::new(None),
+            marker_decorations: Vec::new(),
+            shared_edit_stack: None,
             semantic_tokens: Vec::new(),
             semantic_highlighting: true,
             unicode_highlights: Vec::new(),
@@ -584,15 +705,22 @@ impl CodeEditorState {
             whitespace_mode: WhitespaceMode::None,
             cursor_style: CursorStyle::Line,
             cursor_blinking: CursorBlinkStyle::Blink,
+            cursor_smooth_caret_animation: true,
+            cursor_glide: RefCell::new(cursor_glide::CursorGlide::default()),
             color_decorators: true,
             rich_decoration_types: BTreeMap::new(),
             rich_decorations: Vec::new(),
+            before_shifts: RefCell::new(HashMap::new()),
+            link_opener: None,
+            link_modifier_down: false,
+            link_cache: RefCell::new(LinkCache::default()),
             next_decoration_order: 0,
             cursor_blink_started: std::time::Instant::now(),
             cursor_blink_hidden: false,
             cursor_blink_task: None,
             section_headers_cache: RefCell::new(None),
             minimap_cache: RefCell::new(None),
+            minimap_refresh_at: None,
             indent_guides_cache: RefCell::new(None),
             bracket_match_cache: RefCell::new(None),
             sticky_fallback_cache: RefCell::new(None),
@@ -669,6 +797,12 @@ impl CodeEditorState {
     /// 是否显示滚动条。
     pub const fn scrollbars(mut self, show: bool) -> Self {
         self.show_scrollbars = show;
+        self
+    }
+
+    /// 绑定工作区共享的跨标签撤销栈。
+    pub fn shared_edit_stack(mut self, stack: SharedEditStack) -> Self {
+        self.shared_edit_stack = Some(stack);
         self
     }
 
@@ -823,6 +957,12 @@ impl CodeEditorState {
         self.model.version()
     }
 
+    /// 当前文档字节长度（不复制文本）。
+    #[must_use]
+    pub fn document_byte_len(&self) -> usize {
+        self.model.borrow().text.document().byte_len()
+    }
+
     #[must_use]
     pub fn is_dirty(&self) -> bool {
         self.model.is_dirty()
@@ -854,6 +994,9 @@ impl CodeEditorState {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_read_only() || self.disabled {
+            return;
+        }
         let value = value.into();
         {
             let mut inner = self.model.borrow_mut();
@@ -877,7 +1020,7 @@ impl CodeEditorState {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.read_only || self.disabled {
+        if self.is_read_only() || self.disabled {
             return;
         }
         let text = text.into();
@@ -896,7 +1039,7 @@ impl CodeEditorState {
 
     /// 粘贴文本：列块粘贴、多光标分发、自动缩进与普通粘贴。
     pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        if self.read_only || self.disabled {
+        if self.is_read_only() || self.disabled {
             return false;
         }
         let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -937,7 +1080,7 @@ impl CodeEditorState {
 
     /// 在当前选区插入文本（可撤销）。
     pub fn insert_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        if self.read_only || self.disabled {
+        if self.is_read_only() || self.disabled {
             return;
         }
         if self.single_line && text.contains(['\n', '\r']) {
@@ -949,14 +1092,14 @@ impl CodeEditorState {
     }
 
     pub fn backspace(&mut self, cx: &mut Context<Self>) {
-        if self.read_only || self.disabled {
+        if self.is_read_only() || self.disabled {
             return;
         }
         self.edit_text(cx, TextModel::backspace);
     }
 
     pub fn delete_forward(&mut self, cx: &mut Context<Self>) {
-        if self.read_only || self.disabled {
+        if self.is_read_only() || self.disabled {
             return;
         }
         self.edit_text(cx, TextModel::delete_forward);
@@ -974,7 +1117,13 @@ impl CodeEditorState {
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
-        if self.read_only || self.disabled {
+        if self.is_read_only() || self.disabled {
+            return;
+        }
+        if let Some(stack) = self.shared_edit_stack.clone()
+            && !stack.is_applying()
+            && stack.undo(self, cx)
+        {
             return;
         }
         let (before, changed) = {
@@ -990,7 +1139,13 @@ impl CodeEditorState {
     }
 
     pub fn redo(&mut self, cx: &mut Context<Self>) {
-        if self.read_only || self.disabled {
+        if self.is_read_only() || self.disabled {
+            return;
+        }
+        if let Some(stack) = self.shared_edit_stack.clone()
+            && !stack.is_applying()
+            && stack.redo(self, cx)
+        {
             return;
         }
         let (after, changed) = {
@@ -1003,6 +1158,29 @@ impl CodeEditorState {
             self.selections = after;
             self.after_model_changed(cx, true);
         }
+    }
+
+    /// 共享撤销栈回写文本：替换内容、重置选区并同步全部视图（不记录本地撤销）。
+    pub(crate) fn apply_shared_undo_text(
+        &mut self,
+        text: &str,
+        selection: Option<Selection>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_read_only() || self.disabled {
+            return;
+        }
+        {
+            let mut inner = self.model.borrow_mut();
+            if inner.text.text() == text {
+                return;
+            }
+            inner.text.replace_text_preserving_history(text);
+        }
+        self.selections =
+            vec![selection.unwrap_or_else(|| Selection::caret(ModelPosition::default()))];
+        self.clamp_selections();
+        self.after_model_changed(cx, true);
     }
 
     fn edit_text(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut TextModel)) {
@@ -1249,6 +1427,25 @@ impl CodeEditorState {
         }
     }
 
+    /// 按编辑日志移动问题标记装饰范围（`NeverGrowsWhenTypingAtEdges`）。
+    fn track_marker_decorations(
+        &mut self,
+        edits: Option<&[(ModelPosition, ModelPosition, ModelPosition)]>,
+    ) {
+        let Some(edits) = edits else {
+            return;
+        };
+        for &(start, end, new_end) in edits {
+            for decoration in &mut self.marker_decorations {
+                decoration.start =
+                    qraft_editor::folding::tracked(decoration.start, start, end, new_end, false);
+                decoration.end =
+                    qraft_editor::folding::tracked(decoration.end, start, end, new_end, true)
+                        .max(decoration.start);
+            }
+        }
+    }
+
     /// 添加行后视图空白区（`after_line` 为 `None` 时位于第一行之上）。
     pub fn add_view_zone(
         &mut self,
@@ -1333,6 +1530,9 @@ impl CodeEditorState {
         for range in &mut self.unicode_highlights {
             *range = track(range);
         }
+        if let Some(scope) = &mut self.find.scope {
+            *scope = track(scope);
+        }
     }
 
     fn after_model_changed(&mut self, cx: &mut Context<Self>, emit_change: bool) {
@@ -1353,6 +1553,7 @@ impl CodeEditorState {
             drop(inner);
             self.track_injected_texts(position_edits.as_deref());
             self.track_view_zones(position_edits.as_deref());
+            self.track_marker_decorations(position_edits.as_deref());
             self.track_decorations_with_edits(byte_edits.as_deref(), byte_len);
         }
         self.refresh_folding();
@@ -1387,6 +1588,7 @@ impl CodeEditorState {
         }
         self.seen_version = self.model.version();
         self.maybe_schedule_tokenize(cx);
+        self.minimap_refresh_at = Some(std::time::Instant::now());
         cx.notify();
     }
 
@@ -1629,6 +1831,12 @@ impl CodeEditorState {
         cx.notify();
     }
 
+    /// 是否开启光标移动的 80ms 平滑插值（`editor.cursorSmoothCaretAnimation`）。
+    pub fn set_cursor_smooth_caret_animation(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.cursor_smooth_caret_animation = enabled;
+        cx.notify();
+    }
+
     /// 是否把控制字符渲染为可见符号（`editor.renderControlCharacters`）。
     pub fn set_render_control_characters(&mut self, show: bool, cx: &mut Context<Self>) {
         self.render_control_characters = show;
@@ -1769,7 +1977,7 @@ impl CodeEditorState {
         if !cursor_blink::should_animate_cursor(
             self.cursor_blinking,
             self.cursor_blink_focused,
-            self.read_only,
+            self.is_read_only(),
             self.disabled,
         ) {
             self.cursor_blink_task = None;
@@ -1789,7 +1997,7 @@ impl CodeEditorState {
                                 || !cursor_blink::should_animate_cursor(
                                     state.cursor_blinking,
                                     state.cursor_blink_focused,
-                                    state.read_only,
+                                    state.is_read_only(),
                                     state.disabled,
                                 )
                             {
@@ -1817,7 +2025,7 @@ impl CodeEditorState {
                                 || !cursor_blink::should_animate_cursor(
                                     state.cursor_blinking,
                                     state.cursor_blink_focused,
-                                    state.read_only,
+                                    state.is_read_only(),
                                     state.disabled,
                                 )
                             {
@@ -1838,7 +2046,7 @@ impl CodeEditorState {
 
     /// 当前帧的光标外观：闪烁隐藏或平滑/相位/展开动画。
     pub(crate) fn cursor_look(&self, focused: bool) -> cursor_blink::CursorLook {
-        if !focused || self.read_only || self.disabled {
+        if !focused || self.is_read_only() || self.disabled {
             return cursor_blink::SOLID;
         }
         match self.cursor_blinking {
@@ -2196,17 +2404,27 @@ impl CodeEditorState {
         }));
     }
 
-    /// 缓存文档最大显示列数，用于水平滚动条。
+    /// 缓存文档最大显示列数，用于水平滚动条；单步编辑只增量放宽缓存，避免每次击键全量扫描。
     pub(crate) fn max_line_columns(&self) -> usize {
         let (version, tab_size) = {
             let inner = self.model.borrow();
             (inner.text.version(), inner.tab_size)
         };
-        if let Some((cached_version, cached_tab, columns)) = *self.max_line_columns_cache.borrow()
-            && cached_version == version
-            && cached_tab == tab_size
-        {
-            return columns;
+        let cached = *self.max_line_columns_cache.borrow();
+        if let Some((cached_version, cached_tab, columns)) = cached {
+            if cached_version == version && cached_tab == tab_size {
+                return columns;
+            }
+            if cached_tab == tab_size && version == cached_version.wrapping_add(1) {
+                let inner = self.model.borrow();
+                let changed_line = inner.text.last_edit_line();
+                let line = inner.text.document().line(changed_line);
+                let width = qraft_editor::line_visible_column(line, line.chars().count(), tab_size);
+                let columns = columns.max(width);
+                drop(inner);
+                *self.max_line_columns_cache.borrow_mut() = Some((version, tab_size, columns));
+                return columns;
+            }
         }
         let columns = {
             let inner = self.model.borrow();
@@ -2268,50 +2486,94 @@ impl CodeEditorState {
                     cache.metrics = metrics;
                     cache.lines.clear();
                 }
-                cache
-                    .lines
-                    .resize_with(document.line_count(), || (String::new(), Vec::new()));
-                let mut rows = Vec::new();
-                if self.soft_wrap {
-                    for view_line in 0..self.folding.view_line_count() {
-                        let model_line = self.folding.model_line(view_line);
-                        let text = document.line(model_line);
-                        let cont = self.wrapping_indent.continuation_columns(tab_size, text);
-                        let segments = {
-                            let entry = &mut cache.lines[model_line];
-                            if entry.0 != text || entry.1.is_empty() {
-                                entry.0.clear();
-                                entry.0.push_str(text);
-                                entry.1 = qraft_editor::wrap_line_with_indent(
-                                    text, width_cols, tab_size, cont,
-                                );
+                let old_key = cache.key;
+                let same_shape = old_key.1 == tab_size
+                    && old_key.2 == width_cols
+                    && old_key.3 == self.soft_wrap
+                    && old_key.4 == fold_sig
+                    && old_key.5 == self.wrapping_indent as u8;
+                let incremental_line =
+                    if self.soft_wrap && same_shape && cache.lines.len() == document.line_count() {
+                        single_changed_line(&inner.text, old_key.0)
+                    } else {
+                        None
+                    };
+                if let Some(line) = incremental_line {
+                    let text = document.line(line);
+                    let cont = self.wrapping_indent.continuation_columns(tab_size, text);
+                    let entry = &mut cache.lines[line];
+                    if entry.0 != text || entry.1.is_empty() {
+                        entry.0.clear();
+                        entry.0.push_str(text);
+                        entry.1 = Rc::new(qraft_editor::wrap_line_with_indent(
+                            text, width_cols, tab_size, cont,
+                        ));
+                    }
+                    let segments = entry.1.clone();
+                    let new_rows: Vec<WrapRow> = segments
+                        .iter()
+                        .cloned()
+                        .enumerate()
+                        .map(|(index, range)| WrapRow {
+                            model_line: line,
+                            start_col: range.start,
+                            end_col: range.end,
+                            first: index == 0,
+                            indent_cols: if index == 0 { 0 } else { cont },
+                        })
+                        .collect();
+                    let start_row = cache.rows.partition_point(|row| row.model_line < line);
+                    let end_row = cache.rows.partition_point(|row| row.model_line <= line);
+                    if start_row < end_row {
+                        cache.rows.splice(start_row..end_row, new_rows);
+                    }
+                    cache.key = key;
+                } else {
+                    cache.lines.resize_with(document.line_count(), || {
+                        (String::new(), Rc::new(Vec::new()))
+                    });
+                    let mut rows = Vec::new();
+                    if self.soft_wrap {
+                        for view_line in 0..self.folding.view_line_count() {
+                            let model_line = self.folding.model_line(view_line);
+                            let text = document.line(model_line);
+                            let cont = self.wrapping_indent.continuation_columns(tab_size, text);
+                            let segments = {
+                                let entry = &mut cache.lines[model_line];
+                                if entry.0 != text || entry.1.is_empty() {
+                                    entry.0.clear();
+                                    entry.0.push_str(text);
+                                    entry.1 = Rc::new(qraft_editor::wrap_line_with_indent(
+                                        text, width_cols, tab_size, cont,
+                                    ));
+                                }
+                                entry.1.clone()
+                            };
+                            for (index, range) in segments.iter().cloned().enumerate() {
+                                rows.push(WrapRow {
+                                    model_line,
+                                    start_col: range.start,
+                                    end_col: range.end,
+                                    first: index == 0,
+                                    indent_cols: if index == 0 { 0 } else { cont },
+                                });
                             }
-                            entry.1.clone()
-                        };
-                        for (index, range) in segments.into_iter().enumerate() {
+                        }
+                    } else {
+                        for view_line in 0..self.folding.view_line_count() {
+                            let model_line = self.folding.model_line(view_line);
                             rows.push(WrapRow {
                                 model_line,
-                                start_col: range.start,
-                                end_col: range.end,
-                                first: index == 0,
-                                indent_cols: if index == 0 { 0 } else { cont },
+                                start_col: 0,
+                                end_col: document.line_len(model_line),
+                                first: true,
+                                indent_cols: 0,
                             });
                         }
                     }
-                } else {
-                    for view_line in 0..self.folding.view_line_count() {
-                        let model_line = self.folding.model_line(view_line);
-                        rows.push(WrapRow {
-                            model_line,
-                            start_col: 0,
-                            end_col: document.line_len(model_line),
-                            first: true,
-                            indent_cols: 0,
-                        });
-                    }
+                    cache.rows = rows;
+                    cache.key = key;
                 }
-                cache.rows = rows;
-                cache.key = key;
             }
         }
         Ref::map(self.wrap_cache.borrow(), |cache| &cache.rows)
@@ -2371,9 +2633,10 @@ impl CodeEditorState {
         cx.notify();
     }
 
-    pub(crate) fn scroll_to_line(&mut self, line: usize) {
-        let top =
-            self.frame.line_height * line as f32 + px(self.view_zones.offset_before_line(line));
+    pub(crate) fn scroll_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
+        let view_line = self.view_line_for_position(ModelPosition::new(line, 0));
+        let top = self.frame.line_height * view_line as f32
+            + px(self.view_zones.offset_before_line(line));
         let height = self.frame.viewport.height;
         if top < self.scroll_top {
             self.scroll_top = top;
@@ -2381,6 +2644,7 @@ impl CodeEditorState {
             self.scroll_top = top + self.frame.line_height - height;
         }
         self.clamp_scroll();
+        cx.notify();
     }
 
     // ============================================================
@@ -2779,6 +3043,7 @@ impl CodeEditorState {
 
     /// 设置诊断标记（字节范围）。
     pub fn set_diagnostics(&mut self, diagnostics: Vec<Diagnostic>, cx: &mut Context<Self>) {
+        self.severity_epoch = self.severity_epoch.wrapping_add(1);
         self.diagnostics = diagnostics;
         cx.notify();
     }
@@ -2787,6 +3052,206 @@ impl CodeEditorState {
     #[must_use]
     pub fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
+    }
+
+    /// 设置问题标记（1 基行列）；装饰范围随编辑日志跟踪。
+    pub fn set_markers(&mut self, markers: &[Arc<qraft_editor::Marker>], cx: &mut Context<Self>) {
+        self.severity_epoch = self.severity_epoch.wrapping_add(1);
+        let changed = {
+            let inner = self.model.borrow();
+            let lines = inner.text.document().lines();
+            qraft_editor::update_markers(
+                &mut self.marker_decorations,
+                markers,
+                lines,
+                &|position| word_range_at(lines, position),
+            )
+        };
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// 取走最近一次编辑所属的 IME 组合会话 id（非 IME 编辑为 `None`）。
+    pub fn take_ime_session(&mut self) -> Option<u64> {
+        self.ime_change_session.take()
+    }
+
+    /// 设置链接打开回调（仅接收通过 http/https 白名单校验的 URL）。
+    pub fn set_link_opener(&mut self, opener: impl Fn(&str) + 'static) {
+        self.link_opener = Some(Rc::new(opener));
+    }
+
+    pub(crate) fn open_link(&self, url: &str) {
+        if let Some(opener) = &self.link_opener {
+            opener(url);
+        }
+    }
+
+    /// 当前行 `before` 富装饰的总布局宽度（整行前缀 + 内联内容盒）。
+    pub(crate) fn before_shift(&self, line: usize, first: bool) -> f32 {
+        self.row_shift_layout(line, first).total()
+    }
+
+    pub(crate) fn row_shift_layout(&self, line: usize, first: bool) -> RowShiftLayout {
+        self.before_shifts
+            .borrow()
+            .get(&(line, first))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// 按（文档版本、诊断/标记代次）缓存的行级别映射；供 gutter 与行背景渲染复用。
+    pub(crate) fn line_severity_maps(&self) -> (LineRankMap, LineRankMap) {
+        let version = self.version();
+        if let Some((cached_version, cached_epoch, diagnostics, markers)) =
+            &*self.severity_cache.borrow()
+            && *cached_version == version
+            && *cached_epoch == self.severity_epoch
+        {
+            return (diagnostics.clone(), markers.clone());
+        }
+        let diagnostics = {
+            let inner = self.model.borrow();
+            Rc::new(crate::render::diagnostic_line_severities(
+                &self.diagnostics,
+                inner.text.document(),
+            ))
+        };
+        let markers = Rc::new(crate::render::marker_line_severities(
+            &self.marker_decorations,
+        ));
+        *self.severity_cache.borrow_mut() = Some((
+            version,
+            self.severity_epoch,
+            diagnostics.clone(),
+            markers.clone(),
+        ));
+        (diagnostics, markers)
+    }
+
+    /// minimap 重建是否在编辑后的短去抖窗口内，可先沿用旧画布。
+    pub(crate) fn minimap_refresh_deferred(&self) -> bool {
+        self.minimap_refresh_at
+            .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(120))
+    }
+
+    /// 诊断按行分桶（版本 / 诊断代次缓存）；供渲染层只处理可视行。
+    pub(crate) fn diagnostic_spans_by_line(&self) -> DiagnosticLineMap {
+        let version = self.version();
+        if let Some((cached_version, cached_epoch, map)) = &*self.diagnostic_line_cache.borrow()
+            && *cached_version == version
+            && *cached_epoch == self.severity_epoch
+        {
+            return map.clone();
+        }
+        let map = {
+            let inner = self.model.borrow();
+            let document = inner.text.document();
+            let eol = inner.text.eol();
+            let mut map: HashMap<usize, Vec<(ModelPosition, ModelPosition, DiagnosticSeverity)>> =
+                HashMap::new();
+            let line_count = document.line_count().max(1);
+            for diagnostic in &self.diagnostics {
+                let range = &diagnostic.range;
+                if range.start > range.end {
+                    continue;
+                }
+                let start = document.byte_offset_to_position_with_eol(range.start, eol);
+                let end = document.byte_offset_to_position_with_eol(range.end, eol);
+                let last = end
+                    .line
+                    .min(line_count.saturating_sub(1))
+                    .min(start.line.saturating_add(500));
+                for line in start.line..=last {
+                    map.entry(line)
+                        .or_default()
+                        .push((start, end, diagnostic.severity));
+                }
+            }
+            map
+        };
+        let map = Rc::new(map);
+        *self.diagnostic_line_cache.borrow_mut() =
+            Some((version, self.severity_epoch, map.clone()));
+        map
+    }
+
+    /// minimap 概览标记：把诊断/marker 行级别合并后按 minimap 行桶聚合，
+    /// 每桶只保留最严重 rank，避免每帧为每个诊断/marker 各画一个 quad。
+    pub(crate) fn minimap_marks(&self, rows: usize) -> Rc<Vec<(usize, u8)>> {
+        let rows = rows.max(1);
+        let version = self.version();
+        let total = self.view_line_count().max(1);
+        let fold_generation = self.folding_generation;
+        if let Some((cached_version, cached_epoch, cached_rows, cached_total, cached_fold, marks)) =
+            &*self.minimap_marks_cache.borrow()
+            && *cached_version == version
+            && *cached_epoch == self.severity_epoch
+            && *cached_rows == rows
+            && *cached_total == total
+            && *cached_fold == fold_generation
+        {
+            return marks.clone();
+        }
+        let (diagnostics, markers) = self.line_severity_maps();
+        let mut buckets = vec![u8::MAX; rows];
+        for (line, rank) in diagnostics.iter().chain(markers.iter()) {
+            let view_line = if self.soft_wrap {
+                self.view_line_for_position(ModelPosition::new(*line, 0))
+            } else {
+                self.folding.view_line(*line)
+            };
+            let bucket = (view_line.saturating_mul(rows) / total).min(rows - 1);
+            buckets[bucket] = buckets[bucket].min(*rank);
+        }
+        let marks: Rc<Vec<(usize, u8)>> = Rc::new(
+            buckets
+                .into_iter()
+                .enumerate()
+                .filter(|(_, rank)| *rank != u8::MAX)
+                .collect(),
+        );
+        *self.minimap_marks_cache.borrow_mut() = Some((
+            version,
+            self.severity_epoch,
+            rows,
+            total,
+            fold_generation,
+            marks.clone(),
+        ));
+        marks
+    }
+
+    /// 按文档版本缓存单行链接扫描结果；只扫描被请求的可见行。
+    pub(crate) fn links_for_line(&self, line: usize) -> Rc<Vec<qraft_editor::Link>> {
+        let version = self.version();
+        let mut cache = self.link_cache.borrow_mut();
+        if cache.version != version {
+            cache.version = version;
+            cache.lines.clear();
+        }
+        if let Some(links) = cache.lines.get(&line) {
+            return links.clone();
+        }
+        let text = self.model.line(line);
+        let links = Rc::new(qraft_editor::compute_links_in_line(&text, line + 1));
+        cache.lines.insert(line, links.clone());
+        links
+    }
+
+    /// 位置 `column` 处的可打开链接。
+    pub(crate) fn link_at(&self, line: usize, column: usize) -> Option<qraft_editor::Link> {
+        self.links_for_line(line)
+            .iter()
+            .find(|link| link.is_openable() && link.char_range().contains(&column))
+            .cloned()
+    }
+
+    /// 当前问题标记装饰。
+    #[must_use]
+    pub fn marker_decorations(&self) -> &[qraft_editor::MarkerDecoration] {
+        &self.marker_decorations
     }
 
     /// 设置语义高亮 token（字节范围）。
@@ -2922,7 +3387,7 @@ impl CodeEditorState {
 
     /// 接受幽灵文本：仅在主光标为空选区且仍位于建议位置时插入。
     pub fn accept_ghost_text(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.read_only || self.disabled {
+        if self.is_read_only() || self.disabled {
             return false;
         }
         let Some(ghost) = self.ghost_text.clone() else {
@@ -2949,7 +3414,7 @@ impl CodeEditorState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.read_only || self.disabled || self.single_line {
+        if self.is_read_only() || self.disabled || self.single_line {
             return;
         }
         let Some(provider) = self.lsp.completion_provider.clone() else {
@@ -3152,8 +3617,12 @@ impl CodeEditorState {
         ranges
     }
 
+    pub(crate) fn is_read_only(&self) -> bool {
+        self.read_only || self.builder_readonly
+    }
+
     pub(crate) fn editable(&self) -> bool {
-        !self.read_only && !self.disabled
+        !self.is_read_only() && !self.disabled
     }
 }
 
@@ -3329,6 +3798,30 @@ fn char_to_byte_offset(text: &str, char_index: usize) -> usize {
         .map_or(text.len(), |(byte, _)| byte)
 }
 
+/// 标记空范围扩词时使用的简单标识符范围（char 列）。
+fn word_range_at(lines: &[String], position: ModelPosition) -> Option<Range<usize>> {
+    let line = lines.get(position.line)?;
+    let chars: Vec<char> = line.chars().collect();
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let column = position.column;
+    let probe = if column < chars.len() && is_word(chars[column]) {
+        column
+    } else if column > 0 && is_word(chars[column - 1]) {
+        column - 1
+    } else {
+        return None;
+    };
+    let mut start = probe;
+    while start > 0 && is_word(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = probe + 1;
+    while end < chars.len() && is_word(chars[end]) {
+        end += 1;
+    }
+    Some(start..end)
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -3353,12 +3846,211 @@ mod tests {
         }
     }
 
+    struct ReadonlyHost {
+        state: Entity<CodeEditorState>,
+    }
+
+    impl Render for ReadonlyHost {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(CodeEditor::new(&self.state).readonly(true).h(px(200.)))
+        }
+    }
+
     #[test]
     fn wrap_line_splits_by_display_columns() {
         assert_eq!(wrap_line("abcdef", 4, 4), vec![(0, 4), (4, 6)]);
         assert_eq!(wrap_line("", 4, 4), vec![(0, 0)]);
         assert_eq!(wrap_line("a\tb", 4, 4), vec![(0, 2), (2, 3)]);
         assert_eq!(wrap_line("a\tb", 4, 3), vec![(0, 1), (1, 2), (2, 3)]);
+    }
+
+    #[gpui::test]
+    fn shared_edit_stack_undoes_and_redoes_another_editor(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let stack = SharedEditStack::default();
+        let slot = Rc::new(RefCell::new(None));
+        let slot_in = slot.clone();
+        let stack_in = stack.clone();
+        let handle = cx.open_window(size(px(420.), px(240.)), move |window, cx| {
+            let a = cx.new(|cx| {
+                CodeEditorState::new(window, cx)
+                    .line_number(true)
+                    .shared_edit_stack(stack_in.clone())
+            });
+            let b = cx.new(|cx| {
+                CodeEditorState::new(window, cx)
+                    .line_number(true)
+                    .shared_edit_stack(stack_in.clone())
+            });
+            a.update(cx, |a, cx| a.set_value("old", window, cx));
+            b.update(cx, |b, cx| b.set_value("other", window, cx));
+            *slot_in.borrow_mut() = Some((a.clone(), b.clone()));
+            gpui::base::Root::new(cx.new(|_| EditorHost { state: b }), window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let (a, b) = slot.borrow().clone().expect("editors");
+        let _ = cx.update_window(any, |_, window, cx| {
+            let before_selection = Selection::caret(ModelPosition::new(0, 1));
+            let after_selection = Selection::caret(ModelPosition::new(0, 3));
+            a.update(cx, |a, cx| a.set_value("new", window, cx));
+            stack.push(
+                a.downgrade(),
+                "old".to_string(),
+                "new".to_string(),
+                Some(before_selection),
+                Some(after_selection),
+            );
+            b.update(cx, |b, cx| {
+                b.undo(cx);
+            });
+            assert_eq!(a.read(cx).value().as_ref(), "old");
+            assert_eq!(a.read(cx).primary_selection(), before_selection);
+            b.update(cx, |b, cx| {
+                b.redo(cx);
+            });
+            assert_eq!(a.read(cx).value().as_ref(), "new");
+            assert_eq!(a.read(cx).primary_selection(), after_selection);
+
+            a.update(cx, |a, cx| a.set_value("ab", window, cx));
+            stack.push(
+                a.downgrade(),
+                "a".to_string(),
+                "ab".to_string(),
+                Some(Selection::caret(ModelPosition::new(0, 1))),
+                Some(Selection::caret(ModelPosition::new(0, 2))),
+            );
+            a.update(cx, |a, cx| a.set_value("abc", window, cx));
+            stack.push(
+                a.downgrade(),
+                "ab".to_string(),
+                "abc".to_string(),
+                Some(Selection::caret(ModelPosition::new(0, 2))),
+                Some(Selection::caret(ModelPosition::new(0, 3))),
+            );
+            b.update(cx, |b, cx| {
+                b.undo(cx);
+            });
+            assert_eq!(a.read(cx).value().as_ref(), "a");
+            assert_eq!(
+                a.read(cx).primary_selection(),
+                Selection::caret(ModelPosition::new(0, 1))
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn before_decoration_reserves_inline_layout_width(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let handle = cx.open_window(size(px(420.), px(240.)), move |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value("let x = 1;", window, cx);
+                state.define_decoration_type(
+                    "blame",
+                    serde_json::json!({
+                        "isWholeLine": true,
+                        "before": { "contentText": "Ada " },
+                    }),
+                    cx,
+                );
+                state.set_rich_decorations(
+                    "blame",
+                    &serde_json::json!([{
+                        "range": {
+                            "startLineNumber": 1,
+                            "startColumn": 1,
+                            "endLineNumber": 1,
+                            "endColumn": 1
+                        }
+                    }]),
+                    cx,
+                );
+            });
+            *slot.borrow_mut() = Some(state.clone());
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let state = state_slot.borrow().clone().expect("state");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(state.read(cx).before_shift(0, true) > 0.0);
+        });
+    }
+
+    #[gpui::test]
+    fn wrap_rows_incrementally_updates_single_line_edits(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let window = cx.open_window(size(px(420.), px(240.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_soft_wrap(true, window, cx);
+                state.set_value("abcdefghij\nb", window, cx);
+                let rows_before = state
+                    .wrap_rows(5)
+                    .iter()
+                    .filter(|row| row.model_line == 0)
+                    .count();
+                assert_eq!(rows_before, 2);
+
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 0)), cx);
+                state.insert_text("xy", cx);
+                let rows_after = state
+                    .wrap_rows(5)
+                    .iter()
+                    .filter(|row| row.model_line == 0)
+                    .count();
+                assert_eq!(rows_after, 3);
+                assert_eq!(
+                    state
+                        .wrap_rows(5)
+                        .iter()
+                        .filter(|row| row.model_line == 1)
+                        .count(),
+                    1
+                );
+
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 0)), cx);
+                state.insert_text("z\n", cx);
+                let rows = state.wrap_rows(5);
+                assert!(rows.iter().any(|row| row.model_line == 2));
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let _ = window;
+    }
+
+    #[gpui::test]
+    fn builder_readonly_blocks_edits_after_render(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let handle = cx.open_window(size(px(480.), px(320.)), move |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value("abc", window, cx);
+            });
+            *slot.borrow_mut() = Some(state.clone());
+            let view = cx.new(|_| ReadonlyHost { state });
+            gpui::base::Root::new(view, window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        let state = state_slot.borrow().clone().expect("state");
+        let _ = cx.update_window(any, |_, window, cx| {
+            state.update(cx, |state, cx| {
+                assert!(!state.editable());
+                state.insert_text("x", cx);
+                state.backspace(cx);
+                state.replace_text_in_range(None, "y", window, cx);
+                assert_eq!(state.value().as_ref(), "abc");
+            });
+        });
     }
 
     #[gpui::test]
@@ -3507,6 +4199,25 @@ one"
                 assert_eq!(state.value().as_ref(), "foo bar foo");
                 state.toggle_find_in_selection(cx);
                 assert!(!state.find_snapshot().in_selection);
+
+                state.set_value("a one b one c", window, cx);
+                state.set_selection_raw(
+                    Selection {
+                        anchor: ModelPosition::new(0, 2),
+                        head: ModelPosition::new(0, 5),
+                    },
+                    cx,
+                );
+                state.open_find(false, cx);
+                state.set_find_query("one", cx);
+                state.toggle_find_in_selection(cx);
+                assert_eq!(state.find_snapshot().match_count, 1);
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 0)), cx);
+                state.insert_text("x ", cx);
+                assert_eq!(state.find_snapshot().match_count, 1);
+                state.set_find_replacement("X", cx);
+                state.replace_all_find(cx);
+                assert_eq!(state.value().as_ref(), "x a X b one c");
 
                 state.close_find(cx);
                 assert!(!state.find_snapshot().open);
@@ -4075,6 +4786,49 @@ world",
     }
 
     #[gpui::test]
+    fn markers_convert_from_utf16_and_track_edits(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let window = cx.open_window(size(px(420.), px(240.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value("let abc = 1;", window, cx);
+                let marker = Arc::new(
+                    qraft_editor::Marker::new(
+                        "owner",
+                        "file:///a",
+                        &serde_json::json!({
+                            "severity": qraft_editor::markers::WARNING,
+                            "message": "warn",
+                            "startLineNumber": 1,
+                            "startColumn": 5,
+                            "endLineNumber": 1,
+                            "endColumn": 8,
+                        }),
+                    )
+                    .expect("marker"),
+                );
+                state.set_markers(std::slice::from_ref(&marker), cx);
+                assert_eq!(state.marker_decorations().len(), 1);
+                assert_eq!(
+                    state.marker_decorations()[0].start,
+                    ModelPosition::new(0, 4)
+                );
+                assert_eq!(state.marker_decorations()[0].end, ModelPosition::new(0, 7));
+
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 0)), cx);
+                state.insert_text("x ", cx);
+                assert_eq!(
+                    state.marker_decorations()[0].start,
+                    ModelPosition::new(0, 6)
+                );
+                assert_eq!(state.marker_decorations()[0].end, ModelPosition::new(0, 9));
+            });
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let _ = window;
+    }
+
+    #[gpui::test]
     fn rich_decorations_define_set_and_clear(cx: &mut TestAppContext) {
         cx.update(gpui::init);
         let window = cx.open_window(size(px(420.), px(240.)), |window, cx| {
@@ -4085,6 +4839,8 @@ world",
                     serde_json::json!({
                         "isWholeLine": true,
                         "backgroundColor": "#11223344",
+                        "textDecoration": "none; display: none",
+                        "before": { "contentText": "▸ " },
                         "after": { "contentText": " (main)" },
                     }),
                     cx,
@@ -4104,7 +4860,11 @@ world",
                 );
                 assert_eq!(state.rich_decorations.len(), 1);
                 assert!(state.rich_decorations[0].is_whole_line);
+                assert!(state.rich_decorations[0].hides_text);
                 assert_eq!(state.rich_decorations[0].start, ModelPosition::new(0, 0));
+                let kind = state.rich_decoration_types.get("blame").expect("kind");
+                assert!(kind.style(true).hides_text);
+                assert!(kind.style(true).before.is_some());
                 state.clear_rich_decorations("blame", cx);
                 assert_eq!(state.rich_decorations.len(), 0);
                 assert!(!state.rich_decoration_types.contains_key("blame"));
@@ -4242,5 +5002,192 @@ world",
             gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
         });
         let _ = window;
+    }
+
+    #[gpui::test]
+    fn inline_before_decoration_pushes_text_and_hit_test(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let handle = cx.open_window(size(px(420.), px(240.)), move |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value("abcdef", window, cx);
+                state.set_smooth_scrolling(false, cx);
+                state.define_decoration_type(
+                    "inline-tag",
+                    serde_json::json!({
+                        "before": { "contentText": "[tag] " },
+                    }),
+                    cx,
+                );
+                state.set_rich_decorations(
+                    "inline-tag",
+                    &serde_json::json!([{
+                        "range": {
+                            "startLineNumber": 1,
+                            "startColumn": 3,
+                            "endLineNumber": 1,
+                            "endColumn": 4
+                        }
+                    }]),
+                    cx,
+                );
+            });
+            *slot.borrow_mut() = Some(state.clone());
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let state = state_slot.borrow().clone().expect("state");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let read = state.read(cx);
+            let layout = read.row_shift_layout(0, true);
+            assert_eq!(layout.atoms.len(), 1);
+            assert_eq!(layout.atoms[0].0, 2);
+            let atom_width = layout.atoms[0].1;
+            assert!(atom_width > 0.0);
+            let frame = read.frame;
+            let y = frame.text_origin.y + frame.line_height * 0.5;
+            let inside_atom = gpui::Point::new(
+                frame.text_origin.x + frame.char_width * 2.0 + px(atom_width * 0.5),
+                y,
+            );
+            assert_eq!(
+                input::position_for_point(read, inside_atom),
+                ModelPosition::new(0, 2)
+            );
+            let on_char_c = gpui::Point::new(
+                frame.text_origin.x
+                    + frame.char_width * 2.0
+                    + px(atom_width)
+                    + frame.char_width * 0.5,
+                y,
+            );
+            assert_eq!(
+                input::position_for_point(read, on_char_c),
+                ModelPosition::new(0, 2)
+            );
+            let on_char_d = gpui::Point::new(
+                frame.text_origin.x
+                    + frame.char_width * 2.0
+                    + px(atom_width)
+                    + frame.char_width * 1.5,
+                y,
+            );
+            assert_eq!(
+                input::position_for_point(read, on_char_d),
+                ModelPosition::new(0, 3)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn links_open_on_modifier_click_and_invalidate_cache(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let handle = cx.open_window(size(px(420.), px(240.)), move |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value("see https://example.com now", window, cx);
+            });
+            *slot.borrow_mut() = Some(state.clone());
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let state = state_slot.borrow().clone().expect("state");
+        let opened = Rc::new(RefCell::new(None));
+        let opened_in = opened.clone();
+        cx.update(|cx| {
+            state.update(cx, |state, _| {
+                state.set_link_opener(move |url| {
+                    *opened_in.borrow_mut() = Some(url.to_string());
+                });
+                assert_eq!(state.links_for_line(0).len(), 1);
+                assert!(state.link_at(0, 5).is_some());
+                assert!(input::open_link_at(
+                    state,
+                    ModelPosition::new(0, 5),
+                    true,
+                    false,
+                    1
+                ));
+                assert!(!input::open_link_at(
+                    state,
+                    ModelPosition::new(0, 5),
+                    false,
+                    false,
+                    1
+                ));
+            });
+        });
+        assert_eq!(opened.borrow().as_deref(), Some("https://example.com"));
+        let _ = cx.update_window(any, |_, window, cx| {
+            state.update(cx, |state, cx| {
+                state.set_value("no link", window, cx);
+                assert!(state.links_for_line(0).is_empty());
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn ime_composition_session_coalesces_into_one_undo_step(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let stack = SharedEditStack::default();
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let stack_in = stack.clone();
+        let handle = cx.open_window(size(px(420.), px(240.)), move |window, cx| {
+            let state =
+                cx.new(|cx| CodeEditorState::new(window, cx).shared_edit_stack(stack_in.clone()));
+            stack_in.push_with_session(
+                state.downgrade(),
+                String::new(),
+                "你".to_string(),
+                None,
+                None,
+                Some(7),
+            );
+            stack_in.push_with_session(
+                state.downgrade(),
+                "你".to_string(),
+                "你好".to_string(),
+                None,
+                None,
+                Some(7),
+            );
+            stack_in.push_with_session(
+                state.downgrade(),
+                "你好".to_string(),
+                "你好！".to_string(),
+                None,
+                None,
+                Some(7),
+            );
+            stack_in.push_with_session(
+                state.downgrade(),
+                "你好！".to_string(),
+                "你好！a".to_string(),
+                None,
+                None,
+                Some(8),
+            );
+            *slot.borrow_mut() = Some(state.clone());
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let state = state_slot.borrow().clone().expect("state");
+        let _ = cx.update_window(any, |_, window, cx| {
+            state.update(cx, |state, cx| {
+                state.set_value("你好！a", window, cx);
+                assert!(stack.undo(state, cx));
+                assert_eq!(state.value().as_ref(), "你好！");
+                assert!(stack.undo(state, cx));
+                assert_eq!(state.value().as_ref(), "");
+                assert!(stack.redo(state, cx));
+                assert_eq!(state.value().as_ref(), "你好！");
+            });
+        });
     }
 }

@@ -137,38 +137,6 @@ fn tokenize_lines(lines: &[String], language: &str) -> Vec<LineTokens> {
     result
 }
 
-/// 对单行（已展开 Tab、可能含注入文本）做独立高亮，用于含注入文本的行。
-pub(crate) fn tokenize_display_line(line: &str, language: &str) -> LineTokens {
-    let Some(syntax) = SYNTAXES
-        .find_syntax_by_token(syntax_token(language))
-        .or_else(|| SYNTAXES.find_syntax_by_extension(syntax_token(language)))
-    else {
-        return LineTokens::plain(line.len());
-    };
-    let mut state = ParseState::new(syntax);
-    let mut stack = ScopeStack::new();
-    let mut source = line.to_string();
-    source.push('\n');
-    let ops = state.parse_line(&source, &SYNTAXES).unwrap_or_default();
-    let mut tokens = Vec::new();
-    let mut start = 0usize;
-    for (byte, op) in ops {
-        let byte = byte.min(line.len());
-        if byte > start {
-            tokens.push(Token::new(start, byte, classify(&stack)));
-        }
-        let _ = stack.apply(&op);
-        start = byte.max(start);
-    }
-    if start < line.len() {
-        tokens.push(Token::new(start, line.len(), classify(&stack)));
-    }
-    if tokens.is_empty() {
-        tokens.push(Token::new(0, line.len(), TokenKind::Plain));
-    }
-    LineTokens { tokens }
-}
-
 /// 每隔多少行保存一份解析状态检查点。
 const CHECKPOINT_INTERVAL: usize = 64;
 
@@ -178,6 +146,14 @@ pub(crate) struct TokenizedDocument {
     checkpoints: Vec<(usize, ParseState, ScopeStack)>,
     parse: Option<ParseState>,
     stack: ScopeStack,
+}
+
+/// 增量失效时保留的旧后缀，用于在解析状态重新收敛后复用后续行。
+struct StaleSuffix {
+    start: usize,
+    tokens: Vec<Rc<LineTokens>>,
+    states: Vec<(Option<ParseState>, ScopeStack)>,
+    checkpoints: Vec<(usize, ParseState, ScopeStack)>,
 }
 
 /// 延迟、按行缓存语法 token：只在可视行需要时顺序解析到该行。
@@ -191,6 +167,8 @@ pub struct SyntaxCache {
     parse: Option<ParseState>,
     stack: ScopeStack,
     lines: Vec<Rc<LineTokens>>,
+    states: Vec<(Option<ParseState>, ScopeStack)>,
+    stale: Option<StaleSuffix>,
     checkpoints: Vec<(usize, ParseState, ScopeStack)>,
 }
 
@@ -203,6 +181,8 @@ impl Default for SyntaxCache {
             parse: None,
             stack: ScopeStack::new(),
             lines: Vec::new(),
+            states: Vec::new(),
+            stale: None,
             checkpoints: Vec::new(),
         }
     }
@@ -221,6 +201,8 @@ impl SyntaxCache {
         self.language = language.to_string();
         self.tab_size = tab_size;
         self.lines.clear();
+        self.states.clear();
+        self.stale = None;
         self.checkpoints.clear();
         self.parse = syntax_for(language).map(ParseState::new);
         self.stack = ScopeStack::new();
@@ -235,12 +217,26 @@ impl SyntaxCache {
             .find(|(index, _, _)| *index <= from_line)
             .map(|(index, parse, stack)| (*index, parse.clone(), stack.clone()));
         if let Some((line, parse, stack)) = restart {
+            if self.states.len() == self.lines.len()
+                && from_line < self.lines.len()
+                && from_line >= line
+            {
+                self.stale = Some(StaleSuffix {
+                    start: from_line,
+                    tokens: self.lines[from_line..].to_vec(),
+                    states: self.states[from_line..].to_vec(),
+                    checkpoints: self.checkpoints.clone(),
+                });
+            }
             self.lines.truncate(line);
+            self.states.truncate(line);
             self.checkpoints.retain(|(index, _, _)| *index <= line);
             self.parse = Some(parse);
             self.stack = stack;
         } else {
             self.lines.clear();
+            self.states.clear();
+            self.stale = None;
             self.checkpoints.clear();
             self.parse = syntax_for(&self.language).map(ParseState::new);
             self.stack = ScopeStack::new();
@@ -284,12 +280,84 @@ impl SyntaxCache {
             } else {
                 LineTokens::plain(expanded.len())
             };
+            let state_after = (self.parse.clone(), self.stack.clone());
+            if let Some(stale) = &self.stale
+                && index >= stale.start
+                && let Some(offset) = index.checked_sub(stale.start)
+                && let Some(old_tokens) = stale.tokens.get(offset)
+                && let Some(old_state) = stale.states.get(offset)
+                && **old_tokens == tokens
+                && *old_state == state_after
+            {
+                // 解析状态在这一行后与旧文档完全一致：后续行无需重新分词，直接复用旧缓存。
+                self.lines.extend(stale.tokens[offset..].iter().cloned());
+                self.states.extend(stale.states[offset..].iter().cloned());
+                self.checkpoints.extend(
+                    stale
+                        .checkpoints
+                        .iter()
+                        .filter(|(i, _, _)| *i > index)
+                        .cloned(),
+                );
+                if let Some((parse, stack)) = stale.states.last() {
+                    self.parse = parse.clone();
+                    self.stack = stack.clone();
+                }
+                self.stale = None;
+                break;
+            }
             self.lines.push(Rc::new(tokens));
+            self.states.push(state_after);
         }
         self.lines.get(line).cloned().unwrap_or_else(|| {
             let expanded = expand_tabs(lines.get(line).map_or("", String::as_str));
             Rc::new(LineTokens::plain(expanded.len()))
         })
+    }
+
+    /// 以模型行的语法上下文解析展示行（含注入文本/展开 Tab），不污染后续模型行的缓存状态。
+    #[allow(clippy::too_many_arguments)]
+    pub fn display_line_shared(
+        &mut self,
+        version: u32,
+        language: &str,
+        tab_size: usize,
+        lines: &[String],
+        line: usize,
+        change_line_hint: usize,
+        expand_tabs: impl Fn(&str) -> String,
+        display: &str,
+    ) -> Rc<LineTokens> {
+        let last_line = lines.len().saturating_sub(1);
+        let _ = self.line_shared(
+            version,
+            language,
+            tab_size,
+            lines,
+            line.min(last_line),
+            change_line_hint,
+            &expand_tabs,
+        );
+        let Some((checkpoint_index, checkpoint_parse, checkpoint_stack)) = self
+            .checkpoints
+            .iter()
+            .rev()
+            .find(|(index, _, _)| *index <= line)
+            .map(|(index, parse, stack)| (*index, parse.clone(), stack.clone()))
+        else {
+            return Rc::new(LineTokens::plain(display.len()));
+        };
+        let mut parse = checkpoint_parse;
+        let mut stack = checkpoint_stack;
+        for raw in lines
+            .iter()
+            .take(line.min(lines.len()))
+            .skip(checkpoint_index)
+        {
+            let expanded = expand_tabs(raw);
+            let _ = parse_line_tokens(&mut parse, &mut stack, &expanded);
+        }
+        Rc::new(parse_line_tokens(&mut parse, &mut stack, display))
     }
 
     /// 获取指定行 token 的副本；渲染热路径应改用 [`Self::line_shared`]。
@@ -341,6 +409,8 @@ impl SyntaxCache {
         self.language = language.to_string();
         self.tab_size = tab_size;
         self.lines = doc.tokens.into_iter().map(Rc::new).collect();
+        self.states.clear();
+        self.stale = None;
         self.checkpoints = doc.checkpoints;
         self.parse = doc.parse;
         self.stack = doc.stack;
@@ -480,8 +550,8 @@ mod tests {
         let mut edited = lines;
         edited[120] = "let z = 1;".to_string();
         let _ = cache.line(2, "rust", 4, &edited, 125, 120, |line| line.to_string());
-        // 从最近的检查点 64 重新解析到 125。
-        assert_eq!(cache.cached_lines(), 126);
+        // 解析状态在 120 行后重新收敛，直接复用旧后缀，无需重建 121..130。
+        assert_eq!(cache.cached_lines(), 130);
         let _ = cache.line(2, "rust", 4, &edited, 129, 120, |line| line.to_string());
         assert_eq!(cache.cached_lines(), 130);
     }
@@ -493,8 +563,37 @@ mod tests {
         let first = cache.line_shared(1, "rust", 4, &lines, 0, 0, |line| line.to_string());
         let second = cache.line_shared(1, "rust", 4, &lines, 0, 0, |line| line.to_string());
         assert!(Rc::ptr_eq(&first, &second));
-        let changed = cache.line_shared(2, "rust", 4, &lines, 0, 0, |line| line.to_string());
+        let edited = vec!["fn other() {}".to_string()];
+        let changed = cache.line_shared(2, "rust", 4, &edited, 0, 0, |line| line.to_string());
         assert!(!Rc::ptr_eq(&first, &changed));
+    }
+
+    #[test]
+    fn display_line_keeps_multiline_comment_context() {
+        let mut cache = SyntaxCache::default();
+        let lines = vec![
+            "/* start".to_string(),
+            "still comment".to_string(),
+            "end */".to_string(),
+        ];
+        let tokens = cache.display_line_shared(
+            1,
+            "rust",
+            4,
+            &lines,
+            1,
+            0,
+            |line| line.to_string(),
+            "still comment",
+        );
+        assert!(
+            tokens
+                .tokens
+                .iter()
+                .all(|token| token.kind == TokenKind::Comment),
+            "{:?}",
+            tokens
+        );
     }
 
     #[test]

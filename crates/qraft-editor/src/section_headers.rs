@@ -22,6 +22,7 @@ pub struct RegionMarkers {
     regex: Regex,
     label_group: Option<usize>,
     region_byte: Option<u8>,
+    requires_region: bool,
 }
 
 impl RegionMarkers {
@@ -39,10 +40,21 @@ impl RegionMarkers {
             r"^\s*#region\b" | r"^\s*#\s*region\b" | r"^\s*#\s*pragma\s+region\b" => Some(b'#'),
             _ => None,
         };
+        // 仅对确知必须包含字面量 `region` 的默认模式启用快速预筛；自定义模式仍走正则。
+        let requires_region = matches!(
+            pattern,
+            r"^\s*//\s*#?region"
+                | r"^\s*//\s*#region"
+                | r"^\s*#region"
+                | r"^\s*#\s*region"
+                | r"^\s*#\s*pragma\s+region"
+                | r"^\s*(?://|#)\s*#?region"
+        );
         Some(Self {
             regex,
             label_group,
             region_byte,
+            requires_region,
         })
     }
 
@@ -85,6 +97,30 @@ pub fn find_section_headers(lines: &[String], options: &FindOptions<'_>) -> Vec<
     headers
 }
 
+fn contains_ascii_case_insensitive(haystack: &str, needle: &[u8]) -> bool {
+    let bytes = haystack.as_bytes();
+    let Some((&first, rest)) = needle.split_first() else {
+        return true;
+    };
+    let mut start = 0usize;
+    while start + needle.len() <= bytes.len() {
+        let Some(offset) = bytes[start..]
+            .iter()
+            .position(|byte| byte.eq_ignore_ascii_case(&first))
+        else {
+            return false;
+        };
+        let index = start + offset;
+        if index + needle.len() <= bytes.len()
+            && bytes[index + 1..index + needle.len()].eq_ignore_ascii_case(rest)
+        {
+            return true;
+        }
+        start = index + 1;
+    }
+    false
+}
+
 fn collect_region_headers(lines: &[String], markers: &RegionMarkers) -> Vec<SectionHeader> {
     let label = markers.label_group();
     let mut headers = Vec::new();
@@ -93,6 +129,10 @@ fn collect_region_headers(lines: &[String], markers: &RegionMarkers) -> Vec<Sect
             .region_byte
             .is_some_and(|byte| !content.as_bytes().contains(&byte))
         {
+            continue;
+        }
+        // 区域标记必须含字面量 `region`；按 `r/R` 定位候选，避免对全部行跑正则。
+        if markers.requires_region && !contains_ascii_case_insensitive(content, b"region") {
             continue;
         }
         let Some(captures) = markers.regex.captures(content) else {

@@ -6941,6 +6941,7 @@ version = "0.3.8"
 dependencies = [
  "anyhow",
  "gpui-kit",
+ "image",
  "lsp-types",
  "qraft-editor",
  "serde_json",

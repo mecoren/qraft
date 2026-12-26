@@ -173,10 +173,11 @@ pub fn indent_guides(
 fn indent_level(line: &str, tab_size: usize) -> Option<usize> {
     let tab_size = tab_size.max(1);
     let mut indent = 0;
-    for c in line.chars() {
-        match c {
-            ' ' => indent += 1,
-            '\t' => indent = indent - indent % tab_size + tab_size,
+    for &byte in line.as_bytes() {
+        match byte {
+            b' ' => indent += 1,
+            b'\t' => indent = indent - indent % tab_size + tab_size,
+            // 任何非空白字节（含 UTF-8 多字节首字节）都表示缩进结束。
             _ => return Some(indent),
         }
     }

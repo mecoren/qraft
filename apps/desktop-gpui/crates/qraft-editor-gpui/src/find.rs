@@ -7,7 +7,9 @@
 use std::ops::Range;
 
 use gpui::{ClipboardItem, Context, KeyDownEvent, SharedString, Window};
-use qraft_editor::search::{FindMatch, FindOptions, find_matches_limited, replace_match_text};
+use qraft_editor::search::{
+    FindMatch, FindOptions, find_matches, find_matches_limited, replace_match_text,
+};
 use qraft_editor::{Position as ModelPosition, Selection};
 
 use super::{CodeEditorState, InputEvent};
@@ -86,8 +88,8 @@ pub(crate) struct FindState {
     pub(crate) input_focused: bool,
     /// 查找输入框内的 IME 预编辑字节区间（相对当前焦点字段）。
     pub(crate) ime_marked: Option<Range<usize>>,
-    /// 仅在选区内查找时保存的字符位置范围。
-    pub(crate) scope: Option<(ModelPosition, ModelPosition)>,
+    /// 仅在选区内查找时保存的 LF 字节范围，随编辑日志跟踪。
+    pub(crate) scope: Option<Range<usize>>,
     /// 查找浮层宽度拖拽结果（`None` 为初始 419px）。
     pub(crate) resized_width: Option<f32>,
     /// 正在拖拽宽度调整条时的 `(起始宽度, 指针 x)`。
@@ -96,6 +98,8 @@ pub(crate) struct FindState {
     replacement_history: Vec<String>,
     query_history_pos: Option<usize>,
     replacement_history_pos: Option<usize>,
+    /// 上一次完整查找结果，用于重复查询直接复用、字面量前缀延伸时局部过滤。
+    last_search: Option<(u32, String, FindOptions, Vec<FindMatch>)>,
 }
 
 impl FindState {
@@ -391,22 +395,47 @@ impl CodeEditorState {
             return;
         }
         let options = self.find.options();
-        let result = {
+        let version = self.model.version();
+        let previous = self.find.last_search.take();
+        let query = self.find.query.clone();
+        let reusable = previous
+            .as_ref()
+            .is_some_and(|(cached_version, _, _, _)| *cached_version == version);
+        let result = if reusable && let Some((_, prev_query, prev_options, prev_matches)) = previous
+        {
+            if prev_options == options && prev_query == query {
+                Ok(prev_matches)
+            } else if prev_options == options
+                && !options.regex
+                && !options.whole_word
+                && !prev_query.is_empty()
+                && !query.contains('\n')
+                && query.starts_with(prev_query.as_str())
+            {
+                let inner = self.model.borrow();
+                Ok(extend_literal_matches(
+                    inner.text.document(),
+                    &prev_matches,
+                    &query,
+                    options.case_sensitive,
+                ))
+            } else {
+                let inner = self.model.borrow();
+                find_matches_limited(inner.text.document(), &query, options, MATCHES_LIMIT)
+            }
+        } else {
             let inner = self.model.borrow();
-            find_matches_limited(
-                inner.text.document(),
-                &self.find.query,
-                options,
-                MATCHES_LIMIT,
-            )
+            find_matches_limited(inner.text.document(), &query, options, MATCHES_LIMIT)
         };
         match result {
             Ok(matches) => {
+                self.find.last_search = Some((version, query, options, matches.clone()));
                 self.find.matches = matches;
-                if let Some((scope_start, scope_end)) = self.find.scope {
-                    self.find
-                        .matches
-                        .retain(|matched| matched.start >= scope_start && matched.end <= scope_end);
+                if let Some(scope) = &self.find.scope {
+                    self.find.matches.retain(|matched| {
+                        matched.byte_range.start >= scope.start
+                            && matched.byte_range.end <= scope.end
+                    });
                 }
                 if self.find.matches.is_empty() {
                     self.find.current = None;
@@ -581,16 +610,32 @@ impl CodeEditorState {
         let replacement_text = self.find.replacement.clone();
         let options = self.find.options();
         let preserve_case = self.find.preserve_case;
-        let scoped = self.find.scope.is_some();
-        let scoped_matches = self.find.matches.clone();
-        let result = if scoped {
+        let scoped = self.find.scope.clone();
+        let result = if let Some(scope) = scoped {
+            let current_matches = {
+                let inner = self.model.borrow();
+                match find_matches(inner.text.document(), &query, options) {
+                    Ok(matches) => matches
+                        .into_iter()
+                        .filter(|matched| {
+                            matched.byte_range.start >= scope.start
+                                && matched.byte_range.end <= scope.end
+                        })
+                        .collect::<Vec<_>>(),
+                    Err(message) => {
+                        self.find.error = Some(message);
+                        cx.notify();
+                        return;
+                    }
+                }
+            };
             let mut inner = self.model.borrow_mut();
             let text = inner.text.text_lf();
             let mut out = String::with_capacity(text.len());
             let mut cursor = 0usize;
             let mut count = 0usize;
             let mut error = None;
-            for matched in &scoped_matches {
+            for matched in &current_matches {
                 let range = matched.byte_range.clone();
                 if range.start < cursor || range.end > text.len() {
                     continue;
@@ -999,7 +1044,11 @@ impl CodeEditorState {
             if selection.is_empty() {
                 return;
             }
-            self.find.scope = Some((selection.start(), selection.end()));
+            let inner = self.model.borrow();
+            let scope_start = inner.text.document().position_to_byte(selection.start());
+            let scope_end = inner.text.document().position_to_byte(selection.end());
+            drop(inner);
+            self.find.scope = Some(scope_start..scope_end);
         }
         self.find.current = None;
         self.recompute_find(cx);
@@ -1058,6 +1107,49 @@ impl CodeEditorState {
         self.find.ime_marked = None;
         cx.notify();
     }
+}
+
+/// 字面量查询向右扩展时，新匹配只能出现在旧匹配的起始位置；按行局部校验即可。
+fn extend_literal_matches(
+    document: &qraft_editor::TextDocument,
+    previous: &[FindMatch],
+    query: &str,
+    case_sensitive: bool,
+) -> Vec<FindMatch> {
+    let needed = query.chars().count();
+    let mut matches = Vec::new();
+    for matched in previous {
+        if matched.start.line != matched.end.line {
+            continue;
+        }
+        let line = document.line(matched.start.line);
+        let candidate: String = line
+            .chars()
+            .skip(matched.start.column)
+            .take(needed)
+            .collect();
+        if candidate.chars().count() != needed {
+            continue;
+        }
+        let equal = if case_sensitive {
+            candidate == query
+        } else {
+            candidate.eq_ignore_ascii_case(query)
+        };
+        if !equal {
+            continue;
+        }
+        let start_byte = matched.byte_range.start;
+        matches.push(FindMatch {
+            start: matched.start,
+            end: ModelPosition::new(matched.start.line, matched.start.column + needed),
+            byte_range: start_byte..start_byte + query.len(),
+        });
+        if matches.len() >= MATCHES_LIMIT {
+            break;
+        }
+    }
+    matches
 }
 
 fn edit_range(

@@ -17,6 +17,8 @@ use gpui::{
 };
 use qraft_editor::{Position as ModelPosition, Selection, TokenKind};
 
+use crate::RowShiftLayout;
+
 use super::model::{expand_tabs, visible_column};
 use super::types::RangeDecorationStyle;
 use super::{
@@ -49,8 +51,44 @@ fn resolve_css_color(value: &qraft_editor::CssValue) -> Option<Hsla> {
     }
 }
 
+/// 问题标记严重级别 → 诊断同序 rank（error < warning < info < hint）。
+fn marker_rank(severity: u8) -> u8 {
+    if severity & qraft_editor::markers::ERROR != 0 {
+        0
+    } else if severity & qraft_editor::markers::WARNING != 0 {
+        1
+    } else if severity & qraft_editor::markers::INFO != 0 {
+        2
+    } else {
+        3
+    }
+}
+
+/// 每条模型行 → 问题标记最严重 rank；跨行展开并限制异常范围。
+pub(crate) fn marker_line_severities(
+    decorations: &[qraft_editor::MarkerDecoration],
+) -> HashMap<usize, u8> {
+    let mut result = HashMap::new();
+    for decoration in decorations {
+        let rank = marker_rank(decoration.marker.severity);
+        let start = decoration.start.line;
+        let end = decoration
+            .end
+            .line
+            .min(start.saturating_add(500))
+            .max(start);
+        for line in start..=end {
+            result
+                .entry(line)
+                .and_modify(|existing: &mut u8| *existing = (*existing).min(rank))
+                .or_insert(rank);
+        }
+    }
+    result
+}
+
 /// 每条被诊断覆盖的模型行 → 最严重级别；跨行诊断逐行展开并设上限防止异常范围。
-fn diagnostic_line_severities(
+pub(crate) fn diagnostic_line_severities(
     diagnostics: &[Diagnostic],
     document: &qraft_editor::TextDocument,
 ) -> HashMap<usize, u8> {
@@ -98,6 +136,9 @@ pub(crate) fn render_editor(
         theme_override,
         find_labels_override,
     ) = editor.into_parts();
+    if state_entity.read(cx).builder_readonly != readonly_override {
+        state_entity.update(cx, |state, _| state.builder_readonly = readonly_override);
+    }
     let mut theme = cx.theme().clone();
     if let Some(custom) = theme_override {
         if let Some(family) = custom.font_family {
@@ -161,7 +202,6 @@ pub(crate) fn render_editor(
         )
     };
     let minimap_width = if show_minimap { px(64.) } else { px(0.) };
-    let _ = readonly_override;
     let (line_count, is_empty_doc) = {
         let model = state_entity.read(cx).model.borrow();
         (
@@ -249,6 +289,21 @@ pub(crate) fn render_editor(
     let no_prepared: &[PreparedRange] = &[];
 
     let focused = focus_handle.is_focused(window);
+    let glide = {
+        let state = state_entity.read(cx);
+        let enabled = state.cursor_smooth_caret_animation && !cfg!(test) && !cx.reduce_motion();
+        let head = state.primary_selection().head;
+        let column = state.cursor_glide.borrow_mut().observe(
+            state.model.version(),
+            head,
+            std::time::Instant::now(),
+            enabled,
+        );
+        if column.is_some() {
+            window.request_animation_frame();
+        }
+        column.map(|column| (head.line, column))
+    };
     let mut rows = Vec::with_capacity(row_specs.len());
     for (offset, row) in row_specs.iter().enumerate() {
         let view_line = first_row + offset;
@@ -273,6 +328,7 @@ pub(crate) fn render_editor(
             active_indent.clone(),
             indent_size,
             tab_size,
+            glide,
             RowOverlaysRef {
                 decorations: overlays
                     .decorations
@@ -764,26 +820,24 @@ fn prepare_overlays(
         );
     }
 
-    for diagnostic in &state.diagnostics {
-        let range = &diagnostic.range;
-        if range.start > range.end {
+    let diagnostics_by_line = state.diagnostic_spans_by_line();
+    for &line in &visible_lines {
+        let Some(spans) = diagnostics_by_line.get(&line) else {
             continue;
-        }
-        let start = document.byte_offset_to_position_with_eol(range.start, eol);
-        let end = document.byte_offset_to_position_with_eol(range.end, eol);
-        let color = match diagnostic.severity {
-            DiagnosticSeverity::Error => theme.danger,
-            DiagnosticSeverity::Warning => theme.warning,
-            DiagnosticSeverity::Information => theme.primary,
-            DiagnosticSeverity::Hint => theme.muted_foreground,
         };
-        for_each_visible_line(&visible_lines, start, end, |line| {
+        for &(start, end, severity) in spans {
+            let color = match severity {
+                DiagnosticSeverity::Error => theme.danger,
+                DiagnosticSeverity::Warning => theme.warning,
+                DiagnosticSeverity::Information => theme.primary,
+                DiagnosticSeverity::Hint => theme.muted_foreground,
+            };
             overlays
                 .diagnostics
                 .entry(line)
                 .or_default()
                 .push(PreparedDiagnostic { start, end, color });
-        });
+        }
     }
 
     if state.find.open && !state.find.matches.is_empty() {
@@ -871,10 +925,7 @@ fn render_gutter(
     let warning = cx.theme().warning;
     let information = cx.theme().primary;
     let hint = cx.theme().muted_foreground;
-    let severities = {
-        let inner = state.model.borrow();
-        diagnostic_line_severities(&state.diagnostics, inner.text.document())
-    };
+    let (diagnostic_severities, marker_severities) = state.line_severity_maps();
     let mut rows = Vec::with_capacity(specs.len());
     for (offset, row) in specs.iter().enumerate() {
         let view_line = first_row + offset;
@@ -897,8 +948,14 @@ fn render_gutter(
         } else {
             String::new()
         };
-        let severity_dot: AnyElement = match severities.get(&row.model_line) {
-            Some(&rank) => {
+        let severity = diagnostic_severities
+            .get(&row.model_line)
+            .copied()
+            .into_iter()
+            .chain(marker_severities.get(&row.model_line).copied())
+            .min();
+        let severity_dot: AnyElement = match severity {
+            Some(rank) => {
                 let color = match rank {
                     0 => danger,
                     1 => warning,
@@ -1062,6 +1119,53 @@ fn row_geometry(row: &WrapRow, raw_line: impl Into<SharedString>, tab_size: usiz
     }
 }
 
+/// 富装饰 `before` / `after` 内容盒：统一文字、颜色、背景与内边距渲染。
+fn rich_content_box(
+    content_style: qraft_editor::ContentStyle,
+    theme: &gpui::component::Theme,
+    font_size: Pixels,
+    char_width: Pixels,
+    line_height: Pixels,
+    left: Pixels,
+) -> Option<AnyElement> {
+    content_style.content_text.as_ref()?;
+    let text = content_style.text().into_owned();
+    if text.trim().is_empty() {
+        return None;
+    }
+    let layout = content_style.layout(f32::from(font_size), f32::from(char_width));
+    let content_height = layout
+        .height
+        .unwrap_or_else(|| f32::from(line_height) * 0.8);
+    let mut content = div()
+        .absolute()
+        .left(left)
+        .top(line_height * 0.5 - px(content_height) * 0.5)
+        .h(px(content_height))
+        .flex()
+        .items_center()
+        .whitespace_nowrap()
+        .text_size(px(layout.font_size))
+        .text_color(
+            content_style
+                .color
+                .as_ref()
+                .and_then(resolve_css_color)
+                .unwrap_or(theme.foreground)
+                .opacity(content_style.opacity.unwrap_or(1.0)),
+        )
+        .child(text);
+    if let Some(background) = content_style
+        .background_color
+        .as_ref()
+        .and_then(resolve_css_color)
+    {
+        content = content.bg(background);
+    }
+    content = content.pl(px(layout.padding[3])).pr(px(layout.padding[1]));
+    Some(content.into_any_element())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_row(
     state_entity: &Entity<CodeEditorState>,
@@ -1079,6 +1183,7 @@ fn render_row(
     active_indent: (std::ops::RangeInclusive<usize>, usize),
     indent_size: usize,
     tab_size: usize,
+    glide: Option<(usize, f32)>,
     overlays: RowOverlaysRef<'_>,
     focused: bool,
 ) -> AnyElement {
@@ -1136,6 +1241,75 @@ fn render_row(
     } else {
         theme.muted_foreground
     };
+    let rich_dark = theme.background.l < 0.5;
+    let before_width =
+        |decoration: &qraft_editor::TextDecoration| -> Option<(f32, qraft_editor::ContentStyle)> {
+            let kind = state.rich_decoration_types.get(&decoration.key)?;
+            let style = kind.style(rich_dark);
+            let own = decoration
+                .render_options
+                .as_ref()
+                .and_then(|options| options.attachment(rich_dark, 1));
+            let content = qraft_editor::ContentStyle::cascade(style.before.as_ref(), own);
+            content.content_text.as_ref()?;
+            if content.text().trim().is_empty() {
+                return None;
+            }
+            let layout = content.layout(f32::from(font_size), f32::from(char_width));
+            let width = layout.width + layout.margin_left + layout.margin_right;
+            (width > 0.0).then_some((width, content))
+        };
+    let whole_line_shift = if row.first {
+        state
+            .rich_decorations
+            .iter()
+            .filter(|decoration| decoration.is_whole_line && decoration.start.line == model_line)
+            .filter_map(|decoration| before_width(decoration).map(|(width, _)| width))
+            .sum()
+    } else {
+        0.0
+    };
+    struct InlineBeforeAtom {
+        column: usize,
+        width: f32,
+        style: qraft_editor::ContentStyle,
+    }
+    let mut before_atoms: Vec<InlineBeforeAtom> = state
+        .rich_decorations
+        .iter()
+        .filter(|decoration| {
+            injected.is_none() && !decoration.is_whole_line && decoration.start.line == model_line
+        })
+        .filter_map(|decoration| {
+            let column = decoration.start.column.min(raw_len);
+            if column < raw_seg_start || column >= raw_seg_end {
+                return None;
+            }
+            let (width, style) = before_width(decoration)?;
+            Some(InlineBeforeAtom {
+                column,
+                width,
+                style,
+            })
+        })
+        .collect();
+    before_atoms.sort_by_key(|atom| atom.column);
+    let shift_layout = RowShiftLayout {
+        whole_line: whole_line_shift,
+        atoms: before_atoms
+            .iter()
+            .map(|atom| (atom.column, atom.width))
+            .collect(),
+    };
+    state
+        .before_shifts
+        .borrow_mut()
+        .insert((model_line, row.first), shift_layout.clone());
+    let row_x = |column: usize| {
+        geometry.x(column, char_width, scroll_left) + px(shift_layout.shift_before(column))
+    };
+    let row_width =
+        |start: usize, end: usize| -> Pixels { (row_x(end) - row_x(start)).max(px(1.)) };
     let mut children: Vec<AnyElement> = Vec::new();
 
     let all_empty = state.selections.iter().all(Selection::is_empty);
@@ -1169,8 +1343,27 @@ fn render_row(
         );
     }
 
+    // 问题标记整行弱背景：severity 决定颜色（行级别映射按版本缓存）。
+    if let Some(rank) = state.line_severity_maps().1.get(&model_line).copied() {
+        let color = match rank {
+            0 => theme.danger,
+            1 => theme.warning,
+            2 => theme.primary,
+            _ => theme.muted_foreground,
+        };
+        children.push(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top_0()
+                .h(line_height)
+                .bg(color.opacity(0.08))
+                .into_any_element(),
+        );
+    }
+
     // 富装饰背景：整行或范围着色（`define_decoration_type` / `set_rich_decorations`）。
-    let rich_dark = theme.background.l < 0.5;
     for decoration in &state.rich_decorations {
         if decoration.start.line > model_line || decoration.end.line < model_line {
             continue;
@@ -1204,9 +1397,9 @@ fn render_row(
             children.push(
                 div()
                     .absolute()
-                    .left(geometry.x(map_col(clipped_start), char_width, scroll_left))
+                    .left(row_x(map_col(clipped_start)))
                     .top_0()
-                    .w(geometry.width(map_col(clipped_start), map_col(clipped_end), char_width))
+                    .w(row_width(map_col(clipped_start), map_col(clipped_end)))
                     .h(line_height)
                     .bg(background.opacity(style.opacity.unwrap_or(1.0)))
                     .into_any_element(),
@@ -1240,8 +1433,8 @@ fn render_row(
             continue;
         }
         let (display_start, display_end) = (map_col(clipped_start), map_col(clipped_end));
-        let left = geometry.x(display_start, char_width, scroll_left);
-        let width = geometry.width(display_start, display_end, char_width);
+        let left = row_x(display_start);
+        let width = row_width(display_start, display_end);
         let mut block = div()
             .absolute()
             .left(left)
@@ -1264,7 +1457,7 @@ fn render_row(
         children.push(
             div()
                 .absolute()
-                .left(geometry.x(anchor.column, char_width, scroll_left))
+                .left(row_x(anchor.column))
                 .top_0()
                 .w(px(2.))
                 .h(line_height)
@@ -1295,8 +1488,8 @@ fn render_row(
             continue;
         }
         let (display_start, display_end) = (map_col(clipped_start), map_col(clipped_end));
-        let left = geometry.x(display_start, char_width, scroll_left);
-        let width = geometry.width(display_start, display_end, char_width);
+        let left = row_x(display_start);
+        let width = row_width(display_start, display_end);
         let block = div().absolute().left(left).top_0().w(width).h(line_height);
         children.push(if decoration.frame {
             block
@@ -1331,9 +1524,9 @@ fn render_row(
         children.push(
             div()
                 .absolute()
-                .left(geometry.x(display_start, char_width, scroll_left))
+                .left(row_x(display_start))
                 .top(line_height - px(2.))
-                .w(geometry.width(display_start, display_end, char_width))
+                .w(row_width(display_start, display_end))
                 .h(px(1.5))
                 .bg(diagnostic.color)
                 .into_any_element(),
@@ -1363,9 +1556,9 @@ fn render_row(
         children.push(
             div()
                 .absolute()
-                .left(geometry.x(display_start, char_width, scroll_left))
+                .left(row_x(display_start))
                 .top_0()
-                .w(geometry.width(display_start, display_end, char_width))
+                .w(row_width(display_start, display_end))
                 .h(line_height)
                 .bg(highlight.color)
                 .into_any_element(),
@@ -1397,9 +1590,9 @@ fn render_row(
         children.push(
             div()
                 .absolute()
-                .left(geometry.x(display_start, char_width, scroll_left))
+                .left(row_x(display_start))
                 .top_0()
-                .w(geometry.width(display_start, display_end, char_width))
+                .w(row_width(display_start, display_end))
                 .h(line_height)
                 .bg(highlight.color)
                 .into_any_element(),
@@ -1429,11 +1622,13 @@ fn render_row(
         {
             continue;
         }
-        let left = geometry.x(clipped_start, char_width, scroll_left);
+        let display_start = map_col(clipped_start);
+        let display_end = map_col(clipped_end);
+        let left = row_x(display_start);
         let width = if clipped_end == clipped_start {
             char_width
         } else {
-            geometry.width(clipped_start, clipped_end, char_width)
+            row_width(display_start, display_end)
         };
         let border = matched.border.unwrap_or(matched.color);
         children.push(
@@ -1513,10 +1708,7 @@ fn render_row(
                     children.push(
                         div()
                             .absolute()
-                            .left(
-                                geometry.x(col, char_width, scroll_left) + char_width * 0.5
-                                    - px(1.),
-                            )
+                            .left(row_x(col) + char_width * 0.5 - px(1.))
                             .top(line_height * 0.5 - px(1.))
                             .w(px(2.))
                             .h(px(2.))
@@ -1530,7 +1722,7 @@ fn render_row(
                     children.push(
                         div()
                             .absolute()
-                            .left(geometry.x(col, char_width, scroll_left))
+                            .left(row_x(col))
                             .top_0()
                             .h(line_height)
                             .text_size(font_size * 0.8)
@@ -1571,7 +1763,7 @@ fn render_row(
             children.push(
                 div()
                     .absolute()
-                    .left(geometry.x(col, char_width, scroll_left))
+                    .left(row_x(col))
                     .top_0()
                     .h(line_height)
                     .text_size(font_size * 0.85)
@@ -1591,8 +1783,10 @@ fn render_row(
             if start >= end {
                 continue;
             }
-            let left = geometry.x(start, char_width, scroll_left);
-            let width = geometry.width(start, end, char_width);
+            let display_start = map_col(start);
+            let display_end = map_col(end);
+            let left = row_x(display_start);
+            let width = row_width(display_start, display_end);
             children.push(
                 div()
                     .absolute()
@@ -1701,7 +1895,7 @@ fn render_row(
             children.push(
                 div()
                     .absolute()
-                    .left(geometry.x(map_col(column), char_width, scroll_left))
+                    .left(row_x(map_col(column)))
                     .top_0()
                     .w(char_width)
                     .h(line_height)
@@ -1715,10 +1909,7 @@ fn render_row(
 
     // 语法高亮 run（裁剪到当前折行段）；非注入行复用共享 token 缓存，避免每帧复制。
     let tokens: Rc<qraft_editor::LineTokens> = if injected.is_some() {
-        Rc::new(super::syntax::tokenize_display_line(
-            &geometry.expanded,
-            &model.syntax(),
-        ))
+        model.display_line_tokens_shared(model_line, geometry.expanded.as_ref())
     } else {
         model.line_tokens_shared(model_line)
     };
@@ -1770,21 +1961,176 @@ fn render_row(
         runs.sort_by_key(|(range, _)| range.start);
     }
 
-    let mut text_el = div()
-        .absolute()
-        .left(char_width * geometry.indent_cols as f32 - scroll_left)
-        .top_0()
-        .h(line_height)
-        .whitespace_nowrap()
-        .text_color(theme.foreground)
-        .text_size(font_size)
-        .line_height(line_height);
+    let push_text_segment = |children: &mut Vec<AnyElement>, start_col: usize, end_col: usize| {
+        let start_byte = char_to_expanded_byte(raw_line, start_col, geometry.tab_size)
+            .saturating_sub(geometry.seg_start_byte);
+        let end_byte = char_to_expanded_byte(raw_line, end_col, geometry.tab_size)
+            .saturating_sub(geometry.seg_start_byte);
+        if start_byte >= end_byte {
+            return;
+        }
+        let slice = geometry.expanded[start_byte..end_byte].to_string();
+        let seg_runs: Vec<(Range<usize>, HighlightStyle)> = runs
+            .iter()
+            .filter_map(|(range, style)| {
+                let start = range.start.max(start_byte);
+                let end = range.end.min(end_byte);
+                (start < end).then(|| (start - start_byte..end - start_byte, *style))
+            })
+            .collect();
+        let x = row_x(start_col) + px(shift_layout.width_at(start_col));
+        children.push(
+            div()
+                .absolute()
+                .left(x)
+                .top_0()
+                .h(line_height)
+                .whitespace_nowrap()
+                .text_color(theme.foreground)
+                .text_size(font_size)
+                .line_height(line_height)
+                .child(StyledText::new(SharedString::from(slice)).with_highlights(seg_runs))
+                .into_any_element(),
+        );
+    };
     if geometry.expanded.is_empty() {
-        text_el = text_el.child(div().h(line_height));
+        children.push(
+            div()
+                .absolute()
+                .left(row_x(raw_seg_start) + px(shift_layout.width_at(raw_seg_start)))
+                .top_0()
+                .h(line_height)
+                .into_any_element(),
+        );
     } else {
-        text_el = text_el.child(StyledText::new(geometry.expanded.clone()).with_highlights(runs));
+        let mut cursor = raw_seg_start;
+        let mut atom_index = 0;
+        while atom_index < before_atoms.len() {
+            let column = before_atoms[atom_index]
+                .column
+                .clamp(raw_seg_start, raw_seg_end);
+            if column > cursor {
+                push_text_segment(&mut children, cursor, column);
+                cursor = column;
+            }
+            while atom_index < before_atoms.len() && before_atoms[atom_index].column == column {
+                atom_index += 1;
+            }
+        }
+        if cursor < raw_seg_end {
+            push_text_segment(&mut children, cursor, raw_seg_end);
+        }
     }
-    children.push(text_el.into_any_element());
+
+    // 富装饰 `hidden_text`：用编辑区背景覆盖被隐藏的模型文本（不改变列宽与命中映射）。
+    for decoration in &state.rich_decorations {
+        if !decoration.hides_text {
+            continue;
+        }
+        let (start_col, end_col) = if decoration.is_whole_line {
+            (0, raw_len)
+        } else if model_line >= decoration.start.line && model_line <= decoration.end.line {
+            let start = if model_line == decoration.start.line {
+                decoration.start.column
+            } else {
+                0
+            };
+            let end = if model_line == decoration.end.line {
+                decoration.end.column
+            } else {
+                raw_len
+            };
+            (start.min(raw_len), end.min(raw_len))
+        } else {
+            continue;
+        };
+        let clipped_start = start_col.max(raw_seg_start);
+        let clipped_end = end_col.min(raw_seg_end);
+        if clipped_start < clipped_end {
+            let left_col = map_col(clipped_start);
+            let right_col = map_col(clipped_end);
+            children.push(
+                div()
+                    .absolute()
+                    .left(row_x(left_col))
+                    .top_0()
+                    .w(row_width(left_col, right_col))
+                    .h(line_height)
+                    .bg(theme.background)
+                    .into_any_element(),
+            );
+        }
+    }
+
+    // 富装饰 `before`：整行前缀贴行首；非整行内容盒插在字符列前并已计入行布局偏移。
+    for decoration in &state.rich_decorations {
+        if !decoration.is_whole_line
+            || decoration.start.line != model_line
+            || !row.first
+            || state.before_shift(model_line, true) <= 0.0
+        {
+            continue;
+        }
+        let Some((_, content_style)) = before_width(decoration) else {
+            continue;
+        };
+        let left = geometry.x(map_col(0), char_width, scroll_left);
+        if let Some(element) = rich_content_box(
+            content_style,
+            theme,
+            font_size,
+            char_width,
+            line_height,
+            left,
+        ) {
+            children.push(element);
+        }
+    }
+    let mut atom_column = usize::MAX;
+    let mut same_column_offset = 0.0_f32;
+    for atom in &before_atoms {
+        if atom.column != atom_column {
+            atom_column = atom.column;
+            same_column_offset = 0.0;
+        }
+        let left = row_x(atom.column) + px(same_column_offset);
+        if let Some(element) = rich_content_box(
+            atom.style.clone(),
+            theme,
+            font_size,
+            char_width,
+            line_height,
+            left,
+        ) {
+            children.push(element);
+        }
+        same_column_offset += atom.width;
+    }
+
+    // 链接下划线：Ctrl/Cmd 按下时提示可点击的 http/https 链接。
+    if state.link_modifier_down && injected.is_none() {
+        for link in state.links_for_line(model_line).iter() {
+            if !link.is_openable() {
+                continue;
+            }
+            let range = link.char_range();
+            let clipped_start = range.start.max(raw_seg_start);
+            let clipped_end = range.end.min(raw_seg_end);
+            if clipped_start >= clipped_end {
+                continue;
+            }
+            children.push(
+                div()
+                    .absolute()
+                    .left(row_x(clipped_start))
+                    .top(line_height - px(2.))
+                    .w(row_width(clipped_start, clipped_end))
+                    .h(px(1.))
+                    .bg(theme.primary)
+                    .into_any_element(),
+            );
+        }
+    }
 
     // 幽灵文本（inline completion）：仅主光标为空选区且位于建议位置时绘制。
     if let Some(ghost) = &state.ghost_text
@@ -1798,7 +2144,7 @@ fn render_row(
         children.push(
             div()
                 .absolute()
-                .left(geometry.x(ghost.column, char_width, scroll_left))
+                .left(row_x(ghost.column))
                 .top_0()
                 .h(line_height)
                 .whitespace_nowrap()
@@ -1822,9 +2168,9 @@ fn render_row(
             children.push(
                 div()
                     .absolute()
-                    .left(geometry.x(clipped_start, char_width, scroll_left))
+                    .left(row_x(map_col(clipped_start)))
                     .bottom_0()
-                    .w(geometry.width(clipped_start, clipped_end, char_width))
+                    .w(row_width(map_col(clipped_start), map_col(clipped_end)))
                     .h(px(2.))
                     .bg(theme.primary)
                     .into_any_element(),
@@ -1847,49 +2193,22 @@ fn render_row(
                 .as_ref()
                 .and_then(|options| options.attachment(rich_dark, 1));
             let content_style = qraft_editor::ContentStyle::cascade(style.after.as_ref(), own);
-            if content_style.content_text.is_none() {
-                continue;
-            }
-            let text = content_style.text().into_owned();
-            if text.trim().is_empty() {
-                continue;
-            }
-            let layout = content_style.layout(f32::from(font_size), f32::from(char_width));
             let after_col = if decoration.is_whole_line {
                 raw_len
             } else {
                 decoration.end.column.min(raw_len)
             };
-            let content_height = layout
-                .height
-                .unwrap_or_else(|| f32::from(line_height) * 0.8);
-            let mut content = div()
-                .absolute()
-                .left(geometry.x(map_col(after_col), char_width, scroll_left))
-                .top(line_height * 0.5 - px(content_height) * 0.5)
-                .h(px(content_height))
-                .flex()
-                .items_center()
-                .whitespace_nowrap()
-                .text_size(px(layout.font_size))
-                .text_color(
-                    content_style
-                        .color
-                        .as_ref()
-                        .and_then(resolve_css_color)
-                        .unwrap_or(theme.foreground)
-                        .opacity(content_style.opacity.unwrap_or(1.0)),
-                )
-                .child(text);
-            if let Some(background) = content_style
-                .background_color
-                .as_ref()
-                .and_then(resolve_css_color)
-            {
-                content = content.bg(background);
+            let left = row_x(map_col(after_col));
+            if let Some(element) = rich_content_box(
+                content_style,
+                theme,
+                font_size,
+                char_width,
+                line_height,
+                left,
+            ) {
+                children.push(element);
             }
-            content = content.pl(px(layout.padding[3])).pr(px(layout.padding[1]));
-            children.push(content.into_any_element());
         }
     }
 
@@ -1915,7 +2234,18 @@ fn render_row(
             } else {
                 theme.primary
             };
-            let left = geometry.x(map_col(head.column), char_width, scroll_left);
+            let left = if index == 0
+                && let Some((line, column)) = glide
+                && line == model_line
+            {
+                let whole = column.max(0.0) as usize;
+                let fraction = (column - whole as f32).clamp(0.0, 1.0);
+                let x0 = row_x(map_col(whole.min(raw_len)));
+                let x1 = row_x(map_col((whole + 1).min(raw_len)));
+                x0 + (x1 - x0) * fraction
+            } else {
+                row_x(map_col(head.column))
+            };
             let cursor = match state.cursor_style {
                 CursorStyle::Block => div()
                     .absolute()
@@ -2015,11 +2345,14 @@ fn render_hover_popup(
                 }),
         );
     }
+    let viewport = state.frame.viewport;
+    let max_left = (f32::from(viewport.width) - 360.0 - 4.0).max(4.0);
+    let max_top = (f32::from(viewport.height) - 120.0).max(4.0);
     Some(
         div()
             .absolute()
-            .left(left.max(px(4.)))
-            .top(top.max(px(4.)))
+            .left(px(f32::from(left.max(px(4.))).min(max_left)))
+            .top(px(f32::from(top.max(px(4.))).min(max_top)))
             .w(px(360.))
             .max_h(px(220.))
             .overflow_hidden()
@@ -2067,6 +2400,52 @@ fn marked_columns_on_line(
     ))
 }
 
+fn completion_kind_label(kind: Option<lsp_types::CompletionItemKind>) -> &'static str {
+    use lsp_types::CompletionItemKind as Kind;
+    match kind {
+        Some(Kind::METHOD | Kind::FUNCTION) => "fn",
+        Some(Kind::VARIABLE) => "var",
+        Some(Kind::FIELD) => "field",
+        Some(Kind::STRUCT) => "struct",
+        Some(Kind::CLASS) => "class",
+        Some(Kind::MODULE) => "mod",
+        Some(Kind::KEYWORD) => "kw",
+        Some(Kind::SNIPPET) => "snip",
+        Some(Kind::CONSTANT) => "const",
+        Some(Kind::ENUM) => "enum",
+        Some(Kind::INTERFACE) => "iface",
+        Some(Kind::PROPERTY) => "prop",
+        Some(Kind::UNIT) => "unit",
+        Some(Kind::VALUE) => "val",
+        Some(Kind::ENUM_MEMBER) => "variant",
+        Some(Kind::TYPE_PARAMETER) => "type",
+        Some(Kind::OPERATOR) => "op",
+        Some(Kind::TEXT) => "text",
+        Some(Kind::COLOR) => "color",
+        Some(Kind::FILE) => "file",
+        Some(Kind::REFERENCE) => "ref",
+        Some(Kind::FOLDER) => "dir",
+        Some(Kind::CONSTRUCTOR) => "ctor",
+        Some(Kind::EVENT) => "event",
+        _ => "",
+    }
+}
+
+fn completion_documentation(item: &lsp_types::CompletionItem) -> Option<String> {
+    let raw = match item.documentation.as_ref()? {
+        lsp_types::Documentation::String(text) => text.clone(),
+        lsp_types::Documentation::MarkupContent(markup) => markup.value.clone(),
+    };
+    let cleaned = raw.replace("**", "").replace('`', "");
+    let lines: Vec<&str> = cleaned.lines().take(8).collect();
+    (!lines.is_empty()).then(|| {
+        lines.join(
+            "
+",
+        )
+    })
+}
+
 fn render_completion(
     state_entity: &Entity<CodeEditorState>,
     cx: &mut App,
@@ -2088,6 +2467,18 @@ fn render_completion(
     let top = line_height * view_line as f32 + px(state.view_zones.offset_before_line(head.line))
         - state.scroll_top
         + line_height;
+    let selected_item = popup.items.get(popup.selected);
+    let documentation = selected_item.and_then(completion_documentation);
+    let width = if documentation.is_some() {
+        360.0
+    } else {
+        300.0
+    };
+    let viewport = state.frame.viewport;
+    let max_left = (f32::from(viewport.width) - width - 4.0).max(4.0);
+    let max_top = (f32::from(viewport.height) - 180.0).max(4.0);
+    let panel_left = f32::from(left).clamp(4.0, max_left);
+    let panel_top = f32::from(top).clamp(4.0, max_top);
     let first = popup.selected.saturating_sub(3);
     let last = (first + 8).min(popup.items.len());
     let mut list = div().flex().flex_col();
@@ -2095,6 +2486,7 @@ fn render_completion(
         let item = &popup.items[index];
         let selected = index == popup.selected;
         let detail = item.detail.clone().unwrap_or_default();
+        let kind = completion_kind_label(item.kind);
         let state_for_click = state_entity.clone();
         list = list.child(
             div()
@@ -2104,7 +2496,6 @@ fn render_completion(
                 )))
                 .flex()
                 .items_center()
-                .justify_between()
                 .gap(px(8.))
                 .h(px(22.))
                 .px(px(8.))
@@ -2121,7 +2512,22 @@ fn render_completion(
                     });
                     cx.stop_propagation();
                 })
-                .child(div().min_w_0().truncate().child(item.label.clone()))
+                .when(!kind.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .w(px(42.))
+                            .flex_shrink_0()
+                            .text_color(theme.muted_foreground.opacity(0.85))
+                            .child(kind),
+                    )
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .child(item.label.clone()),
+                )
                 .when(!detail.is_empty(), |this| {
                     this.child(
                         div()
@@ -2132,13 +2538,28 @@ fn render_completion(
                 }),
         );
     }
+    let mut panel = div().flex().flex_col().gap(px(4.)).child(list);
+    if let Some(docs) = documentation {
+        panel = panel.child(
+            div()
+                .border_t_1()
+                .border_color(theme.border.opacity(0.7))
+                .px(px(8.))
+                .pt(px(4.))
+                .max_h(px(84.))
+                .overflow_hidden()
+                .text_color(theme.muted_foreground)
+                .whitespace_normal()
+                .child(docs),
+        );
+    }
     Some(
         div()
             .absolute()
-            .left(left)
-            .top(top)
-            .w(px(280.))
-            .max_h(px(188.))
+            .left(px(panel_left))
+            .top(px(panel_top))
+            .w(px(width))
+            .max_h(px(220.))
             .overflow_hidden()
             .rounded(px(6.))
             .border_1()
@@ -2146,7 +2567,8 @@ fn render_completion(
             .bg(theme.popover)
             .py(px(4.))
             .text_size(px(12.))
-            .child(list)
+            .line_height(px(18.))
+            .child(panel)
             .into_any_element(),
     )
 }
@@ -2191,7 +2613,7 @@ fn utf16_col_to_char(line: &str, utf16_col: usize) -> usize {
     line.chars().count()
 }
 
-fn token_highlight(kind: TokenKind, theme: &gpui::component::Theme) -> HighlightStyle {
+pub(crate) fn token_highlight(kind: TokenKind, theme: &gpui::component::Theme) -> HighlightStyle {
     let color = match kind {
         TokenKind::Keyword => Some(theme.primary),
         TokenKind::String => Some(theme.success),
@@ -2283,6 +2705,35 @@ mod tests {
         assert_eq!(geometry.seg_start_byte, 0);
         assert_eq!(geometry.seg_end_byte, 5);
         assert_eq!(geometry.x(2, px(8.), px(0.)), px(32.));
+    }
+
+    #[test]
+    fn markers_map_to_line_severity_and_expand_ranges() {
+        let marker = std::sync::Arc::new(
+            qraft_editor::Marker::new(
+                "owner",
+                "file:///a",
+                &serde_json::json!({
+                    "severity": qraft_editor::markers::ERROR,
+                    "message": "err",
+                    "startLineNumber": 3,
+                    "startColumn": 1,
+                    "endLineNumber": 5,
+                    "endColumn": 1,
+                }),
+            )
+            .expect("marker"),
+        );
+        let decoration = qraft_editor::MarkerDecoration {
+            marker,
+            start: ModelPosition::new(2, 0),
+            end: ModelPosition::new(4, 0),
+        };
+        let map = marker_line_severities(&[decoration]);
+        assert_eq!(map.get(&2), Some(&0));
+        assert_eq!(map.get(&3), Some(&0));
+        assert_eq!(map.get(&4), Some(&0));
+        assert_eq!(map.get(&1), None);
     }
 
     #[test]

@@ -16,6 +16,21 @@
 | A2 UI 表现力 | 8 分类识别色（Glyph / 筛选 chip / 分组色条 / 工具页头部）；按压弹簧微动效；首页列表 `animateItem` 动效；搜索胶囊聚焦描边反馈 | 分类色明暗两套互不重复（单测）；模拟器实拍首页分类、筛选、搜索聚焦与 Base64 工具页无溢出；单测全绿 | ✅ |
 | A3 功能覆盖 | 哈希工具文件哈希（≤32 MiB）；Base64 文件编码（≤8 MiB）与解码另存文件；HTML 实体表扩展至约 190 个命名实体 | `hashRows` 已知向量、HTML 扩展实体、Base64 二进制往返、字节格式化单测；模拟器验证新入口与文本主路径；门禁全绿 | ✅ |
 
+### 1.10.0 发版收口节点（2026-12-27）
+
+> 目标：在 A1–A3 已落地的 1.10.0 功能基础上，完成依赖最新稳定版核对、版本与双日志同步、
+> CI 等价全量门禁、签名多 ABI 发布、产物校验、灰度推进与回滚演练、模拟器走查与性能采样。
+> 仓库仍无 Flutter 工程，无法做同源码像素/性能 A/B；对标基线保持桌面端目录与 `docs/PARITY.md` 能力矩阵。
+
+| 节点 | 交付物 | 验收条件 | 预估 | 状态 |
+| --- | --- | --- | --- | --- |
+| R0 基线与计划 | 分支 `feat/mobile-cmp-v1.10-release`；发版收口节点与账本落档；基线门禁与依赖核对 | 基线 `check.sh` 通过（235 项）；最新稳定依赖清单确认 | 0.5h | ✅ |
+| R1 依赖升级 | Okio 3.18.2→3.19.0、kotlinx-datetime 0.9.0→0.9.1；处理升级兼容并同步文档 | 版本引用与文档一致；单测与 `check.sh` 通过 | 1.0h | ✅ |
+| R2 版本与文档 | `bump-version.sh 1.10.0`（versionCode 12）；`CHANGELOG.md` 与应用内 `Changelog.kt` 双语日志；README/PARITY/RELEASE/PLAN 与 `PARITY_REPORT.md` 同步 | 版本四处一致；双日志存在；`check-parity.sh` 与 `parity-report --check` 通过 | 1.2h | ✅ |
+| R3 全量门禁与发布 | `check.sh`×2 + `testDebugUnitTest --rerun-tasks`；`release.sh` 签名通用/4 ABI APK 与 AAB；`verify-release.sh`×2；灰度 `internal→closed→staged→production` 与临时副本回滚演练 | 235+ 单测 0 失败；lint/Debug/Release 全绿；产物签名/ABI/权限/白名单/预算/清单通过；灰度与回滚记录落盘 | 2.5h | ⏳ |
+| R4 设备走查与性能 | 隔离模拟器安装 release 通用包走查首页/搜索/工具/设置/返回；`perf-sample.sh --rounds 3` 采样并回填 `PERF.md` | 无崩溃/溢出；冷/温启动与 PSS 数据回填，对比 1.9.0 基线 | 1.5h | ⏳ |
+| R5 交付收口 | 证据回填 PLAN/RELEASE/账本；分阶段提交并合并 `main`；final gate | 全部 Oracle 退出 0；工作区干净；`main` 含全部提交；无临时产物入库 | 0.5h | ⏳ |
+
 ### A3 交付结论（2026-12-25）
 
 - 平台能力：`PlatformTextSaver` 新增 `saveBytes` 字节保存与 `rememberFilePicker` 二进制文件选择（Android 走 SAF，不申请存储权限，

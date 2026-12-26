@@ -912,6 +912,9 @@ pub struct WorkspaceFile {
     pub sidebar_visible: bool,
     #[serde(default)]
     pub sidebar_width: f32,
+    /// `ViewStates` LRU memento（按资源保存最近 100 份视图状态）；旧文件缺省。
+    #[serde(default)]
+    pub view_states: Option<String>,
 }
 
 /// 持久化的折叠区间（0 基闭区间）。
@@ -1004,6 +1007,7 @@ pub const MINIMAP_DISABLE_CHARS: usize = 200_000;
 pub const EDITOR_ANALYSIS_MAX_BYTES: usize = 1_000_000;
 
 /// Minimap 缩略行：`line` 为 0-based 行号，`indent` / `chars` 已量化。
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MinimapLine {
     /// 0-based 原始行号。
@@ -1028,6 +1032,7 @@ pub struct BracketSpan {
 }
 
 /// 作用域块：`start_line` 是开启行，`end_line` 为结束行（含）。
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScopeBlock {
     /// 开启行（0-based）。
@@ -1040,7 +1045,8 @@ pub struct ScopeBlock {
     pub label: String,
 }
 
-/// 文本编辑器分析缓存（每次内容变化重算一次）。
+/// 文本编辑器分析缓存（离线分析与测试）。
+#[cfg(test)]
 #[derive(Clone, Debug, Default)]
 pub struct EditorAnalysis {
     /// 文本字节长度。
@@ -1055,6 +1061,7 @@ pub struct EditorAnalysis {
     pub bracket_spans: Vec<BracketSpan>,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScopeKind {
     Brace,
@@ -1065,6 +1072,7 @@ enum ScopeKind {
 ///
 /// 超过 [`EDITOR_ANALYSIS_MAX_BYTES`] 直接返回带 `text_len` 的空分析。
 #[must_use]
+#[cfg(test)]
 #[allow(clippy::too_many_lines)]
 pub fn analyze(text: &str) -> EditorAnalysis {
     let text_len = text.len();
@@ -1170,6 +1178,7 @@ pub fn analyze(text: &str) -> EditorAnalysis {
     }
 }
 
+#[cfg(test)]
 fn leading_indent(line: &str) -> usize {
     line.chars()
         .take_while(|ch| ch.is_whitespace())
@@ -1177,6 +1186,7 @@ fn leading_indent(line: &str) -> usize {
         .sum()
 }
 
+#[cfg(test)]
 fn strip_line_comment(line: &str) -> &str {
     let mut in_single = false;
     let mut in_double = false;
@@ -1201,6 +1211,7 @@ fn strip_line_comment(line: &str) -> &str {
     line.trim_end()
 }
 
+#[cfg(test)]
 fn scope_opener(code: &str) -> Option<ScopeKind> {
     let code = code.trim_end();
     if code.is_empty()
@@ -1221,6 +1232,7 @@ fn scope_opener(code: &str) -> Option<ScopeKind> {
     None
 }
 
+#[cfg(test)]
 impl EditorAnalysis {
     /// 当前视口顶部行（0-based）应固定在顶部的最近 3 个作用域开启行。
     #[must_use]
@@ -1325,6 +1337,46 @@ pub fn bracket_color_spans(text: &str) -> Vec<BracketSpan> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn view_states_memento_roundtrips_resource_states() {
+        let mut states = qraft_editor::ViewStates::default();
+        let original = WorkspaceViewState {
+            anchor_line: 2,
+            anchor_column: 1,
+            head_line: 4,
+            head_column: 6,
+            scroll_top: 42.0,
+            folds: vec![WorkspaceFold { start: 1, end: 3 }],
+        };
+        states.save(
+            "file:///a.rs",
+            serde_json::to_value(&original).expect("serialize state"),
+        );
+        let file = WorkspaceFile {
+            view_states: Some(states.to_memento()),
+            ..WorkspaceFile::default()
+        };
+        let json = serde_json::to_string(&file).expect("serialize workspace");
+        let parsed: WorkspaceFile = serde_json::from_str(&json).expect("parse workspace");
+        assert!(parsed.tabs.is_empty());
+        let mut restored = qraft_editor::ViewStates::from_memento(
+            parsed.view_states.as_deref().expect("memento"),
+        );
+        let value = restored.load("file:///a.rs").expect("resource state");
+        let decoded: WorkspaceViewState = serde_json::from_value(value).expect("decode state");
+        assert_eq!(
+            (
+                decoded.anchor_line,
+                decoded.anchor_column,
+                decoded.head_line,
+                decoded.head_column,
+                decoded.scroll_top
+            ),
+            (2, 1, 4, 6, 42.0)
+        );
+        assert_eq!(decoded.folds, original.folds);
+    }
 
     #[test]
     fn workspace_view_state_roundtrips_and_old_files_default_none() {

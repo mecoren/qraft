@@ -600,3 +600,19 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 - 视觉矩阵：`run-visual-matrix.ps1 -Shell nsh -PromoteBaseline` + `-Baseline dist/visual/baseline` → 8 场景 × 2 宽度 = **16/16 非空**（30,216–80,916 B），RMSE **16/16 PASS（0%）**，基线已提升；UIA `nsh-a11y.ps1` → nodes=81 / interactive=51 / unnamedInteractive=0 / passed=True（非 NVDA）。
 - 测试：`nsh check` 0 错；隔离 `nsh test` **424 passed / 0 failed ×2**（Rust 344 + TSX 80，1m15s / 2m23s）；ext fmt/clippy/`cargo test --locked` **344 passed**；根 workspace fmt/clippy/test **709 passed / 0 failed / 2 ignored**；parity 16/16 + theme + ledger 通过。
 - 优化：`wordTableGrid` 按 rows/colWidths 引用缓存、JSON 转义判定按输入缓存、文本处理输出统计按输出缓存；`wheelMomentum` 滚动动量接入 PDF/Office/Markdown/编辑器/大文件/比较回退/JSON 树；标签条 `fadingEdgeLength` 边缘渐隐。
+
+## 第 73 轮编辑器帧探针（2026-12-27）
+
+> 口径：`apps/desktop-gpui` 的 `probe` profile（opt-level=2、无 LTO，比正式 release 保守），headless `frame_probe`，1200×800、100k 行（注明者除外），同机对比。完整数据与未达标项见 `prd/gpui-migration/93-round73-verification.md`。
+> 命令：`cargo test --profile probe -p qraft-editor-gpui --test frame_probe --offline -- --ignored --nocapture --test-threads=1`。
+
+| 场景 | 优化前 p95 | 优化后 p95 | 结论 |
+| --- | ---: | ---: | --- |
+| 普通滚动 100k 行 | 4.907 ms | 4.849 ms | 通过 8 ms |
+| CJK 长行滚动 100k 行 | 20.143 ms | 9.321 ms | 未过 8 ms |
+| 富装饰 + minimap + 吸顶滚动 100k 行 | 3154.347 ms | 8.399 ms（n=8） | ≈375×，p95 略超 8 ms |
+| 键入 100 次（含 minimap） | 207.419 ms | 14.224 ms | ≈14.6×，通过 p95 ≤16 ms |
+| 查找栏 96 次输入 | 164.841 ms | 41.706 ms | ≈4×，未过 16 ms |
+| minimap 缓存重建 60 次编辑 | 270.940 ms | 9.740 ms | ≈27.8× |
+
+根因与修复：minimap/overview 每帧为 10 万诊断与 marker 各画 quad → 行级别缓存 + 桶聚合 + 纹理化；每次击键全量扫描最大行宽 → 单步增量缓存；语法缓存 → 解析状态收敛后复用旧后缀；编辑期 minimap → 120 ms 延后重建。查找更新本身已降至 2–3 ms，剩余耗时在查找开启时绘制，列为下一轮首要项。
