@@ -1991,7 +1991,9 @@ test("office word table grid resolves vertical merges and column weights", () =>
       { span: 1, vMerge: null, shading: null, paragraphs: [paragraph] },
     ],
   ];
-  const grid = wordTableGrid(rows, [2400, 1200]);
+  const widths = [2400, 1200];
+  const grid = wordTableGrid(rows, widths);
+  expect(wordTableGrid(rows, widths)).toBe(grid);
   expect(grid.cols).toBe(2);
   expect(grid.weights).toEqual([2400, 1200]);
   expect(grid.rows.length).toBe(2);

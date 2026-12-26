@@ -774,10 +774,19 @@ export interface WordTableRenderCell {
  * Word 表格纵向合并（`vMerge`）与列宽展开：restart 单元格累加后续 continue 行的 rowSpan，
  * continue 单元格隐藏，返回每行可见单元格与按 `tblGrid` 权重列宽。
  */
+let wordTableGridCache: {
+  rows: OfficeTableCellLayout[][];
+  colWidths?: number[];
+  value: { cols: number; weights: number[]; rows: WordTableRenderCell[][] };
+} | null = null;
+
 export function wordTableGrid(
   rows: OfficeTableCellLayout[][],
   colWidths?: number[],
 ): { cols: number; weights: number[]; rows: WordTableRenderCell[][] } {
+  if (wordTableGridCache && wordTableGridCache.rows === rows && wordTableGridCache.colWidths === colWidths) {
+    return wordTableGridCache.value;
+  }
   let cols = 1;
   for (const row of rows) {
     cols = Math.max(cols, row.reduce((sum, cell) => sum + Math.max(1, cell.span), 0));
@@ -816,11 +825,13 @@ export function wordTableGrid(
   for (let index = 0; index < cols; index += 1) {
     if (weights[index] === 0) weights[index] = 1;
   }
-  return {
+  const value = {
     cols,
     weights,
     rows: grid.map((row) => row.filter((item): item is WordTableRenderCell => item !== null)),
   };
+  wordTableGridCache = { rows, colWidths, value };
+  return value;
 }
 
 function WordTableLayoutView(props: {
