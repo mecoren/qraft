@@ -11,6 +11,15 @@ use gpui::{
 
 use super::{CodeEditorState, DiagnosticSeverity};
 
+/// minimap 字形横向 run（由 `MinimapImage` 逐像素扫描合并）。
+#[derive(Clone, Copy)]
+pub(crate) struct MinimapGlyphRun {
+    pub(crate) x: u8,
+    pub(crate) y: u8,
+    pub(crate) len: u8,
+    pub(crate) alpha: u8,
+}
+
 /// minimap 采样行（按文档版本缓存，避免每帧逐行拷贝文本）。
 pub(crate) struct MinimapRow {
     pub(crate) row: usize,
@@ -18,6 +27,74 @@ pub(crate) struct MinimapRow {
     pub(crate) chars: usize,
     /// 0 普通、1 注释、2 字符串、3 关键字。
     pub(crate) kind: u8,
+    pub(crate) glyph_runs: Vec<MinimapGlyphRun>,
+}
+
+/// 用 `CharRenderer` / `MinimapImage` 为一行生成缩略字形横向 run。
+fn minimap_glyph_runs(
+    renderer: &qraft_editor::minimap::CharRenderer,
+    text: &str,
+    width: usize,
+) -> Vec<MinimapGlyphRun> {
+    let height = renderer.char_height();
+    if width == 0 || height == 0 || text.is_empty() {
+        return Vec::new();
+    }
+    let mut image = qraft_editor::minimap::MinimapImage::new(width, height, [0, 0, 0, 255]);
+    let style = qraft_editor::minimap::LineStyle {
+        renderer,
+        render_characters: true,
+        background: [0, 0, 0],
+        background_alpha: 255,
+        foreground_alpha: 255,
+        use_lighter_font: false,
+        font_scale: 1,
+        char_width: renderer.char_width(),
+        minimap_line_height: height as f64,
+        tab_size: 4,
+    };
+    qraft_editor::minimap::render_line(
+        &mut image,
+        &style,
+        0,
+        text,
+        &[(text.len().saturating_add(1), [255, 255, 255])],
+    );
+    let mut runs = Vec::new();
+    for y in 0..height {
+        let mut x = 0usize;
+        while x < width {
+            let alpha = image.data[(y * width + x) * 4];
+            if alpha <= 24 {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            let mut max_alpha = alpha;
+            x += 1;
+            while x < width {
+                let next = image.data[(y * width + x) * 4];
+                if next <= 24 {
+                    break;
+                }
+                max_alpha = max_alpha.max(next);
+                x += 1;
+            }
+            if let (Ok(x0), Ok(y0), Ok(len)) = (
+                u8::try_from(start),
+                u8::try_from(y),
+                u8::try_from(x - start),
+            ) {
+                runs.push(MinimapGlyphRun {
+                    x: x0,
+                    y: y0,
+                    len,
+                    alpha: max_alpha,
+                });
+            }
+        }
+    }
+    runs
 }
 
 fn minimap_row_indent(text: &str) -> usize {
@@ -604,6 +681,8 @@ pub(crate) fn render_minimap(
                             let sampled = qraft_editor::minimap::sample_lines(view_lines, rows);
                             let wrap_rows =
                                 state.soft_wrap.then(|| state.wrap_rows(state.width_cols()));
+                            let renderer = qraft_editor::minimap::CharRenderer::create(1);
+                            let glyph_width = (width.floor() as usize).max(8);
                             let data = sampled
                                 .into_iter()
                                 .enumerate()
@@ -628,6 +707,11 @@ pub(crate) fn render_minimap(
                                         indent,
                                         chars: text.chars().count().saturating_sub(indent),
                                         kind: minimap_row_kind(trimmed),
+                                        glyph_runs: minimap_glyph_runs(
+                                            &renderer,
+                                            text.trim_end(),
+                                            glyph_width,
+                                        ),
                                     })
                                 })
                                 .collect();
@@ -644,23 +728,41 @@ pub(crate) fn render_minimap(
                         let cache = state.minimap_cache.borrow();
                         if let Some((_, _, _, _, data)) = &*cache {
                             for entry in data {
-                                let x = (6.0 + entry.indent as f32 * 1.1).min(width - 2.0);
-                                let bar_width = ((entry.chars as f32 / 80.0) * max_bar_width)
-                                    .clamp(1.5, max_bar_width)
-                                    .min(width - x);
-                                let y = bounds.top()
-                                    + px((entry.row as f32 * row_height).min(height - 1.0));
                                 let color = match entry.kind {
                                     1 => comment_color,
                                     2 => string_color,
                                     3 => keyword_color,
                                     _ => bar_color,
                                 };
-                                let rect = Bounds::new(
-                                    Point::new(bounds.left() + px(x), y),
-                                    gpui::size(px(bar_width), px(1.5)),
-                                );
-                                window.paint_quad(gpui::fill(rect, color));
+                                let row_y = (entry.row as f32 * row_height).min(height - 1.0);
+                                if entry.glyph_runs.is_empty() {
+                                    let x = (6.0 + entry.indent as f32 * 1.1).min(width - 2.0);
+                                    let bar_width = ((entry.chars as f32 / 80.0) * max_bar_width)
+                                        .clamp(1.5, max_bar_width)
+                                        .min(width - x);
+                                    let rect = Bounds::new(
+                                        Point::new(bounds.left() + px(x), bounds.top() + px(row_y)),
+                                        gpui::size(px(bar_width), px(1.5)),
+                                    );
+                                    window.paint_quad(gpui::fill(rect, color));
+                                    continue;
+                                }
+                                let step_y = (row_height / 6.0).max(0.5);
+                                for run in &entry.glyph_runs {
+                                    let x = f32::from(run.x).min(width - 1.0);
+                                    let y = (row_y + f32::from(run.y) * step_y).min(height - 1.0);
+                                    let rect = Bounds::new(
+                                        Point::new(bounds.left() + px(x), bounds.top() + px(y)),
+                                        gpui::size(
+                                            px(f32::from(run.len).min(width - x).max(1.0)),
+                                            px(1.0),
+                                        ),
+                                    );
+                                    window.paint_quad(gpui::fill(
+                                        rect,
+                                        color.opacity(f32::from(run.alpha) / 255.0),
+                                    ));
+                                }
                             }
                         }
                     }
@@ -829,6 +931,18 @@ pub(crate) fn render_minimap(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn minimap_glyph_runs_render_visible_code_glyphs() {
+        let renderer = qraft_editor::minimap::CharRenderer::create(1);
+        let runs = minimap_glyph_runs(&renderer, "fn main()", 64);
+        assert!(!runs.is_empty());
+        assert!(
+            runs.iter()
+                .all(|run| run.alpha > 0 && usize::from(run.x) < 64)
+        );
+        assert!(runs.iter().any(|run| run.x >= 8));
+    }
 
     #[test]
     fn minimap_rows_classify_comments_strings_and_keywords() {
