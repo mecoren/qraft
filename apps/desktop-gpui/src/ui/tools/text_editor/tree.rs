@@ -269,6 +269,82 @@ pub fn delete_entry(tree: &FolderTree, path: &Path, is_dir: bool) -> Result<(), 
     }
 }
 
+/// 可由统一撤销栈回放的文件操作；删除文件的字节快照上限 10MB。
+#[derive(Clone, Debug)]
+pub enum FileOp {
+    Rename { old: PathBuf, new: PathBuf },
+    Create { path: PathBuf, is_dir: bool },
+    DeleteFile { path: PathBuf, bytes: Vec<u8> },
+    DeleteDir { path: PathBuf },
+}
+
+impl FileOp {
+    /// 撤销该文件操作；失败返回可展示的错误文本。
+    pub fn undo(&self) -> Result<(), String> {
+        match self {
+            Self::Rename { old, new } => std::fs::rename(new, old).map_err(|error| error.to_string()),
+            Self::Create { path, is_dir } => {
+                if *is_dir {
+                    std::fs::remove_dir(path)
+                } else {
+                    std::fs::remove_file(path)
+                }
+                .map_err(|error| error.to_string())
+            }
+            Self::DeleteFile { path, bytes } => {
+                std::fs::write(path, bytes).map_err(|error| error.to_string())
+            }
+            Self::DeleteDir { path } => {
+                std::fs::create_dir(path).map_err(|error| error.to_string())
+            }
+        }
+    }
+
+    /// 重做该文件操作。
+    pub fn redo(&self) -> Result<(), String> {
+        match self {
+            Self::Rename { old, new } => std::fs::rename(old, new).map_err(|error| error.to_string()),
+            Self::Create { path, is_dir } => {
+                if *is_dir {
+                    std::fs::create_dir(path)
+                } else {
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(path)
+                        .map(|_| ())
+                }
+                .map_err(|error| error.to_string())
+            }
+            Self::DeleteFile { path, .. } => {
+                std::fs::remove_file(path).map_err(|error| error.to_string())
+            }
+            Self::DeleteDir { path } => {
+                std::fs::remove_dir(path).map_err(|error| error.to_string())
+            }
+        }
+    }
+}
+
+/// 删除前捕获可撤销快照；超大文件或读取失败返回 `None`（仍允许删除，只是不可撤销）。
+#[must_use]
+pub fn delete_snapshot(path: &Path, is_dir: bool) -> Option<FileOp> {
+    if is_dir {
+        return Some(FileOp::DeleteDir {
+            path: path.to_path_buf(),
+        });
+    }
+    let metadata = std::fs::metadata(path).ok()?;
+    if metadata.len() > 10 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    Some(FileOp::DeleteFile {
+        path: path.to_path_buf(),
+        bytes,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -287,6 +363,48 @@ mod tests {
         assert!(is_under_dir(Path::new("C:/work"), root));
         assert!(is_under_dir(Path::new("C:/work/a/b.txt"), root));
         assert!(!is_under_dir(Path::new("C:/workshop/a.txt"), root));
+    }
+
+    #[test]
+    fn file_ops_undo_and_redo_roundtrip() {
+        let root = std::env::temp_dir().join(format!(
+            "qraft-editor-fileop-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let created = root.join("a.txt");
+        let create = FileOp::Create {
+            path: created.clone(),
+            is_dir: false,
+        };
+        create.redo().unwrap();
+        assert!(created.exists());
+        std::fs::write(&created, b"hello").unwrap();
+
+        let renamed = root.join("b.txt");
+        let rename = FileOp::Rename {
+            old: created.clone(),
+            new: renamed.clone(),
+        };
+        rename.redo().unwrap();
+        assert!(!created.exists() && renamed.exists());
+        rename.undo().unwrap();
+        assert!(created.exists() && !renamed.exists());
+
+        let delete = delete_snapshot(&created, false).expect("snapshot");
+        std::fs::remove_file(&created).unwrap();
+        assert!(!created.exists());
+        delete.undo().unwrap();
+        assert_eq!(std::fs::read(&created).unwrap(), b"hello");
+        delete.redo().unwrap();
+        assert!(!created.exists());
+
+        create.redo().unwrap();
+        assert!(created.exists());
+        create.undo().unwrap();
+        assert!(!created.exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

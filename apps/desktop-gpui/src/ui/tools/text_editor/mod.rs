@@ -29,6 +29,7 @@ mod tree;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gpui::component::input::{InputState, TabSize};
 use gpui::component::resizable::ResizableState;
@@ -3676,6 +3677,13 @@ impl TextEditorView {
             Picker::CreateEntry { parent, is_dir } => {
                 match tree::create_entry(&self.folder_tree, &parent, &value, is_dir) {
                     Ok(path) => {
+                        self.push_file_undo(
+                            tree::FileOp::Create {
+                                path: path.clone(),
+                                is_dir,
+                            },
+                            cx,
+                        );
                         self.folder_tree.expand(&parent);
                         self.folder_tree.prune();
                         self.folder_tree.refresh();
@@ -3701,6 +3709,13 @@ impl TextEditorView {
             Picker::RenameEntry { path, name, is_dir } => {
                 match tree::rename_entry(&self.folder_tree, &path, &value) {
                     Ok(new_path) => {
+                        self.push_file_undo(
+                            tree::FileOp::Rename {
+                                old: path.clone(),
+                                new: new_path.clone(),
+                            },
+                            cx,
+                        );
                         self.retarget_tab_paths(&path, &new_path);
                         self.folder_tree.prune();
                         self.folder_tree.refresh();
@@ -3765,13 +3780,65 @@ impl TextEditorView {
         }
     }
 
+    /// 把文件操作登记到统一撤销栈（重命名/新建/删除）。
+    fn push_file_undo(&mut self, op: tree::FileOp, cx: &mut Context<ToolView>) {
+        let weak_undo = cx.weak_entity();
+        let op_undo = op.clone();
+        let undo: Rc<dyn Fn(&mut gpui::App) -> bool> = Rc::new(move |app| {
+            weak_undo
+                .update(app, |tool, cx| {
+                    tool.text_editor_mut()
+                        .is_some_and(|view| view.apply_file_op(&op_undo, true, cx))
+                })
+                .unwrap_or(false)
+        });
+        let weak_redo = cx.weak_entity();
+        let op_redo = op;
+        let redo: Rc<dyn Fn(&mut gpui::App) -> bool> = Rc::new(move |app| {
+            weak_redo
+                .update(app, |tool, cx| {
+                    tool.text_editor_mut()
+                        .is_some_and(|view| view.apply_file_op(&op_redo, false, cx))
+                })
+                .unwrap_or(false)
+        });
+        self.edit_stack.push_host(undo, redo);
+    }
+
+    /// 执行/撤销一个文件操作并刷新树与打开 Tab 的路径。
+    fn apply_file_op(
+        &mut self,
+        op: &tree::FileOp,
+        undo: bool,
+        cx: &mut Context<ToolView>,
+    ) -> bool {
+        if let Err(error) = if undo { op.undo() } else { op.redo() } {
+            self.error = Some(error);
+            cx.notify();
+            return false;
+        }
+        if let tree::FileOp::Rename { old, new } = op {
+            let (from, to) = if undo { (new, old) } else { (old, new) };
+            self.retarget_tab_paths(from, to);
+        }
+        self.folder_tree.prune();
+        self.folder_tree.refresh();
+        self.workspace_dirty = true;
+        cx.notify();
+        true
+    }
+
     /// 确认删除文件/目录。
     fn confirm_delete_entry(&mut self, cx: &mut Context<ToolView>) {
         let Some(Picker::DeleteEntry { path, name, is_dir }) = self.picker.take() else {
             return;
         };
+        let delete_snapshot = tree::delete_snapshot(&path, is_dir);
         match tree::delete_entry(&self.folder_tree, &path, is_dir) {
             Ok(()) => {
+                if let Some(op) = delete_snapshot {
+                    self.push_file_undo(op, cx);
+                }
                 if is_dir {
                     let ids: Vec<u64> = self
                         .tabs
