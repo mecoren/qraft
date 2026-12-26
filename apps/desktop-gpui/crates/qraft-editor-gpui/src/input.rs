@@ -611,7 +611,45 @@ fn selected_line_range(state: &CodeEditorState) -> Option<(usize, usize)> {
 // 鼠标与滚动
 // ============================================================
 
-fn position_for_point(state: &CodeEditorState, point: Point<Pixels>) -> ModelPosition {
+/// 把文本区 x 映射为模型列：计入整行前缀与列前 `before` 内容盒；
+/// 点中内容盒本身时落在其锚定列之前。
+fn column_for_text_x(
+    line: &str,
+    tab_size: usize,
+    char_width: f32,
+    text_x: f32,
+    layout: &super::RowShiftLayout,
+    row_start: usize,
+    row_end: usize,
+) -> usize {
+    let x = (text_x - layout.whole_line).max(0.0);
+    let row_start_vis = visible_column(line, row_start, tab_size);
+    let mut cursor = row_start;
+    let mut prior_width = 0.0_f32;
+    for &(column, width) in &layout.atoms {
+        if column < row_start {
+            continue;
+        }
+        if column > row_end {
+            break;
+        }
+        let vis = visible_column(line, column, tab_size);
+        let atom_x = (vis.saturating_sub(row_start_vis)) as f32 * char_width + prior_width;
+        if x < atom_x {
+            let target = row_start_vis + ((x - prior_width).max(0.0) / char_width).floor() as usize;
+            return column_at_visible(line, target, tab_size).clamp(cursor, column);
+        }
+        if x < atom_x + width {
+            return column;
+        }
+        prior_width += width;
+        cursor = column;
+    }
+    let target = row_start_vis + ((x - prior_width).max(0.0) / char_width).floor() as usize;
+    column_at_visible(line, target, tab_size).clamp(cursor, row_end)
+}
+
+pub(crate) fn position_for_point(state: &CodeEditorState, point: Point<Pixels>) -> ModelPosition {
     let frame = state.frame;
     let text_x = f32::from(point.x - frame.text_origin.x + state.scroll_left);
     let text_y = f32::from(point.y - frame.text_origin.y + state.scroll_top);
@@ -632,20 +670,32 @@ fn position_for_point(state: &CodeEditorState, point: Point<Pixels>) -> ModelPos
         let Some(row) = rows.get(row_index) else {
             return ModelPosition::default();
         };
-        let target_x = (text_x - state.before_shift(row.model_line, row.first)).max(0.0);
-        let target_col = (target_x / char_width).floor() as usize;
         let line = state.model.line(row.model_line);
-        let base_col = visible_column(&line, row.start_col, tab_size);
-        let column = column_at_visible(&line, base_col + target_col, tab_size)
-            .clamp(row.start_col, row.end_col);
+        let layout = state.row_shift_layout(row.model_line, row.first);
+        let column = column_for_text_x(
+            &line,
+            tab_size,
+            char_width,
+            text_x,
+            &layout,
+            row.start_col,
+            row.end_col,
+        );
         return ModelPosition::new(row.model_line, column);
     }
     let view_line = view_line.min(state.folding.view_line_count().saturating_sub(1));
     let model_line = state.folding.model_line(view_line);
-    let target_x = (text_x - state.before_shift(model_line, true)).max(0.0);
-    let target_col = (target_x / char_width).floor() as usize;
     let line = state.model.line(model_line);
-    let column = column_at_visible(&line, target_col, tab_size);
+    let layout = state.row_shift_layout(model_line, true);
+    let column = column_for_text_x(
+        &line,
+        tab_size,
+        char_width,
+        text_x,
+        &layout,
+        0,
+        line.chars().count(),
+    );
     ModelPosition::new(model_line, column)
 }
 
@@ -783,6 +833,24 @@ fn dragged_selection_at(state: &CodeEditorState, position: ModelPosition) -> Opt
     Some(first)
 }
 
+/// Ctrl/Cmd+单击链接时打开 URL；返回是否已消费该点击。
+pub(crate) fn open_link_at(
+    state: &CodeEditorState,
+    position: ModelPosition,
+    ctrl: bool,
+    alt: bool,
+    click_count: usize,
+) -> bool {
+    if !ctrl || alt || click_count != 1 {
+        return false;
+    }
+    let Some(link) = state.link_at(position.line, position.column) else {
+        return false;
+    };
+    state.open_link(&link.url);
+    true
+}
+
 pub(crate) fn handle_mouse_down(
     state: &mut CodeEditorState,
     event: &MouseDownEvent,
@@ -801,6 +869,13 @@ pub(crate) fn handle_mouse_down(
     let shift = modifiers.shift;
     let alt = modifiers.alt;
     let ctrl = modifiers.control || modifiers.platform;
+    if state.link_modifier_down != ctrl {
+        state.link_modifier_down = ctrl;
+        cx.notify();
+    }
+    if open_link_at(state, position, ctrl, alt, event.click_count) {
+        return;
+    }
     clear_mouse_drag(state);
 
     // `editor.multiCursorModifier` 默认 alt：Alt+点击增删光标，Shift+Alt 点击/拖拽列选择。
@@ -940,6 +1015,11 @@ pub(crate) fn handle_mouse_move(
     }
     if event.pressed_button != Some(gpui::MouseButton::Left) {
         let position = position_for_point(state, event.position);
+        let ctrl = event.modifiers.control || event.modifiers.platform;
+        if state.link_modifier_down != ctrl {
+            state.link_modifier_down = ctrl;
+            cx.notify();
+        }
         state.request_hover_at(position, window, cx);
         return;
     }

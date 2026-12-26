@@ -387,6 +387,50 @@ pub struct SemanticToken {
 /// minimap 采样缓存：(版本, 采样行数, 视图行数, 折叠签名, 采样数据)。
 pub(crate) type MinimapCacheEntry = (u32, usize, usize, u64, Vec<overlays::MinimapRow>);
 
+type LinkOpener = Rc<dyn Fn(&str)>;
+
+/// 一行内 `before` 富装饰的布局偏移：整行前缀 + 非整行内联内容盒。
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RowShiftLayout {
+    /// 整行 `before` 的宽度（仅折行首段生效）。
+    pub(crate) whole_line: f32,
+    /// `(模型列, 像素宽度)`，按列升序；列 c 的内容盒插在字符 c 之前。
+    pub(crate) atoms: Vec<(usize, f32)>,
+}
+
+impl RowShiftLayout {
+    /// 列 `column` 边界（光标/选区端点）相对原始布局的偏移。
+    pub(crate) fn shift_before(&self, column: usize) -> f32 {
+        self.whole_line
+            + self
+                .atoms
+                .iter()
+                .filter(|(atom_column, _)| *atom_column < column)
+                .map(|(_, width)| *width)
+                .sum::<f32>()
+    }
+
+    /// 列 `column` 处内联内容盒的总宽度（同列多个盒子累加）。
+    pub(crate) fn width_at(&self, column: usize) -> f32 {
+        self.atoms
+            .iter()
+            .filter(|(atom_column, _)| *atom_column == column)
+            .map(|(_, width)| *width)
+            .sum()
+    }
+
+    /// 整行总偏移（整行前缀 + 所有内联盒子）。
+    pub(crate) fn total(&self) -> f32 {
+        self.whole_line + self.atoms.iter().map(|(_, width)| *width).sum::<f32>()
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct LinkCache {
+    pub(crate) version: u32,
+    pub(crate) lines: HashMap<usize, Rc<Vec<qraft_editor::Link>>>,
+}
+
 /// 可复用编辑器状态。
 pub struct CodeEditorState {
     /// 共享文档模型。
@@ -489,8 +533,14 @@ pub struct CodeEditorState {
     pub(crate) rich_decoration_types: BTreeMap<String, RichDecorationType>,
     /// 富装饰实例（按类型 key 覆盖）。
     pub(crate) rich_decorations: Vec<RichDecoration>,
-    /// 行首 `before` 内联内容盒占用的布局宽度（按 `(模型行, 是否折行首段)` 缓存，供渲染与鼠标命中复用）。
-    pub(crate) before_shifts: RefCell<HashMap<(usize, bool), f32>>,
+    /// 一行内 `before` 富装饰的布局偏移（按 `(模型行, 是否折行首段)` 缓存，供渲染与鼠标命中复用）。
+    pub(crate) before_shifts: RefCell<HashMap<(usize, bool), RowShiftLayout>>,
+    /// 宿主注入的链接打开回调（仅接收已通过协议白名单的 http/https URL）。
+    link_opener: Option<LinkOpener>,
+    /// Ctrl/Cmd 修饰键状态，用于绘制链接下划线。
+    pub(crate) link_modifier_down: bool,
+    /// 按文档版本缓存的可见行 URL 扫描结果。
+    pub(crate) link_cache: RefCell<LinkCache>,
     next_decoration_order: usize,
     cursor_blink_started: std::time::Instant,
     cursor_blink_hidden: bool,
@@ -627,6 +677,9 @@ impl CodeEditorState {
             rich_decoration_types: BTreeMap::new(),
             rich_decorations: Vec::new(),
             before_shifts: RefCell::new(HashMap::new()),
+            link_opener: None,
+            link_modifier_down: false,
+            link_cache: RefCell::new(LinkCache::default()),
             next_decoration_order: 0,
             cursor_blink_started: std::time::Instant::now(),
             cursor_blink_hidden: false,
@@ -2971,13 +3024,53 @@ impl CodeEditorState {
         }
     }
 
-    /// 当前行首 `before` 内联内容盒占用的布局宽度。
+    /// 设置链接打开回调（仅接收通过 http/https 白名单校验的 URL）。
+    pub fn set_link_opener(&mut self, opener: impl Fn(&str) + 'static) {
+        self.link_opener = Some(Rc::new(opener));
+    }
+
+    pub(crate) fn open_link(&self, url: &str) {
+        if let Some(opener) = &self.link_opener {
+            opener(url);
+        }
+    }
+
+    /// 当前行 `before` 富装饰的总布局宽度（整行前缀 + 内联内容盒）。
     pub(crate) fn before_shift(&self, line: usize, first: bool) -> f32 {
+        self.row_shift_layout(line, first).total()
+    }
+
+    pub(crate) fn row_shift_layout(&self, line: usize, first: bool) -> RowShiftLayout {
         self.before_shifts
             .borrow()
             .get(&(line, first))
-            .copied()
-            .unwrap_or(0.0)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// 按文档版本缓存单行链接扫描结果；只扫描被请求的可见行。
+    pub(crate) fn links_for_line(&self, line: usize) -> Rc<Vec<qraft_editor::Link>> {
+        let version = self.version();
+        let mut cache = self.link_cache.borrow_mut();
+        if cache.version != version {
+            cache.version = version;
+            cache.lines.clear();
+        }
+        if let Some(links) = cache.lines.get(&line) {
+            return links.clone();
+        }
+        let text = self.model.line(line);
+        let links = Rc::new(qraft_editor::compute_links_in_line(&text, line + 1));
+        cache.lines.insert(line, links.clone());
+        links
+    }
+
+    /// 位置 `column` 处的可打开链接。
+    pub(crate) fn link_at(&self, line: usize, column: usize) -> Option<qraft_editor::Link> {
+        self.links_for_line(line)
+            .iter()
+            .find(|link| link.is_openable() && link.char_range().contains(&column))
+            .cloned()
     }
 
     /// 当前问题标记装饰。
@@ -4734,5 +4827,132 @@ world",
             gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
         });
         let _ = window;
+    }
+
+    #[gpui::test]
+    fn inline_before_decoration_pushes_text_and_hit_test(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let handle = cx.open_window(size(px(420.), px(240.)), move |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value("abcdef", window, cx);
+                state.set_smooth_scrolling(false, cx);
+                state.define_decoration_type(
+                    "inline-tag",
+                    serde_json::json!({
+                        "before": { "contentText": "[tag] " },
+                    }),
+                    cx,
+                );
+                state.set_rich_decorations(
+                    "inline-tag",
+                    &serde_json::json!([{
+                        "range": {
+                            "startLineNumber": 1,
+                            "startColumn": 3,
+                            "endLineNumber": 1,
+                            "endColumn": 4
+                        }
+                    }]),
+                    cx,
+                );
+            });
+            *slot.borrow_mut() = Some(state.clone());
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let state = state_slot.borrow().clone().expect("state");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let read = state.read(cx);
+            let layout = read.row_shift_layout(0, true);
+            assert_eq!(layout.atoms.len(), 1);
+            assert_eq!(layout.atoms[0].0, 2);
+            let atom_width = layout.atoms[0].1;
+            assert!(atom_width > 0.0);
+            let frame = read.frame;
+            let y = frame.text_origin.y + frame.line_height * 0.5;
+            let inside_atom = gpui::Point::new(
+                frame.text_origin.x + frame.char_width * 2.0 + px(atom_width * 0.5),
+                y,
+            );
+            assert_eq!(
+                input::position_for_point(read, inside_atom),
+                ModelPosition::new(0, 2)
+            );
+            let on_char_c = gpui::Point::new(
+                frame.text_origin.x
+                    + frame.char_width * 2.0
+                    + px(atom_width)
+                    + frame.char_width * 0.5,
+                y,
+            );
+            assert_eq!(
+                input::position_for_point(read, on_char_c),
+                ModelPosition::new(0, 2)
+            );
+            let on_char_d = gpui::Point::new(
+                frame.text_origin.x
+                    + frame.char_width * 2.0
+                    + px(atom_width)
+                    + frame.char_width * 1.5,
+                y,
+            );
+            assert_eq!(
+                input::position_for_point(read, on_char_d),
+                ModelPosition::new(0, 3)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn links_open_on_modifier_click_and_invalidate_cache(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let handle = cx.open_window(size(px(420.), px(240.)), move |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value("see https://example.com now", window, cx);
+            });
+            *slot.borrow_mut() = Some(state.clone());
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let state = state_slot.borrow().clone().expect("state");
+        let opened = Rc::new(RefCell::new(None));
+        let opened_in = opened.clone();
+        cx.update(|cx| {
+            state.update(cx, |state, _| {
+                state.set_link_opener(move |url| {
+                    *opened_in.borrow_mut() = Some(url.to_string());
+                });
+                assert_eq!(state.links_for_line(0).len(), 1);
+                assert!(state.link_at(0, 5).is_some());
+                assert!(input::open_link_at(
+                    state,
+                    ModelPosition::new(0, 5),
+                    true,
+                    false,
+                    1
+                ));
+                assert!(!input::open_link_at(
+                    state,
+                    ModelPosition::new(0, 5),
+                    false,
+                    false,
+                    1
+                ));
+            });
+        });
+        assert_eq!(opened.borrow().as_deref(), Some("https://example.com"));
+        let _ = cx.update_window(any, |_, window, cx| {
+            state.update(cx, |state, cx| {
+                state.set_value("no link", window, cx);
+                assert!(state.links_for_line(0).is_empty());
+            });
+        });
     }
 }

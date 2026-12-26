@@ -634,6 +634,9 @@ impl TextEditorView {
                 .sticky_scroll(show_sticky_scroll)
                 .shared_edit_stack(edit_stack);
             completion::install(&mut state, language);
+            state.set_link_opener(|url| {
+                let _ = crate::boot::link::open_external(url);
+            });
             state.set_tab_size(
                 TabSize {
                     tab_size: indent.tab_size,

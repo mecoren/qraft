@@ -104,6 +104,8 @@ pub enum EditorCommand {
     FoldAll,
     UnfoldAll,
     ToggleFold,
+    Fold,
+    Unfold,
     FoldRecursively,
     UnfoldRecursively,
     ToggleFoldRecursively,
@@ -156,6 +158,8 @@ pub fn command_for_keystroke(keystroke: &Keystroke) -> Option<EditorCommand> {
         ("enter" | "return", true, true, false) => Some(EditorCommand::InsertLineBefore),
         ("a", false, true, true) => Some(EditorCommand::BlockComment),
         ("k", true, true, false) => Some(EditorCommand::DeleteLines),
+        ("[", true, true, false) => Some(EditorCommand::Fold),
+        ("]", true, true, false) => Some(EditorCommand::Unfold),
         ("/", true, _, _) => Some(EditorCommand::ToggleLineComment),
         ("z", false, _, true) => Some(EditorCommand::ToggleWordWrap),
         ("z", true, false, false) => Some(EditorCommand::Undo),
@@ -508,6 +512,16 @@ impl CodeEditorState {
             }
             EditorCommand::ToggleFold => {
                 self.toggle_fold_at_cursor(cx);
+                true
+            }
+            EditorCommand::Fold => {
+                let line = self.primary_selection().head.line;
+                self.set_folded(line, true, cx);
+                true
+            }
+            EditorCommand::Unfold => {
+                let line = self.primary_selection().head.line;
+                self.set_folded(line, false, cx);
                 true
             }
             EditorCommand::FoldRecursively

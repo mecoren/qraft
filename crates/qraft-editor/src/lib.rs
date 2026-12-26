@@ -25,6 +25,7 @@
     clippy::too_many_lines,
     clippy::needless_range_loop,
     clippy::format_push_string,
+    clippy::ifs_as_logical_ops,
     clippy::single_range_in_vec_init
 )]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
@@ -54,6 +55,7 @@ pub mod in_place_replace;
 pub mod indentation;
 pub mod injected;
 pub mod line_ops;
+pub mod links;
 pub mod marker_decorations;
 pub mod markers;
 pub mod minimap;
@@ -119,6 +121,7 @@ pub use indentation::{
     trim_trailing_whitespace,
 };
 pub use injected::{CursorStops, InjectedText, InjectedTextSet, LineLayout};
+pub use links::{Link, compute_links, compute_links_in_line};
 pub use marker_decorations::{
     MAX_MARKER_DECORATIONS, MarkerDecoration, decoration_range, track_markers, update_markers,
     validate as validate_marker_position,
