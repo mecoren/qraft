@@ -1674,7 +1674,7 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
             </View>
           </If>
           <If when={viewSig() === "tree"}>
-            <Scroll class="flex-1 min-h-0 w-full">
+            <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
               <View class="w-full p-2" testID="json-tree">
                 <If
                   when={parsed() !== null}

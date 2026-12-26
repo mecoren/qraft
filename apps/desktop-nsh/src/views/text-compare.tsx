@@ -1076,7 +1076,7 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
             <Text class="text-[12px] text-destructive px-2 py-1">{errorSig() ?? ""}</Text>
           </If>
           <If when={ignoreCaseSig()}>
-            <Scroll class="flex-1 min-h-0 w-full" testID="compare-rows">
+            <Scroll class="flex-1 min-h-0 w-full" wheelMomentum testID="compare-rows">
               <View class="w-full flex-col py-1">
                 <Each
                   of={visibleFallbackRows()}

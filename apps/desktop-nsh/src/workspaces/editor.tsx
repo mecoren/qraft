@@ -3187,7 +3187,7 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                       class="flex-1 min-h-0 w-full"
                       testID="editor-md-preview-content"
                     >
-                      <Scroll class="flex-1 min-h-0 w-full">
+                      <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
                         <View class="w-full p-3">
                           <TextView
                             markdown={markdownPreviewSource()}

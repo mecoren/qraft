@@ -166,6 +166,7 @@ export function TabStrip(props: {
         horizontal
         ref={scrollRef}
         scrollbar={false}
+        fadingEdgeLength={12}
         class="flex-1 min-w-0 h-[34px]"
         contentClass="h-[34px] flex-row items-center gap-[2px] px-2"
         testID="tab-strip-scroll"
