@@ -574,7 +574,7 @@ export function NumberBaseView(props: { entry: api.CatalogEntry }) {
           </Text>
         </If>
       </View>
-      <Scroll class="flex-1 min-h-0 w-full">
+      <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
         <View class="w-full flex-col gap-2 p-3">
           <Each of={rows()} key={(row) => row.base}>
             {(row) => (
@@ -808,7 +808,7 @@ export function DuplicateView(props: { entry: api.CatalogEntry }) {
               {`${rows().length}`}
             </Text>
           </PanelHeader>
-          <Scroll class="flex-1 min-h-0 w-full" testID="dup-rows">
+          <Scroll class="flex-1 min-h-0 w-full" testID="dup-rows" wheelMomentum>
             <View class="w-full flex-col gap-1 p-2">
               <If
                 when={rows().length > 0}
@@ -963,7 +963,7 @@ export function ListCompareView(props: { entry: api.CatalogEntry }) {
               {`${rows().length} ${pick("项", "items")}`}
             </Text>
           </PanelHeader>
-          <Scroll class="flex-1 min-h-0 w-full" testID="lcmp-rows">
+          <Scroll class="flex-1 min-h-0 w-full" testID="lcmp-rows" wheelMomentum>
             <View class="w-full flex-col gap-1 p-2">
               <If
                 when={rows().length > 0}
@@ -1278,7 +1278,7 @@ function FolderScanPanel(props: { report: FolderScanExtra }) {
           }}
         </Each>
       </View>
-      <Scroll class="flex-1 min-h-0 w-full rounded-[8px] border border-border" testID="fldr-scan-table">
+      <Scroll class="flex-1 min-h-0 w-full rounded-[8px] border border-border" testID="fldr-scan-table" wheelMomentum>
         <View class="w-full flex-col">
           <If when={folderScanTab() === "ext"}>
             <Each of={report().by_extension ?? []} key={(row, index) => `ext-${index}-${row.ext ?? ""}`}>
@@ -1361,7 +1361,7 @@ function FolderSearchPanel(props: { report: FolderSearchExtra }) {
           </Text>
         </If>
       </View>
-      <Scroll class="flex-1 min-h-0 w-full rounded-[8px] border border-border" testID="fldr-search-table">
+      <Scroll class="flex-1 min-h-0 w-full rounded-[8px] border border-border" testID="fldr-search-table" wheelMomentum>
         <View class="w-full flex-col p-1.5 gap-1">
           <If
             when={results().length > 0}
@@ -1446,7 +1446,7 @@ function FolderInspectPanel(props: { report: FolderInspectExtra }) {
         </Each>
       </View>
       <If when={preview().length > 0}>
-        <Scroll class="flex-1 min-h-0 w-full rounded-[8px] border border-border">
+        <Scroll class="flex-1 min-h-0 w-full rounded-[8px] border border-border" wheelMomentum>
           <View class="w-full flex-col p-2" testID="fldr-inspect-preview">
             <Each of={preview()} key={(_line, index) => String(index)}>
               {(line) => <Text class="text-[12px] font-mono text-foreground">{line()}</Text>}

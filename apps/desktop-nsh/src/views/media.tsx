@@ -27,7 +27,7 @@ import {
   runWithParams,
   type ToolSession,
 } from "../tool-session";
-import { Btn, Icon, SmallField, Toggle } from "../ui";
+import { Btn, Icon, SmallField, Tip, Toggle } from "../ui";
 import { PanelHeader, ToolHeader } from "../workspace-chrome";
 
 /** 输入是否指向图片（路径扩展名或 data URI）——二维码输入图片时自动切到读取模式。 */
@@ -327,9 +327,10 @@ export function QrCodeView(props: { entry: api.CatalogEntry }) {
                 variant="action"
                 onPress={() => void exportQrCode(id, "png")}
                 disabled={session().input.trim() === ""}
-                class="h-[22px] px-1.5"
+                class="h-[22px] px-1.5 shrink-0"
                 testID="qr-export-png"
                 accessibilityLabel={pick("导出 PNG", "Export PNG")}
+                tooltip={<Tip text={pick("导出 PNG", "Export PNG")} />}
               >
                 <Icon name="download" size={12} />
                 <Text class="text-[12px] text-muted-foreground">PNG</Text>
@@ -338,9 +339,10 @@ export function QrCodeView(props: { entry: api.CatalogEntry }) {
                 variant="action"
                 onPress={() => void exportQrCode(id, "svg")}
                 disabled={session().input.trim() === ""}
-                class="h-[22px] px-1.5"
+                class="h-[22px] px-1.5 shrink-0"
                 testID="qr-export-svg"
                 accessibilityLabel={pick("导出 SVG", "Export SVG")}
+                tooltip={<Tip text={pick("导出 SVG", "Export SVG")} />}
               >
                 <Icon name="download" size={12} />
                 <Text class="text-[12px] text-muted-foreground">SVG</Text>
@@ -653,7 +655,7 @@ function ImageMetaView(props: { entry: api.CatalogEntry; session: () => ToolSess
           </Text>
         </Btn>
       </PanelHeader>
-      <Scroll class="flex-1 min-h-0 w-full">
+      <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
         <View class="w-full flex-col gap-3 p-2" testID="img-meta-rows">
           <MetaRows rows={baseRows()} testID="img-meta-base" />
           <If when={exif().length > 0}>
@@ -975,7 +977,7 @@ function ImageWorkbench(props: {
                   <Icon name="x" size={11} />
                 </Btn>
               </View>
-              <Scroll class="flex-1 min-h-0 w-full">
+              <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
                 <View class="w-full flex-col gap-1 px-2 pb-2">
                   <Each of={batchRows()} key={(row, index) => `${index}-${row.path}`}>
                     {(row) => (
@@ -1205,7 +1207,7 @@ function ColorBlindnessOutput(props: { sim: () => ToolSession; testID: string })
           {`${tiles().length}`}
         </Text>
       </PanelHeader>
-      <Scroll class="flex-1 min-h-0 w-full" testID="blind-grid">
+      <Scroll class="flex-1 min-h-0 w-full" testID="blind-grid" wheelMomentum>
         <View
           class={`w-full min-h-full flex-row flex-wrap ${
             tiles().length > 0 ? "items-start" : "items-center"

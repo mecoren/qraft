@@ -474,7 +474,7 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
               <Icon name="x" size={11} />
             </Btn>
           </View>
-          <Scroll class="max-h-[150px] w-full">
+          <Scroll class="max-h-[150px] w-full" wheelMomentum>
             <View class="w-full flex-col gap-1">
               <If
                 when={filteredTemplates().length > 0}
@@ -529,7 +529,7 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
               <Icon name="x" size={11} />
             </Btn>
           </View>
-          <Scroll class="max-h-[180px] w-full">
+          <Scroll class="max-h-[180px] w-full" wheelMomentum>
             <View class="w-full flex-col gap-2">
               <If
                 when={filteredQuickReference().length > 0}
@@ -725,7 +725,7 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
               <Icon name="copy" size={12} />
             </Btn>
           </View>
-          <Scroll class="flex-1 min-h-0 w-full">
+          <Scroll class="flex-1 min-h-0 w-full" wheelMomentum>
             <View class="w-full flex-col gap-1 p-2">
               <If when={mode() === "match"}>
                 <If

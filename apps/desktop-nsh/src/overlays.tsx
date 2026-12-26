@@ -167,7 +167,7 @@ function PaletteModal() {
         />
       </View>
       <Divider />
-      <Scroll class="max-h-[420px]" smoothWheel>
+      <Scroll class="max-h-[420px]" wheelMomentum>
         <View class="flex-col gap-[2px] py-1" role="listbox" accessibilityLabel={t("命令面板")}>
           <If
             when={items().length > 0}
@@ -541,7 +541,7 @@ function SearchModal() {
         </If>
       </View>
       <Divider />
-      <Scroll class="max-h-[380px]" smoothWheel>
+      <Scroll class="max-h-[380px]" wheelMomentum>
         <View class="flex-col gap-[2px] py-1">
           <If when={shell().searchMode === "feature"}>
             <If
@@ -792,7 +792,7 @@ function UpdateAvailable() {
       </View>
       <If when={state().notes.trim() !== ""}>
         <View class="w-full max-h-[180px] p-2 rounded-[14px] border border-border bg-muted">
-          <Scroll class="max-h-[164px]" smoothWheel>
+          <Scroll class="max-h-[164px]" wheelMomentum>
             <Text class="text-[12px] text-foreground">{state().notes}</Text>
           </Scroll>
         </View>
