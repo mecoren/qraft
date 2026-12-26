@@ -54,9 +54,9 @@
 
 | 节点 | 交付 | 验收 | 状态 |
 | --- | --- | --- | --- |
-| N1.1 二维码双格式导出 | `QrCodeView` 预览标题栏新增 PNG / SVG 导出按钮（`qr-export-png` / `qr-export-svg`），复用 `tools.run`（覆盖 `format`）分别生成并保存；不改变当前预览态 | TSX 用例断言两按钮可见且导出走对应格式；ext `qr_generate` / `qr_generate_png` 既有单测；`nsh check` 0 | 待办 |
-| N1.2 证书扩展结构化与 critical 标记 | ext `certificate_extra` 将 `Extension:` 行解析为 `extensions: [{name, oid, critical, summary}]`；TSX 解析结果新增「扩展」区（类型 + critical 徽标 + summary），保留扁平 rows 与 ASN.1 | Rust 单测（critical / 非 critical / summary 字段）+ TSX 用例（扩展区、`cert-ext-critical`）；全量 `nsh test` | 待办 |
-| N1.3 工具文件拖放区与拖放接收 | `files.rs` `tool_accepts_file` 纳入 hash / gzip / base64；`HashView` / `GzipView` / `Base64View` / `VideoToGifView` 根视图 `onFileDrop` + 可见拖放区（拖放高亮 + 点击选择）；hash 切换 `source=file` 并流式哈希；gzip 切 `source=file` 并按 `.gz` 推断方向；base64 按扩展名切 `image/audio/video/pdf/binary` 并编码；video 填路径；QR 图片工具保持既有 | Rust `tool_accepts_file` 单测；TSX 用例（四工具 `dropFiles` 后状态/输出/字段断言）；全量 `nsh test` | 待办 |
+| N1.1 二维码双格式导出 | `QrCodeView` 预览标题栏新增 PNG / SVG 导出按钮（`qr-export-png` / `qr-export-svg`），复用 `tools.run`（覆盖 `format`）分别生成并保存；不改变当前预览态 | TSX 用例断言两按钮可见且导出走对应格式；ext `qr_generate` / `qr_generate_png` 既有单测；`nsh check` 0 | 通过（`exportQrCode` 覆盖 format：PNG 写原始字节 / SVG 写文本；顺带修复粘贴/拖放图片自动切读取模式；定向 TSX 用例通过） |
+| N1.2 证书扩展结构化与 critical 标记 | ext `certificate_extra` 将 `Extension:` 行解析为 `extensions: [{name, oid, critical, summary}]`；TSX 解析结果新增「扩展」区（类型 + critical 徽标 + summary），保留扁平 rows 与 ASN.1 | Rust 单测（critical / 非 critical / summary 字段）+ TSX 用例（扩展区、`cert-ext-critical`）；全量 `nsh test` | 通过（Rust `certificate_extra_exposes_structured_extensions` + TSX `cert-extensions`/`cert-ext-critical`/自签名状态条断言通过） |
+| N1.3 工具文件拖放区与拖放接收 | `files.rs` `tool_accepts_file` 纳入 hash / gzip / base64；`HashView` / `GzipView` / `Base64View` / `VideoToGifView` 根视图 `onFileDrop` + 可见拖放区（拖放高亮 + 点击选择）；hash 切换 `source=file` 并流式哈希；gzip 切 `source=file` 并按 `.gz` 推断方向；base64 按扩展名切 `image/audio/video/pdf/binary` 并编码；video 填路径；QR 图片工具保持既有 | Rust `tool_accepts_file` 单测；TSX 用例（四工具 `dropFiles` 后状态/输出/字段断言）；全量 `nsh test` | 通过（`DropZone` 组件 + `runWithParams`/`base64ModeForPath`；`usesFilePathInput` 仅 base64 编码态走路径；routing `openIntoCurrentTool` 覆盖 hash/gzip/base64/qrcode；Rust 2 单测 + 定向 TSX 3 用例通过） |
 
 ### Phase 2 · UI 优化（预估 1–1.5h）
 

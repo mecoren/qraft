@@ -1028,6 +1028,11 @@ test("codec views base64, hash, certificate and public key work", async () => {
   await app.waitFor("id:b64-error");
   await app.waitFor("id:b64-error-location");
   expect(app.texts()).toContain("L1:1");
+  await app.press("id:b64-action-encode");
+  await app.dropFiles("id:app-root", [fixtureUrl("sample.gif")]);
+  await app.waitFor("id:b64-dropzone");
+  await app.waitUntil(() => (app.value("id:b64-output") ?? "").startsWith("data:image/gif"));
+  expect(app.value("id:b64-file-path") ?? "").toContain("sample.gif");
 
   await openPaletteTool(app, "哈希", "hash_calculator");
   await app.waitFor("id:hash-input");
@@ -1036,6 +1041,15 @@ test("codec views base64, hash, certificate and public key work", async () => {
   await app.waitUntil(() => (app.value("id:hash-output") ?? "").length === 64);
   await app.press("id:hash-alg-md5");
   await app.waitUntil(() => (app.value("id:hash-output") ?? "").length === 32);
+  const textMd5 = app.value("id:hash-output") ?? "";
+  await app.press("id:hash-source-file");
+  await app.waitFor("id:hash-dropzone");
+  await app.dropFiles("id:hash-dropzone", [fixtureUrl("sample.pdf")]);
+  await app.waitUntil(() => {
+    const value = app.value("id:hash-output") ?? "";
+    return value.length === 32 && value !== textMd5;
+  });
+  expect(app.value("id:hash-input") ?? "").toContain("sample.pdf");
 
   await openPaletteTool(app, "证书", "certificate_decoder");
   await app.waitFor("id:cert-input");
@@ -1044,6 +1058,10 @@ test("codec views base64, hash, certificate and public key work", async () => {
   await app.waitFor("id:cert-rows");
   await app.waitUntil(() => app.texts().some((text) => text.includes("basicConstraints")));
   expect(app.texts().some((text) => text.includes("subjectAltName"))).toBe(true);
+  await app.waitFor("id:cert-extensions");
+  await app.waitFor("id:cert-ext-critical");
+  expect(app.texts().some((text) => text.includes("(关键)"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("自签名"))).toBe(true);
 
   await openPaletteTool(app, "公钥", "public_key_decoder");
   await app.waitFor("id:pubkey-input");
@@ -1112,8 +1130,12 @@ test("media views qrcode, image tools and metadata work", async () => {
   await app.waitFor("id:qr-input");
   await app.type("id:qr-input", "https://qraft.dev");
   await app.waitFor("id:qr-preview");
+  await app.waitFor("id:qr-export-png");
+  await app.waitFor("id:qr-export-svg");
   await app.press("id:qr-format-png");
   await app.waitFor("id:qr-preview");
+  await app.dropFiles("id:app-root", [fixtureUrl("sample.gif")]);
+  await app.waitUntil(() => !app.shows("id:qr-format"));
   await app.clear("id:qr-input");
   await app.type("id:qr-input", `${fixtureDir()}/sample.gif`);
   await app.waitUntil(() => !app.shows("id:qr-format"));
@@ -1320,6 +1342,14 @@ test("codec and media views aes, basic auth, gzip, html, ipv4 and video work", a
   await app.press("id:dir-decompress");
   await app.type("id:gzip-input", gz);
   await app.waitUntil(() => (app.value("id:gzip-output") ?? "") === "hello gzip");
+  await app.press("id:gzip-source-file");
+  await app.waitFor("id:gzip-dropzone");
+  await app.dropFiles("id:gzip-dropzone", [fixtureUrl("sample.gif")]);
+  await app.waitUntil(() => {
+    const value = app.value("id:gzip-output") ?? "";
+    return value.length > 0 && value !== "hello gzip";
+  });
+  expect(app.value("id:gzip-file-path") ?? "").toContain("sample.gif");
 
   await openPaletteTool(app, "HTML文本", "html_codec");
   await app.waitFor("id:html-input");
@@ -1340,6 +1370,11 @@ test("codec and media views aes, basic auth, gzip, html, ipv4 and video work", a
   await openPaletteTool(app, "视频转", "video_to_gif");
   await app.waitFor("id:vtg-input");
   await app.press("id:vtg-sample");
+  await app.waitUntil(() => app.shows("id:vtg-result-info"));
+  await app.waitFor("id:vtg-preview");
+  await app.press("id:vtg-clear");
+  await app.waitFor("id:vtg-dropzone");
+  await app.dropFiles("id:vtg-dropzone", [fixtureUrl("sample.gif")]);
   await app.waitUntil(() => app.shows("id:vtg-result-info"));
   await app.waitFor("id:vtg-preview");
 });
