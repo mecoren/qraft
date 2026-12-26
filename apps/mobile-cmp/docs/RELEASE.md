@@ -5,14 +5,14 @@
 唯一来源：`version.properties`
 
 ```properties
-versionName=1.9.0
-versionCode=11
+versionName=1.10.0
+versionCode=12
 ```
 
 改版本：
 
 ```bash
-bash scripts/bump-version.sh 1.9.0
+bash scripts/bump-version.sh 1.10.0
 ```
 
 脚本会校验新版本高于当前版本、递增 `versionCode`，并同步 `AppInfo.kt`（关于页展示与构建内常量）。
@@ -46,12 +46,12 @@ workflow 先 `base64 -d` 到临时文件再生成 `keystore.properties`，发布
 
 ```bash
 bash scripts/check.sh     # JDK 自动解析 + 单测 + Debug APK + Android Lint + TODO/FIXME 扫描 + 目录对标 + 对标报告 + 脚本语法门禁
-bash scripts/changelog-section.sh 1.9.0 # 提取版本更新日志（缺失即失败）
+bash scripts/changelog-section.sh 1.10.0 # 提取版本更新日志（缺失即失败）
 bash scripts/release.sh   # Android Lint + 单测 + Debug + Release 通用/分 ABI APK/AAB + SHA256SUMS + RELEASE_NOTES + release-manifest + verify-release
-bash scripts/verify-release.sh release/v1.9.0   # 可单独复验版本/多 ABI/签名/体积/权限/网络白名单/清单
+bash scripts/verify-release.sh release/v1.10.0   # 可单独复验版本/多 ABI/签名/体积/权限/网络白名单/清单
 bash scripts/check-parity.sh                    # 移动端/桌面端目录 id、UI 入口与能力矩阵一致性
 bash scripts/parity-report.sh                   # 生成常态化对标报告 docs/PARITY_REPORT.md（--check 校验是否过期）
-bash scripts/promote-release.sh --version 1.9.0 --stage internal   # 灰度/正式发布推进记录（rollout.json）
+bash scripts/promote-release.sh --version 1.10.0 --stage internal   # 灰度/正式发布推进记录（rollout.json）
 bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / 温启动 / PSS 性能采样
 ```
 
@@ -88,7 +88,7 @@ bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / 温
 
 验收清单：
 
-1. `testDebugUnitTest` 全绿（当前 207 项）。
+1. `testDebugUnitTest` 全绿（当前 235 项）。
 2. APK 安装后冷启动成功，首页、工具页、设置、深色模式、返回栈正常。
 3. 46 个工具按 `docs/PARITY.md` 抽检，关键路径可完成。
 4. `adb shell dumpsys package cn.wait.qraft.mobile | grep version` 与 `version.properties` 一致。
@@ -110,11 +110,11 @@ bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / 温
 每次推进/回滚都落盘到 `release/v<version>/rollout.json`：
 
 ```bash
-bash scripts/promote-release.sh --version 1.9.0 --stage internal     # 内测
-bash scripts/promote-release.sh --version 1.9.0 --stage closed       # 灰度 1（5%）
-bash scripts/promote-release.sh --version 1.9.0 --stage staged       # 灰度 2（20%）
-bash scripts/promote-release.sh --version 1.9.0 --stage production   # 全量（100%）
-bash scripts/promote-release.sh --version 1.9.0 --status             # 查看已记录阶段
+bash scripts/promote-release.sh --version 1.10.0 --stage internal     # 内测
+bash scripts/promote-release.sh --version 1.10.0 --stage closed       # 灰度 1（5%）
+bash scripts/promote-release.sh --version 1.10.0 --stage staged       # 灰度 2（20%）
+bash scripts/promote-release.sh --version 1.10.0 --stage production   # 全量（100%）
+bash scripts/promote-release.sh --version 1.10.0 --status             # 查看已记录阶段
 ```
 
 脚本在推进前自动跑 `verify-release.sh`，强制 `internal → closed → staged → production` 顺序，

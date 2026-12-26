@@ -1,6 +1,6 @@
 # Qraft Mobile ↔ 能力矩阵
 
-> 版本：1.9.0 · 46 个工具（与 `apps/desktop-tauri/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称）
+> 版本：1.10.0 · 46 个工具（与 `apps/desktop-tauri/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称）
 > 状态：✅ 完整 · ◐ 可用（有明确差异）· 每行给出证据位置。
 > 基线说明：仓库内无 Flutter 工程，移动端对标基线取桌面端工具目录与交互语义，视觉采用 Miuix OS4 原生设计语言。
 
@@ -80,8 +80,12 @@
 | json_array_table | ✅ | 表格预览、TSV/CSV | — |
 | color_converter | ✅ | HEX/RGB/HSL/HSV/CMYK、CSS 空格语法、148 个 CSS 命名色与名称反查、11 阶明暗色阶 | — |
 
-## 审计结论（2026-12-21，1.9.0）
+## 审计结论（2026-12-27，1.10.0）
 
+- 1.10.0 性能收口：`DiffEngine` 线性空间 Myers、语法高亮后台 16ms 防抖、搜索命中高亮与编辑器/Markdown 渲染缓存、热路径去除重复正则编译、预置 `Json` 实例复用；20k 行重排与随机序列参照 LCS 单测通过。
+- 1.10.0 功能收口：新增 BLAKE3 与 JWT EdDSA；哈希文件摘要（≤32 MiB）、Base64 文件编码（≤8 MiB）与解码字节另存；HTML 命名实体约 190 个；单测 207 → 235 项。
+- 1.10.0 表现力：8 分类明暗识别色、弹簧按压缩放、首页列表 `animateItem`、搜索胶囊聚焦反馈；默认开启 OS4 栏模糊并补齐顶栏渐变遮罩。
+- 1.10.0 依赖与发版：Okio 3.19.0、kotlinx-datetime 0.9.1；版本 1.10.0/12；纯 Miuix 单栈依赖与源码扫描保持零违规；能力矩阵 46 ✅ / 0 ◐。
 - 46/46 工具均有可运行实现，无占位页；目录 id/分类/双语名称与桌面端一致（`check-parity.sh` 48 个 id 含 settings/extensions）。
 - 1.9.0 交互与双语收口：触感设置统一注入 `LocalHapticFeedback` 并覆盖 Miuix 控件与自定义点击；预测返回开关接入 `PredictiveBackHandler`；英文错误本地化覆盖 202 条固定引擎错误与动态模板，IP 归属地按界面语言请求；单测 201 → 207 项。
 - 1.9.0 发布门禁：`verify-release.sh` 额外校验源码 `network_security_config.xml` 白名单必须且只能是 `ip-api.com` 且 `base-config` 禁止明文。
