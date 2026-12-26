@@ -1073,7 +1073,12 @@ impl CodeEditorState {
     }
 
     /// 共享撤销栈回写文本：替换内容、重置选区并同步全部视图（不记录本地撤销）。
-    pub(crate) fn apply_shared_undo_text(&mut self, text: &str, cx: &mut Context<Self>) {
+    pub(crate) fn apply_shared_undo_text(
+        &mut self,
+        text: &str,
+        selection: Option<Selection>,
+        cx: &mut Context<Self>,
+    ) {
         if self.is_read_only() || self.disabled {
             return;
         }
@@ -1084,7 +1089,9 @@ impl CodeEditorState {
             }
             inner.text.replace_text_preserving_history(text);
         }
-        self.selections = vec![Selection::caret(ModelPosition::default())];
+        self.selections =
+            vec![selection.unwrap_or_else(|| Selection::caret(ModelPosition::default()))];
+        self.clamp_selections();
         self.after_model_changed(cx, true);
     }
 
@@ -3617,16 +3624,51 @@ mod tests {
         let any: AnyWindowHandle = handle.into();
         let (a, b) = slot.borrow().clone().expect("editors");
         let _ = cx.update_window(any, |_, window, cx| {
+            let before_selection = Selection::caret(ModelPosition::new(0, 1));
+            let after_selection = Selection::caret(ModelPosition::new(0, 3));
             a.update(cx, |a, cx| a.set_value("new", window, cx));
-            stack.push(a.downgrade(), "old".to_string(), "new".to_string());
+            stack.push(
+                a.downgrade(),
+                "old".to_string(),
+                "new".to_string(),
+                Some(before_selection),
+                Some(after_selection),
+            );
             b.update(cx, |b, cx| {
                 b.undo(cx);
             });
             assert_eq!(a.read(cx).value().as_ref(), "old");
+            assert_eq!(a.read(cx).primary_selection(), before_selection);
             b.update(cx, |b, cx| {
                 b.redo(cx);
             });
             assert_eq!(a.read(cx).value().as_ref(), "new");
+            assert_eq!(a.read(cx).primary_selection(), after_selection);
+
+            a.update(cx, |a, cx| a.set_value("ab", window, cx));
+            stack.push(
+                a.downgrade(),
+                "a".to_string(),
+                "ab".to_string(),
+                Some(Selection::caret(ModelPosition::new(0, 1))),
+                Some(Selection::caret(ModelPosition::new(0, 2))),
+            );
+            a.update(cx, |a, cx| a.set_value("abc", window, cx));
+            stack.push(
+                a.downgrade(),
+                "ab".to_string(),
+                "abc".to_string(),
+                Some(Selection::caret(ModelPosition::new(0, 2))),
+                Some(Selection::caret(ModelPosition::new(0, 3))),
+            );
+            b.update(cx, |b, cx| {
+                b.undo(cx);
+            });
+            assert_eq!(a.read(cx).value().as_ref(), "a");
+            assert_eq!(
+                a.read(cx).primary_selection(),
+                Selection::caret(ModelPosition::new(0, 1))
+            );
         });
     }
 
