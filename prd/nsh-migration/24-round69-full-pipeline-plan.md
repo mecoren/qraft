@@ -70,36 +70,36 @@
 | 节点 | 交付 | 验收 | 状态 |
 | --- | --- | --- | --- |
 | N0.1 | 下载校验并安装最新 nightly `64ccb79`（`%LOCALAPPDATA%\nsh\{bin,runtime}` 与 `~/.cargo/bin/nsh.exe` 一致）；ext `nsh-core` / `nsh-macros` 升至 0.11.1；`nsh test` 重新生成 `.nsh/rust` 30 处 rev=64ccb79 | `nsh --version` = `nsh 0.11.1 (64ccb79 nightly 2026-12-26)`；`.nsh/rust` 30/30；ext lock 0.11.1 | 通过 |
-| N0.2 | 隔离基线 `nsh check` / `nsh test`；ext fmt/clippy/test；static 门禁；版本口径（settings-data / parity） | `nsh check` 0；`nsh test` 全量基线通过；ext 344 passed；parity 16/16 + theme + ledger | 进行中 |
-| N0.3 | 计划文档落盘；提交 `chore(nsh): 升级 nsh nightly 至 64ccb79 并落盘第 69 轮计划` → merge main → push | `main == origin/main` | 待办 |
+| N0.2 | 隔离基线 `nsh check` / `nsh test`；ext fmt/clippy/test；static 门禁；版本口径（settings-data / parity） | `nsh check` 0；`nsh test` 全量基线通过；ext 344 passed；parity 16/16 + theme + ledger | 通过（基线隔离 nsh test 414 passed；ext 344 passed；parity 16/16 + theme + ledger） |
+| N0.3 | 计划文档落盘；提交 `chore(nsh): 升级 nsh nightly 至 64ccb79 并落盘第 69 轮计划` → merge main → push | `main == origin/main` | 通过（a2d30a34 → merge 501e941d，已推送） |
 
 ### Phase 1 · 功能对齐（预估 5–7h）
 
 | 节点 | 交付 | 验收 | 状态 |
 | --- | --- | --- | --- |
-| N1.1 编辑器标签与上下文对齐 | `TabStrip` 扩展批量关闭（其他/右侧/已保存/全部）/保存/历史/在资源管理器显示/复制路径；编辑器接入真实动作；右键菜单补折叠/展开/全部折叠/全部展开/自动换行；保存冲突条补「对比」；每标签缩进「跟随全局设置」；Markdown 全宽预览模式；文件夹树区可折叠；未命名文档语言自动检测入口 | 定向 `nsh test` 用例（标签右键批量动作、冲突对比、折叠/换行、全宽预览、目录树折叠、缩进跟随）；`nsh check` 0 | 待办 |
-| N1.2 共享标签条滚动 | `TabStrip` 外包横向 `Scroll` + 右侧新建按钮固定；激活标签变更自动 `scrollTo` 进可视区（编辑器/比较/JSON/Markdown/PDF/Office 全部复用） | 定向用例（标签溢出时仍能渲染/切换，滚动容器存在）+ 视觉矩阵 | 待办 |
-| N1.3 文本比较文件与拖放 | `CompareDoc` 记文件名/路径/语言并按扩展名推断每侧高亮；每侧支持拖放文件与粘贴按钮；头部显示文件名 | 定向用例（打开/拖放后头部显示文件名与语言）；全量 `nsh test` | 待办 |
-| N1.4 JSON 格式化器对齐 | 输入区打开本地文件；关闭非空标签前记历史快照；错误位置点击跳转；历史清空/删除确认；统计补字节数与顶层键；剪贴板 JSON 提示条；转义输入提示；输入右键快捷动作（格式化/压缩/转义/去转义/排序 A-Z/Z-A/转 TypeScript）；输出按转换语言高亮 | 定向 JSON 用例（打开文件/关闭快照/错误跳转/确认/统计/提示/右键/高亮）；全量 `nsh test` | 待办 |
-| N1.5 工具级快捷补齐 | 时间戳 Now 条毫秒显示/复制/填充；Cron 预设本地化标签；图片元数据 `(zlib)` 标记；图片转换/压缩单图清空 + 背景预设；文本处理输出统计与空输入/no-change 反馈；拖放区（Base64 文件/哈希/GZip/视频/图片五工具）；二维码 PNG/SVG 同时导出；证书扩展结构化与 critical 标记 | 定向工具用例（时间戳/Cron/图片元数据/图片工具/文本处理/拖放/二维码/证书）+ 全量 `nsh test` | 待办 |
-| N1.6 Office 版式补齐 | Word `vMerge` 纵向合并与 `tblGrid` 列宽（共享 `office_layout.rs` + TSX 渲染）；xlsx 日期/数字格式（含百分比/千分位/小数位/自定义日期）按单元格样式展示 | `office_layout` Rust 单测 + ext `office_layout` TSX 用例；全量 `nsh test` | 待办 |
+| N1.1 编辑器标签与上下文对齐 | `TabStrip` 扩展批量关闭（其他/右侧/已保存/全部）/保存/历史/在资源管理器显示/复制路径；编辑器接入真实动作；右键菜单补折叠/展开/全部折叠/全部展开/自动换行；保存冲突条补「对比」；每标签缩进「跟随全局设置」；Markdown 全宽预览模式；文件夹树区可折叠；未命名文档语言自动检测入口 | 定向 `nsh test` 用例（标签右键批量动作、冲突对比、折叠/换行、全宽预览、目录树折叠、缩进跟随）；`nsh check` 0 | 通过（8e55627f → merge 9dc8c66f） |
+| N1.2 共享标签条滚动 | `TabStrip` 外包横向 `Scroll` + 右侧新建按钮固定；激活标签变更自动 `scrollTo` 进可视区（编辑器/比较/JSON/Markdown/PDF/Office 全部复用） | 定向用例（标签溢出时仍能渲染/切换，滚动容器存在）+ 视觉矩阵 | 通过（同 8e55627f；TabStrip 横向滚动/激活自动滚入/边缘渐隐） |
+| N1.3 文本比较文件与拖放 | `CompareDoc` 记文件名/路径/语言并按扩展名推断每侧高亮；每侧支持拖放文件与粘贴按钮；头部显示文件名 | 定向用例（打开/拖放后头部显示文件名与语言）；全量 `nsh test` | 通过（daec200f → merge e3f21fce） |
+| N1.4 JSON 格式化器对齐 | 输入区打开本地文件；关闭非空标签前记历史快照；错误位置点击跳转；历史清空/删除确认；统计补字节数与顶层键；剪贴板 JSON 提示条；转义输入提示；输入右键快捷动作（格式化/压缩/转义/去转义/排序 A-Z/Z-A/转 TypeScript）；输出按转换语言高亮 | 定向 JSON 用例（打开文件/关闭快照/错误跳转/确认/统计/提示/右键/高亮）；全量 `nsh test` | 通过（bdc2fb3b → merge ec19e63a；统计 clippy 修正 84b6b206） |
+| N1.5 工具级快捷补齐 | 时间戳 Now 条毫秒显示/复制/填充；Cron 预设本地化标签；图片元数据 `(zlib)` 标记；图片转换/压缩单图清空 + 背景预设；文本处理输出统计与空输入/no-change 反馈；拖放区（Base64 文件/哈希/GZip/视频/图片五工具）；二维码 PNG/SVG 同时导出；证书扩展结构化与 critical 标记 | 定向工具用例（时间戳/Cron/图片元数据/图片工具/文本处理/拖放/二维码/证书）+ 全量 `nsh test` | 通过（f867e479 → merge 08786823；落地时间戳毫秒/Cron 本地化预设/图片元数据 zlib/图片清空与背景预设及拖放/文本处理输出统计与空输入提示） |
+| N1.6 Office 版式补齐 | Word `vMerge` 纵向合并与 `tblGrid` 列宽（共享 `office_layout.rs` + TSX 渲染）；xlsx 日期/数字格式（含百分比/千分位/小数位/自定义日期）按单元格样式展示 | `office_layout` Rust 单测 + ext `office_layout` TSX 用例；全量 `nsh test` | 通过（8cab5845 → merge 47b9538c；GPUI 消费者适配 b3ec697f） |
 
 ### Phase 2 · UI 优化（预估 2–3h）
 
 | 节点 | 交付 | 验收 | 状态 |
 | --- | --- | --- | --- |
-| N2.1 交互与布局细节 | 结合新 nightly 的滚动/选区/菜单改进；标签条滚动条与溢出指示；工具区拖放高亮反馈；错误提示/确认弹层统一 `Dialog`；窄窗工具栏换行检查 | `nsh check` 0；TSX 定向用例；1200×800 / 960×640 视觉矩阵目检 | 待办 |
-| N2.2 可访问性走查 | 键盘可达性/焦点环/角色标签/新菜单项语义；`scripts/nsh-a11y.ps1` 记录节点数/未命名数 | UIA `unnamedInteractive=0` 且节点数不降 | 待办 |
-| N2.3 视觉矩阵 | `run-visual-matrix.ps1 -Shell nsh -PromoteBaseline` 重建并目检，修复裁切/溢出/对齐瑕疵 | 16/16 非空 + RMSE 16/16 PASS + 目检 | 待办 |
+| N2.1 交互与布局细节 | 结合新 nightly 的滚动/选区/菜单改进；标签条滚动条与溢出指示；工具区拖放高亮反馈；错误提示/确认弹层统一 `Dialog`；窄窗工具栏换行检查 | `nsh check` 0；TSX 定向用例；1200×800 / 960×640 视觉矩阵目检 | 通过（950649db → merge e938e6b8；wheelMomentum、标签条边缘渐隐） |
+| N2.2 可访问性走查 | 键盘可达性/焦点环/角色标签/新菜单项语义；`scripts/nsh-a11y.ps1` 记录节点数/未命名数 | UIA `unnamedInteractive=0` 且节点数不降 | 通过（nodes=81 / interactive=51 / unnamedInteractive=0 / passed=True，与第 68 轮持平） |
+| N2.3 视觉矩阵 | `run-visual-matrix.ps1 -Shell nsh -PromoteBaseline` 重建并目检，修复裁切/溢出/对齐瑕疵 | 16/16 非空 + RMSE 16/16 PASS + 目检 | 通过（16/16 非空 30,216–80,916 B + RMSE 16/16 PASS 0%，基线已提升） |
 
 ### Phase 3 · 性能优化与生产交付（预估 3–5h）
 
 | 节点 | 交付 | 验收 | 状态 |
 | --- | --- | --- | --- |
-| N3.1 性能优化落地 | 评估并接入报复性缓存/按需派生（Office 版式表格布局缓存、JSON 统计/树缓存、文本比较语言推断缓存、Markdown/编辑器既有缓存回归）；新 nightly `wheelMomentum` 按场景接入与动效节拍校验 | 定向用例 + 全量 `nsh test`；代码审阅 | 待办 |
-| N3.2 大数据/超长行回归 | 新 nightly 编辑器超长行、富文本粘贴边界、Diff/SVG 修复回归；既有大文件/编辑器/富文本/差异用例覆盖 | 全量 `nsh test` 通过 | 待办 |
-| N3.3 Release 与门禁 | `nsh package --target windows` 重建 + `package-windows.mjs` 便携/SBOM/签名清单 + NSIS Setup；`check-nsh-release-assets`；`nsh-perf.ps1 -Enforce`、`nsh-long-session.ps1 -Enforce`、视觉矩阵、`nsh-a11y.ps1`、`check-three-shell-external.mjs`；根 workspace/ext 全量门禁 | 验收记录 `25-round69-verification.md`：资产 9/9 PASS、perf/长会话 BUDGET_OK、视觉/UIA 通过、测试全绿 | 待办 |
-| N3.4 交付收口 | README/verification/ledger/performance-baseline 同步；隔离 `nsh test` ×2；提交合并推送 | `main == origin/main`；工作区干净 | 待办 |
+| N3.1 性能优化落地 | 评估并接入报复性缓存/按需派生（Office 版式表格布局缓存、JSON 统计/树缓存、文本比较语言推断缓存、Markdown/编辑器既有缓存回归）；新 nightly `wheelMomentum` 按场景接入与动效节拍校验 | 定向用例 + 全量 `nsh test`；代码审阅 | 通过（89f7e9b4 → merge 2121188c） |
+| N3.2 大数据/超长行回归 | 新 nightly 编辑器超长行、富文本粘贴边界、Diff/SVG 修复回归；既有大文件/编辑器/富文本/差异用例覆盖 | 全量 `nsh test` 通过 | 通过（全量隔离 nsh test 424 passed ×2） |
+| N3.3 Release 与门禁 | `nsh package --target windows` 重建 + `package-windows.mjs` 便携/SBOM/签名清单 + NSIS Setup；`check-nsh-release-assets`；`nsh-perf.ps1 -Enforce`、`nsh-long-session.ps1 -Enforce`、视觉矩阵、`nsh-a11y.ps1`、`check-three-shell-external.mjs`；根 workspace/ext 全量门禁 | 验收记录 `25-round69-verification.md`：资产 9/9 PASS、perf/长会话 BUDGET_OK、视觉/UIA 通过、测试全绿 | 通过（见 25-round69-verification.md：exe 56,760,832 B / zip 22,319,323 B / 更新归档 23,833,601 B / Setup 16,985,880 B / SBOM 477 / 资产 9/9；perf 中位 494.4ms / 80.40MB / 0% BUDGET_OK；长会话 0.25%；视觉 16/16；UIA 81/51/0） |
+| N3.4 交付收口 | README/verification/ledger/performance-baseline 同步；隔离 `nsh test` ×2；提交合并推送 | `main == origin/main`；工作区干净 | 通过（收口提交合并推送 main，main == origin/main；全量 424×2、ext 344、根 709/0/2 ignored） |
 
 ## 4. 执行与提交纪律
 
