@@ -198,8 +198,9 @@ pub(super) struct EditorTab {
     pub(super) bracket_color_decorations: Option<TextDecorationCollection>,
     /// 缩略图 / 吸顶作用域 / 括号配对的分析缓存。
     analysis: RefCell<AnalysisCache>,
-    /// 最近一次已记入共享撤销栈的内容；用于计算下一次编辑的 `before` 快照。
+    /// 最近一次已记入共享撤销栈的内容与选区；用于计算下一次编辑的 `before` 快照。
     last_undo_content: String,
+    last_undo_selection: Option<qraft_editor::Selection>,
     _sub: Option<EditorSub>,
 }
 
@@ -682,21 +683,27 @@ impl TextEditorView {
     fn on_change(&mut self, id: u64, cx: &mut Context<ToolView>) {
         let snapshot = self.tab(id).and_then(|tab| {
             let editor = tab.editor.as_ref()?;
+            let state = editor.read(cx);
             Some((
                 tab.last_undo_content.clone(),
-                editor.read(cx).value().to_string(),
+                state.value().to_string(),
                 editor.downgrade(),
+                tab.last_undo_selection,
+                Some(state.primary_selection()),
             ))
         });
-        if let Some((before, now, editor)) = snapshot {
+        if let Some((before, now, editor, before_selection, after_selection)) = snapshot {
             if self.edit_stack.is_applying() {
                 if let Some(tab) = self.tab_mut(id) {
                     tab.last_undo_content = now;
+                    tab.last_undo_selection = after_selection;
                 }
             } else if now != before {
-                self.edit_stack.push(editor, before, now.clone());
+                self.edit_stack
+                    .push(editor, before, now.clone(), before_selection, after_selection);
                 if let Some(tab) = self.tab_mut(id) {
                     tab.last_undo_content = now;
+                    tab.last_undo_selection = after_selection;
                 }
             }
         }
@@ -760,6 +767,7 @@ impl TextEditorView {
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
         let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_selection = Some(editor.read(cx).primary_selection());
         self.tabs.push(EditorTab {
             id,
             path: None,
@@ -782,6 +790,7 @@ impl TextEditorView {
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
             last_undo_content,
+            last_undo_selection,
             _sub: Some(sub),
         });
         self.refresh_tab_bracket_colors(id, cx);
@@ -819,6 +828,7 @@ impl TextEditorView {
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
         let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_selection = Some(editor.read(cx).primary_selection());
         let dirty = !text.is_empty();
         self.tabs.push(EditorTab {
             id,
@@ -842,6 +852,7 @@ impl TextEditorView {
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
             last_undo_content,
+            last_undo_selection,
             _sub: Some(sub),
         });
         self.refresh_tab_bracket_colors(id, cx);
@@ -957,6 +968,7 @@ impl TextEditorView {
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
         let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_selection = Some(editor.read(cx).primary_selection());
         self.tabs.push(EditorTab {
             id,
             path: Some(path),
@@ -979,6 +991,7 @@ impl TextEditorView {
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
             last_undo_content,
+            last_undo_selection,
             _sub: Some(sub),
         });
         self.refresh_tab_bracket_colors(id, cx);
@@ -1048,6 +1061,7 @@ impl TextEditorView {
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
             last_undo_content: String::new(),
+            last_undo_selection: None,
             _sub: Some(EditorSub::Plain { _subscription: search_sub }),
         };
         self.tabs.push(tab);
@@ -1734,6 +1748,7 @@ impl TextEditorView {
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
         let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_selection = Some(editor.read(cx).primary_selection());
         self.tabs.push(EditorTab {
             id,
             path: snapshot.original_path,
@@ -1760,6 +1775,7 @@ impl TextEditorView {
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
             last_undo_content,
+            last_undo_selection,
             _sub: Some(sub),
         });
         self.refresh_tab_bracket_colors(id, cx);
@@ -2971,6 +2987,7 @@ impl TextEditorView {
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
         let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_selection = Some(editor.read(cx).primary_selection());
         self.tabs.push(EditorTab {
             id,
             path: None,
@@ -2993,6 +3010,7 @@ impl TextEditorView {
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
             last_undo_content,
+            last_undo_selection,
             _sub: Some(sub),
         });
         self.refresh_tab_bracket_colors(id, cx);
@@ -3244,6 +3262,7 @@ impl TextEditorView {
             );
             let sub = Self::subscribe_editor(&editor, id, cx);
         let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_selection = Some(editor.read(cx).primary_selection());
             if let Some(view_state) = memento_view_state.as_ref().or(saved.view_state.as_ref()) {
                 let anchor = qraft_editor::Position::new(
                     usize::try_from(view_state.anchor_line).unwrap_or(usize::MAX),
@@ -3293,6 +3312,7 @@ impl TextEditorView {
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
                 last_undo_content,
+                last_undo_selection,
                 _sub: Some(sub),
             });
         }
