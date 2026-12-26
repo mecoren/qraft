@@ -1,6 +1,6 @@
 //! 网络与媒体专用视图：IPv4 子网计算器（结果行 + 子网拆分）与视频转 GIF（路径/参数/结果预览）。
 
-import { Image, Scroll, Text, View, effect } from "nsh";
+import { Image, Scroll, Text, View, effect, signal } from "nsh";
 import { Input } from "nsh/base";
 
 import * as api from "../api";
@@ -15,6 +15,7 @@ import {
   copyText,
   fillSample,
   runTool,
+  runWithParams,
   saveOutput,
   sessionOf,
   setInput,
@@ -23,7 +24,7 @@ import {
 } from "../tool-session";
 import { Btn, Icon, SmallField } from "../ui";
 import { PanelHeader, ToolHeader } from "../workspace-chrome";
-import { ChoiceSelect, ConfigLine, useHandoffTool } from "./shared";
+import { ChoiceSelect, ConfigLine, DropZone, useHandoffTool } from "./shared";
 
 const INPUT_CLASS =
   "w-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary";
@@ -289,6 +290,8 @@ async function pickGifOutput(id: string): Promise<void> {
   }
 }
 
+const vtgDragOver = signal(false);
+
 export function VideoToGifView(props: { entry: api.CatalogEntry }) {
   const id = "video_to_gif";
   const session = () => sessionOf(id);
@@ -310,7 +313,19 @@ export function VideoToGifView(props: { entry: api.CatalogEntry }) {
   const widthChoices = () =>
     toolSpec(id).options.find((option) => option.key === "width")?.choices ?? [];
   return (
-    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+    <View
+      class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden"
+      onFileDrop={({ uris }) => {
+        const path = (uris ?? [])
+          .map((uri) => api.decodeDropUri(uri))
+          .find((item) => item !== "");
+        if (!path) return;
+        vtgDragOver.set(false);
+        runWithParams(id, path, {});
+      }}
+      onFileDragEnter={() => vtgDragOver.set(true)}
+      onFileDragLeave={() => vtgDragOver.set(false)}
+    >
       <ToolHeader entry={props.entry} />
       <View class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border">
         <ConfigLine label={pick("视频文件", "Video")}>
@@ -424,6 +439,20 @@ export function VideoToGifView(props: { entry: api.CatalogEntry }) {
       </If>
       <Scroll class="flex-1 min-h-0 w-full">
         <View class="w-full flex-col gap-3 p-3">
+          <If when={session().input.trim() === "" && dataUri() === ""}>
+            <View class="w-full h-[200px] flex-row" testID="vtg-dropzone-wrap">
+              <DropZone
+                testID="vtg-dropzone"
+                active={vtgDragOver()}
+                label={pick("拖放视频或 GIF 到此处", "Drop a video or GIF here")}
+                hint={pick(
+                  "或点击选择文件 · 支持 MP4 / MOV / AVI / WMV / MKV / WebM / GIF",
+                  "or click to choose a file · MP4 / MOV / AVI / WMV / MKV / WebM / GIF",
+                )}
+                onPick={() => void chooseInputFile(id)}
+              />
+            </View>
+          </If>
           <If when={dataUri() !== ""}>
             <View
               class="w-full flex-row flex-wrap items-start gap-3"

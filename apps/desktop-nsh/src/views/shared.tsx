@@ -174,3 +174,37 @@ export function ConfigLine(props: { label: string; children?: JSX.Element | JSX.
     </View>
   );
 }
+
+/** 拖放区：居中提示 + 点击选择；拖拽悬停高亮。外层由 flex 容器给高度。 */
+export function DropZone(props: {
+  testID: string;
+  label: string;
+  hint: string;
+  active?: boolean;
+  onPick: () => void;
+}) {
+  const active = () => props.active ?? false;
+  return (
+    <Btn
+      onPress={props.onPick}
+      testID={props.testID}
+      accessibilityLabel={props.label}
+      classList={{
+        "border-primary bg-sidebar-accent": active(),
+        "border-border bg-background": !active(),
+      }}
+      class="flex-1 min-h-0 w-full p-0 rounded-[8px] border border-dashed hover:bg-accent"
+    >
+      <View class="w-full h-full min-h-[96px] flex-col items-center justify-center gap-1.5 p-4">
+        <Icon name="upload" size={22} color={active() ? "primary" : "muted-foreground"} />
+        <Text class="text-[12px] font-medium text-foreground">{props.label}</Text>
+        <Text class="text-[11px] text-muted-foreground text-center">{props.hint}</Text>
+      </View>
+    </Btn>
+  );
+}
+
+/** 路径文件名（最后一段，去空白）。 */
+export function fileBaseName(path: string): string {
+  return path.trim().split(/[\\/]/).pop() ?? "";
+}

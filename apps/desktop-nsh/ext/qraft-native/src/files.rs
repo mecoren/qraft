@@ -247,6 +247,7 @@ pub fn tool_accepts_file(tool_id: &str, path: &Path) -> bool {
                     "mp4" | "mov" | "avi" | "wmv" | "mkv" | "webm" | "m4v"
                 )
         }
+        "hash_calculator" | "gzip_codec" | "base64_codec" => !path.is_dir(),
         "folder_analyzer" => path.is_dir(),
         _ => false,
     }
@@ -286,6 +287,10 @@ mod tests {
         assert!(tool_accepts_file("pdf_editor", Path::new("a.pdf")));
         assert!(tool_accepts_file("office_editor", Path::new("a.docx")));
         assert!(tool_accepts_file("image_converter", Path::new("a.png")));
+        assert!(tool_accepts_file("hash_calculator", Path::new("a.bin")));
+        assert!(tool_accepts_file("gzip_codec", Path::new("a.gz")));
+        assert!(tool_accepts_file("base64_codec", Path::new("a.pdf")));
+        assert!(!tool_accepts_file("base64_codec", Path::new(".")));
     }
 
     #[test]
