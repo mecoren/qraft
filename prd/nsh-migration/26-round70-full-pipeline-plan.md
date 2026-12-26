@@ -69,7 +69,7 @@
 
 | 节点 | 交付 | 验收 | 状态 |
 | --- | --- | --- | --- |
-| N3.1 性能优化落地 | 文本比较语言推断缓存（路径/扩展名 → 语言 Map 缓存，减少每帧重复推断）；证书扩展解析/二维码导出路径按需派生；复核既有 `wordTableGrid` / JSON 转义 / 文本处理统计缓存回归 | 定向用例 + 全量 `nsh test`；代码审阅 | 待办 |
+| N3.1 性能优化落地 | 文本比较语言推断缓存（路径/扩展名 → 语言 Map 缓存，减少每帧重复推断）；证书扩展解析/二维码导出路径按需派生；复核既有 `wordTableGrid` / JSON 转义 / 文本处理统计缓存回归 | 定向用例 + 全量 `nsh test`；代码审阅 | 通过（`utf8Bytes` / `charCount` 由单槽改 8 槽有界 Map，Base64/文本处理同帧读输入与输出不再互相驱逐；语言推断仅在打开文件时调用无热路径，复核既有缓存回归仍在；`nsh check` 0） |
 | N3.2 全量测试与静态门禁 | 隔离 `nsh test` ×2；ext fmt/clippy/test；根 workspace fmt/clippy/test；parity/theme/ledger | 全绿 | 待办 |
 | N3.3 Release 与门禁 | `nsh package --target windows` 重建 + `package-windows.mjs` 便携/SBOM/签名清单 + NSIS Setup；`check-nsh-release-assets`；`nsh-perf.ps1 -Enforce`、`nsh-long-session.ps1 -Enforce`、视觉矩阵、`nsh-a11y.ps1`、`check-three-shell-external.mjs` | 验收记录 `27-round70-verification.md`：资产 9/9 PASS、perf/长会话 BUDGET_OK、视觉/UIA 通过、测试全绿 | 待办 |
 | N3.4 交付收口 | README/verification/ledger/performance-baseline 同步；隔离 `nsh test` ×2；提交合并推送 | `main == origin/main`；工作区干净 | 待办 |

@@ -122,32 +122,44 @@ export function lineCount(text: string): number {
   return text.split("\n").length;
 }
 
-let utf8Cache: { text: string; bytes: number } | null = null;
+const UTF8_CACHE_LIMIT = 8;
+const utf8Cache = new Map<string, number>();
 
-/** UTF-8 字节长度：按输入缓存（Base64/文本处理的大文本在每次重渲染只算一次）。 */
+/** UTF-8 字节长度：按文本双缓存（Base64/文本处理同帧多次读取输入与输出，避免单槽互相驱逐）。 */
 export function utf8Bytes(text: string): number {
-  if (utf8Cache && utf8Cache.text === text) return utf8Cache.bytes;
+  const cached = utf8Cache.get(text);
+  if (cached !== undefined) return cached;
   let bytes = 0;
   for (const ch of text) {
     const code = ch.codePointAt(0) ?? 0;
     bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
   }
-  utf8Cache = { text, bytes };
+  if (utf8Cache.size >= UTF8_CACHE_LIMIT) {
+    const oldest = utf8Cache.keys().next().value;
+    if (oldest !== undefined) utf8Cache.delete(oldest);
+  }
+  utf8Cache.set(text, bytes);
   return bytes;
 }
 
-let charCountCache: { text: string; chars: number } | null = null;
+const CHAR_COUNT_CACHE_LIMIT = 8;
+const charCountCache = new Map<string, number>();
 
-/** Unicode 码点字符数：按输入缓存，避免渲染期 `Array.from(text)` 分配大数组。 */
+/** Unicode 码点字符数：按输入有界缓存，避免渲染期 `Array.from(text)` 分配大数组。 */
 export function charCount(text: string): number {
-  if (charCountCache && charCountCache.text === text) return charCountCache.chars;
+  const cached = charCountCache.get(text);
+  if (cached !== undefined) return cached;
   let chars = 0;
   for (let index = 0; index < text.length; index += 1) {
     const code = text.charCodeAt(index);
     chars += 1;
     if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) index += 1;
   }
-  charCountCache = { text, chars };
+  if (charCountCache.size >= CHAR_COUNT_CACHE_LIMIT) {
+    const oldest = charCountCache.keys().next().value;
+    if (oldest !== undefined) charCountCache.delete(oldest);
+  }
+  charCountCache.set(text, chars);
   return chars;
 }
 
