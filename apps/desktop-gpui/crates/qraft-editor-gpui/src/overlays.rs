@@ -747,7 +747,7 @@ pub(crate) fn render_minimap(
                                     window.paint_quad(gpui::fill(rect, color));
                                     continue;
                                 }
-                                let step_y = (row_height / 6.0).max(0.5);
+                                let step_y = (row_height / 2.0).max(0.5);
                                 for run in &entry.glyph_runs {
                                     let x = f32::from(run.x).min(width - 1.0);
                                     let y = (row_y + f32::from(run.y) * step_y).min(height - 1.0);
@@ -959,10 +959,7 @@ mod tests {
                 black_box(minimap_glyph_runs(&renderer, line, 64));
             }
         }
-        println!(
-            "minimap_glyph_runs: 120 lines x100 = {:?}",
-            start.elapsed()
-        );
+        println!("minimap_glyph_runs: 120 lines x100 = {:?}", start.elapsed());
     }
 
     #[test]
