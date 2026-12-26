@@ -27,9 +27,24 @@
 | R0 基线与计划 | 分支 `feat/mobile-cmp-v1.10-release`；发版收口节点与账本落档；基线门禁与依赖核对 | 基线 `check.sh` 通过（235 项）；最新稳定依赖清单确认 | 0.5h | ✅ |
 | R1 依赖升级 | Okio 3.18.2→3.19.0、kotlinx-datetime 0.9.0→0.9.1；处理升级兼容并同步文档 | 版本引用与文档一致；单测与 `check.sh` 通过 | 1.0h | ✅ |
 | R2 版本与文档 | `bump-version.sh 1.10.0`（versionCode 12）；`CHANGELOG.md` 与应用内 `Changelog.kt` 双语日志；README/PARITY/RELEASE/PLAN 与 `PARITY_REPORT.md` 同步 | 版本四处一致；双日志存在；`check-parity.sh` 与 `parity-report --check` 通过 | 1.2h | ✅ |
-| R3 全量门禁与发布 | `check.sh`×2 + `testDebugUnitTest --rerun-tasks`；`release.sh` 签名通用/4 ABI APK 与 AAB；`verify-release.sh`×2；灰度 `internal→closed→staged→production` 与临时副本回滚演练 | 235+ 单测 0 失败；lint/Debug/Release 全绿；产物签名/ABI/权限/白名单/预算/清单通过；灰度与回滚记录落盘 | 2.5h | ⏳ |
-| R4 设备走查与性能 | 隔离模拟器安装 release 通用包走查首页/搜索/工具/设置/返回；`perf-sample.sh --rounds 3` 采样并回填 `PERF.md` | 无崩溃/溢出；冷/温启动与 PSS 数据回填，对比 1.9.0 基线 | 1.5h | ⏳ |
+| R3 全量门禁与发布 | `check.sh`×2 + `testDebugUnitTest --rerun-tasks`；`release.sh` 签名通用/4 ABI APK 与 AAB；`verify-release.sh`×2；灰度 `internal→closed→staged→production` 与临时副本回滚演练 | 235+ 单测 0 失败；lint/Debug/Release 全绿；产物签名/ABI/权限/白名单/预算/清单通过；灰度与回滚记录落盘 | 2.5h | ✅ |
+| R4 设备走查与性能 | 隔离模拟器安装 release 通用包走查首页/搜索/工具/设置/返回；`perf-sample.sh --rounds 3` 采样并回填 `PERF.md` | 无崩溃/溢出；冷/温启动与 PSS 数据回填，对比 1.9.0 基线 | 1.5h | ✅ |
 | R5 交付收口 | 证据回填 PLAN/RELEASE/账本；分阶段提交并合并 `main`；final gate | 全部 Oracle 退出 0；工作区干净；`main` 含全部提交；无临时产物入库 | 0.5h | ⏳ |
+
+### 1.10.0 发版交付结论（2026-12-27）
+
+- 依赖与版本：Okio 3.19.0、kotlinx-datetime 0.9.1，其余保持最新稳定/候选版；`versionName=1.10.0` / `versionCode=12`，
+  `AppInfo.kt` 与 `version.properties` 一致；`CHANGELOG.md` 与应用内 `Changelog.kt` 双双语条目同步。
+- 质量门禁：`check.sh` 连续两次通过（235 项单测、Debug APK、`lintDebug`、48 id 目录对标、能力矩阵 46 ✅ / 0 ◐、
+  纯 Miuix 依赖/源码扫描零违规、`parity-report --check`、脚本语法）；`testDebugUnitTest --rerun-tasks` 235 tests / 0 failures。
+- 发布产物：`release/v1.10.0/` 签名通用 APK 5,005,924 B（SHA-256 `acbe68e7…`）、4 个分 ABI APK
+  4,953,637–4,956,512 B、AAB 9,430,164 B（SHA-256 `9a42ffc4…`）；`verify-release.sh` ×2 通过；
+  `rollout.json` 完成 `internal → closed → staged → production`，临时副本回滚演练为 `rolled-back` 并已清理。
+- 走查与修复：模拟器验证首页/搜索/Base64/哈希/主题明暗/关于/更新日志/返回无崩溃与溢出；修复关于页开源许可行挤压换行
+  （改为名称与许可两行布局）并同步哈希（BLAKE3）、JWT（EdDSA）与 HTML 实体工具描述，复拍确认。
+- 性能与边界：`PERF.md` 回填 1.10.0 正式窗口（宿主 57%→48%）冷启动中位 3781 ms、温启动中位 302 ms、PSS 37,986 KB；
+  同负载 A/B 较 1.9.0 冷启动高约 4%–8%、PSS 高 4.3%，不宣称设备启动/内存优于 1.9.0；仓库无 Flutter 工程，无法做 Flutter 同机 A/B。
+  发布证据记录于本文件、`PERF.md` 与 `.goal-loop-ledger.md`。
 
 ### A3 交付结论（2026-12-25）
 
