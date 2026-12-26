@@ -44,6 +44,7 @@
 mod command;
 mod cursor_blink;
 mod cursor_glide;
+mod edit_stack;
 mod find;
 mod find_view;
 mod input;
@@ -83,6 +84,7 @@ use qraft_editor::{
 
 pub use command::{EditorCommand, command_for_keystroke};
 pub use cursor_blink::CursorBlinkStyle;
+pub use edit_stack::SharedEditStack;
 pub use find::{FindLabels, FindSnapshot};
 pub use model::EditorModel;
 pub use tabs::EditorTab;
@@ -452,6 +454,8 @@ pub struct CodeEditorState {
     pub(crate) diagnostics: Vec<Diagnostic>,
     /// 宿主注入的问题标记装饰（1 基行列，随编辑跟踪）。
     pub(crate) marker_decorations: Vec<qraft_editor::MarkerDecoration>,
+    /// 工作区共享的跨标签文本撤销栈；`None` 时使用模型本地撤销。
+    pub(crate) shared_edit_stack: Option<SharedEditStack>,
     /// 宿主注入的语义高亮 token。
     pub(crate) semantic_tokens: Vec<SemanticToken>,
     pub(crate) semantic_highlighting: bool,
@@ -601,6 +605,7 @@ impl CodeEditorState {
             ghost_text: None,
             diagnostics: Vec::new(),
             marker_decorations: Vec::new(),
+            shared_edit_stack: None,
             semantic_tokens: Vec::new(),
             semantic_highlighting: true,
             unicode_highlights: Vec::new(),
@@ -704,6 +709,12 @@ impl CodeEditorState {
     /// 是否显示滚动条。
     pub const fn scrollbars(mut self, show: bool) -> Self {
         self.show_scrollbars = show;
+        self
+    }
+
+    /// 绑定工作区共享的跨标签撤销栈。
+    pub fn shared_edit_stack(mut self, stack: SharedEditStack) -> Self {
+        self.shared_edit_stack = Some(stack);
         self
     }
 
@@ -1021,6 +1032,12 @@ impl CodeEditorState {
         if self.is_read_only() || self.disabled {
             return;
         }
+        if let Some(stack) = self.shared_edit_stack.clone()
+            && !stack.is_applying()
+            && stack.undo(self, cx)
+        {
+            return;
+        }
         let (before, changed) = {
             let mut inner = self.model.borrow_mut();
             inner.text.set_selections_for_edit(self.selections.clone());
@@ -1037,6 +1054,12 @@ impl CodeEditorState {
         if self.is_read_only() || self.disabled {
             return;
         }
+        if let Some(stack) = self.shared_edit_stack.clone()
+            && !stack.is_applying()
+            && stack.redo(self, cx)
+        {
+            return;
+        }
         let (after, changed) = {
             let mut inner = self.model.borrow_mut();
             inner.text.set_selections_for_edit(self.selections.clone());
@@ -1047,6 +1070,22 @@ impl CodeEditorState {
             self.selections = after;
             self.after_model_changed(cx, true);
         }
+    }
+
+    /// 共享撤销栈回写文本：替换内容、重置选区并同步全部视图（不记录本地撤销）。
+    pub(crate) fn apply_shared_undo_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.is_read_only() || self.disabled {
+            return;
+        }
+        {
+            let mut inner = self.model.borrow_mut();
+            if inner.text.text() == text {
+                return;
+            }
+            inner.text.replace_text_preserving_history(text);
+        }
+        self.selections = vec![Selection::caret(ModelPosition::default())];
+        self.after_model_changed(cx, true);
     }
 
     fn edit_text(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut TextModel)) {
@@ -3550,6 +3589,45 @@ mod tests {
         assert_eq!(wrap_line("", 4, 4), vec![(0, 0)]);
         assert_eq!(wrap_line("a\tb", 4, 4), vec![(0, 2), (2, 3)]);
         assert_eq!(wrap_line("a\tb", 4, 3), vec![(0, 1), (1, 2), (2, 3)]);
+    }
+
+    #[gpui::test]
+    fn shared_edit_stack_undoes_and_redoes_another_editor(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let stack = SharedEditStack::default();
+        let slot = Rc::new(RefCell::new(None));
+        let slot_in = slot.clone();
+        let stack_in = stack.clone();
+        let handle = cx.open_window(size(px(420.), px(240.)), move |window, cx| {
+            let a = cx.new(|cx| {
+                CodeEditorState::new(window, cx)
+                    .line_number(true)
+                    .shared_edit_stack(stack_in.clone())
+            });
+            let b = cx.new(|cx| {
+                CodeEditorState::new(window, cx)
+                    .line_number(true)
+                    .shared_edit_stack(stack_in.clone())
+            });
+            a.update(cx, |a, cx| a.set_value("old", window, cx));
+            b.update(cx, |b, cx| b.set_value("other", window, cx));
+            *slot_in.borrow_mut() = Some((a.clone(), b.clone()));
+            gpui::base::Root::new(cx.new(|_| EditorHost { state: b }), window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let (a, b) = slot.borrow().clone().expect("editors");
+        let _ = cx.update_window(any, |_, window, cx| {
+            a.update(cx, |a, cx| a.set_value("new", window, cx));
+            stack.push(a.downgrade(), "old".to_string(), "new".to_string());
+            b.update(cx, |b, cx| {
+                b.undo(cx);
+            });
+            assert_eq!(a.read(cx).value().as_ref(), "old");
+            b.update(cx, |b, cx| {
+                b.redo(cx);
+            });
+            assert_eq!(a.read(cx).value().as_ref(), "new");
+        });
     }
 
     #[gpui::test]
