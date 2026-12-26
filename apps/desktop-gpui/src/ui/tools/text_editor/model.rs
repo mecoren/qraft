@@ -1042,6 +1042,7 @@ pub struct ScopeBlock {
 
 /// 文本编辑器分析缓存（每次内容变化重算一次）。
 #[derive(Clone, Debug, Default)]
+#[allow(dead_code)] // minimap/sticky 改由编辑器组件统一渲染，字段保留给分析与测试
 pub struct EditorAnalysis {
     /// 文本字节长度。
     pub text_len: usize,
@@ -1224,6 +1225,7 @@ fn scope_opener(code: &str) -> Option<ScopeKind> {
 impl EditorAnalysis {
     /// 当前视口顶部行（0-based）应固定在顶部的最近 3 个作用域开启行。
     #[must_use]
+    #[allow(dead_code)] // 由编辑器组件吸顶标题替代，保留模型能力与测试
     pub fn sticky_headers(&self, top_line: usize) -> Vec<&ScopeBlock> {
         let mut headers: Vec<&ScopeBlock> = self
             .blocks

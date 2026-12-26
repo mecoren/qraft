@@ -285,6 +285,21 @@ pub(crate) fn render_editor(
     let no_prepared: &[PreparedRange] = &[];
 
     let focused = focus_handle.is_focused(window);
+    let glide = {
+        let state = state_entity.read(cx);
+        let enabled = state.cursor_smooth_caret_animation && !cfg!(test) && !cx.reduce_motion();
+        let head = state.primary_selection().head;
+        let column = state.cursor_glide.borrow_mut().observe(
+            state.model.version(),
+            head,
+            std::time::Instant::now(),
+            enabled,
+        );
+        if column.is_some() {
+            window.request_animation_frame();
+        }
+        column.map(|column| (head.line, column))
+    };
     let mut rows = Vec::with_capacity(row_specs.len());
     for (offset, row) in row_specs.iter().enumerate() {
         let view_line = first_row + offset;
@@ -309,6 +324,7 @@ pub(crate) fn render_editor(
             active_indent.clone(),
             indent_size,
             tab_size,
+            glide,
             RowOverlaysRef {
                 decorations: overlays
                     .decorations
@@ -1168,6 +1184,7 @@ fn render_row(
     active_indent: (std::ops::RangeInclusive<usize>, usize),
     indent_size: usize,
     tab_size: usize,
+    glide: Option<(usize, f32)>,
     overlays: RowOverlaysRef<'_>,
     focused: bool,
 ) -> AnyElement {
@@ -2072,7 +2089,18 @@ fn render_row(
             } else {
                 theme.primary
             };
-            let left = geometry.x(map_col(head.column), char_width, scroll_left);
+            let left = if index == 0
+                && let Some((line, column)) = glide
+                && line == model_line
+            {
+                let whole = column.max(0.0) as usize;
+                let fraction = (column - whole as f32).clamp(0.0, 1.0);
+                let x0 = geometry.x(map_col(whole.min(raw_len)), char_width, scroll_left);
+                let x1 = geometry.x(map_col((whole + 1).min(raw_len)), char_width, scroll_left);
+                x0 + (x1 - x0) * fraction
+            } else {
+                geometry.x(map_col(head.column), char_width, scroll_left)
+            };
             let cursor = match state.cursor_style {
                 CursorStyle::Block => div()
                     .absolute()
@@ -2348,7 +2376,7 @@ fn utf16_col_to_char(line: &str, utf16_col: usize) -> usize {
     line.chars().count()
 }
 
-fn token_highlight(kind: TokenKind, theme: &gpui::component::Theme) -> HighlightStyle {
+pub(crate) fn token_highlight(kind: TokenKind, theme: &gpui::component::Theme) -> HighlightStyle {
     let color = match kind {
         TokenKind::Keyword => Some(theme.primary),
         TokenKind::String => Some(theme.success),
