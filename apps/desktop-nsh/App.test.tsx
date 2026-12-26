@@ -2022,3 +2022,143 @@ test("default editor excludes favorite actions", async () => {
   await app.waitFor("id:palette-input");
 });
 
+test("editor tab context menu supports bulk close, save, history and path actions", async () => {
+  await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
+  const filePath = await writeTempFixture("r69-editor-tab.txt", "alpha\nbeta\n");
+  const app = await open("./App.tsx", DESKTOP);
+  await app.press("id:sidebar-tool-text_editor");
+  await app.waitFor("id:editor-workspace");
+  expect(app.shows("id:tab-strip-scroll")).toBe(true);
+
+  await app.press("id:editor-new");
+  await app.waitFor("id:tab-item-1");
+  await app.dropFiles("id:app-root", [fileUrlFor(filePath)]);
+  await app.waitUntil(() => app.texts().some((text) => text.includes("r69-editor-tab.txt")));
+  await app.press("id:editor-new");
+  await app.waitFor("id:tab-item-3");
+  await app.paste("id:editor-workspace", { text: "draft" });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("draft")));
+
+  await app.rightClick("id:tab-item-2");
+  await app.waitUntil(() => app.texts().includes("复制路径"));
+  for (const label of [
+    "保存",
+    "历史版本",
+    "在资源管理器中显示",
+    "复制路径",
+    "关闭其他",
+    "关闭右侧",
+    "关闭已保存",
+    "全部关闭",
+  ]) {
+    expect(app.texts()).toContain(label);
+  }
+  await app.press("text:复制路径");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("已复制路径")));
+
+  await app.rightClick("id:tab-item-2");
+  await app.waitUntil(() => app.texts().includes("历史版本"));
+  await app.press("text:历史版本");
+  await app.waitFor("id:editor-history-bar");
+  await app.press("id:editor-history-close");
+  await app.waitUntil(() => !app.shows("id:editor-history-bar"));
+  await app.waitFor("id:editor-workspace");
+
+  await app.rightClick("id:tab-item-2");
+  await app.waitUntil(() => app.texts().includes("关闭其他"));
+  await app.press("text:关闭其他");
+  await app.waitFor("id:close-confirm-bar");
+  await app.press("text:不保存");
+  await app.waitUntil(() => !app.shows("id:tab-item-1") && !app.shows("id:tab-item-3"));
+  expect(app.shows("id:tab-item-0")).toBe(true);
+
+  await app.press("id:editor-new");
+  await app.waitFor("id:tab-item-1");
+  await app.paste("id:editor-workspace", { text: "dirty" });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("dirty")));
+  await app.rightClick("id:tab-item-0");
+  await app.waitUntil(() => app.texts().includes("关闭已保存"));
+  await app.press("text:关闭已保存");
+  await app.waitUntil(() => !app.texts().some((text) => text.includes("r69-editor-tab.txt")));
+  await deleteTempFixture(filePath);
+});
+
+test("editor tab menu, indent follow, folding, full preview and folder collapse work", async () => {
+  await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
+  const app = await open("./App.tsx", DESKTOP);
+  await app.press("id:sidebar-tool-text_editor");
+  await app.waitFor("id:editor-workspace");
+
+  await app.waitUntil(() => app.texts().some((text) => text.includes("尚未打开文件夹")));
+  await app.press("id:editor-folder-toggle");
+  await app.waitUntil(() => !app.texts().some((text) => text.includes("尚未打开文件夹")));
+  await app.press("id:editor-folder-toggle");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("尚未打开文件夹")));
+
+  await app.paste("id:editor-workspace", { text: "line one\nline two\nline three" });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("line three")));
+  await app.rightClick("id:editor-input");
+  await app.waitUntil(() => app.menu() !== null);
+  const labels = (app.menu() ?? []).map((entry) => entry.label);
+  for (const label of ["折叠", "展开", "全部折叠", "全部展开", "自动换行"]) {
+    expect(labels).toContain(label);
+  }
+  await app.chooseMenuItem("自动换行");
+  await app.waitUntil(() => app.menu() === null);
+
+  const ensureFormatPopover = async (): Promise<void> => {
+    if (!app.shows("id:editor-format-popover")) {
+      await app.press("id:editor-format-trigger");
+      await app.waitFor("id:editor-format-popover");
+    }
+  };
+  await ensureFormatPopover();
+  await app.press("id:editor-indent-trigger");
+  await app.wait(120);
+  await app.press("text:Tab");
+  await app.wait(120);
+  await ensureFormatPopover();
+  await app.press("id:editor-indent-trigger");
+  await app.wait(120);
+  await app.waitUntil(() => app.texts().includes("跟随设置"));
+  await app.press("text:跟随设置");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("跟随设置")));
+
+  await ensureFormatPopover();
+  await app.press("id:editor-language-trigger");
+  await app.wait(120);
+  await app.press("text:Markdown");
+  await app.waitFor("id:editor-md-preview");
+  await app.press("id:editor-md-preview");
+  await app.waitFor("id:editor-md-preview-pane");
+  await app.press("id:editor-md-preview-full");
+  await app.waitUntil(() => !app.shows("id:editor-workspace"));
+  expect(app.shows("id:editor-md-preview-pane")).toBe(true);
+  await app.press("id:editor-md-preview-full");
+  await app.waitFor("id:editor-workspace");
+});
+
+test("editor save conflict supports disk compare panel", async () => {
+  await Qraft.request("editor.save", JSON.stringify({ tabs: [], active: 0 }));
+  const filePath = await writeTempFixture("r69-editor-conflict.txt", "base\n");
+  const app = await open("./App.tsx", DESKTOP);
+  await app.dropFiles("id:app-root", [fileUrlFor(filePath)]);
+  await app.waitFor("id:editor-workspace");
+  await app.paste("id:editor-workspace", { text: "local edit" });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("local edit")));
+  await app.wait(50);
+  await Qraft.request(
+    "files.write_text",
+    JSON.stringify({ path: filePath, content: "disk edit\n" }),
+  );
+  await app.press("id:editor-save");
+  await app.waitFor("id:editor-conflict-bar");
+  await app.press("id:editor-conflict-compare");
+  await app.waitFor("id:editor-conflict-diff");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("磁盘版本")));
+  await app.press("id:editor-conflict-diff-overwrite");
+  await app.waitUntil(() => !app.shows("id:editor-conflict-diff"));
+  await app.waitFor("id:editor-workspace");
+  await deleteTempFixture(filePath);
+});
+

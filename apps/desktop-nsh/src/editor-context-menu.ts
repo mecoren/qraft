@@ -13,6 +13,12 @@ export interface EditorContextMenuOptions {
   onShowCompletions?: () => void;
   onCycleNamingCase?: () => void;
   onToggleCase?: () => void;
+  onFold?: () => void;
+  onUnfold?: () => void;
+  onFoldAll?: () => void;
+  onUnfoldAll?: () => void;
+  onToggleWrap?: () => void;
+  wrap?: boolean;
 }
 
 /** 在编辑器右键位置弹出原生菜单；关闭后 Promise 自会兑现，失败静默不阻塞编辑。 */
@@ -67,6 +73,29 @@ export function showEditorContextMenu(options: EditorContextMenuOptions): void {
         onSelect: options.onToggleCase,
       });
     }
+  }
+  if (options.onFold || options.onUnfold || options.onFoldAll || options.onUnfoldAll) {
+    items.push({ type: "separator" });
+    if (options.onFold) {
+      items.push({ label: pick("折叠", "Fold"), onSelect: options.onFold });
+    }
+    if (options.onUnfold) {
+      items.push({ label: pick("展开", "Unfold"), onSelect: options.onUnfold });
+    }
+    if (options.onFoldAll) {
+      items.push({ label: pick("全部折叠", "Fold All"), onSelect: options.onFoldAll });
+    }
+    if (options.onUnfoldAll) {
+      items.push({ label: pick("全部展开", "Unfold All"), onSelect: options.onUnfoldAll });
+    }
+  }
+  if (options.onToggleWrap) {
+    items.push({ type: "separator" });
+    items.push({
+      label: pick("自动换行", "Word Wrap"),
+      checked: options.wrap === true,
+      onSelect: options.onToggleWrap,
+    });
   }
   void Menu.popup(items, { x: options.x, y: options.y }).catch(() => {});
 }

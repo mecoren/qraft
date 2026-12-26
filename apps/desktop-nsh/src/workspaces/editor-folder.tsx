@@ -31,6 +31,7 @@ const dirCache = signal<Record<string, DirEntry[]>>({});
 const folderPrompt = signal<FolderPrompt | null>(null);
 const deleteConfirm = signal<{ path: string; name: string } | null>(null);
 const folderError = signal<string | null>(null);
+const folderCollapsed = signal(false);
 
 function errText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -181,6 +182,19 @@ export function FolderTreeSection(props: {
   return (
     <View class="w-full flex-col" testID="editor-folder-section">
       <View class="w-full h-7 flex-row items-center gap-1 px-1.5 border-b border-input">
+        <Btn
+          variant="action"
+          onPress={() => folderCollapsed.set(!folderCollapsed())}
+          class="h-[22px] px-1"
+          testID="editor-folder-toggle"
+          accessibilityLabel={
+            folderCollapsed()
+              ? pick("展开文件夹", "Expand folders")
+              : pick("折叠文件夹", "Collapse folders")
+          }
+        >
+          <Icon name={folderCollapsed() ? "chevron-right" : "chevron-down"} size={11} />
+        </Btn>
         <Icon name="folder" size={12} color="muted-foreground" />
         <Text class="flex-1 text-[12px] font-medium text-muted-foreground">
           {pick("文件夹", "Folders")}
@@ -195,6 +209,7 @@ export function FolderTreeSection(props: {
           <Text class="text-[11px] text-muted-foreground">{pick("打开", "Open")}</Text>
         </Btn>
       </View>
+      <If when={!folderCollapsed()}>
       <If when={folderError() !== null}>
         <View class="w-full px-2 py-1" testID="editor-folder-error">
           <Text class="text-[11px] text-destructive">{folderError() ?? ""}</Text>
@@ -396,6 +411,7 @@ export function FolderTreeSection(props: {
             }}
           </Each>
         </View>
+      </If>
       </If>
     </View>
   );
