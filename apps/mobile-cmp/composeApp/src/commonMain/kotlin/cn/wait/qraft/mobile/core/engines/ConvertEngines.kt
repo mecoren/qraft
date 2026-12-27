@@ -42,15 +42,11 @@ object NumberBaseConverter {
         if (prefix.isNotEmpty() && text.startsWith(prefix)) text = text.removePrefix(prefix)
         require(text.isNotEmpty()) { "请输入数字" }
 
-        // 先转为十进制字符串，再转为目标进制，避免 Long 溢出。
-        var decimal = "0"
         for (c in text) {
             val digit = DIGITS.indexOf(c.uppercaseChar())
             require(digit in 0 until from) { "字符 '$c' 不是 $from 进制的有效数字" }
-            decimal = mulSmall(decimal, from)
-            decimal = addSmall(decimal, digit)
         }
-        var result = if (decimal == "0") "0" else decimalToBase(decimal, to)
+        var result = convertRadixDigits(text, from, to)
         if (negative && result != "0") result = "-$result"
         result
     }
@@ -108,52 +104,6 @@ object NumberBaseConverter {
         while (current > 0uL) {
             out.append(DIGITS[(current % base.toULong()).toInt()])
             current /= base.toULong()
-        }
-        return out.reverse().toString()
-    }
-
-    private fun mulSmall(number: String, factor: Int): String {
-        val out = StringBuilder()
-        var carry = 0
-        for (i in number.indices.reversed()) {
-            val value = (number[i] - '0') * factor + carry
-            out.append(('0' + value % 10))
-            carry = value / 10
-        }
-        while (carry > 0) {
-            out.append(('0' + carry % 10))
-            carry /= 10
-        }
-        return out.reverse().toString().trimStart('0').ifEmpty { "0" }
-    }
-
-    private fun addSmall(number: String, add: Int): String {
-        val out = StringBuilder(number)
-        var carry = add
-        var i = out.length - 1
-        while (i >= 0 && carry > 0) {
-            val value = (out[i] - '0') + carry
-            out.setCharAt(i, '0' + value % 10)
-            carry = value / 10
-            i--
-        }
-        if (carry > 0) out.insert(0, carry.toString())
-        return out.toString().trimStart('0').ifEmpty { "0" }
-    }
-
-    private fun decimalToBase(decimal: String, base: Int): String {
-        var value = decimal
-        val out = StringBuilder()
-        while (value != "0") {
-            var remainder = 0
-            val quotient = StringBuilder()
-            for (c in value) {
-                val current = remainder * 10 + (c - '0')
-                quotient.append('0' + current / base)
-                remainder = current % base
-            }
-            out.append(DIGITS[remainder])
-            value = quotient.toString().trimStart('0').ifEmpty { "0" }
         }
         return out.reverse().toString()
     }

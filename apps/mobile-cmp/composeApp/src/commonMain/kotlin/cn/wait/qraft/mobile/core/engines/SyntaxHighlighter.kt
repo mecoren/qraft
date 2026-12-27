@@ -70,15 +70,21 @@ object SyntaxHighlighter {
             else -> null
         }
         if (byExt != null) return byExt
-        val trimmed = content.trimStart()
+        var start = 0
+        while (start < content.length && content[start].isWhitespace()) start++
+        val sample = if (start == 0 && content.length <= 4096) {
+            content
+        } else {
+            content.substring(start, minOf(content.length, start + 4096))
+        }
         return when {
-            trimmed.startsWith("{") || trimmed.startsWith("[") -> CodeLanguage.Json
-            trimmed.startsWith("<?xml") || trimmed.startsWith("<") && trimmed.contains(">") -> CodeLanguage.Xml
-            trimmed.startsWith("# ") || trimmed.startsWith("## ") -> CodeLanguage.Markdown
-            SqlDetectPattern.containsMatchIn(content) -> CodeLanguage.Sql
-            KotlinDetectPattern.containsMatchIn(content) -> CodeLanguage.Kotlin
-            JsDetectPattern.containsMatchIn(content) -> CodeLanguage.JavaScript
-            YamlDetectPattern.containsMatchIn(content) -> CodeLanguage.Yaml
+            sample.startsWith("{") || sample.startsWith("[") -> CodeLanguage.Json
+            sample.startsWith("<?xml") || sample.startsWith("<") && sample.contains(">") -> CodeLanguage.Xml
+            sample.startsWith("# ") || sample.startsWith("## ") -> CodeLanguage.Markdown
+            SqlDetectPattern.containsMatchIn(sample) -> CodeLanguage.Sql
+            KotlinDetectPattern.containsMatchIn(sample) -> CodeLanguage.Kotlin
+            JsDetectPattern.containsMatchIn(sample) -> CodeLanguage.JavaScript
+            YamlDetectPattern.containsMatchIn(sample) -> CodeLanguage.Yaml
             else -> CodeLanguage.Plain
         }
     }

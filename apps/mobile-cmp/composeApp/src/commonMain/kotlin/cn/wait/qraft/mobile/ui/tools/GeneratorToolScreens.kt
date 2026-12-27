@@ -107,7 +107,7 @@ fun HmacToolScreen() {
     var uppercase by remember { mutableStateOf(false) }
     val algorithms = listOf("HmacSHA1", "HmacSHA224", "HmacSHA256", "HmacSHA384", "HmacSHA512")
     val labels = listOf("SHA-1", "SHA-224", "SHA-256", "SHA-384", "SHA-512")
-    val output = remember(input, key, algorithm, format, uppercase) {
+    val output = rememberComputation(50, input, key, algorithm, format, uppercase) {
         if (input.isEmpty() || key.isEmpty()) null else runCatching {
             hmacFormatted(algorithms[algorithm], key, input, format, uppercase)
         }

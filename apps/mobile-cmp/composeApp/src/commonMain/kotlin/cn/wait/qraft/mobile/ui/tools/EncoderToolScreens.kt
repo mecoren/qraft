@@ -29,6 +29,7 @@ import cn.wait.qraft.mobile.core.engines.nowMillis
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.components.Switch
+import cn.wait.qraft.mobile.ui.components.rememberComputation
 import cn.wait.qraft.mobile.ui.theme.Linear
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -59,20 +60,24 @@ fun Base64ToolScreen() {
     val saver = rememberTextSaver { ok ->
         message = if (ok) savedText else cancelledText
     }
-    val decodedBytes = remember(input, direction, urlSafe) {
-        if (direction == 1) runCatching { Base64Codec.decode(input, urlSafe) }.getOrNull() else null
-    }
-    val result = remember(input, direction, urlSafe, padding, textOutput, pickedFile) {
-        runCatching {
+    val computed = rememberComputation(40, input, direction, urlSafe, padding, textOutput, pickedFile) {
+        var decoded: ByteArray? = null
+        val output = runCatching {
             if (direction == 0) {
                 val data = pickedFile?.bytes ?: input.encodeToByteArray()
                 Base64Codec.encode(data, urlSafe, padding)
             } else {
                 val bytes = Base64Codec.decode(input, urlSafe)
+                decoded = bytes
                 if (textOutput) bytes.decodeToString(throwOnInvalidSequence = false) else bytesToHex(bytes, " ")
             }
         }
+        Base64Computation(input, direction, urlSafe, output, decoded)
     }
+    val result = computed?.result
+    val decodedBytes = computed
+        ?.takeIf { it.input == input && it.direction == direction && it.urlSafe == urlSafe }
+        ?.decodedBytes
     ToolConfig {
         ConfigLine(tr("方向", "Direction")) {
             OptionRow(
@@ -136,7 +141,7 @@ fun Base64ToolScreen() {
         )
     }
     Spacer12()
-    val output = result.getOrNull().orEmpty()
+    val output = result?.getOrNull().orEmpty()
     EditorPanel(
         title = tr("结果", "Result"),
         value = output,
@@ -145,14 +150,14 @@ fun Base64ToolScreen() {
         placeholder = tr("结果会实时出现在这里", "The result appears here"),
         actions = { CopyAction(output) },
     )
-    result.exceptionOrNull()?.let { ErrorSpacer(it.message ?: "解码失败") }
+    result?.exceptionOrNull()?.let { ErrorSpacer(it.message ?: "解码失败") }
 }
 
 @Composable
 fun GzipToolScreen() {
     var direction by remember { mutableStateOf(0) }
     var input by remember { mutableStateOf("") }
-    val result = remember(input, direction) {
+    val result = rememberComputation(40, input, direction) {
         runCatching {
             if (direction == 0) {
                 val gz = PlatformCrypto.gzip(input.encodeToByteArray())
@@ -174,7 +179,7 @@ fun GzipToolScreen() {
         placeholder = if (direction == 0) tr("输入要压缩的文本", "Text to compress") else tr("粘贴 Base64 GZip", "Paste Base64 GZip"),
     )
     Spacer12()
-    val output = result.getOrNull().orEmpty()
+    val output = result?.getOrNull().orEmpty()
     EditorPanel(
         title = if (direction == 0) tr("压缩结果", "Compressed") else tr("解压结果", "Decompressed"),
         value = output,
@@ -183,7 +188,7 @@ fun GzipToolScreen() {
         placeholder = tr("结果会实时出现在这里", "The result appears here"),
         actions = { CopyAction(output) },
     )
-    result.exceptionOrNull()?.let { ErrorSpacer(it.message ?: "处理失败") }
+    result?.exceptionOrNull()?.let { ErrorSpacer(it.message ?: "处理失败") }
 }
 
 @Composable
@@ -191,7 +196,7 @@ fun HtmlToolScreen() {
     var direction by remember { mutableStateOf(0) }
     var input by remember { mutableStateOf("") }
     var allAscii by remember { mutableStateOf(false) }
-    val output = remember(input, direction, allAscii) {
+    val output = rememberComputation(40, input, direction, allAscii) {
         runCatching { if (direction == 0) HtmlCodec.encode(input, allAscii) else HtmlCodec.decode(input) }
     }
     ToolConfig {
@@ -211,7 +216,7 @@ fun HtmlToolScreen() {
         placeholder = if (direction == 0) "<div>Hello & welcome</div>" else "&lt;div&gt;Hello",
     )
     Spacer12()
-    val text = output.getOrNull().orEmpty()
+    val text = output?.getOrNull().orEmpty()
     EditorPanel(
         title = tr("结果", "Result"),
         value = text,
@@ -219,7 +224,7 @@ fun HtmlToolScreen() {
         readOnly = true,
         actions = { CopyAction(text) },
     )
-    output.exceptionOrNull()?.let { ErrorSpacer(it.message ?: "处理失败") }
+    output?.exceptionOrNull()?.let { ErrorSpacer(it.message ?: "处理失败") }
 }
 
 @Composable
@@ -230,7 +235,7 @@ fun JwtToolScreen() {
     var verify by remember { mutableStateOf(true) }
     var algorithm by remember { mutableStateOf(0) }
     val algorithms = listOf("HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "EdDSA")
-    val output = remember(input, secret, direction, verify, algorithm) {
+    val output = rememberComputation(80, input, secret, direction, verify, algorithm) {
         runCatching {
             if (direction == 0) {
                 val decoded = JwtEngine.decode(input)
@@ -280,7 +285,7 @@ fun JwtToolScreen() {
         placeholder = if (direction == 0) "eyJhbGciOi…" else "{\"sub\":\"1234567890\"}",
     )
     Spacer12()
-    val text = output.getOrNull().orEmpty()
+    val text = output?.getOrNull().orEmpty()
     EditorPanel(
         title = tr("结果", "Result"),
         value = text,
@@ -288,7 +293,7 @@ fun JwtToolScreen() {
         readOnly = true,
         actions = { CopyAction(text) },
     )
-    output.exceptionOrNull()?.let { ErrorSpacer(it.message ?: "JWT 处理失败") }
+    output?.exceptionOrNull()?.let { ErrorSpacer(it.message ?: "JWT 处理失败") }
 }
 
 @Composable
@@ -341,7 +346,7 @@ fun BasicAuthToolScreen() {
 @Composable
 fun CertificateToolScreen() {
     var input by remember { mutableStateOf("") }
-    val result = remember(input) {
+    val result = rememberComputation(70, input) {
         if (input.isBlank()) null else runCatching { PlatformCrypto.parseCertificate(input) }
     }
     EditorPanel(
@@ -392,8 +397,10 @@ fun PublicKeyToolScreen() {
     var input by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     val encrypted = input.contains("ENCRYPTED") || input.contains("Proc-Type: 4,ENCRYPTED")
-    val result = remember(input, password) {
-        if (input.isBlank()) null else runCatching { PlatformCrypto.parsePemKey(input, password.takeIf { it.isNotEmpty() }) }
+    val result = rememberComputation(70, input, password) {
+        if (input.isBlank()) null else runCatching {
+            PlatformCrypto.parsePemKey(input, password.takeIf { it.isNotEmpty() })
+        }
     }
     EditorPanel(
         title = tr("PEM 公钥 / 私钥", "PEM key"),
@@ -523,6 +530,14 @@ private fun OptionRow(options: List<String>, selected: Int, onSelect: (Int) -> U
 private fun Spacer12() {
     Spacer(Modifier.height(12.dp))
 }
+
+private data class Base64Computation(
+    val input: String,
+    val direction: Int,
+    val urlSafe: Boolean,
+    val result: Result<String>,
+    val decodedBytes: ByteArray?,
+)
 
 @Composable
 private fun ErrorSpacer(message: String) {

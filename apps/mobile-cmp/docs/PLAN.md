@@ -5,6 +5,31 @@
 > 仓库内无 Flutter 工程，功能基线取桌面端工具目录与 PRD 契约，视觉基线取
 > `refproj/c001apk` 与 `refproj/Melox` 的 Miuix 原生设计语言。
 
+## 1.11.0 表现力、功能覆盖与运行时性能专项（2026-12-27）
+
+> 目标：在 1.10.0 基础上继续提升 UI 表现力、功能覆盖与运行时性能，按「性能 → 功能 → UI」三个独立大步骤推进，
+> 每步通过 `check.sh` 门禁后立即提交并合并 `main`。`1000x` 作为方向目标，以可复测的算法基准与交互指标度量实际提升。
+
+| 节点 | 交付物 | 验收条件 | 状态 |
+| --- | --- | --- | --- |
+| B1 运行时性能 | 大数进制转换改走平台 `BigInteger`；Base64 解码/URL 整链编码/文本统计/语言识别热路径去分配与去重复正则；Base64/GZip/HTML/JWT/HMAC/证书/公钥/进制/JSON 嗅探等重计算移入后台防抖；PDFBox 资源改为首次使用 PDF 时初始化 | 100k 位二进制转十进制由秒级降至亚 100ms 级并可往返；新增性能回归用例；`check.sh` 全绿 | ✅ |
+| B2 功能覆盖 | 证书/公钥深度信息（ASN.1 结构、扩展用途、RSA/EC 参数）、GZip/Base64 文件流程扩展 | 新增引擎与能力用例；`check.sh` 全绿 | 进行中 |
+| B3 UI 表现力 | 动效、状态反馈与视觉层级增强 | 单测全绿且无回归；`check.sh` 全绿 | 待开始 |
+| B4 收口 | 同步 README/PARITY/PERF/PLAN/CHANGELOG，刷新对标报告并复跑门禁 | 工作区干净；`main` 包含全部提交 | 待开始 |
+
+### B1 交付结论（2026-12-27）
+
+- 大数进制：`NumberBaseConverter.convert` 的字符级 O(n²) 累乘/长除改为 `expect/actual` 平台 `BigInteger`（Android/JVM），
+  保留原有前缀、符号、分隔符与逐字符校验语义；100k 位二进制转十进制本机基准 69 ms 且可往返，旧实现 50k 位需 3,305 ms。
+- 编解码热路径：`Base64Codec.decode` 两趟索引扫描避免中间字符串；`TextCodec.urlEncodeUri` 按 UTF-8 字节单趟编码
+  （同时修正代理对字符编码）；`TextWorkspace.findReplace` 缓存最近一次正则；`textStats` 改为单趟统计并移除每次调用的三处
+  `Regex` 编译；`SyntaxHighlighter.detectLanguage` 仅采样前 4K 字符。
+- 交互响应：Base64/GZip/HTML/JWT/HMAC/证书/公钥/进制转换/JSON 树与格式嗅探、JSON 数组表格、文本编辑器查找计数全部
+  改走 `rememberComputation` 后台防抖，避免大输入阻塞主线程。
+- 启动：`AndroidRuntime.init` 不再扫描 PDFBox assets，改为 `PdfEditor` 首次调用时懒初始化。
+- 新增 `PerformanceRegressionTest` 5 项（含 100k 位进制往返与耗时上限、Base64 大负载/空白/补齐、UTF-8 URL 编码、正则缓存隔离），
+  单测总数 235 → 240；`docs/PERF.md` 记录本轮基准。
+
 ## 1.10.0 表现力、功能覆盖与运行时性能优化（2026-12-25）
 
 > 目标：在 1.9.0 基础上对移动端做三项独立改造并逐大步骤提交合并：运行时性能、UI 表现力、功能覆盖。

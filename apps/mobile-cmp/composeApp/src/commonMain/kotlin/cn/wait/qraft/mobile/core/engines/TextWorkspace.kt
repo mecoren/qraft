@@ -21,6 +21,11 @@ object TextWorkspace {
     private val wordPattern = Regex("\\S+")
     private val presetPatterns: Map<ExtractPreset, Regex> = ExtractPreset.entries.associateWith { Regex(it.source) }
 
+    private data class CachedRegex(val source: String, val options: Set<RegexOption>, val regex: Regex)
+
+    @kotlin.concurrent.Volatile
+    private var lastRegex: CachedRegex? = null
+
     /**
      * 查找替换：regex 模式支持 `$1` 捕获组模板；非 regex 模式按字面量匹配。
      * 空 pattern 原样返回；非法正则返回 failure 并带可读错误。
@@ -35,7 +40,13 @@ object TextWorkspace {
         if (pattern.isEmpty()) return@runCatching input
         val options = if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
         val source = if (regex) pattern else Regex.escape(pattern)
-        Regex(source, options).replace(input, replacement)
+        val cached = lastRegex
+        val compiled = if (cached != null && cached.source == source && cached.options == options) {
+            cached.regex
+        } else {
+            Regex(source, options).also { lastRegex = CachedRegex(source, options, it) }
+        }
+        compiled.replace(input, replacement)
     }
 
     /** 按预设提取匹配项，每项一行，按首次出现顺序去重；quoted 取引号内内容。 */

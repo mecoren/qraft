@@ -65,14 +65,20 @@ object Base64Codec {
     }
 
     fun decode(text: String, urlSafe: Boolean = false): ByteArray {
-        val cleaned = text.filterNot { it.isWhitespace() }.trimEnd('=')
-        require(cleaned.length % 4 != 1) { "Base64 长度非法" }
-        val table = if (urlSafe || '-' in cleaned || '_' in cleaned) urlLookup else stdLookup
-        val out = ByteArray(cleaned.length * 6 / 8)
+        // 两趟扫描避免为大文本复制出去空白后的中间字符串。
+        var end = text.length
+        while (end > 0 && (text[end - 1].isWhitespace() || text[end - 1] == '=')) end--
+        var cleanedLength = 0
+        for (i in 0 until end) if (!text[i].isWhitespace()) cleanedLength++
+        require(cleanedLength % 4 != 1) { "Base64 长度非法" }
+        val table = if (urlSafe || '-' in text || '_' in text) urlLookup else stdLookup
+        val out = ByteArray(cleanedLength * 6 / 8)
         var buffer = 0
         var bits = 0
         var index = 0
-        for (c in cleaned) {
+        for (i in 0 until end) {
+            val c = text[i]
+            if (c.isWhitespace()) continue
             val value = if (c.code < 128) table[c.code] else -1
             require(value >= 0) { "非法 Base64 字符：$c" }
             buffer = (buffer shl 6) or value
@@ -82,7 +88,7 @@ object Base64Codec {
                 out[index++] = ((buffer shr bits) and 0xFF).toByte()
             }
         }
-        return out.copyOf(index)
+        return if (index == out.size) out else out.copyOf(index)
     }
 
     fun isLikelyBase64(text: String): Boolean {
@@ -271,18 +277,13 @@ object TextCodec {
     /** 整 URL 编码（encodeURI 语义）：保留 : / ? # & = @ 等结构字符，只编码不安全字符。 */
     fun urlEncodeUri(text: String): String = buildString {
         val keep = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789;,/?:@&=+\$-_.!~*'()#"
-        for (ch in text) {
-            if (ch in keep) {
-                append(ch)
+        // 统一按 UTF-8 字节扫描：ASCII 结构字符原样保留，其余字节（含非 ASCII 多字节）逐个百分号编码。
+        for (byte in text.encodeToByteArray()) {
+            val value = byte.toInt() and 0xFF
+            if (value < 0x80 && value.toChar() in keep) {
+                append(value.toChar())
             } else {
-                val value = ch.code
-                if (value < 0x80) {
-                    appendPercentHex(value)
-                } else {
-                    for (byte in ch.toString().encodeToByteArray()) {
-                        appendPercentHex(byte.toInt() and 0xFF)
-                    }
-                }
+                appendPercentHex(value)
             }
         }
     }
@@ -578,18 +579,50 @@ fun textStats(input: String): TextStats {
     if (input.isEmpty()) return TextStats(0, 0, 0, 0, 0, 0, 0)
     var chars = 0
     var noSpaces = 0
+    var words = 0
+    var inWord = false
+    var lines = 1
+    var sentences = 0
+    var sentenceHasContent = false
+    var paragraphs = 0
+    var paragraphHasContent = false
+    var newlineRun = 0
     var index = 0
     while (index < input.length) {
         val cp = codePointAt(input, index)
+        val ch = cp.toChar()
+        val whitespace = ch.isWhitespace()
         chars++
-        if (!cp.toChar().isWhitespace()) noSpaces++
+        if (!whitespace) noSpaces++
+        if (whitespace) {
+            inWord = false
+        } else if (!inWord) {
+            words++
+            inWord = true
+        }
+        if (ch == '\n') {
+            lines++
+            newlineRun++
+            if (newlineRun >= 2 && paragraphHasContent) {
+                paragraphs++
+                paragraphHasContent = false
+            }
+        } else {
+            newlineRun = 0
+            if (!whitespace) paragraphHasContent = true
+        }
+        if (ch in "!?。！？.") {
+            if (sentenceHasContent) {
+                sentences++
+                sentenceHasContent = false
+            }
+        } else {
+            sentenceHasContent = true
+        }
         index += if (cp > 0xFFFF) 2 else 1
     }
-    val words = Regex("\\S+").findAll(input).count()
-    val lines = input.split('\n').size
+    if (paragraphHasContent) paragraphs++
     val bytes = input.encodeToByteArray().size
-    val sentences = Regex("[^.!?。！？]+[.!?。！？]+").findAll(input).count()
-    val paragraphs = input.split(Regex("\\n{2,}")).count { it.isNotBlank() }
     return TextStats(chars, noSpaces, words, lines, bytes, sentences, paragraphs)
 }
 

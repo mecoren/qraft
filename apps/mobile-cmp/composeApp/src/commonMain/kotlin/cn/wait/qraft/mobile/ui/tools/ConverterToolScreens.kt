@@ -433,7 +433,7 @@ fun NumberBaseToolScreen() {
     var mode by remember { mutableStateOf(0) }
     val bases = listOf(2, 8, 10, 16, 36)
     val widths = listOf(0, 8, 16, 32, 64)
-    val rows = remember(input, from, mode) {
+    val rows = rememberComputation(40, input, from, mode) {
         runCatching {
             bases.map { base ->
                 val value = if (mode == 0) {
@@ -454,11 +454,11 @@ fun NumberBaseToolScreen() {
         }
     }
     LabeledField(tr("数值", "Value"), input, { input = it }, "255")
-    rows.getOrNull()?.let { resultRows ->
+    rows?.getOrNull()?.let { resultRows ->
         Spacer(Modifier.height(10.dp))
         ResultCard(tr("转换结果", "Converted"), resultRows)
     }
-    rows.exceptionOrNull()?.let { ErrorCard(it.message ?: "进制转换失败") }
+    rows?.exceptionOrNull()?.let { ErrorCard(it.message ?: "进制转换失败") }
 }
 
 @Composable
@@ -466,7 +466,7 @@ fun JsonArrayTableToolScreen() {
     var input by remember { mutableStateOf("") }
     var delimiter by remember { mutableStateOf(0) }
     val char = if (delimiter == 0) '\t' else ','
-    val result = remember(input, delimiter) {
+    val result = rememberComputation(60, input, delimiter) {
         runCatching {
             val text = JsonCsvEngine.tableText(input, char)
             text
@@ -484,7 +484,7 @@ fun JsonArrayTableToolScreen() {
         placeholder = "[{\"id\":1,\"name\":\"Qraft\"}]",
     )
     Spacer(Modifier.height(12.dp))
-    val output = result.getOrNull().orEmpty()
+    val output = result?.getOrNull().orEmpty()
     EditorPanel(
         title = tr("表格预览", "Table preview"),
         value = output,
@@ -492,7 +492,7 @@ fun JsonArrayTableToolScreen() {
         readOnly = true,
         actions = { CopyAction(output) },
     )
-    result.exceptionOrNull()?.let { ErrorCard(it.message ?: "生成表格失败") }
+    result?.exceptionOrNull()?.let { ErrorCard(it.message ?: "生成表格失败") }
 }
 
 @Composable
