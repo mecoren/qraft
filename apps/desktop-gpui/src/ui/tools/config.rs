@@ -282,12 +282,56 @@ pub fn text_pane(
 
 /// 文本框内容与 1 基光标位置，供状态栏渲染。
 pub struct TextCursor {
-    /// 当前文本。
-    pub text: String,
+    /// 当前文本（共享句柄，避免每帧复制整篇文本）。
+    pub text: gpui::SharedString,
     /// 1 基行号。
     pub line: u32,
     /// 1 基列号。
     pub column: u32,
+    /// 当前文本的字符数（按文本缓存）。
+    pub chars: usize,
+    /// 当前文本是否使用 CRLF 行尾（按文本缓存）。
+    pub crlf: bool,
+}
+
+struct TextMetricsEntry {
+    text: gpui::SharedString,
+    chars: usize,
+    crlf: bool,
+}
+
+thread_local! {
+    static TEXT_METRICS_CACHE: std::cell::RefCell<Vec<TextMetricsEntry>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// 按文本内容缓存字符数与 CRLF 标记；同一文本重复渲染时 O(1)。
+///
+/// 只按堆分配后的 `(ptr, len)` 命中缓存：短文本用内联存储时指针不共享，
+/// 会退化为每次重算（成本可忽略），不会误用旧值。
+pub fn text_metrics(text: &gpui::SharedString) -> (usize, bool) {
+    TEXT_METRICS_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let pointer = text.as_ptr();
+        let len = text.len();
+        if let Some(entry) = cache
+            .iter()
+            .find(|entry| entry.text.as_ptr() == pointer && entry.text.len() == len)
+        {
+            return (entry.chars, entry.crlf);
+        }
+        let chars = text.chars().count();
+        let crlf = text.contains("\r\n");
+        if cache.len() >= 16 {
+            cache.remove(0);
+        }
+        cache.push(TextMetricsEntry {
+            text: text.clone(),
+            chars,
+            crlf,
+        });
+        (chars, crlf)
+    })
 }
 
 /// 读取文本框内容与光标位置（`cursor_position` 为 0 基，这里转 1 基）。
@@ -298,12 +342,15 @@ pub fn text_cursor(state: &gpui::Entity<CodeEditorState>, cx: &App) -> TextCurso
 /// 读取代码编辑器内容与光标位置（`cursor_position` 为 0 基，这里转 1 基）。
 pub fn code_cursor(state: &gpui::Entity<EditorState>, cx: &App) -> TextCursor {
     let input = state.read(cx);
-    let text = input.value().to_string();
+    let text = input.value();
+    let (chars, crlf) = text_metrics(&text);
     let position = input.cursor_position();
     TextCursor {
         text,
         line: position.line + 1,
         column: position.character + 1,
+        chars,
+        crlf,
     }
 }
 
@@ -315,11 +362,7 @@ pub fn code_editor(
     cx: &App,
 ) -> AnyElement {
     let cursor = code_cursor(state, cx);
-    let eol = if cursor.text.contains("\r\n") {
-        "CRLF"
-    } else {
-        "LF"
-    };
+    let eol = if cursor.crlf { "CRLF" } else { "LF" };
     let editor = editor(state, readonly);
     div()
         .flex()
@@ -328,8 +371,8 @@ pub fn code_editor(
         .w_full()
         .min_h_0()
         .child(div().flex_1().min_h_0().w_full().child(editor))
-        .child(editor_status(
-            &cursor.text,
+        .child(editor_status_metrics(
+            cursor.chars,
             cursor.line,
             cursor.column,
             tab_size,
@@ -347,11 +390,7 @@ pub fn text_editor(
     cx: &App,
 ) -> AnyElement {
     let cursor = text_cursor(state, cx);
-    let eol = if cursor.text.contains("\r\n") {
-        "CRLF"
-    } else {
-        "LF"
-    };
+    let eol = if cursor.crlf { "CRLF" } else { "LF" };
     let textarea = CodeEditor::new(state)
         .find_labels(current_editor_find_labels())
         .h_full()
@@ -368,8 +407,8 @@ pub fn text_editor(
         .w_full()
         .min_h_0()
         .child(div().flex_1().min_h_0().w_full().child(textarea))
-        .child(editor_status(
-            &cursor.text,
+        .child(editor_status_metrics(
+            cursor.chars,
             cursor.line,
             cursor.column,
             tab_size,
@@ -402,8 +441,10 @@ pub fn editor_pane(
 }
 
 /// 编辑器状态栏：字符数 / 行列 / 缩进 / EOL（右对齐，对齐 Tauri `CodeEditor`）。
-pub fn editor_status(
-    text: &str,
+///
+/// 字符数由调用方提供（`text_metrics` / `code_cursor` 按文本缓存），避免每帧重扫全文。
+pub fn editor_status_metrics(
+    chars: usize,
     line: u32,
     column: u32,
     tab_size: usize,
@@ -412,7 +453,6 @@ pub fn editor_status(
 ) -> AnyElement {
     let theme = cx.theme();
     let lang = i18n::current();
-    let chars = text.chars().count();
     let chars_text = chars.to_string();
     let line_text = line.to_string();
     let column_text = column.to_string();
@@ -955,7 +995,7 @@ pub fn viewport_size(window: &gpui::Window) -> (f32, f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_editor_font_size, editor_find_labels};
+    use super::{clamp_editor_font_size, editor_find_labels, text_metrics};
     use crate::i18n::Lang;
 
     #[test]
@@ -965,6 +1005,40 @@ mod tests {
         assert_eq!(clamp_editor_font_size(13), 13);
         assert_eq!(clamp_editor_font_size(48), 48);
         assert_eq!(clamp_editor_font_size(100), 48);
+    }
+
+    #[test]
+    fn text_metrics_reports_chars_and_crlf_without_stale_cache() {
+        let long_crlf: gpui::SharedString = "hello\r\nworld".repeat(10).into();
+        let (chars, crlf) = text_metrics(&long_crlf);
+        assert_eq!(chars, long_crlf.chars().count());
+        assert!(crlf);
+        assert_eq!(text_metrics(&long_crlf), (chars, crlf));
+
+        let long_lf: gpui::SharedString = "hello\nworld!!".repeat(10).into();
+        let (chars_lf, crlf_lf) = text_metrics(&long_lf);
+        assert_eq!(chars_lf, long_lf.chars().count());
+        assert!(!crlf_lf);
+        assert_ne!(chars, chars_lf);
+    }
+
+    #[test]
+    #[ignore = "perf probe: 手动运行记录前后耗时"]
+    fn text_metrics_cache_probe() {
+        let text: gpui::SharedString = "hello world\n\n你好世界。再见！".repeat(60_000).into();
+        let calls = 100;
+        let start = std::time::Instant::now();
+        for _ in 0..calls {
+            std::hint::black_box(super::text_metrics(&text));
+        }
+        let cached = start.elapsed();
+        let start = std::time::Instant::now();
+        for _ in 0..calls {
+            std::hint::black_box((text.chars().count(), text.contains("\r\n")));
+        }
+        let scanned = start.elapsed();
+        eprintln!("text_metrics_cache_probe: {calls} calls cached={cached:?} scan={scanned:?}");
+        assert!(cached <= scanned);
     }
 
     #[test]

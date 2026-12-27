@@ -287,8 +287,9 @@ impl PasswordGeneratorView {
             }),
         );
 
-        let output_text = self.output.read(cx).value().to_string();
+        let output_text = self.output.read(cx).value();
         let cursor = self.output.read(cx).cursor_position();
+        let (output_chars, output_crlf) = config::text_metrics(&output_text);
         let body = self.error.as_ref().map_or_else(
             || {
                 div()
@@ -304,12 +305,12 @@ impl PasswordGeneratorView {
             i18n::t(lang, "tools.password_generator.output_title").to_string(),
             vec![copy_action],
             body,
-            config::editor_status(
-                &output_text,
+            config::editor_status_metrics(
+                output_chars,
                 cursor.line + 1,
                 cursor.character + 1,
                 2,
-                if output_text.contains("\r\n") { "CRLF" } else { "LF" },
+                if output_crlf { "CRLF" } else { "LF" },
                 cx,
             ),
             cx,

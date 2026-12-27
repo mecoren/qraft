@@ -4,7 +4,10 @@
 //! `sanitize_and_merge` / `find_range` 语义与 `FoldingModel` 的隐藏行计算。
 //! 行号在本 crate 统一为 0 基、`start..=end` 闭区间。
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
+use std::rc::Rc;
 
 use crate::selection::{Position, Selection};
 
@@ -217,30 +220,52 @@ fn starts_inside(selection: Option<&[usize]>, start: usize, end: usize) -> bool 
 }
 
 /// 折叠模型：维护区间与当前折叠后的可见行映射。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct FoldingModel {
     pub regions: FoldingRegions,
     line_count: usize,
+    /// 合并后的隐藏行区间缓存；折叠状态/区间变化时失效。
+    hidden_cache: RefCell<Option<Rc<[Range<usize>]>>>,
 }
+
+impl PartialEq for FoldingModel {
+    fn eq(&self, other: &Self) -> bool {
+        self.line_count == other.line_count && self.regions == other.regions
+    }
+}
+
+impl Eq for FoldingModel {}
 
 impl FoldingModel {
     /// 用新的区间集合替换现有区间，保留相同区间的折叠状态与手动来源。
     pub fn update(&mut self, ranges: Vec<FoldRange>, line_count: usize) {
-        let previous = self.regions.ranges().to_vec();
+        let previous: HashMap<(usize, usize), (bool, bool)> = self
+            .regions
+            .ranges()
+            .iter()
+            .map(|old| {
+                (
+                    (old.start, old.end),
+                    (old.collapsed, old.source == FoldSource::UserDefined),
+                )
+            })
+            .collect();
         let mut ranges = ranges;
         for range in &mut ranges {
-            if let Some(old) = previous
-                .iter()
-                .find(|old| old.start == range.start && old.end == range.end)
-            {
-                range.collapsed = old.collapsed;
-                if old.source == FoldSource::UserDefined {
-                    range.source = old.source;
+            if let Some(&(collapsed, user_defined)) = previous.get(&(range.start, range.end)) {
+                range.collapsed = collapsed;
+                if user_defined {
+                    range.source = FoldSource::UserDefined;
                 }
             }
         }
         self.regions = FoldingRegions::new(ranges);
         self.line_count = line_count;
+        self.invalidate_hidden();
+    }
+
+    fn invalidate_hidden(&self) {
+        *self.hidden_cache.borrow_mut() = None;
     }
 
     #[must_use]
@@ -255,12 +280,14 @@ impl FoldingModel {
 
     pub fn set_collapsed(&mut self, index: usize, collapsed: bool) {
         self.regions.set_collapsed(index, collapsed);
+        self.invalidate_hidden();
     }
 
     pub fn toggle(&mut self, index: usize) {
         if index < self.regions.len() {
             let collapsed = self.regions.is_collapsed(index);
             self.regions.set_collapsed(index, !collapsed);
+            self.invalidate_hidden();
         }
     }
 
@@ -268,16 +295,21 @@ impl FoldingModel {
         for index in 0..self.regions.len() {
             self.regions.set_collapsed(index, true);
         }
+        self.invalidate_hidden();
     }
 
     pub fn expand_all(&mut self) {
         for index in 0..self.regions.len() {
             self.regions.set_collapsed(index, false);
         }
+        self.invalidate_hidden();
     }
 
-    /// 折叠隐藏的模型行区间（合并相互覆盖的折叠）。
-    pub fn hidden_ranges(&self) -> Vec<Range<usize>> {
+    /// 折叠隐藏的模型行区间（合并相互覆盖的折叠）；结果按折叠状态缓存。
+    pub fn hidden_ranges(&self) -> Rc<[Range<usize>]> {
+        if let Some(cached) = self.hidden_cache.borrow().as_ref() {
+            return Rc::clone(cached);
+        }
         let mut ranges: Vec<Range<usize>> = Vec::new();
         for range in self.regions.ranges() {
             if range.collapsed && range.end > range.start {
@@ -292,7 +324,9 @@ impl FoldingModel {
                 _ => merged.push(range),
             }
         }
-        merged
+        let cached: Rc<[Range<usize>]> = merged.into();
+        *self.hidden_cache.borrow_mut() = Some(Rc::clone(&cached));
+        cached
     }
 
     #[must_use]
@@ -319,7 +353,8 @@ impl FoldingModel {
     pub fn view_line(&self, model_line: usize) -> usize {
         let model_line = model_line.min(self.line_count.saturating_sub(1));
         let mut view = model_line;
-        for range in self.hidden_ranges() {
+        let hidden = self.hidden_ranges();
+        for range in hidden.iter() {
             if range.start <= model_line && model_line < range.end {
                 view = view.saturating_sub(model_line - (range.start - 1));
                 break;
@@ -335,7 +370,8 @@ impl FoldingModel {
     #[must_use]
     pub fn model_line(&self, view_line: usize) -> usize {
         let mut model = view_line;
-        for range in self.hidden_ranges() {
+        let hidden = self.hidden_ranges();
+        for range in hidden.iter() {
             if range.start <= model {
                 model += range.end - range.start;
             } else {
@@ -420,11 +456,16 @@ impl FoldingModel {
     pub fn toggle_collapse_state(&mut self, mut regions: Vec<usize>) {
         regions.sort_unstable();
         regions.dedup();
+        let mut changed = false;
         for index in regions {
             if index < self.regions.len() {
                 let collapsed = self.regions.is_collapsed(index);
                 self.regions.set_collapsed(index, !collapsed);
+                changed = true;
             }
+        }
+        if changed {
+            self.invalidate_hidden();
         }
     }
 
@@ -455,6 +496,7 @@ impl FoldingModel {
             selection,
         );
         self.regions = FoldingRegions::new(merged);
+        self.invalidate_hidden();
         self.line_count = line_count;
     }
 
@@ -476,6 +518,7 @@ impl FoldingModel {
             .cloned()
             .collect();
         self.regions = FoldingRegions::new(kept);
+        self.invalidate_hidden();
     }
 
     /// `getMemento`：保存已折叠与手动区间。
@@ -526,6 +569,7 @@ impl FoldingModel {
             None,
         );
         self.regions = FoldingRegions::new(merged);
+        self.invalidate_hidden();
     }
 
     #[must_use]
@@ -660,6 +704,7 @@ impl FoldingModel {
             None,
         );
         self.regions = FoldingRegions::new(merged);
+        self.invalidate_hidden();
         Some(caret)
     }
 
@@ -758,6 +803,7 @@ impl FoldingModel {
             range.end = tracked(line_end(range.end), start, end, new_end, !grows).line;
         }
         self.regions = FoldingRegions::new(ranges);
+        self.invalidate_hidden();
     }
 }
 
@@ -1223,7 +1269,7 @@ mod tests {
         restored.update(vec![FoldRange::new(1, 3)], 5);
         restored.apply_memento(&lines, &memento);
         assert!(restored.regions.is_collapsed(0));
-        assert_eq!(restored.hidden_ranges(), vec![2..4]);
+        assert_eq!(restored.hidden_ranges().to_vec(), vec![2..4]);
     }
 
     #[test]
@@ -1347,5 +1393,31 @@ mod tests {
         let mut open = FoldingModel::default();
         open.update(vec![FoldRange::new(0, 1)], text.len());
         assert_eq!(open.last_shown_position(&text), Position::new(2, 5));
+    }
+
+    #[test]
+    fn hidden_ranges_cache_invalidates_on_fold_changes() {
+        let mut model = FoldingModel::default();
+        model.update(vec![FoldRange::new(0, 4), FoldRange::new(6, 9)], 12);
+        let initial = model.hidden_ranges();
+        assert!(initial.is_empty());
+        assert!(Rc::ptr_eq(&initial, &model.hidden_ranges()));
+
+        model.set_collapsed(0, true);
+        let collapsed = model.hidden_ranges();
+        assert!(!Rc::ptr_eq(&initial, &collapsed));
+        assert_eq!(collapsed.to_vec(), vec![1..5]);
+        assert!(Rc::ptr_eq(&collapsed, &model.hidden_ranges()));
+
+        model.toggle_collapse_state(vec![1]);
+        assert_eq!(model.hidden_ranges().to_vec(), vec![1..5, 7..10]);
+        model.expand_all();
+        assert!(model.hidden_ranges().is_empty());
+
+        model.set_collapsed(0, true);
+        model.update(vec![FoldRange::new(0, 4)], 12);
+        assert_eq!(model.hidden_ranges().to_vec(), vec![1..5]);
+        assert_eq!(model.view_line(5), 1);
+        assert_eq!(model.model_line(1), 5);
     }
 }

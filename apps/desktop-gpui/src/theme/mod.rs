@@ -177,12 +177,36 @@ fn generated_palette(palette: PaletteId) -> Option<&'static [(&'static str, Colo
     }
 }
 
+/// 生成调色板的 `ColorSpec → Hsla` 预计算结果（每调色板一次，避免每调用做
+/// OKLCH 三角/幂运算与线性查表）。
+fn generated_hsla(
+    palette: PaletteId,
+) -> Option<&'static std::collections::HashMap<&'static str, Hsla>> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+
+    static DEEP_SEA: OnceLock<HashMap<&'static str, Hsla>> = OnceLock::new();
+    static TWILIGHT: OnceLock<HashMap<&'static str, Hsla>> = OnceLock::new();
+    static EMERALD_NIGHT: OnceLock<HashMap<&'static str, Hsla>> = OnceLock::new();
+    static CUSTOM: OnceLock<HashMap<&'static str, Hsla>> = OnceLock::new();
+    let slot = match palette {
+        PaletteId::DeepSea => &DEEP_SEA,
+        PaletteId::Twilight => &TWILIGHT,
+        PaletteId::EmeraldNight => &EMERALD_NIGHT,
+        PaletteId::Custom => &CUSTOM,
+        _ => return None,
+    };
+    Some(slot.get_or_init(|| {
+        generated_palette(palette)
+            .unwrap_or(&[])
+            .iter()
+            .map(|(key, spec)| (*key, spec_to_hsla(*spec)))
+            .collect()
+    }))
+}
+
 fn spec_color(palette: PaletteId, name: &str) -> Option<Hsla> {
-    let table = generated_palette(palette)?;
-    table
-        .iter()
-        .find(|(key, _)| *key == name)
-        .map(|(_, spec)| spec_to_hsla(*spec))
+    generated_hsla(palette)?.get(name).copied()
 }
 
 /// WCAG 2.x 相对亮度（sRGB 线性化）。

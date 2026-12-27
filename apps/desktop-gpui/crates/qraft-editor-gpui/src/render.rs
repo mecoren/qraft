@@ -700,6 +700,18 @@ fn prepare_overlays(
     let document = inner.text.document();
     let eol = inner.text.eol();
 
+    // 可视行字节窗口：装饰数量大时先过滤掉不在视口内的范围，避免逐条做字节↔行列换算。
+    let first_line = visible_lines[0];
+    let last_line = *visible_lines.last().unwrap_or(&first_line);
+    let min_byte = document.position_to_byte_with_eol(ModelPosition::new(first_line, 0), eol);
+    let max_byte = document
+        .position_to_byte_with_eol(
+            ModelPosition::new(last_line, document.line_len(last_line)),
+            eol,
+        )
+        .saturating_add(eol.as_str().len());
+    let in_visible_window = |range: &Range<usize>| range.start <= max_byte && range.end >= min_byte;
+
     let push_range = |map: &mut HashMap<usize, Vec<PreparedRange>>,
                       start: ModelPosition,
                       end: ModelPosition,
@@ -722,7 +734,7 @@ fn prepare_overlays(
             continue;
         };
         let range = decoration.range();
-        if range.start > range.end {
+        if range.start > range.end || !in_visible_window(range) {
             continue;
         }
         let start = document.byte_offset_to_position_with_eol(range.start, eol);
@@ -737,7 +749,7 @@ fn prepare_overlays(
         );
     }
     for (range, color) in &state.match_highlights {
-        if range.start > range.end {
+        if range.start > range.end || !in_visible_window(range) {
             continue;
         }
         let start = document.byte_offset_to_position_with_eol(range.start, eol);
@@ -746,7 +758,7 @@ fn prepare_overlays(
     }
     if state.semantic_highlighting {
         for token in &state.semantic_tokens {
-            if token.range.start > token.range.end {
+            if token.range.start > token.range.end || !in_visible_window(&token.range) {
                 continue;
             }
             let start = document.byte_offset_to_position_with_eol(token.range.start, eol);
@@ -766,7 +778,7 @@ fn prepare_overlays(
     }
     if state.unicode_highlight {
         for range in &state.unicode_highlights {
-            if range.start > range.end {
+            if range.start > range.end || !in_visible_window(range) {
                 continue;
             }
             let start = document.byte_offset_to_position_with_eol(range.start, eol);
@@ -783,7 +795,7 @@ fn prepare_overlays(
     }
     for decoration in state.text_decorations.values().flatten() {
         let range = decoration.range();
-        if range.start > range.end {
+        if range.start > range.end || !in_visible_window(range) {
             continue;
         }
         let start = document.byte_offset_to_position_with_eol(range.start, eol);
@@ -805,7 +817,7 @@ fn prepare_overlays(
     let selection_highlights = state.selection_highlights();
     let lf = qraft_editor::Eol::Lf;
     for range in selection_highlights.iter() {
-        if range.start > range.end {
+        if range.start > range.end || !in_visible_window(range) {
             continue;
         }
         let start = document.byte_offset_to_position_with_eol(range.start, lf);
@@ -885,6 +897,19 @@ fn measure_char_width(
     theme: &gpui::component::Theme,
     font_size: Pixels,
 ) -> Pixels {
+    thread_local! {
+        static CHAR_WIDTH_CACHE: std::cell::RefCell<HashMap<(String, u32, u32), Pixels>> =
+            std::cell::RefCell::new(HashMap::new());
+    }
+    let font_key = theme.mono_font_family.to_string();
+    let key = (
+        font_key,
+        font_size.as_f32().to_bits(),
+        window.scale_factor().to_bits(),
+    );
+    if let Some(width) = CHAR_WIDTH_CACHE.with(|cache| cache.borrow().get(&key).copied()) {
+        return width;
+    }
     let font = gpui::font(theme.mono_font_family.clone());
     let run = TextRun {
         len: 1,
@@ -894,15 +919,23 @@ fn measure_char_width(
         underline: None,
         strikethrough: None,
     };
-    let width = window
+    let measured = window
         .text_system()
         .shape_line(SharedString::new_static("M"), font_size, &[run], None)
         .width;
-    if width > px(0.) {
-        width
+    let width = if measured > px(0.) {
+        measured
     } else {
         font_size * 0.6
-    }
+    };
+    CHAR_WIDTH_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= 16 {
+            cache.clear();
+        }
+        cache.insert(key, width);
+    });
+    width
 }
 
 #[allow(clippy::too_many_arguments)]

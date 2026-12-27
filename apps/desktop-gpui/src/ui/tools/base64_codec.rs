@@ -1089,12 +1089,13 @@ impl Base64View {
         };
         let input_text = self.input.read(cx).value();
         let input_cursor = self.input.read(cx).cursor_position();
-        let input_status = config::editor_status(
-            &input_text,
+        let (input_chars, input_crlf) = config::text_metrics(&input_text);
+        let input_status = config::editor_status_metrics(
+            input_chars,
             input_cursor.line + 1,
             input_cursor.character + 1,
             2,
-            eol_of(&input_text),
+            if input_crlf { "CRLF" } else { "LF" },
             cx,
         );
         let input_pane = if file_encode {
@@ -1174,7 +1175,15 @@ impl Base64View {
         };
 
         let output_text = self.output.read(cx).value();
-        let output_status = config::editor_status(&output_text, 1, 1, 2, eol_of(&output_text), cx);
+        let (output_chars, output_crlf) = config::text_metrics(&output_text);
+        let output_status = config::editor_status_metrics(
+            output_chars,
+            1,
+            1,
+            2,
+            if output_crlf { "CRLF" } else { "LF" },
+            cx,
+        );
         let output_pane = if !self.encode && file_kind {
             let mut preview_actions: Vec<gpui::AnyElement> = Vec::new();
             if let Some(status) = self.status.as_ref() {
@@ -1432,11 +1441,6 @@ fn group_divider(cx: &gpui::App) -> gpui::AnyElement {
         .h(px(16.))
         .bg(cx.theme().border)
         .into_any_element()
-}
-
-/// 按内容推断行尾序列（有 CRLF 即 CRLF）。
-fn eol_of(text: &str) -> &'static str {
-    if text.contains("\r\n") { "CRLF" } else { "LF" }
 }
 
 /// 从后端错误文本解析 `[offset=N]`（原始输入字节偏移）。

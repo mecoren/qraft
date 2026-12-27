@@ -1206,6 +1206,32 @@ fn count_sentences(input: &str) -> usize {
     count
 }
 
+thread_local! {
+    static STATS_CACHE: std::cell::RefCell<Vec<(gpui::SharedString, TextStats)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// 按文本指针缓存全文统计（多遍扫描），同一文本重复渲染时 O(1)。
+fn cached_stats(text: &gpui::SharedString) -> TextStats {
+    STATS_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let pointer = text.as_ptr();
+        let len = text.len();
+        if let Some((_, stats)) = cache
+            .iter()
+            .find(|(cached, _)| cached.as_ptr() == pointer && cached.len() == len)
+        {
+            return *stats;
+        }
+        let stats = compute_stats(text);
+        if cache.len() >= 8 {
+            cache.remove(0);
+        }
+        cache.push((text.clone(), stats));
+        stats
+    })
+}
+
 fn compute_stats(input: &str) -> TextStats {
     if input.is_empty() {
         return TextStats::default();
@@ -1324,7 +1350,7 @@ fn transform_row(
 fn editor_stats_status(
     id: &'static str,
     lang: Lang,
-    text: &str,
+    stats: TextStats,
     line: u32,
     column: u32,
     tab_size: usize,
@@ -1332,7 +1358,6 @@ fn editor_stats_status(
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
-    let stats = compute_stats(text);
     let stats_text = stats_display(lang, &stats);
     let stats_hint = format!(
         "{}\n{}",
@@ -2112,15 +2137,12 @@ impl TextProcessorView {
         ];
 
         let input_cursor = config::code_cursor(&self.input, cx);
-        let input_eol = if input_cursor.text.contains("\r\n") {
-            "CRLF"
-        } else {
-            "LF"
-        };
+        let input_eol = if input_cursor.crlf { "CRLF" } else { "LF" };
+        let input_text_stats = cached_stats(&input_cursor.text);
         let input_status = editor_stats_status(
             "textproc-stats-input",
             lang,
-            &input_cursor.text,
+            input_text_stats,
             input_cursor.line,
             input_cursor.column,
             2,
@@ -2199,15 +2221,12 @@ impl TextProcessorView {
             );
         }
 
-        let output_eol = if output_cursor.text.contains("\r\n") {
-            "CRLF"
-        } else {
-            "LF"
-        };
+        let output_eol = if output_cursor.crlf { "CRLF" } else { "LF" };
+        let output_text_stats = cached_stats(&output_cursor.text);
         let output_status = editor_stats_status(
             "textproc-stats-output",
             lang,
-            &output_cursor.text,
+            output_text_stats,
             output_cursor.line,
             output_cursor.column,
             2,
@@ -2245,6 +2264,18 @@ impl TextProcessorView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_stats_matches_compute_stats_and_refreshes_on_new_text() {
+        let first: gpui::SharedString = "hello world\n\n你好世界。再见！".repeat(4).into();
+        let stats = cached_stats(&first);
+        assert_eq!(stats, compute_stats(&first));
+        assert_eq!(cached_stats(&first), stats);
+
+        let second: gpui::SharedString = "changed text without punctuation".repeat(4).into();
+        assert_eq!(cached_stats(&second), compute_stats(&second));
+        assert_ne!(cached_stats(&second), stats);
+    }
 
     #[test]
     fn escape_and_unescape_roundtrip() {
