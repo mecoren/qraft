@@ -51,7 +51,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
         .px(px(16.))
         .py(px(16.));
 
-    // 页头：32pt 图标盒 + 26pt medium 标题。
+    // 页头：32pt 图标盒 + 24pt semibold 标题（与欢迎页同一标题尺度）。
     inner = inner.child(
         div()
             .flex()
@@ -64,7 +64,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
                     .items_center()
                     .justify_center()
                     .size(px(32.))
-                    .rounded(px(7.))
+                    .rounded(px(8.))
                     .border_1()
                     .border_color(border)
                     .bg(surface_2)
@@ -83,8 +83,8 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
                     .gap(px(2.))
                     .child(
                         div()
-                            .text_size(gpui::rems(26.0 / 15.0))
-                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_size(gpui::rems(24.0 / 15.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(foreground)
                             .child(i18n::t(lang, "extensions.title")),
                     )
@@ -104,7 +104,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
         .gap(px(4.))
         .mt(px(8.))
         .p(px(16.))
-        .rounded(px(14.))
+        .rounded(px(12.))
         .border_1()
         .border_color(border)
         .bg(card)
@@ -188,7 +188,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
             .flex_col()
             .gap(px(4.))
             .p(px(16.))
-            .rounded(px(14.))
+            .rounded(px(12.))
             .border_1()
             .border_color(border)
             .bg(card)

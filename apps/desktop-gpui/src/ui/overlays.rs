@@ -209,7 +209,7 @@ fn panel(
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(14.))
+        .rounded(px(12.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.popover)

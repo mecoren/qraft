@@ -753,7 +753,7 @@ impl QraftShell {
             && let Some(value) = parse_accent_hex(&config.theme.accent_color)
         {
             apply_accent_tokens(Theme::global_mut(cx), value);
-            Theme::sync_base(cx);
+            sync_base(cx);
         }
         crate::boot::startup::mark("shell:config");
         // 首帧不枚举系统字体：设置页第一次打开时才展开下拉候选。
@@ -2728,7 +2728,7 @@ impl QraftShell {
             && let Some(value) = parse_accent_hex(&self.config.theme.accent_color)
         {
             apply_accent_tokens(Theme::global_mut(cx), value);
-            Theme::sync_base(cx);
+            sync_base(cx);
         }
         crate::platform::apply_window_dark_mode(window, resolved.is_dark());
         self.refresh_all_regions(cx);
@@ -3986,6 +3986,7 @@ impl QraftShell {
             "indentationGuides" => display.indentation_guides = value.as_bool().unwrap_or(true),
             "wordWrap" => display.word_wrap = value.as_bool().unwrap_or(true),
             "minimap" => display.minimap = value.as_bool().unwrap_or(true),
+            "hover" => display.hover = value.as_bool().unwrap_or(false),
             "insertSpaces" => display.insert_spaces = value.as_bool().unwrap_or(true),
             "fontSize" => {
                 display.font_size = value
@@ -4004,6 +4005,7 @@ impl QraftShell {
             "indentationGuides" => "editor.display.indentationGuides",
             "wordWrap" => "editor.display.wordWrap",
             "minimap" => "editor.display.minimap",
+            "hover" => "editor.display.hover",
             "insertSpaces" => "editor.display.insertSpaces",
             "fontSize" => "editor.display.fontSize",
             "tabSize" => "editor.display.tabSize",
@@ -4028,6 +4030,9 @@ impl QraftShell {
                 }),
                 "minimap" => view.update(cx, |view, cx| {
                     view.editor_set_minimap(display.minimap, cx);
+                }),
+                "hover" => view.update(cx, |view, cx| {
+                    view.editor_set_hover(display.hover, cx);
                 }),
                 "wordWrap" | "tabSize" | "insertSpaces" => view.update(cx, |view, cx| {
                     view.editor_set_display_defaults(
@@ -4246,7 +4251,7 @@ impl QraftShell {
         apply_theme(cx, resolved);
         crate::platform::apply_window_dark_mode(window, resolved.is_dark());
         apply_accent_tokens(Theme::global_mut(cx), value);
-        Theme::sync_base(cx);
+        sync_base(cx);
         cx.notify();
     }
 
@@ -5246,6 +5251,7 @@ impl Render for QraftShell {
             1.
         };
         let background = cx.theme().background.opacity(base_alpha);
+        let is_popout = self.is_popout();
 
         let titlebar = self.region(
             RegionKind::Titlebar,
@@ -5255,14 +5261,33 @@ impl Render for QraftShell {
                 .flex_shrink_0(),
             cx,
         );
-        let content = self.region(
-            RegionKind::Content,
-            gpui::StyleRefinement::default()
-                .flex_1()
-                .min_w_0()
-                .min_h_0(),
-            cx,
-        );
+        // 主窗内容区是浮在框架上的一张圆角「纸面」（Arke 式带留白纸面）：
+        // 右侧与底部留 4px 缝隙、8px 圆角、表面色与发丝描边；popout 保持满幅。
+        let content = if is_popout {
+            self.region(
+                RegionKind::Content,
+                gpui::StyleRefinement::default()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0(),
+                cx,
+            )
+        } else {
+            let theme = cx.theme();
+            self.region(
+                RegionKind::Content,
+                gpui::StyleRefinement::default()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .rounded(px(8.))
+                    .overflow_hidden()
+                    .bg(theme.popover)
+                    .border_1()
+                    .border_color(theme.border),
+                cx,
+            )
+        };
         // 浮层与 Toast 始终占位为独立区域：打开/关闭只刷新该区域，不重建壳层。
         // 无内容时不创建 cached view，避免首帧为两个空区域付创建/布局成本；
         // 首次需要时再按需建立，之后保持复用。
@@ -5315,22 +5340,42 @@ impl Render for QraftShell {
             cx,
         );
 
-        let body = if self.is_popout() {
+        // 壳层框架：主窗为「全高侧栏 + 右侧列（标题行 / 纸面内容）」，popout 只有
+        // 满幅标题行与内容。侧栏列贯穿窗口全高，其品牌行与右侧标题行同高对齐。
+        let body = if is_popout {
             div()
                 .flex()
                 .flex_1()
                 .min_h_0()
                 .min_w_0()
                 .flex_col()
+                .child(titlebar)
                 .child(content)
         } else {
+            let right = div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .flex_col()
+                .child(titlebar)
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .pr(px(4.))
+                        .pb(px(4.))
+                        .child(content),
+                );
             div()
                 .flex()
                 .flex_1()
                 .min_h_0()
                 .min_w_0()
                 .child(navigation)
-                .child(content)
+                .child(right)
         };
 
         let mut root = div()
@@ -5342,8 +5387,7 @@ impl Render for QraftShell {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(background)
-            .child(titlebar);
+            .bg(background);
 
         root = root
             .child(body)
@@ -5649,7 +5693,7 @@ fn toast_layer(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement
             .gap(px(14.))
             .p(px(16.))
             .overflow_hidden()
-            .rounded(px(14.))
+            .rounded(px(12.))
             .border_1()
             .border_color(theme.border)
             .bg(theme.popover)
@@ -5841,7 +5885,7 @@ pub fn apply_typography(prefs: &PrefsStore, cx: &mut gpui::App) {
     };
     crate::ui::root_plugin::set_ui_font_weight(weight);
     crate::ui::root_plugin::set_ui_rem_size(rem);
-    Theme::sync_base(cx);
+    sync_base(cx);
 }
 
 /// 生成索引的双语字段按当前语言取值。
@@ -6209,7 +6253,17 @@ pub fn apply_theme(cx: &mut gpui::App, palette: PaletteId) {
         theme::apply_high_contrast(t, &contrast);
     }
     gpui::base::Theme::global_mut(cx).scrollbar = scrollbar_theme(palette);
+    sync_base(cx);
+}
+
+/// 重建 Base 主题投影，同时保留 [`apply_theme`] 安装的自定义滚动条主题。
+///
+/// `Theme::sync_base` 会用组件默认样式整体替换 Base 全局（含不透明轨道底色），
+/// 直接调用会把 Tauri 风格的细滚动条覆盖掉。
+fn sync_base(cx: &mut gpui::App) {
+    let scrollbar = gpui::base::Theme::global(cx).scrollbar;
     Theme::sync_base(cx);
+    gpui::base::Theme::global_mut(cx).scrollbar = scrollbar;
 }
 
 /// 滚动条主题：Tauri `--scrollbar-slider-*` 颜色 + Argus 尺寸与常显。
@@ -6652,7 +6706,7 @@ mod tests {
                 .try_find("qraft-sidebar")
                 .expect("sidebar must render")
                 .bounds();
-            assert!((sidebar.size.width.as_f32() - 224.).abs() < 0.5);
+            assert!((sidebar.size.width.as_f32() - crate::ui::sidebar::SIDEBAR_WIDTH).abs() < 0.5);
             assert!(window.try_find("welcome-page").is_some());
 
             shell.update(cx, |this, cx| {
@@ -8438,6 +8492,46 @@ mod tests {
                     .read(cx)
                     .row_focus("sidebar-nav-sidebar-all-tools", cx)
             );
+        });
+    }
+
+    /// 展开分类让侧栏内容超出可视高度时，列表行必须保持 32px 并由滚动容器承接溢出，
+    /// 不能被 flex 压扁（曾缺少 `flex_shrink_0`，数据越多行越矮）。
+    #[gpui::test]
+    fn sidebar_rows_keep_height_when_list_overflows(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            shell.update(cx, |this, cx| {
+                for category in crate::catalog::Category::ALL {
+                    this.toggle_category(category.id(), cx);
+                }
+            });
+            window.draw(cx).clear(cx);
+
+            let sidebar = window.try_find("qraft-sidebar").expect("sidebar").bounds();
+            let row_height = |id: &'static str| {
+                window
+                    .try_find(id)
+                    .unwrap_or_else(|| panic!("{id} must render"))
+                    .bounds()
+                    .size
+                    .height
+                    .as_f32()
+            };
+            for id in ["sidebar-all-tools", "category-encoder", "tool-base64_codec"] {
+                assert!(
+                    (row_height(id) - 32.).abs() < 0.5,
+                    "{id} 行高被压缩: {}",
+                    row_height(id)
+                );
+            }
+            // 侧栏仍占满全高，底部入口固定在窗口底边。
+            let about = window.try_find("sidebar-about").expect("about").bounds();
+            assert!((about.bottom() - sidebar.bottom()).as_f32().abs() < 12.0);
         });
     }
 

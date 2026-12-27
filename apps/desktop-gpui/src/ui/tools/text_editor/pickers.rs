@@ -82,7 +82,7 @@ fn modal(
         .flex_col()
         .gap(px(10.))
         .p(px(14.))
-        .rounded(px(14.))
+        .rounded(px(12.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.popover)

@@ -69,13 +69,14 @@ pub fn render(
         .flex()
         .items_center()
         .gap(px(12.))
-        .px(px(6.))
-        .rounded(px(7.))
+        .px(px(8.))
+        .rounded(px(8.))
+        .cursor_pointer()
         .bg(gpui::transparent_black())
         .hover(move |style| style.bg(hover_bg))
         .active(move |style| style.bg(selected_bg))
         .when(focus.is_focused(window), |this| {
-            this.child(interaction::focus_ring_inside(focus_color.opacity(0.6), 7.))
+            this.child(interaction::focus_ring_inside(focus_color.opacity(0.6), 8.))
         })
         .on_click(cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)))
         .child(

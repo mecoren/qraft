@@ -68,6 +68,7 @@ pub struct EditorConfig {
 /// 布尔项是 Monaco 展示开关的自然映射,字段与前端一一对应,不接受合并或位压缩。
 /// 默认值与前端 `DEFAULT_EDITOR_DISPLAY` 一致(全开、13px、2 空格):旧 config.json
 /// 缺键时回填同一观感,不能落在 `bool::default() = false` 上。
+/// 例外:`hover`(GPUI 文本编辑器词级悬浮提示)默认关闭,前端同键亦为 `false`。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 #[allow(clippy::struct_excessive_bools)]
@@ -77,6 +78,8 @@ pub struct EditorDisplayConfig {
     pub indentation_guides: bool,
     pub word_wrap: bool,
     pub minimap: bool,
+    /// GPUI 文本编辑器词级悬浮提示(未接入 LSP),默认关闭
+    pub hover: bool,
     pub font_size: u32,
     pub tab_size: u32,
     /// 缩进字符 true=空格 / false=Tab
@@ -91,6 +94,7 @@ impl Default for EditorDisplayConfig {
             indentation_guides: true,
             word_wrap: true,
             minimap: true,
+            hover: false,
             font_size: 13,
             tab_size: 2,
             insert_spaces: true,
@@ -507,6 +511,7 @@ mod tests {
         assert!(display.indentation_guides);
         assert!(display.word_wrap);
         assert!(display.minimap);
+        assert!(!display.hover);
         assert_eq!(display.font_size, 13);
         assert_eq!(display.tab_size, 2);
         assert!(display.insert_spaces);
@@ -585,6 +590,7 @@ mod tests {
                     "indentationGuides": false,
                     "wordWrap": false,
                     "minimap": false,
+                    "hover": true,
                     "fontSize": 16,
                     "tabSize": 4
                 }),
@@ -598,6 +604,7 @@ mod tests {
         assert!(!display.indentation_guides);
         assert!(!display.word_wrap);
         assert!(!display.minimap);
+        assert!(display.hover);
         assert_eq!(display.font_size, 16);
         assert_eq!(display.tab_size, 4);
         // 单字段路径写入同样存活

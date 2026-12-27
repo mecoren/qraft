@@ -101,7 +101,7 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(14.))
+        .rounded(px(12.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.background)
@@ -198,7 +198,7 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                                 .child(
                                     div()
                                         .text_size(gpui::rems(14.0 / 15.0))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(theme.foreground)
                                         .child(i18n::t(lang, "settings.title")),
                                 )
@@ -248,8 +248,9 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .size(px(26.))
-                        .rounded(px(6.))
+                        .size(px(28.))
+                        .rounded(px(8.))
+                        .cursor_pointer()
                         .text_color(theme.muted_foreground)
                         .aria_label(i18n::t(lang, "chrome.settings_dialog.close_aria"))
                         .hover(move |style| style.bg(theme.secondary_hover))
@@ -409,14 +410,15 @@ fn menu_item(
         .flex()
         .items_center()
         .gap(px(8.))
-        .h(px(34.))
-        .px(px(10.))
-        .rounded(px(6.))
-        .text_size(gpui::rems(1.0))
+        .h(px(32.))
+        .px(px(8.))
+        .rounded(px(8.))
+        .cursor_pointer()
+        .text_size(gpui::rems(14.0 / 15.0))
         .when(active, |this| {
-            this.bg(theme.secondary)
-                .border_l_2()
-                .border_color(theme.primary)
+            this.bg(theme::token_for(theme.background, "selected").unwrap_or(theme.secondary))
+                .text_color(theme.foreground)
+                .font_weight(gpui::FontWeight::MEDIUM)
         })
         .text_color(if active {
             theme.foreground
@@ -463,7 +465,7 @@ fn section(
         .flex_col()
         .gap(px(22.))
         .p(px(22.))
-        .rounded(px(14.))
+        .rounded(px(12.))
         .border_1()
         .border_color(if highlight {
             theme.primary
@@ -1051,7 +1053,7 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .flex_col()
                 .gap(px(8.))
                 .p(px(16.))
-                .rounded(px(14.))
+                .rounded(px(12.))
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.popover)
@@ -1303,7 +1305,7 @@ fn tools_section(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShe
         .gap(px(2.))
         .h(px(36.))
         .p(px(3.))
-        .rounded(px(14.))
+        .rounded(px(12.))
         .bg(theme.muted)
         .child(tools_tab_button(
             ToolsTab::Editor,
@@ -1388,8 +1390,8 @@ fn editor_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let display = &shell.user_config().editor.display;
 
     let mut rows = div().flex().flex_col().gap(px(8.));
-    // 五项编辑器展示开关均已接入 GPUI 文本编辑器并支持运行时热更新。
-    let toggles: [(&'static str, &'static str, bool, bool); 5] = [
+    // 六项编辑器展示开关均已接入 GPUI 文本编辑器并支持运行时热更新。
+    let toggles: [(&'static str, &'static str, bool, bool); 6] = [
         (
             "bracketPairColorization",
             "settings.editor_bracketPairColorization",
@@ -1415,6 +1417,7 @@ fn editor_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             true,
         ),
         ("minimap", "settings.editor_minimap", display.minimap, true),
+        ("hover", "settings.editor_hover", display.hover, true),
     ];
     for (key, label_key, checked, supported) in toggles {
         let hint_key = format!("{label_key}_hint");

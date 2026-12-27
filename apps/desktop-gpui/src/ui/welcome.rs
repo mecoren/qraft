@@ -40,8 +40,12 @@ pub fn render(
     let border = theme.border;
     let lang = shell.lang();
 
-    let sidebar = if shell.sidebar_collapsed() { 56. } else { 224. };
-    let content_width = (window.bounds().size.width.as_f32() - sidebar - 32.).max(288.);
+    let sidebar = if shell.sidebar_collapsed() {
+        crate::ui::sidebar::SIDEBAR_COLLAPSED
+    } else {
+        crate::ui::sidebar::SIDEBAR_WIDTH
+    };
+    let content_width = (window.bounds().size.width.as_f32() - sidebar - 40.).max(288.);
     let columns = (((content_width + 8.) / 360.).floor() as u16).clamp(1, 4);
     let row_width = (content_width - 8. * f32::from(columns - 1)) / f32::from(columns);
 
@@ -56,16 +60,16 @@ pub fn render(
         .flex()
         .flex_col();
 
-    // Hero：28pt 图标盒 + 26pt medium 标题 + 等宽版本号 + 15pt 副标题 + 行内统计。
+    // Hero：32pt 图标盒 + 24pt semibold 标题 + 等宽版本号 + 15pt 副标题 + 行内统计。
     page = page.child(
         div()
             .flex_shrink_0()
             .flex()
             .flex_col()
             .gap(px(6.))
-            .px(px(16.))
-            .pt(px(20.))
-            .pb(px(20.))
+            .px(px(20.))
+            .pt(px(24.))
+            .pb(px(18.))
             .child(
                 div()
                     .flex()
@@ -77,15 +81,15 @@ pub fn render(
                             .flex()
                             .items_center()
                             .justify_center()
-                            .size(px(28.))
-                            .rounded(px(7.))
+                            .size(px(32.))
+                            .rounded(px(8.))
                             .border_1()
                             .border_color(border)
                             .bg(surface_2)
                             .child(
                                 Icon::empty()
                                     .path(crate::ui::icon_path("code-xml"))
-                                    .size(px(15.))
+                                    .size(px(16.))
                                     .text_color(ink_2),
                             ),
                     )
@@ -93,8 +97,8 @@ pub fn render(
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(gpui::rems(26.0 / 15.0))
-                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_size(gpui::rems(24.0 / 15.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(foreground)
                             .child(shell::label(shell, "chrome.welcome.greeting")),
                     )
@@ -148,7 +152,7 @@ pub fn render(
             ),
     );
 
-    let mut body = div().flex().flex_col().px(px(16.)).pt(px(20.)).pb(px(16.));
+    let mut body = div().flex().flex_col().px(px(20.)).pt(px(18.)).pb(px(16.));
 
     // 最近使用（最多 6 个，为空隐藏）。
     let recents: Vec<&'static catalog::Entry> = shell
@@ -265,7 +269,7 @@ pub fn render(
                     .items_center()
                     .h(px(28.))
                     .px(px(10.))
-                    .rounded(px(6.))
+                    .rounded(px(8.))
                     .border_1()
                     .border_color(border)
                     .text_size(gpui::rems(13.0 / 15.0))

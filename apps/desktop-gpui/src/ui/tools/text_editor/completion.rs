@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use anyhow::Result;
 use gpui::component::input::{CompletionProvider, HoverProvider, Rope};
-use gpui::{App, Task, Window};
+use gpui::{App, Context, Task, Window};
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, Hover,
     HoverContents, MarkupContent, MarkupKind,
@@ -35,15 +35,35 @@ const MAX_ITEMS: usize = 50;
 const SCAN_RADIUS_CHARS: usize = 100_000;
 
 /// 给编辑器挂载语言服务 completion/hover；语言 id 变化时重新安装。
-pub fn install(state: &mut EditorState, language: &str) {
+/// `hover` 为 false 时不挂载 hover provider（悬浮提示默认关闭）。
+pub fn install(state: &mut EditorState, language: &str, hover: bool) {
     state.set_language_silent(language);
     let lsp = state.lsp_mut();
     lsp.completion_provider = Some(Rc::new(WordCompletionProvider {
         language: language.to_string(),
     }));
-    lsp.hover_provider = Some(Rc::new(WordHoverProvider {
-        language: language.to_string(),
-    }));
+    lsp.hover_provider = hover.then(|| {
+        Rc::new(WordHoverProvider {
+            language: language.to_string(),
+        }) as Rc<dyn HoverProvider>
+    });
+}
+
+/// 运行时开关悬浮提示（设置页开关）；关闭时移除 provider 并收起已显示的浮层。
+pub fn set_hover(
+    state: &mut EditorState,
+    language: &str,
+    enabled: bool,
+    cx: &mut Context<EditorState>,
+) {
+    state.lsp_mut().hover_provider = enabled.then(|| {
+        Rc::new(WordHoverProvider {
+            language: language.to_string(),
+        }) as Rc<dyn HoverProvider>
+    });
+    if !enabled {
+        state.clear_hover(cx);
+    }
 }
 
 /// 当前文档补全（语义候选优先 + 词级回退）。

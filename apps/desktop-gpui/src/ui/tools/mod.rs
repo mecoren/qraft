@@ -509,6 +509,13 @@ impl ToolView {
         }
     }
 
+    /// 文本编辑器悬浮提示开关。
+    pub fn editor_set_hover(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.set_hover(enabled, cx);
+        }
+    }
+
     /// 跳到全局文本搜索命中，并在编辑器中高亮查询词。
     #[allow(clippy::too_many_arguments)]
     pub fn editor_jump_to_search_match(

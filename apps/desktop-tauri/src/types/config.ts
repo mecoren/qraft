@@ -46,6 +46,8 @@ export interface EditorDisplayConfig {
   wordWrap?: boolean;
   /** 编辑器缩略图(minimap),默认 true(超大内容 Tab 由工作台强制关闭) */
   minimap?: boolean;
+  /** GPUI 文本编辑器词级悬浮提示(未接入 LSP),默认 false */
+  hover?: boolean;
   /** 编辑器字号(px,Monaco 绝对 px 布局不随 rem 缩放),默认 13 */
   fontSize?: number;
   /** 缩进宽度(tabSize),默认 2 */
@@ -67,6 +69,7 @@ export const DEFAULT_EDITOR_DISPLAY: Required<EditorDisplayConfig> = {
   indentationGuides: true,
   wordWrap: true,
   minimap: true,
+  hover: false,
   fontSize: 13,
   tabSize: 2,
   insertSpaces: true,
