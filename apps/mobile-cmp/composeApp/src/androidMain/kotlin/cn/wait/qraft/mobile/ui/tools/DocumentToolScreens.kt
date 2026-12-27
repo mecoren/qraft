@@ -78,6 +78,7 @@ import cn.wait.qraft.mobile.ui.components.QIcon
 import cn.wait.qraft.mobile.ui.components.QIconKind
 import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.components.SmallPill
+import cn.wait.qraft.mobile.ui.components.rememberComputation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -195,9 +196,9 @@ fun TextEditorToolScreenImpl(strings: Strings) {
     val language = remember(activeTab.title, activeContent, safeLanguageChoice) {
         languageChoices[safeLanguageChoice] ?: SyntaxHighlighter.detectLanguage(activeTab.title, activeContent)
     }
-    val matchCount = remember(activeContent, findQuery) {
+    val matchCount = rememberComputation(80, activeContent, findQuery) {
         SyntaxHighlighter.countMatches(activeContent, findQuery)
-    }
+    } ?: 0
     val statText = remember(activeContent) {
         val lines = if (activeContent.isEmpty()) 0 else activeContent.count { it == '\n' } + 1
         activeContent.length to lines
