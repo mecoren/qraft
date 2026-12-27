@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use gpui::component::ActiveTheme as _;
 use gpui::component::StyledExt as _;
+use gpui::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, ElementInputHandler, Entity, HighlightStyle, Hsla, InteractiveElement,
@@ -22,8 +23,8 @@ use crate::RowShiftLayout;
 use super::model::{expand_tabs, visible_column};
 use super::types::RangeDecorationStyle;
 use super::{
-    CodeEditor, CodeEditorState, CursorStyle, Diagnostic, DiagnosticSeverity, EditorFrame,
-    WhitespaceMode, WrapRow, input,
+    CodeEditor, CodeEditorState, CursorStyle, Diagnostic, DiagnosticSeverity, EditorCommand,
+    EditorFrame, EditorMenuExtender, EditorMenuLabels, WhitespaceMode, WrapRow, input,
 };
 
 /// 诊断严重级别排序：数值越小越严重（error < warning < info < hint）。
@@ -136,6 +137,8 @@ pub(crate) fn render_editor(
         theme_override,
         find_labels_override,
         completion_labels_override,
+        menu_labels_override,
+        menu_extender,
     ) = editor.into_parts();
     if state_entity.read(cx).builder_readonly != readonly_override {
         state_entity.update(cx, |state, _| state.builder_readonly = readonly_override);
@@ -610,7 +613,153 @@ pub(crate) fn render_editor(
         root = root.child(find_bar);
     }
 
-    root.refine_style(&style)
+    let menu_labels = menu_labels_override.unwrap_or_default();
+    let menu_state = state_entity.clone();
+    let editable = !(readonly_override || state_entity.read(cx).read_only);
+    root.context_menu(move |menu, window, cx| {
+        editor_context_menu(
+            menu,
+            &menu_state,
+            &menu_labels,
+            editable,
+            menu_extender.as_ref(),
+            window,
+            cx,
+        )
+    })
+    .refine_style(&style)
+}
+
+/// 右键菜单里的命令项：带稳定 test id，点击后执行对应的编辑器命令。
+fn editor_menu_item(
+    id: &'static str,
+    label: &gpui::SharedString,
+    state: &Entity<CodeEditorState>,
+    command: EditorCommand,
+    enabled: bool,
+) -> PopupMenuItem {
+    let label = label.clone();
+    let state = state.clone();
+    let item = PopupMenuItem::element(move |_, _cx| {
+        div()
+            .id(id)
+            .test_support()
+            .w_full()
+            .child(label.clone())
+            .into_any_element()
+    })
+    .on_click(move |_, window, cx| {
+        state.update(cx, |state, cx| {
+            state.execute(command, window, cx);
+        });
+    });
+    if enabled { item } else { item.disabled(true) }
+}
+
+/// 构建编辑器默认右键菜单（撤销/重做、剪贴板、选区、查找替换、折叠、自动换行），
+/// 并在末尾追加宿主扩展项（如 JSON 格式化器的格式化/排序）。
+fn editor_context_menu(
+    mut menu: PopupMenu,
+    state: &Entity<CodeEditorState>,
+    labels: &EditorMenuLabels,
+    editable: bool,
+    extender: Option<&EditorMenuExtender>,
+    window: &mut Window,
+    cx: &mut gpui::Context<PopupMenu>,
+) -> PopupMenu {
+    menu = menu
+        .item(editor_menu_item(
+            "editor-menu-undo",
+            &labels.undo,
+            state,
+            EditorCommand::Undo,
+            editable,
+        ))
+        .item(editor_menu_item(
+            "editor-menu-redo",
+            &labels.redo,
+            state,
+            EditorCommand::Redo,
+            editable,
+        ))
+        .separator()
+        .item(editor_menu_item(
+            "editor-menu-cut",
+            &labels.cut,
+            state,
+            EditorCommand::Cut,
+            editable,
+        ))
+        .item(editor_menu_item(
+            "editor-menu-copy",
+            &labels.copy,
+            state,
+            EditorCommand::Copy,
+            true,
+        ))
+        .item(editor_menu_item(
+            "editor-menu-paste",
+            &labels.paste,
+            state,
+            EditorCommand::Paste,
+            editable,
+        ))
+        .separator()
+        .item(editor_menu_item(
+            "editor-menu-select-all",
+            &labels.select_all,
+            state,
+            EditorCommand::SelectAll,
+            true,
+        ))
+        .item(editor_menu_item(
+            "editor-menu-find",
+            &labels.find,
+            state,
+            EditorCommand::Find,
+            true,
+        ))
+        .item(editor_menu_item(
+            "editor-menu-replace",
+            &labels.replace,
+            state,
+            EditorCommand::Replace,
+            true,
+        ))
+        .separator()
+        .item(editor_menu_item(
+            "editor-menu-toggle-fold",
+            &labels.toggle_fold,
+            state,
+            EditorCommand::ToggleFold,
+            true,
+        ))
+        .item(editor_menu_item(
+            "editor-menu-fold-all",
+            &labels.fold_all,
+            state,
+            EditorCommand::FoldAll,
+            true,
+        ))
+        .item(editor_menu_item(
+            "editor-menu-unfold-all",
+            &labels.unfold_all,
+            state,
+            EditorCommand::UnfoldAll,
+            true,
+        ))
+        .separator()
+        .item(editor_menu_item(
+            "editor-menu-word-wrap",
+            &labels.word_wrap,
+            state,
+            EditorCommand::ToggleWordWrap,
+            true,
+        ));
+    if let Some(extend) = extender {
+        menu = extend(menu, window, cx);
+    }
+    menu
 }
 
 /// 每帧按可视模型行分桶的覆盖层数据。

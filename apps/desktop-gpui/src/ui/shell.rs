@@ -8819,6 +8819,74 @@ mod tests {
     }
 
     #[gpui::test]
+    fn json_editor_context_menu_runs_actions(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("json_formatter", window, cx));
+            let view = shell.read(cx).tool_view().expect("json view").clone();
+            view.update(cx, |view, cx| {
+                view.json_formatter_mut()
+                    .expect("json formatter")
+                    .set_handoff_text("{\"b\":1,\"a\":2}".to_string(), window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+        let center = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let bounds = window
+                .try_find("json-input-editor")
+                .expect("json input editor")
+                .bounds();
+            gpui::point(
+                bounds.left() + gpui::px(16.),
+                bounds.bottom() - gpui::px(12.),
+            )
+        });
+        visual.simulate_mouse_down(center, gpui::MouseButton::Right, gpui::Modifiers::default());
+        visual.simulate_mouse_up(center, gpui::MouseButton::Right, gpui::Modifiers::default());
+        visual.run_until_parked();
+
+        let format_item = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("editor-menu-copy").is_some(),
+                "默认编辑器菜单应存在"
+            );
+            assert!(
+                window.try_find("editor-menu-json-sort-az").is_some(),
+                "JSON 上下文动作应存在"
+            );
+            window
+                .try_find("editor-menu-json-format")
+                .expect("format item")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(format_item, gpui::Modifiers::default());
+        visual.run_until_parked();
+
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("json view").clone();
+            let output = view.update(cx, |view, cx| {
+                let app: &gpui::App = cx;
+                view.json_formatter_mut()
+                    .expect("json formatter")
+                    .test_output(app)
+            });
+            assert!(
+                output.contains("\"b\": 1") && output.contains("\"a\": 2"),
+                "格式化动作应写入格式化输出，实际: {output:?}"
+            );
+        });
+    }
+
+    #[gpui::test]
     fn json_formatter_locally_parses_yaml(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (handle, shell) = open_shell(cx, dir.path());

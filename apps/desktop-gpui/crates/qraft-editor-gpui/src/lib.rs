@@ -67,6 +67,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::component::input::{FoldRange, Lsp, Rope, TabSize};
+use gpui::component::menu::PopupMenu;
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Hsla, IntoElement,
     Pixels, Point, RenderOnce, Size, StyleRefinement, Styled, Subscription, Task, Window, px, size,
@@ -107,6 +108,46 @@ pub struct EditorTheme {
     pub warning: Option<Hsla>,
     pub danger: Option<Hsla>,
 }
+
+/// 编辑器右键菜单文案（宿主本地化；未提供时使用英文默认值）。
+#[derive(Clone, Debug)]
+pub struct EditorMenuLabels {
+    pub undo: gpui::SharedString,
+    pub redo: gpui::SharedString,
+    pub cut: gpui::SharedString,
+    pub copy: gpui::SharedString,
+    pub paste: gpui::SharedString,
+    pub select_all: gpui::SharedString,
+    pub find: gpui::SharedString,
+    pub replace: gpui::SharedString,
+    pub toggle_fold: gpui::SharedString,
+    pub fold_all: gpui::SharedString,
+    pub unfold_all: gpui::SharedString,
+    pub word_wrap: gpui::SharedString,
+}
+
+impl Default for EditorMenuLabels {
+    fn default() -> Self {
+        let text = |value: &'static str| gpui::SharedString::new_static(value);
+        Self {
+            undo: text("Undo"),
+            redo: text("Redo"),
+            cut: text("Cut"),
+            copy: text("Copy"),
+            paste: text("Paste"),
+            select_all: text("Select All"),
+            find: text("Find"),
+            replace: text("Replace"),
+            toggle_fold: text("Toggle Fold"),
+            fold_all: text("Fold All"),
+            unfold_all: text("Unfold All"),
+            word_wrap: text("Toggle Word Wrap"),
+        }
+    }
+}
+
+/// 宿主追加编辑器右键菜单项（例如 JSON 格式化器的格式化/排序动作）。
+pub type EditorMenuExtender = Rc<dyn Fn(PopupMenu, &mut Window, &mut App) -> PopupMenu + 'static>;
 
 /// 按文档版本缓存的缩进层级（避免每帧全量扫描所有行）。
 struct IndentGuidesCache {
@@ -3896,6 +3937,8 @@ pub struct CodeEditor {
     theme: Option<EditorTheme>,
     find_labels: Option<FindLabels>,
     completion_labels: Option<CompletionLabels>,
+    menu_labels: Option<EditorMenuLabels>,
+    menu_extender: Option<EditorMenuExtender>,
 }
 
 impl CodeEditor {
@@ -3909,6 +3952,8 @@ impl CodeEditor {
             theme: None,
             find_labels: None,
             completion_labels: None,
+            menu_labels: None,
+            menu_extender: None,
         }
     }
 
@@ -3941,6 +3986,18 @@ impl CodeEditor {
         self.completion_labels = Some(labels);
         self
     }
+
+    /// 渲染期覆盖右键菜单文案（宿主本地化）。
+    pub fn menu_labels(mut self, labels: EditorMenuLabels) -> Self {
+        self.menu_labels = Some(labels);
+        self
+    }
+
+    /// 宿主追加右键菜单项（在默认编辑命令之后调用）。
+    pub fn context_menu_extender(mut self, extender: EditorMenuExtender) -> Self {
+        self.menu_extender = Some(extender);
+        self
+    }
 }
 
 impl Styled for CodeEditor {
@@ -3963,6 +4020,8 @@ type CodeEditorParts = (
     Option<EditorTheme>,
     Option<FindLabels>,
     Option<CompletionLabels>,
+    Option<EditorMenuLabels>,
+    Option<EditorMenuExtender>,
 );
 
 impl CodeEditor {
@@ -3975,6 +4034,8 @@ impl CodeEditor {
             self.theme,
             self.find_labels,
             self.completion_labels,
+            self.menu_labels,
+            self.menu_extender,
         )
     }
 }
@@ -5828,6 +5889,83 @@ world",
                 state: state.clone(),
             });
             gpui::base::Root::new(view, window, cx)
+        });
+    }
+
+    #[gpui::test]
+    fn editor_context_menu_select_all_and_word_wrap(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let handle = cx.open_window(size(px(480.), px(640.)), move |window, cx| {
+            let state = cx.new(|cx| {
+                let mut state = CodeEditorState::new(window, cx);
+                state.set_value("alpha beta", window, cx);
+                state
+            });
+            *slot.borrow_mut() = Some(state.clone());
+            let view = cx.new(|_| EditorHost { state });
+            gpui::base::Root::new(view, window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let state = state_slot.borrow().clone().expect("state");
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+        let click_point = gpui::point(px(200.), px(40.));
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+
+        let open_menu = |visual: &mut gpui::VisualTestContext| {
+            visual.simulate_mouse_down(
+                click_point,
+                gpui::MouseButton::Right,
+                gpui::Modifiers::default(),
+            );
+            visual.simulate_mouse_up(
+                click_point,
+                gpui::MouseButton::Right,
+                gpui::Modifiers::default(),
+            );
+            visual.run_until_parked();
+        };
+
+        open_menu(&mut visual);
+        let select_all = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("editor-menu-undo").is_some());
+            assert!(window.try_find("editor-menu-copy").is_some());
+            assert!(window.try_find("editor-menu-find").is_some());
+            assert!(window.try_find("editor-menu-word-wrap").is_some());
+            window
+                .try_find("editor-menu-select-all")
+                .expect("select all item")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(select_all, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(state.read(cx).selected_text().as_ref(), "alpha beta");
+        });
+
+        open_menu(&mut visual);
+        let word_wrap = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("editor-menu-word-wrap")
+                .expect("word wrap item")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(word_wrap, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                state.read(cx).soft_wrap,
+                "toggle word wrap should enable soft wrap"
+            );
         });
     }
 

@@ -2768,6 +2768,7 @@ fn render_rename_bar(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>)
                 .child(
                     CodeEditor::new(input)
                         .find_labels(config::current_editor_find_labels())
+                        .menu_labels(config::current_editor_menu_labels())
                         .h_full()
                         .w_full(),
                 ),

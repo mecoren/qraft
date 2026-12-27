@@ -36,7 +36,7 @@ const BACKEND_MAX_INPUT: usize = 10 * 1024 * 1024;
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::input::{Input, InputEvent, InputState, Position};
-use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
+use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::tab::{Tab, TabBar};
@@ -44,14 +44,14 @@ use gpui::component::{ActiveTheme, Disableable, Icon, IndexPath, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, ScrollHandle, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    IntoElement, MouseButton, ParentElement, ScrollHandle, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt as _, Window,
     div, px,
 };
 use jsonpath_rust::JsonPath as _;
 use qraft_core::OutputMeta;
 use serde_json::json;
 
-use qraft_editor_gpui::{CodeEditorState as EditorState, EditorTab as EditorTabView};
+use qraft_editor_gpui::{CodeEditor, CodeEditorState as EditorState, EditorTab as EditorTabView};
 use crate::i18n::{self, Lang};
 use crate::logic::json_entity::{self, EntityLanguage};
 use crate::logic::json_formats::{self, DataFormat};
@@ -2850,12 +2850,26 @@ impl JsonFormatterView {
                     .filter(|_| input_text.trim().is_empty())
                     .map(|_| clipboard_fill_bar(cx)),
             )
-            .child(
+            .child({
+                let tool = cx.entity();
                 div()
+                    .id("json-input-editor")
+                    .test_support()
                     .flex_1()
                     .min_h_0()
-                    .child(config::editor(self.input(), false)),
-            )
+                    .child(
+                    CodeEditor::new(self.input())
+                        .find_labels(config::current_editor_find_labels())
+                        .completion_labels(config::current_editor_completion_labels())
+                        .menu_labels(config::current_editor_menu_labels())
+                        .context_menu_extender(Rc::new(move |menu, window, cx| {
+                            json_editor_context_menu(menu, &tool, lang, window, cx)
+                        }))
+                        .h_full()
+                        .w_full()
+                        .text_size(px(config::editor_font_size())),
+                )
+            })
             .children(
                 self.repair_report
                     .as_ref()
@@ -4541,6 +4555,93 @@ fn jsonpath_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) ->
                 .child(count),
         )
         .into_any_element()
+}
+
+/// JSON 编辑器右键菜单动作项（带稳定 test id）。
+fn json_menu_item(
+    id: &'static str,
+    label: String,
+    entity: &Entity<ToolView>,
+    action: impl Fn(&mut ToolView, &mut Window, &mut Context<ToolView>) + 'static,
+) -> PopupMenuItem {
+    let entity = entity.clone();
+    PopupMenuItem::element(move |_, _cx| {
+        div()
+            .id(id)
+            .test_support()
+            .w_full()
+            .child(label.clone())
+            .into_any_element()
+    })
+    .on_click(move |_, window, cx| {
+        entity.update(cx, |this, cx| action(this, window, cx));
+    })
+}
+
+/// 在通用编辑器菜单之后追加 JSON 格式化器动作（格式化/压缩/排序/转 TypeScript）。
+fn json_editor_context_menu(
+    mut menu: PopupMenu,
+    entity: &Entity<ToolView>,
+    lang: Lang,
+    _window: &mut Window,
+    _cx: &mut App,
+) -> PopupMenu {
+    let label = |key: &'static str| i18n::t(lang, key).to_string();
+    menu = menu
+        .separator()
+        .item(json_menu_item(
+            "editor-menu-json-format",
+            label("tools.json_formatter.ctx_format_json"),
+            entity,
+            |this, window, cx| {
+                if let Some(view) = this.json_formatter_mut() {
+                    view.format_with(false, false, window, cx);
+                }
+            },
+        ))
+        .item(json_menu_item(
+            "editor-menu-json-minify",
+            label("tools.json_formatter.ctx_minify_json"),
+            entity,
+            |this, window, cx| {
+                if let Some(view) = this.json_formatter_mut() {
+                    view.format_with(true, false, window, cx);
+                }
+            },
+        ))
+        .separator()
+        .item(json_menu_item(
+            "editor-menu-json-sort-az",
+            label("tools.json_formatter.ctx_sort_az"),
+            entity,
+            move |this, window, cx| {
+                if let Some(view) = this.json_formatter_mut() {
+                    view.sort_by_mode(json_ops::SortMode::Alpha, false, lang, window, cx);
+                }
+            },
+        ))
+        .item(json_menu_item(
+            "editor-menu-json-sort-za",
+            label("tools.json_formatter.ctx_sort_za"),
+            entity,
+            move |this, window, cx| {
+                if let Some(view) = this.json_formatter_mut() {
+                    view.sort_by_mode(json_ops::SortMode::Alpha, true, lang, window, cx);
+                }
+            },
+        ))
+        .separator()
+        .item(json_menu_item(
+            "editor-menu-json-to-typescript",
+            label("tools.json_formatter.ctx_to_typescript"),
+            entity,
+            move |this, window, cx| {
+                if let Some(view) = this.json_formatter_mut() {
+                    view.convert_to_entity(EntityLanguage::TypeScript, lang, window, cx);
+                }
+            },
+        ));
+    menu
 }
 
 #[cfg(test)]
