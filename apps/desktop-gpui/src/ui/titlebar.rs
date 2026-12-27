@@ -1,18 +1,18 @@
-//! 32px 自绘标题栏。
+//! 48px 自绘标题栏（Arke 式标题行）。
 //!
-//! 与 Tauri `Titlebar.tsx` 对齐：
-//! - 左段：应用图标 + 品牌；当前工具是文本编辑器时，右侧追加以「文件 / 视图」
-//!   菜单栏（工具自注册菜单的 GPUI 等价实现）。
+//! - 左段：主窗品牌已移入全高侧栏的品牌行；这里只保留文本 / Markdown 编辑器
+//!   的「文件 / 视图」菜单栏（工具自注册菜单的 GPUI 等价实现）。
 //! - 中段：绝对居中显示当前工具图标 + 名称 + popout 按钮；两侧保留拖拽填充区。
-//! - 右段：46×32 窗控，交给平台命中测试（不注册 `on_click`）。
-//! - popout 窗口不显示 Qraft 品牌，只显示工具名与窗控。
+//! - 右段：32×32、8px 圆角、2px 间距、右侧 8px 内缩的窗控组，交给平台命中
+//!   测试（不注册 `on_click`）；最大化时额外补屏幕边缘命中区（`ui::caption`）。
+//! - popout 窗口不显示 Qraft 品牌，只显示工具名与窗控，并保留底部发丝线。
 //!
 //! 拖拽区必须是窗控按钮的**兄弟**节点，不能把按钮包在拖拽区里，否则按钮
 //! 点击会被窗口移动循环吞掉。
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
-use gpui::component::{ActiveTheme, GlobalState, Icon, IconName, Sizable};
+use gpui::component::{ActiveTheme, GlobalState, Icon, IconName, IconNamed as _};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, ClickEvent, Context, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
@@ -24,11 +24,18 @@ use crate::ui::interaction;
 use crate::ui::shell::QraftShell;
 use crate::ui::tools::ToolView;
 
-/// 与 Tauri 版 `.titlebar` 和 Argus 窗控保持一致的 32px。
-pub const TITLEBAR_HEIGHT: f32 = 32.;
-/// Windows 原生窗控宽度。
-pub const CONTROL_WIDTH: f32 = 46.;
+/// 标题行高度，与 Arke 的 `h_bar` 一致（侧栏品牌行同高，上下留白对齐）。
+pub const TITLEBAR_HEIGHT: f32 = 48.;
+/// 窗控按钮边长（正方形 32×32）。
+pub const CONTROL_WIDTH: f32 = 32.;
 pub const CONTROL_HEIGHT: f32 = 32.;
+/// 窗控按钮圆角 / 间距 / 距窗口右缘的内缩。
+pub const CONTROL_RADIUS: f32 = 8.;
+pub const CONTROL_GAP: f32 = 2.;
+pub const CONTROL_INSET: f32 = 8.;
+/// 窗控组整体宽度（三个按钮 + 两个间距 + 右侧内缩），测试断言用。
+#[cfg(test)]
+const CAPTION_GROUP_WIDTH: f32 = CONTROL_WIDTH * 3. + CONTROL_GAP * 2. + CONTROL_INSET;
 
 /// 渲染标题栏。
 #[allow(clippy::too_many_lines)]
@@ -57,8 +64,8 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         && tool.is_some_and(|entry| entry.id == "text_editor" || entry.id == "markdown_editor");
     let popout_focus = shell.row_focus("titlebar-popout", cx);
 
-    // 中段：主窗绝对居中（两侧拖拽填充），popout 左对齐（与 Tauri
-    // `PopoutApp` 的 `.titlebar-left` 一致）。
+    // 中段：主窗绝对居中（两侧拖拽填充），popout 左对齐（与 Arke 标题行
+    // 保持一致的左右拖拽填充结构）。
     let mut center = div()
         .absolute()
         .left(px(0.))
@@ -67,7 +74,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         .h(px(TITLEBAR_HEIGHT))
         .flex()
         .items_center()
-        .when(is_popout, |this| this.pl(px(12.)));
+        .when(is_popout, |this| this.pl(px(16.)));
     if show_tool && let Some(entry) = tool {
         let tool_chip = div()
             .id("titlebar-tool")
@@ -76,7 +83,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             .flex()
             .items_center()
             .gap(px(8.))
-            .px(px(4.))
+            .px(px(8.))
             .child(
                 Icon::empty()
                     .path(crate::ui::icon_path(entry.icon))
@@ -91,6 +98,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                     .whitespace_nowrap()
                     .truncate()
                     .text_size(gpui::rems(13.0 / 15.0))
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(muted)
                     .hover(move |style| style.text_color(foreground))
                     .child(crate::catalog::name(entry, lang)),
@@ -100,20 +108,10 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                 move |window, cx| crate::ui::tooltip(description.clone()).build(window, cx)
             });
         if is_popout {
-            center = center.child(tool_chip).child(
-                div()
-                    .h_full()
-                    .flex_1()
-                    .window_control_area(WindowControlArea::Drag),
-            );
+            center = center.child(tool_chip).child(drag_fill());
         } else {
             center = center
-                .child(
-                    div()
-                        .h_full()
-                        .flex_1()
-                        .window_control_area(WindowControlArea::Drag),
-                )
+                .child(drag_fill())
                 .child(tool_chip)
                 .child(
                     div()
@@ -124,16 +122,17 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                         .aria_label(i18n::t(lang, "chrome.titlebar.popout"))
                         .track_focus(&popout_focus)
                         .when(popout_focus.is_focused(window), |this| {
-                            this.child(interaction::focus_ring(theme.primary.opacity(0.6), 4.))
+                            this.child(interaction::focus_ring(theme.primary.opacity(0.6), 7.))
                         })
                         .flex_shrink_0()
-                        .h_full()
-                        .w(px(24.))
+                        .size(px(28.))
+                        .rounded(px(6.))
                         .flex()
                         .items_center()
                         .justify_center()
                         .text_color(muted)
-                        .hover(move |style| style.text_color(foreground))
+                        .hover(move |style| style.bg(theme.secondary_hover).text_color(foreground))
+                        .active(move |style| style.bg(theme.secondary_active))
                         .tooltip(move |window, cx| {
                             crate::ui::tooltip(i18n::t(lang, "chrome.titlebar.popout"))
                                 .build(window, cx)
@@ -155,20 +154,10 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                                 .size(px(16.)),
                         ),
                 )
-                .child(
-                    div()
-                        .h_full()
-                        .flex_1()
-                        .window_control_area(WindowControlArea::Drag),
-                );
+                .child(drag_fill());
         }
     } else {
-        center = center.child(
-            div()
-                .h_full()
-                .flex_1()
-                .window_control_area(WindowControlArea::Drag),
-        );
+        center = center.child(drag_fill());
     }
 
     let mut bar = div()
@@ -182,8 +171,9 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         .flex_row()
         .items_center()
         .bg(background)
-        .border_b_1()
-        .border_color(border)
+        // 主窗标题行下方紧接圆角纸面，由纸面留白分隔，不再画通栏底线；
+        // popout 没有纸面，保留发丝线分隔标题行与内容。
+        .when(is_popout, |this| this.border_b_1().border_color(border))
         // 标题栏按下永远不开始文本选择：窗口移动循环会吞掉 release，
         // 否则选区会跟着指针走。
         .on_mouse_down(MouseButton::Left, |_, _, cx| {
@@ -191,40 +181,22 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         })
         .child(center);
 
-    // 左段：品牌 + 工具菜单栏（popout 不显示品牌）。
-    if !is_popout {
+    // 左段：编辑器菜单栏（主窗品牌已移入全高侧栏的品牌行；popout 不显示品牌）。
+    if !is_popout && show_menus {
         let mut left = div()
             .h_full()
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap(px(6.))
-            .pl(px(12.))
-            .pr(px(8.))
-            .child(
-                Icon::empty()
-                    .path("brand/logo.svg")
-                    .size(px(16.))
-                    .text_color(foreground),
-            )
-            .child(
-                div()
-                    .text_size(gpui::rems(12.0 / 15.0))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(foreground)
-                    .child("Qraft"),
-            );
-
-        if show_menus {
-            if is_markdown {
-                left = left.child(menu_button_markdown_file(shell, cx));
-            } else {
-                left = left
-                    .child(menu_button_file(shell, cx))
-                    .child(menu_button_view(shell, cx));
-            }
+            .gap(px(2.))
+            .pl(px(8.));
+        if is_markdown {
+            left = left.child(menu_button_markdown_file(shell, cx));
+        } else {
+            left = left
+                .child(menu_button_file(shell, cx))
+                .child(menu_button_view(shell, cx));
         }
-
         bar = bar.child(left);
     }
 
@@ -234,14 +206,19 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             .flex_shrink_0()
             .flex()
             .flex_row()
+            .items_center()
+            .gap(px(CONTROL_GAP))
+            .pr(px(CONTROL_INSET))
             .child(control_button(
                 "window-minimize",
                 i18n::t(lang, "chrome.window.minimize"),
                 WindowControlArea::Min,
                 IconName::WindowMinimize,
+                false,
                 theme.secondary_hover,
                 theme.secondary_active,
-                theme.secondary_foreground,
+                muted,
+                foreground,
             ))
             .child(control_button(
                 if maximized {
@@ -260,20 +237,32 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                 } else {
                     IconName::WindowMaximize
                 },
+                false,
                 theme.secondary_hover,
                 theme.secondary_active,
-                theme.secondary_foreground,
+                muted,
+                foreground,
             ))
             .child(control_button(
                 "window-close",
                 i18n::t(lang, "chrome.window.close"),
                 WindowControlArea::Close,
                 IconName::WindowClose,
+                true,
                 theme.danger,
                 theme.danger_active,
+                muted,
                 theme.danger_foreground,
             )),
     )
+}
+
+/// 标题行拖拽填充区：窗口拖动 / 双击最大化由系统 `WM_NCHITTEST` 处理。
+fn drag_fill() -> gpui::Div {
+    div()
+        .h_full()
+        .flex_1()
+        .window_control_area(WindowControlArea::Drag)
 }
 
 /// 文本编辑器「文件」菜单（与 Tauri `useEditorWorkbenchMenus` 的可用项一致）。
@@ -348,7 +337,7 @@ fn menu_button_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
     Button::new("titlebar-menu-file")
         .ghost()
         .compact()
-        .h(px(24.))
+        .h(px(28.))
         .text_size(gpui::rems(12.0 / 15.0))
         .label(i18n::t(lang, "tools.text_editor.menu_file"))
         .dropdown_menu(move |menu: PopupMenu, _window, _cx| {
@@ -468,7 +457,7 @@ fn menu_button_markdown_file(shell: &QraftShell, cx: &Context<QraftShell>) -> im
     Button::new("titlebar-menu-markdown-file")
         .ghost()
         .compact()
-        .h(px(24.))
+        .h(px(28.))
         .text_size(gpui::rems(12.0 / 15.0))
         .label(i18n::t(lang, "tools.markdown_editor.menu_file"))
         .dropdown_menu(move |menu: PopupMenu, _window, _cx| {
@@ -575,7 +564,7 @@ fn menu_button_view(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
     Button::new("titlebar-menu-view")
         .ghost()
         .compact()
-        .h(px(24.))
+        .h(px(28.))
         .text_size(gpui::rems(12.0 / 15.0))
         .label(i18n::t(lang, "tools.text_editor.menu_view"))
         .dropdown_menu(move |menu: PopupMenu, _window, _cx| {
@@ -625,31 +614,60 @@ fn menu_button_view(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
         .on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx))
 }
 
-/// 单个窗控按钮。命中区与图标都由平台负责，只有悬停/按下反馈是自绘的。
+/// 单个窗控按钮：与图标按钮同形的圆角方钮（不是 Windows 原生矩形）。
+///
+/// 点击命中区由平台 `WindowControlArea` 接管，这里只自绘悬停/按下底色、图标
+/// 配色与最大化时贴屏幕边缘的额外命中区（`caption::edge_hit`）。
+#[allow(clippy::too_many_arguments)]
 fn control_button(
     id: &'static str,
     label: &'static str,
     area: WindowControlArea,
     icon: IconName,
+    close: bool,
     hover_background: Hsla,
     active_background: Hsla,
-    hover_foreground: Hsla,
+    icon_color: Hsla,
+    hover_icon_color: Hsla,
 ) -> impl IntoElement {
+    // 指针落在贴屏幕边缘的额外命中区（按钮本体之外）时，关闭按钮图标同样按
+    // 悬停态着色；状态由上一帧 `edge_hit` 写入。
+    let base_icon_color = if close && crate::ui::caption::close_edge_hovered() {
+        hover_icon_color
+    } else {
+        icon_color
+    };
     div()
         .id(id)
+        .group(id)
         .test_support()
         .role(gpui::Role::Button)
         .aria_label(label)
+        .relative()
         .flex_shrink_0()
         .w(px(CONTROL_WIDTH))
         .h(px(CONTROL_HEIGHT))
         .flex()
         .items_center()
         .justify_center()
+        .rounded(px(CONTROL_RADIUS))
         .window_control_area(area)
-        .hover(move |style| style.bg(hover_background).text_color(hover_foreground))
-        .active(move |style| style.bg(active_background).text_color(hover_foreground))
-        .child(Icon::new(icon).small())
+        .hover(move |style| style.bg(hover_background))
+        .active(move |style| style.bg(active_background))
+        .child(crate::ui::caption::edge_hit(
+            area,
+            close,
+            px(CONTROL_GAP),
+            px(CONTROL_RADIUS),
+        ))
+        .child(
+            gpui::svg()
+                .path(icon.path())
+                .flex_none()
+                .size(px(16.))
+                .text_color(base_icon_color)
+                .group_hover(id, move |style| style.text_color(hover_icon_color)),
+        )
 }
 
 #[cfg(test)]
@@ -660,7 +678,7 @@ mod tests {
     use gpui::test::TestWindowExt as _;
     use gpui::{AppContext as _, TestAppContext, WindowHandle, px, size};
 
-    use super::{CONTROL_HEIGHT, CONTROL_WIDTH, TITLEBAR_HEIGHT};
+    use super::{CAPTION_GROUP_WIDTH, CONTROL_HEIGHT, CONTROL_WIDTH, TITLEBAR_HEIGHT};
     use crate::state::prefs::PrefsStore;
     use crate::ui::shell::QraftShell;
     use crate::ui::shell::WindowMode;
@@ -694,6 +712,7 @@ mod tests {
             window.draw(cx).clear(cx);
 
             let window_width = window.bounds().size.width.as_f32();
+            let sidebar_width = crate::ui::sidebar::SIDEBAR_WIDTH;
             let bar = window
                 .try_find("qraft-titlebar")
                 .expect("titlebar must render")
@@ -704,9 +723,15 @@ mod tests {
                 bar.size.height.as_f32()
             );
             assert!(
-                (bar.size.width.as_f32() - window_width).abs() < 0.5,
-                "titlebar must span the window, got {} of {window_width}",
-                bar.size.width.as_f32()
+                (bar.origin.x.as_f32() - sidebar_width).abs() < 0.5,
+                "titlebar must start at the sidebar's right edge, got {}",
+                bar.origin.x.as_f32()
+            );
+            assert!(
+                (bar.size.width.as_f32() - (window_width - sidebar_width)).abs() < 0.5,
+                "titlebar must span the content column, got {} of {}",
+                bar.size.width.as_f32(),
+                window_width - sidebar_width
             );
 
             let minimize = window
@@ -737,6 +762,11 @@ mod tests {
                     "{name} must be {CONTROL_HEIGHT}px high, got {}",
                     bounds.size.height.as_f32()
                 );
+                let expected_top = (TITLEBAR_HEIGHT - CONTROL_HEIGHT) / 2.;
+                assert!(
+                    (bounds.origin.y.as_f32() - expected_top).abs() < 0.5,
+                    "{name} must be vertically centered in the titlebar"
+                );
             }
 
             assert!(
@@ -744,8 +774,13 @@ mod tests {
                 "caption buttons must be ordered minimize → maximize → close"
             );
             assert!(
-                (window_width - (close.origin.x.as_f32() + close.size.width.as_f32())).abs() < 0.5,
-                "close must sit flush with the window's right edge"
+                (window_width - (close.origin.x.as_f32() + close.size.width.as_f32()) - 8.).abs()
+                    < 0.5,
+                "close must sit 8px inset from the window's right edge"
+            );
+            assert!(
+                (window_width - minimize.origin.x.as_f32() - CAPTION_GROUP_WIDTH).abs() < 0.5,
+                "caption group must span its buttons, gaps and trailing inset"
             );
         });
     }

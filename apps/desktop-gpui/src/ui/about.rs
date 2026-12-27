@@ -127,7 +127,7 @@ pub fn update_dialog(
         .flex()
         .flex_col()
         .gap(px(12.))
-        .rounded(px(14.))
+        .rounded(px(12.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.popover)
@@ -351,7 +351,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(14.))
+        .rounded(px(12.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.background)
@@ -407,7 +407,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                         .child(
                             div()
                                 .text_size(gpui::rems(14.0 / 15.0))
-                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme.foreground)
                                 .child(i18n::t(lang, "chrome.about.title")),
                         ),
@@ -425,8 +425,9 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                         .flex()
                         .items_center()
                         .justify_center()
-                        .size(px(26.))
-                        .rounded(px(6.))
+                        .size(px(28.))
+                        .rounded(px(8.))
+                        .cursor_pointer()
                         .text_color(theme.muted_foreground)
                         .aria_label(i18n::t(lang, "chrome.about.close_aria"))
                         .hover(move |style| style.bg(theme.secondary_hover))
@@ -584,9 +585,10 @@ fn menu_item(
         .flex()
         .items_center()
         .gap(px(8.))
-        .h(px(36.))
-        .px(px(12.))
-        .rounded(px(6.))
+        .h(px(32.))
+        .px(px(8.))
+        .rounded(px(8.))
+        .cursor_pointer()
         .text_size(gpui::rems(14.0 / 15.0))
         .when(active, |this| {
             this.bg(theme.secondary)
@@ -1308,7 +1310,7 @@ fn components_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShe
                 .gap(px(2.))
                 .h(px(36.))
                 .p(px(3.))
-                .rounded(px(14.))
+                .rounded(px(12.))
                 .bg(theme.muted)
                 .child(components_tab(
                     shell,

@@ -36,16 +36,16 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         .flex()
         .items_center()
         .gap(px(8.))
-        .px(px(16.))
-        .py(px(8.))
+        .px(px(20.))
+        .py(px(12.))
         .border_b_1()
         .border_color(theme.border)
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(gpui::rems(26.0 / 15.0))
-                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_size(gpui::rems(18.0 / 15.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(i18n::t(lang, "chrome.history.title")),
         )
         .child(
@@ -88,12 +88,6 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             .child(i18n::t(lang, "chrome.history.empty"))
             .into_any_element()
     } else {
-        let base_alpha = if shell.surface_translucent() {
-            crate::theme::layer_alpha(shell.palette(), "layer-base").unwrap_or(1.)
-        } else {
-            1.
-        };
-        let background = theme.background.opacity(base_alpha);
         let list = uniform_list(
             "history-list",
             count,
@@ -119,7 +113,6 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         .flex_1()
         .min_h_0()
         .px(px(8.))
-        .bg(background)
         .track_focus(shell.history_focus())
         .track_scroll(shell.history_scroll())
         .when(shell.history_focus().is_focused(window), |this| {
@@ -204,7 +197,8 @@ fn history_row(
         .items_center()
         .gap(px(12.))
         .px(px(8.))
-        .rounded(px(7.))
+        .rounded(px(8.))
+        .cursor_pointer()
         .when(selected, |this| this.bg(surface_2))
         .hover(move |style| style.bg(hover))
         .active(move |style| style.bg(press))
