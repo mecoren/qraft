@@ -1,5 +1,9 @@
 package cn.wait.qraft.mobile.ui.settings
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +30,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -395,11 +400,29 @@ private fun ThemeModePreview(
     modifier: Modifier = Modifier,
 ) {
     val performClick = rememberQraftClick(onClick = onClick)
+    val selectedScale by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0.97f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "theme-preview-scale",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelected) MiuixTheme.colorScheme.primary else Color.Transparent,
+        label = "theme-preview-border",
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (isSelected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceSecondary,
+        label = "theme-preview-label",
+    )
     Card(
-        modifier = modifier.semantics(mergeDescendants = true) {
-            role = Role.RadioButton
-            selected = isSelected
-        },
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = selectedScale
+                scaleY = selectedScale
+            }
+            .semantics(mergeDescendants = true) {
+                role = Role.RadioButton
+                selected = isSelected
+            },
         cornerRadius = 26.dp,
         insideMargin = PaddingValues(vertical = 6.dp),
         colors = CardDefaults.defaultColors(color = Color.Transparent),
@@ -410,7 +433,7 @@ private fun ThemeModePreview(
                 .fillMaxWidth()
                 .squircleBorder(
                     width = 3.dp,
-                    color = if (isSelected) MiuixTheme.colorScheme.primary else Color.Transparent,
+                    color = borderColor,
                     cornerRadius = 26.dp,
                 )
                 .padding(6.dp),
@@ -420,7 +443,7 @@ private fun ThemeModePreview(
         Text(
             text = label,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            color = if (isSelected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceSecondary,
+            color = labelColor,
             style = MiuixTheme.textStyles.body2,
             fontWeight = FontWeight.Medium,
             textAlign = TextAlign.Center,
