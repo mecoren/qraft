@@ -20,6 +20,7 @@ export function normalizeEditorDisplay(
     indentationGuides: raw?.indentationGuides ?? DEFAULT_EDITOR_DISPLAY.indentationGuides,
     wordWrap: raw?.wordWrap ?? DEFAULT_EDITOR_DISPLAY.wordWrap,
     minimap: raw?.minimap ?? DEFAULT_EDITOR_DISPLAY.minimap,
+    hover: raw?.hover ?? DEFAULT_EDITOR_DISPLAY.hover,
     fontSize: raw?.fontSize ?? DEFAULT_EDITOR_DISPLAY.fontSize,
     tabSize: raw?.tabSize ?? DEFAULT_EDITOR_DISPLAY.tabSize,
     insertSpaces: raw?.insertSpaces ?? DEFAULT_EDITOR_DISPLAY.insertSpaces,

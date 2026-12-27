@@ -25,6 +25,7 @@ describe('normalizeEditorDisplay', () => {
       indentationGuides: false,
       wordWrap: false,
       minimap: false,
+      hover: true,
       fontSize: 20,
       tabSize: 8,
       insertSpaces: false,

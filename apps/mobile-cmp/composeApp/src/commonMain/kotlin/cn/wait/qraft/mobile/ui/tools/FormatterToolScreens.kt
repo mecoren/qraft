@@ -214,10 +214,10 @@ fun JsonFormatterToolScreen() {
         Spacer(Modifier.height(10.dp))
         if (repairOk) InfoCard(message) else ErrorCard(message)
     }
-    val sniffed = remember(input, mode) {
+    val sniffed = rememberComputation(100, input, mode) {
         if (mode == 0 && input.isNotBlank()) JsonTools.sniffFormat(input) else "json"
     }
-    if (mode == 0 && sniffed != "json" && sniffed != "empty") {
+    if (mode == 0 && sniffed != null && sniffed != "json" && sniffed != "empty") {
         Spacer(Modifier.height(10.dp))
         InfoCard(
             strings.t(

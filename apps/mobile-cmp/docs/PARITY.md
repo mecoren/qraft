@@ -1,6 +1,6 @@
 # Qraft Mobile ↔ 能力矩阵
 
-> 版本：1.10.0 · 46 个工具（与 `apps/desktop-tauri/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称）
+> 版本：1.11.0 · 46 个工具（与 `apps/desktop-tauri/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称）
 > 状态：✅ 完整 · ◐ 可用（有明确差异）· 每行给出证据位置。
 > 基线说明：仓库内无 Flutter 工程，移动端对标基线取桌面端工具目录与交互语义，视觉采用 Miuix OS4 原生设计语言。
 
@@ -8,10 +8,10 @@
 
 | 工具 | 状态 | 移动端实现 | 与桌面端差异 |
 | --- | --- | --- | --- |
-| base64_codec | ✅ | 文本编解码、URL 安全、补齐、Hex 输出；拒绝非法长度；支持从文件编码（≤8 MiB）与解码结果另存为文件 | 不含二进制内联预览（大文件走另存文件） |
-| certificate_decoder | ✅ | X.509 PEM/Base64、多证书与 PKCS#7；主体/签发者/有效期/序列号/签名算法/公钥/指纹、SAN、KeyUsage、CA、证书链数量 | 不含完整 ASN.1 文本导出与扩展 KeyUsage/EKU 详情 |
-| public_key_decoder | ✅ | X.509 SPKI、PKCS#8、PKCS#1 RSA、EC SEC1、口令加密 PKCS#8 与传统加密 PEM 私钥 | 不含 RSA 模数/指数展开与椭圆曲线点十六进制详情 |
-| gzip_codec | ✅ | 文本 ↔ GZip(Base64) | 不含文件压缩/保存流程 |
+| base64_codec | ✅ | 文本编解码、URL 安全、补齐、Hex 输出；拒绝非法长度；编码/解码双向支持文件输入（编码 ≤8 MiB、解码 ≤12 MiB），解码结果可另存为文件 | 不含二进制内联预览（大文件走另存文件） |
+| certificate_decoder | ✅ | X.509 PEM/Base64、多证书与 PKCS#7；主体/签发者/有效期/序列号/签名算法/公钥/指纹、SAN、KeyUsage、扩展用途 EKU、SKI/AKI、CA、证书链数量，可展开完整 ASN.1 结构并复制 | — |
+| public_key_decoder | ✅ | X.509 SPKI、PKCS#8、PKCS#1 RSA、EC SEC1、口令加密 PKCS#8 与传统加密 PEM 私钥；展示算法/格式/位数/指纹，以及 RSA 模数与公钥指数、EC 曲线名与公钥点、Ed25519/Ed448 公钥 hex | — |
+| gzip_codec | ✅ | 文本 ↔ GZip(Base64)；支持选择文件压缩并保存 `.gz`、读取原始 `.gz` 或 Base64 文本解压/预览/另存，自动识别 gzip 魔数 | — |
 | html_codec | ✅ | 命名/数字实体编解码；约 190 个 HTML4/HTML5 常用命名实体（Latin-1、排版、箭头、数学、希腊字母）；支持“非 ASCII 转十六进制实体”档位 | 未收录全部 HTML5 历史别名 |
 | jwt_parser | ✅ | 解码、HS256/384/512、RS256/384/512、ES256/384/512、EdDSA（Ed25519/Ed448）签名/校验（PEM 密钥、ECDSA DER↔R‖S），alg 严格检查与 iat/nbf/exp 状态 | — |
 | basic_auth_generator | ✅ | 生成/解码 Authorization，大小写不敏感前缀与原始 `user:pass` 兼容 | — |
@@ -78,7 +78,12 @@
 | timestamp_converter | ✅ | 自动秒/毫秒/微秒/纳秒、17 个时区、ISO 与可读格式 | — |
 | number_base_converter | ✅ | 2–36 任意精度、8/16/32/64 位补码、逗号/下划线分隔、前缀 | — |
 | json_array_table | ✅ | 表格预览、TSV/CSV | — |
-| color_converter | ✅ | HEX/RGB/HSL/HSV/CMYK、CSS 空格语法、148 个 CSS 命名色与名称反查、11 阶明暗色阶 | — |
+| color_converter | ✅ | HEX/RGB/HSL/HSV/CMYK、CSS 空格语法、148 个 CSS 命名色与名称反查、11 阶明暗色阶、白底/黑底 WCAG 对比度与 AA/AAA 分级 | — |
+
+## 审计结论（2026-12-27，1.11.0）
+
+- 1.11.0 性能收口：100k 位大数进制转换改走平台 `BigInteger`（本机 69ms 可往返）；Base64 解码/URL 整链编码/文本统计/语言识别热路径去分配与去重复正则；Base64/GZip/HTML/JWT/HMAC/证书/公钥/进制/JSON 嗅探等重计算移入后台防抖；PDFBox 资源改为首次使用 PDF 时懒初始化；单测 235 → 240。- 1.11.0 功能收口：证书新增 EKU/SKI/AKI 与完整 ASN.1 结构查看/复制；公钥解析新增 RSA 模数/指数、EC 曲线/公钥点、Ed25519/Ed448 公钥 hex；GZip 支持文件压缩/解压/保存与原始 `.gz` 自动识别；Base64 解码支持文件输入；颜色转换器新增 WCAG 对比度与 AA/AAA 分级；能力矩阵保持 46 ✅ / 0 ◐。
+- 1.11.0 表现力收口：页面转场按前进/返回方向滑入退回；首页工具行按压缩放、筛选 chip 选中弹簧放大、搜索胶囊聚焦描边联动、分组色条与分类图标渐变描边；复制/清空/芯片/结果卡反馈动效；统计数字滚动、主题预览缩放描边与底栏宽度弹簧；动效只走绘制层，无新增依赖。
 
 ## 审计结论（2026-12-27，1.10.0）
 

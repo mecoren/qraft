@@ -28,11 +28,16 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import org.bouncycastle.asn1.ASN1Encodable
 import org.bouncycastle.asn1.ASN1Integer
+import org.bouncycastle.asn1.ASN1OctetString
+import org.bouncycastle.asn1.ASN1Primitive
 import org.bouncycastle.asn1.ASN1Sequence
 import org.bouncycastle.asn1.DERSequence
 import org.bouncycastle.asn1.pkcs.PrivateKeyInfo
 import org.bouncycastle.asn1.pkcs.RSAPrivateKey as BcRsaPrivateKey
 import org.bouncycastle.asn1.pkcs.RSAPublicKey as BcRsaPublicKey
+import org.bouncycastle.asn1.util.ASN1Dump
+import org.bouncycastle.asn1.x509.AuthorityKeyIdentifier
+import org.bouncycastle.asn1.x509.ExtendedKeyUsage
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.openssl.PEMEncryptedKeyPair
@@ -143,9 +148,36 @@ actual object PlatformCrypto {
             keyUsage = certificate.keyUsage?.toList()?.mapIndexedNotNull { index, enabled ->
                 if (enabled) usageNames.getOrNull(index) else null
             }.orEmpty(),
+            extendedKeyUsage = extensionOctets(certificate, "2.5.29.37")?.let { payload ->
+                runCatching { ExtendedKeyUsage.getInstance(payload).usages.map { purposeLabel(it.id) } }.getOrNull()
+            }.orEmpty(),
+            subjectKeyIdentifier = extensionOctets(certificate, "2.5.29.14")?.let { payload ->
+                runCatching { bytesToHex(ASN1OctetString.getInstance(payload).octets).uppercase() }.getOrNull()
+            },
+            authorityKeyIdentifier = extensionOctets(certificate, "2.5.29.35")?.let { payload ->
+                runCatching { AuthorityKeyIdentifier.getInstance(payload).keyIdentifier }
+                    .getOrNull()?.let { bytesToHex(it).uppercase() }
+            },
+            asn1 = runCatching { ASN1Dump.dumpAsString(ASN1Primitive.fromByteArray(der)) }.getOrDefault(""),
             isCertificateAuthority = certificate.basicConstraints >= 0,
             chainLength = certificates.size,
         )
+    }
+
+    private fun extensionOctets(certificate: X509Certificate, oid: String): ByteArray? =
+        certificate.getExtensionValue(oid)?.let { raw ->
+            runCatching { ASN1OctetString.getInstance(raw).octets }.getOrNull()
+        }
+
+    private fun purposeLabel(oid: String): String = when (oid) {
+        "1.3.6.1.5.5.7.3.1" -> "serverAuth"
+        "1.3.6.1.5.5.7.3.2" -> "clientAuth"
+        "1.3.6.1.5.5.7.3.3" -> "codeSigning"
+        "1.3.6.1.5.5.7.3.4" -> "emailProtection"
+        "1.3.6.1.5.5.7.3.8" -> "timeStamping"
+        "1.3.6.1.5.5.7.3.9" -> "ocspSigning"
+        "2.5.29.37.0" -> "anyExtendedKeyUsage"
+        else -> oid
     }
 
     actual fun parsePemKey(pem: String, password: String?): KeyInfo {
@@ -298,6 +330,8 @@ actual object PlatformCrypto {
         val reader = PEMParser(StringReader(pem))
         val converter = JcaPEMKeyConverter().setProvider(bcProvider)
         var key: Key? = null
+        var publicKeyBytes: ByteArray? = null
+        var paramsOid: String? = null
         var kind = ""
         var format = pemLabel(pem).ifEmpty { "PEM" }
         while (true) {
@@ -307,26 +341,34 @@ actual object PlatformCrypto {
                     key = converter.getKeyPair(obj).private
                     kind = "私钥 / Private key"
                     format = legacyFormat(format)
+                    publicKeyBytes = obj.publicKeyInfo.publicKeyData.bytes
+                    paramsOid = algorithmParams(obj.publicKeyInfo.algorithm.parameters)
                     break
                 }
                 is PrivateKeyInfo -> {
                     key = converter.getPrivateKey(obj)
                     kind = "私钥 / Private key"
                     format = "PKCS#8"
+                    paramsOid = algorithmParams(obj.privateKeyAlgorithm.parameters)
                     break
                 }
                 is SubjectPublicKeyInfo -> {
                     key = converter.getPublicKey(obj)
                     kind = "公钥 / Public key"
                     format = if (format == "RSA PUBLIC KEY") "PKCS#1 (RSA)" else "X.509 SubjectPublicKeyInfo"
+                    publicKeyBytes = obj.publicKeyData.bytes
+                    paramsOid = algorithmParams(obj.algorithm.parameters)
                     break
                 }
                 is PEMEncryptedKeyPair -> {
                     val pass = password?.toCharArray() ?: error("私钥已加密，请输入口令后重试")
                     val decryptor = JcePEMDecryptorProviderBuilder().setProvider(bcProvider).build(pass)
-                    key = converter.getKeyPair(obj.decryptKeyPair(decryptor)).private
+                    val pairInfo = obj.decryptKeyPair(decryptor)
+                    key = converter.getKeyPair(pairInfo).private
                     kind = "私钥 / Private key"
                     format = "PEM 加密 (${pemLabel(pem).removePrefix("ENCRYPTED ").ifEmpty { "PKCS#1" }})"
+                    publicKeyBytes = pairInfo.publicKeyInfo.publicKeyData.bytes
+                    paramsOid = algorithmParams(pairInfo.publicKeyInfo.algorithm.parameters)
                     break
                 }
                 is PKCS8EncryptedPrivateKeyInfo -> {
@@ -334,9 +376,11 @@ actual object PlatformCrypto {
                     val decryptor = JceOpenSSLPKCS8DecryptorProviderBuilder()
                         .setProvider(bcProvider)
                         .build(pass)
-                    key = converter.getPrivateKey(obj.decryptPrivateKeyInfo(decryptor))
+                    val decrypted = obj.decryptPrivateKeyInfo(decryptor)
+                    key = converter.getPrivateKey(decrypted)
                     kind = "私钥 / Private key"
                     format = "PKCS#8 (加密)"
+                    paramsOid = algorithmParams(decrypted.privateKeyAlgorithm.parameters)
                     break
                 }
             }
@@ -344,13 +388,97 @@ actual object PlatformCrypto {
         val resolved = key ?: return null
         val der: ByteArray = runCatching { pemToDer(pem) }.getOrNull() ?: resolved.encoded
             ?: return null
+        return buildKeyInfo(kind, format, resolved, der, publicKeyBytes, paramsOid)
+    }
+
+    private fun buildKeyInfo(
+        kind: String,
+        format: String,
+        key: Key,
+        der: ByteArray,
+        publicKeyBytes: ByteArray?,
+        paramsOid: String?,
+    ): KeyInfo {
+        val algorithm = normalizeAlgorithm(key.algorithm)
+        var rsaModulus: String? = null
+        var rsaExponent: String? = null
+        when (key) {
+            is java.security.interfaces.RSAPublicKey -> {
+                rsaModulus = key.modulus.toString(16).uppercase()
+                rsaExponent = key.publicExponent.toString()
+            }
+            is java.security.interfaces.RSAPrivateCrtKey -> {
+                rsaModulus = key.modulus.toString(16).uppercase()
+                rsaExponent = key.publicExponent.toString()
+            }
+            is java.security.interfaces.RSAPrivateKey -> {
+                rsaModulus = key.modulus.toString(16).uppercase()
+            }
+        }
+        val ecCurve = if (algorithm == "EC") curveLabel(paramsOid) ?: inferCurveLabel(key) else null
+        val ecPublicPoint = if (algorithm == "EC") publicPointHex(key, publicKeyBytes) else null
+        val edPublicKey = if (algorithm == "ED25519" || algorithm == "ED448") {
+            publicKeyBytes?.let { bytesToHex(it).uppercase() }
+        } else {
+            null
+        }
         return KeyInfo(
             kind = kind,
-            algorithm = normalizeAlgorithm(resolved.algorithm),
+            algorithm = algorithm,
             format = format,
-            keySize = keySize(resolved),
+            keySize = keySize(key),
             sha256Fingerprint = formatFingerprint(digest("SHA-256", der)),
+            rsaModulus = rsaModulus,
+            rsaPublicExponent = rsaExponent,
+            ecCurve = ecCurve,
+            ecPublicPoint = ecPublicPoint,
+            edPublicKey = edPublicKey,
         )
+    }
+
+    private fun algorithmParams(params: ASN1Encodable?): String? {
+        val value = params ?: return null
+        return runCatching {
+            when (value) {
+                is org.bouncycastle.asn1.ASN1ObjectIdentifier -> value.id
+                else -> value.toASN1Primitive().toString()
+            }
+        }.getOrNull()
+    }
+
+    private fun curveLabel(oid: String?): String? = when (oid) {
+        "1.2.840.10045.3.1.1" -> "P-192 (prime192v1)"
+        "1.3.132.0.33" -> "P-224 (secp224r1)"
+        "1.2.840.10045.3.1.7" -> "P-256 (secp256r1)"
+        "1.3.132.0.34" -> "P-384 (secp384r1)"
+        "1.3.132.0.35" -> "P-521 (secp521r1)"
+        "1.3.132.0.10" -> "secp256k1"
+        "1.3.36.3.3.2.8.1.1.7" -> "brainpoolP256r1"
+        "1.3.36.3.3.2.8.1.1.11" -> "brainpoolP384r1"
+        "1.3.36.3.3.2.8.1.1.13" -> "brainpoolP512r1"
+        else -> oid?.let { "OID $it" }
+    }
+
+    private fun inferCurveLabel(key: Key): String? = when (keySize(key)) {
+        192 -> "P-192 (prime192v1)"
+        224 -> "P-224"
+        256 -> "P-256 (secp256r1)"
+        384 -> "P-384 (secp384r1)"
+        521 -> "P-521 (secp521r1)"
+        else -> null
+    }
+
+    private fun publicPointHex(key: Key, publicKeyBytes: ByteArray?): String? {
+        if (publicKeyBytes != null && publicKeyBytes.isNotEmpty()) {
+            return bytesToHex(publicKeyBytes).uppercase()
+        }
+        if (key !is java.security.interfaces.ECPublicKey) return null
+        return runCatching {
+            val fieldBytes = (key.params.curve.field.fieldSize + 7) / 8
+            val x = key.w.affineX.toString(16).uppercase().padStart(fieldBytes * 2, '0')
+            val y = key.w.affineY.toString(16).uppercase().padStart(fieldBytes * 2, '0')
+            "04$x$y"
+        }.getOrNull()
     }
 
     private fun normalizeAlgorithm(name: String): String = when (name.uppercase()) {
@@ -368,25 +496,13 @@ actual object PlatformCrypto {
                 rsa.prime1, rsa.prime2, rsa.exponent1, rsa.exponent2, rsa.coefficient,
             )
             val key = KeyFactory.getInstance("RSA").generatePrivate(spec)
-            return KeyInfo(
-                kind = "私钥 / Private key",
-                algorithm = "RSA",
-                format = "PKCS#1 (RSA)",
-                keySize = keySize(key),
-                sha256Fingerprint = formatFingerprint(digest("SHA-256", der)),
-            )
+            return buildKeyInfo("私钥 / Private key", "PKCS#1 (RSA)", key, der, null, null)
         }
         if (label == "RSA PUBLIC KEY") {
             val rsa = BcRsaPublicKey.getInstance(der)
             val spec = RSAPublicKeySpec(rsa.modulus, rsa.publicExponent)
             val key = KeyFactory.getInstance("RSA").generatePublic(spec)
-            return KeyInfo(
-                kind = "公钥 / Public key",
-                algorithm = "RSA",
-                format = "PKCS#1 (RSA)",
-                keySize = keySize(key),
-                sha256Fingerprint = formatFingerprint(digest("SHA-256", der)),
-            )
+            return buildKeyInfo("公钥 / Public key", "PKCS#1 (RSA)", key, der, null, null)
         }
         val isPrivate = "PRIVATE KEY" in label
         val spec = if (isPrivate) PKCS8EncodedKeySpec(der) else X509EncodedKeySpec(der)
@@ -397,12 +513,23 @@ actual object PlatformCrypto {
                 if (isPrivate) factory.generatePrivate(spec) else factory.generatePublic(spec)
             }.getOrNull()
             if (key != null) {
-                return KeyInfo(
+                val paramsOid = if (isPrivate) {
+                    runCatching { algorithmParams(PrivateKeyInfo.getInstance(der).privateKeyAlgorithm.parameters) }.getOrNull()
+                } else {
+                    runCatching { algorithmParams(SubjectPublicKeyInfo.getInstance(der).algorithm.parameters) }.getOrNull()
+                }
+                val publicBytes = if (isPrivate) {
+                    null
+                } else {
+                    runCatching { SubjectPublicKeyInfo.getInstance(der).publicKeyData.bytes }.getOrNull()
+                }
+                return buildKeyInfo(
                     kind = if (isPrivate) "私钥 / Private key" else "公钥 / Public key",
-                    algorithm = algorithm,
                     format = if (isPrivate) "PKCS#8" else "X.509 SubjectPublicKeyInfo",
-                    keySize = keySize(key),
-                    sha256Fingerprint = formatFingerprint(digest("SHA-256", der)),
+                    key = key,
+                    der = der,
+                    publicKeyBytes = publicBytes,
+                    paramsOid = paramsOid,
                 )
             }
         }

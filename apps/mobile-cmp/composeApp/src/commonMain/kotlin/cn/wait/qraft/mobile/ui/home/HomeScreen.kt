@@ -1,6 +1,10 @@
 package cn.wait.qraft.mobile.ui.home
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -40,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -371,6 +376,10 @@ private fun SearchField(state: QraftState, strings: Strings) {
         targetValue = if (focused) Linear.Accent.copy(alpha = 0.45f) else Color.Transparent,
         label = "search-border",
     )
+    val borderWidth by animateDpAsState(
+        targetValue = if (focused) 1.5.dp else 1.dp,
+        label = "search-border-width",
+    )
 
     Row(
         modifier = Modifier
@@ -378,7 +387,7 @@ private fun SearchField(state: QraftState, strings: Strings) {
             .height(46.dp)
             .clip(Linear.CapsuleShape)
             .background(capsuleColor)
-            .border(1.dp, borderColor, Linear.CapsuleShape)
+            .border(borderWidth, borderColor, Linear.CapsuleShape)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -472,9 +481,18 @@ private fun FilterChip(
         label = "filter-text",
     )
     val interactionSource = remember { MutableInteractionSource() }
+    val selectedScale by animateFloatAsState(
+        targetValue = if (selected) 1.04f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "filter-scale",
+    )
     Box(
         modifier = Modifier
             .height(36.dp)
+            .graphicsLayer {
+                scaleX = selectedScale
+                scaleY = selectedScale
+            }
             .qraftPressScale(interactionSource, pressedScale = 0.95f)
             .clip(Linear.CapsuleShape)
             .background(background)
@@ -504,6 +522,10 @@ private fun SectionHeading(
     modifier: Modifier = Modifier,
     accent: CategoryAccent? = null,
 ) {
+    val barColor by animateColorAsState(
+        targetValue = accent?.ink ?: Linear.AccentInk,
+        label = "section-accent-bar",
+    )
     Row(
         modifier = modifier.fillMaxWidth().padding(bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -514,7 +536,7 @@ private fun SectionHeading(
                 modifier = Modifier
                     .size(width = 4.dp, height = 16.dp)
                     .clip(Linear.CapsuleShape)
-                    .background(accent.ink),
+                    .background(barColor),
             )
         }
         Text(
@@ -547,10 +569,12 @@ private fun ToolRow(
     val subtitle = remember(tool, language, query, palette) {
         highlightQuery(tool.description(language), query, Linear.AccentInk)
     }
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .qraftClickable(role = Role.Button, onClick = onClick)
+            .qraftPressScale(interactionSource, pressedScale = 0.985f)
+            .qraftClickable(role = Role.Button, interactionSource = interactionSource, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

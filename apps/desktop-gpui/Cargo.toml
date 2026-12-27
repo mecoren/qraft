@@ -141,6 +141,10 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# 构建期把品牌 .ico 嵌入 exe（Windows 任务栏/资源管理器图标；GPUI 从资源 id 1 加载窗口图标）。
+[target.'cfg(target_os = "windows")'.build-dependencies]
+embed-resource = "3.0"
+
 [dev-dependencies]
 # 同一包在测试构建里启用 test-support；正常二进制不受影响。
 # 显式关闭默认特性，避免把 gpui-pre 后端重新拉回测试依赖图。

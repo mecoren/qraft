@@ -1,6 +1,8 @@
 package cn.wait.qraft.mobile.ui.components
 
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -175,6 +177,7 @@ private fun CapsuleNavigationBar(
     ) {
         val animatedWidth by animateDpAsState(
             targetValue = preferredWidth.coerceIn(0.dp, maxWidth),
+            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
             label = "navigationCapsuleWidth",
         )
         val contentWidth = animatedWidth.coerceIn(0.dp, maxWidth)

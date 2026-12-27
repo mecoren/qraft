@@ -2,6 +2,9 @@ package cn.wait.qraft.mobile.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,8 +34,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -82,15 +87,25 @@ fun Modifier.qraftDimImage(): Modifier {
 fun toolTitle(text: LText, language: cn.wait.qraft.mobile.core.AppLanguage): String =
     if (language == cn.wait.qraft.mobile.core.AppLanguage.En) text.en else text.zh
 
-/** 工具行图标：圆角方块 + 分类识别色淡底，glyph 用同色系强调。 */
+/** 工具行图标：圆角方块 + 分类识别色渐变淡底 + 同色系细描边，glyph 用同色系强调。 */
 @Composable
 fun ToolGlyph(spec: ToolSpec, size: Dp = 40.dp) {
     val accent = categoryAccent(spec.category)
+    val light = Linear.isLight
+    val glyphBackground = remember(accent, light) {
+        Brush.linearGradient(
+            listOf(
+                accent.ink.copy(alpha = if (light) 0.18f else 0.26f),
+                accent.ink.copy(alpha = if (light) 0.06f else 0.10f),
+            ),
+        )
+    }
     Box(
         modifier = Modifier
             .size(size)
             .clip(Linear.RowIconShape)
-            .background(accent.soft),
+            .background(glyphBackground)
+            .border(1.dp, accent.ink.copy(alpha = if (light) 0.16f else 0.24f), Linear.RowIconShape),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -263,9 +278,18 @@ fun OptionChips(
                 targetValue = if (selected) Linear.AccentInk else Linear.Ink2,
                 label = "chip-text",
             )
+            val selectedScale by animateFloatAsState(
+                targetValue = if (selected) 1.03f else 1f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+                label = "chip-scale",
+            )
             Box(
                 modifier = Modifier
                     .height(34.dp)
+                    .graphicsLayer {
+                        scaleX = selectedScale
+                        scaleY = selectedScale
+                    }
                     .clip(Linear.CapsuleShape)
                     .background(background)
                     .qraftSelectable(selected = selected, role = Role.RadioButton) { onSelect(index) }
@@ -427,6 +451,12 @@ fun IconAction(
 fun CopyTextButton(text: String, modifier: Modifier = Modifier, label: String = "") {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
+    val feedbackScale by animateFloatAsState(
+        targetValue = if (copied) 1.08f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "copy-text-scale",
+    )
+    val tint by animateColorAsState(targetValue = if (copied) Linear.Ok else Linear.AccentInk, label = "copy-text-tint")
     LaunchedEffect(copied) {
         if (copied) {
             delay(1200)
@@ -435,6 +465,10 @@ fun CopyTextButton(text: String, modifier: Modifier = Modifier, label: String = 
     }
     Row(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = feedbackScale
+                scaleY = feedbackScale
+            }
             .clip(Linear.ChipShape)
             .qraftClickable(enabled = text.isNotEmpty(), role = Role.Button) {
                 clipboard.setText(AnnotatedString(text))
@@ -444,9 +478,9 @@ fun CopyTextButton(text: String, modifier: Modifier = Modifier, label: String = 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        QIcon(if (copied) QIconKind.Check else QIconKind.Copy, Linear.AccentInk, size = 14.dp)
+        QIcon(if (copied) QIconKind.Check else QIconKind.Copy, tint, size = 14.dp)
         if (label.isNotEmpty()) {
-            Text(label, style = Linear.Meta, color = Linear.AccentInk)
+            Text(label, style = Linear.Meta, color = tint)
         }
     }
 }

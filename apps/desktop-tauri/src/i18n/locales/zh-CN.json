@@ -490,6 +490,8 @@
     "editor_wordWrap_hint": "新建标签页的默认自动换行;已打开标签页可在右键菜单单独切换",
     "editor_minimap": "缩略图",
     "editor_minimap_hint": "编辑器右侧的代码缩略导航图;超大内容会自动关闭",
+    "editor_hover": "悬浮提示",
+    "editor_hover_hint": "鼠标悬停在标识符上时显示词级符号信息(未接入 LSP);默认关闭",
     "editor_fontSize": "编辑器字号",
     "editor_fontSize_hint": "代码编辑区的独立字号(px),不随界面字号档位缩放",
     "editor_tabSize": "缩进宽度",

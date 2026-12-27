@@ -490,6 +490,8 @@
     "editor_wordWrap_hint": "Default wrap for new tabs; open tabs toggle it in the context menu",
     "editor_minimap": "Minimap",
     "editor_minimap_hint": "Code thumbnail navigation on the editor's right edge; auto-off for huge content",
+    "editor_hover": "Hover tooltip",
+    "editor_hover_hint": "Show word-level symbol info when hovering an identifier (no LSP); off by default",
     "editor_fontSize": "Editor font size",
     "editor_fontSize_hint": "Independent size (px) for the code area, not scaled by UI size levels",
     "editor_tabSize": "Indent width",

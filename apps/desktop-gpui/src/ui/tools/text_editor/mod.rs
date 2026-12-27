@@ -254,6 +254,7 @@ pub struct TextEditorView {
     pub(super) global_bracket_pair_colorization: bool,
     pub(super) global_sticky_scroll: bool,
     pub(super) global_minimap: bool,
+    pub(super) global_hover: bool,
     /// Tab 栏水平滚动状态与最近一次滚动的活动 Tab id（避免每帧重置用户滚动）。
     pub(super) tabs_scroll: ScrollHandle,
     pub(super) tab_scroll_target: Cell<Option<u64>>,
@@ -309,6 +310,7 @@ struct EditorDefaults {
     bracket_pair_colorization: bool,
     sticky_scroll: bool,
     minimap: bool,
+    hover: bool,
 }
 
 fn load_editor_defaults() -> EditorDefaults {
@@ -325,6 +327,7 @@ fn load_editor_defaults() -> EditorDefaults {
             bracket_pair_colorization: true,
             sticky_scroll: true,
             minimap: true,
+            hover: false,
         };
     };
     let display = config.editor.display;
@@ -347,6 +350,8 @@ fn load_editor_defaults() -> EditorDefaults {
         bracket_pair_colorization: display.bracket_pair_colorization || display.font_size == 0,
         sticky_scroll: display.sticky_scroll || display.font_size == 0,
         minimap: display.minimap || display.font_size == 0,
+        // 词级悬浮提示默认关闭：`editor.display.hover` 缺省即为 false。
+        hover: display.hover,
     }
 }
 
@@ -366,6 +371,7 @@ impl TextEditorView {
             global_bracket_pair_colorization: defaults.bracket_pair_colorization,
             global_sticky_scroll: defaults.sticky_scroll,
             global_minimap: defaults.minimap,
+            global_hover: defaults.hover,
             tabs_scroll: ScrollHandle::new(),
             tab_scroll_target: Cell::new(None),
             find_visible: false,
@@ -625,6 +631,7 @@ impl TextEditorView {
         indent_guides: bool,
         show_minimap: bool,
         show_sticky_scroll: bool,
+        hover: bool,
         edit_stack: SharedEditStack,
         window: &mut Window,
         cx: &mut Context<ToolView>,
@@ -637,7 +644,7 @@ impl TextEditorView {
                 .minimap(show_minimap)
                 .sticky_scroll(show_sticky_scroll)
                 .shared_edit_stack(edit_stack);
-            completion::install(&mut state, language);
+            completion::install(&mut state, language, hover);
             state.set_link_opener(|url| {
                 let _ = crate::boot::link::open_external(url);
             });
@@ -725,6 +732,7 @@ impl TextEditorView {
                 }
             }
         }
+        let hover = self.global_hover;
         if let Some(tab) = self.tab_mut(id) {
             tab.dirty = true;
             tab.analysis.get_mut().dirty = true;
@@ -743,7 +751,7 @@ impl TextEditorView {
                 tab.language = language.to_string();
                 editor.update(cx, |state, cx| {
                     state.set_highlighter(highlight_language(language), cx);
-                    completion::install(state, language);
+                    completion::install(state, language, hover);
                 });
             }
         }
@@ -779,6 +787,7 @@ impl TextEditorView {
             self.global_indent_guides,
             self.global_minimap,
             self.global_sticky_scroll,
+            self.global_hover,
             self.edit_stack.clone(),
             window,
             cx,
@@ -840,6 +849,7 @@ impl TextEditorView {
             self.global_indent_guides,
             self.global_minimap && text.len() <= model::MINIMAP_DISABLE_CHARS,
             self.global_sticky_scroll,
+            self.global_hover,
             self.edit_stack.clone(),
             window,
             cx,
@@ -980,6 +990,7 @@ impl TextEditorView {
             self.global_indent_guides,
             self.global_minimap && text.len() <= model::MINIMAP_DISABLE_CHARS,
             self.global_sticky_scroll,
+            self.global_hover,
             self.edit_stack.clone(),
             window,
             cx,
@@ -1125,9 +1136,10 @@ impl TextEditorView {
             tab.language.clone_from(&language);
             tab.analysis.get_mut().dirty = true;
         }
+        let hover = self.global_hover;
         editor.update(cx, |state, cx| {
             state.set_highlighter(highlight_language(&language), cx);
-            completion::install(state, &language);
+            completion::install(state, &language, hover);
         });
     }
 
@@ -1760,6 +1772,7 @@ impl TextEditorView {
             self.global_indent_guides,
             self.global_minimap && snapshot.content.len() <= model::MINIMAP_DISABLE_CHARS,
             self.global_sticky_scroll,
+            self.global_hover,
             self.edit_stack.clone(),
             window,
             cx,
@@ -2305,6 +2318,20 @@ impl TextEditorView {
         for tab in &self.tabs {
             if let Some(editor) = tab.editor.as_ref() {
                 editor.update(cx, |state, cx| state.set_sticky_scroll(enabled, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// 运行时切换悬浮提示（设置页开关）。
+    pub fn set_hover(&mut self, enabled: bool, cx: &mut Context<ToolView>) {
+        self.global_hover = enabled;
+        for tab in &self.tabs {
+            if let Some(editor) = tab.editor.as_ref() {
+                let language = tab.language.clone();
+                editor.update(cx, |state, cx| {
+                    completion::set_hover(state, &language, enabled, cx);
+                });
             }
         }
         cx.notify();
@@ -3007,6 +3034,7 @@ impl TextEditorView {
             self.global_indent_guides,
             self.global_minimap && content.len() <= model::MINIMAP_DISABLE_CHARS,
             self.global_sticky_scroll,
+            self.global_hover,
             self.edit_stack.clone(),
             window,
             cx,
@@ -3282,6 +3310,7 @@ impl TextEditorView {
                 self.global_indent_guides,
                 self.global_minimap && content.len() <= model::MINIMAP_DISABLE_CHARS,
                 self.global_sticky_scroll,
+                self.global_hover,
                 self.edit_stack.clone(),
                 window,
                 cx,
@@ -3559,9 +3588,10 @@ impl TextEditorView {
         let Some(editor) = tab.editor.clone() else {
             return;
         };
+        let hover = self.global_hover;
         editor.update(cx, |state, cx| {
             state.set_highlighter(highlight_language(&chosen), cx);
-            completion::install(state, &chosen);
+            completion::install(state, &chosen, hover);
         });
         if let Some(tab) = self.tab_mut(id) {
             tab.language = chosen;

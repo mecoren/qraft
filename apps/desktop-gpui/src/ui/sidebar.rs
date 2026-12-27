@@ -1,8 +1,9 @@
-//! 侧栏：展开 224px / 折叠 56px，结构与 Tauri `Sidebar.tsx` 对齐。
+//! 全高侧栏：展开 240px / 折叠 56px，参考 Arke 的全高侧栏列与 32px 圆角行。
 //!
-//! 展开态（自上而下）：折叠按钮 + 搜索框；「所有工具」；固定「文本编辑器」；
-//! 收藏工具（平铺）；8 个可折叠分类（图标 + 展开箭头）；底部「管理扩展 / 设置 / 关于」。
-//! 折叠态只留图标栏；点击分类图标会展开侧栏并同时展开该分类。
+//! 展开态（自上而下）：48px 品牌行（Logo + Qraft + 折叠按钮）；32px 搜索框；
+//! 「所有工具」；固定「文本编辑器」；分隔线；收藏分组；8 个可折叠分类（图标 +
+//! 展开箭头）；底部「管理扩展 / 设置 / 关于」。品牌行与右侧标题行同高对齐，
+//! 侧栏列贯穿窗口全高。折叠态只留图标栏；点击分类图标会展开侧栏并同时展开该分类。
 //!
 //! 右键菜单：工具行提供「在新窗口打开 / 收藏 / 取消收藏 / 上移 / 下移」；
 //! 固定文本编辑器只提供「在新窗口打开」。收藏顺序持久化到 `prefs.json`。
@@ -10,21 +11,25 @@
 use gpui::component::input::Input;
 use gpui::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::{ActiveTheme, Icon};
+use gpui::component::{ActiveTheme, GlobalState, Icon};
 use gpui::prelude::FluentBuilder as _;
 
 use gpui::{
-    AnyElement, Context, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, Window, div, px,
+    AnyElement, Context, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, WindowControlArea,
+    div, px,
 };
 
 use crate::catalog::{self, Category, Entry};
 use crate::i18n;
 use crate::ui::shell::{self, Overlay, QraftShell, SidebarNavItem, View};
 
-pub const SIDEBAR_WIDTH: f32 = 224.;
+pub const SIDEBAR_WIDTH: f32 = 240.;
 pub const SIDEBAR_COLLAPSED: f32 = 56.;
 const ROW_HEIGHT: f32 = 32.;
+const ROW_RADIUS: f32 = 8.;
+/// 品牌行高度与标题行一致，侧栏与右侧标题行在同一水平带内。
+const BRAND_ROW_HEIGHT: f32 = crate::ui::titlebar::TITLEBAR_HEIGHT;
 
 /// 侧栏渲染期收集的可见行顺序（方向键导航用）。
 ///
@@ -88,8 +93,6 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         .flex()
         .flex_col()
         .overflow_hidden()
-        .border_r_1()
-        .border_color(border)
         .bg(background)
         .text_color(foreground);
 
@@ -111,16 +114,44 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         return rail.into_any_element();
     }
 
-    // 顶栏：折叠按钮 + 搜索框（Tauri 的汉堡与搜索同一行）。
+    // 品牌行（与右侧标题行同高）：品牌标识 + 折叠按钮，中间留空为窗口拖拽区。
     let toggle_focus = shell.row_focus("sidebar-toggle", cx);
+    let press_bg = cx.theme().secondary_active;
     let column = column.child(
         div()
-            .h(px(52.))
+            .h(px(BRAND_ROW_HEIGHT))
             .flex_shrink_0()
             .flex()
             .items_center()
             .gap(px(8.))
-            .px(px(12.))
+            .pl(px(14.))
+            .pr(px(8.))
+            .child(
+                div()
+                    .h_full()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .window_control_area(WindowControlArea::Drag)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        GlobalState::suppress_text_selection(cx);
+                    })
+                    .child(
+                        Icon::empty()
+                            .path("brand/logo.svg")
+                            .size(px(16.))
+                            .text_color(foreground),
+                    )
+                    .child(
+                        div()
+                            .text_size(gpui::rems(13.0 / 15.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(foreground)
+                            .child("Qraft"),
+                    ),
+            )
             .child(
                 div()
                     .id("sidebar-toggle")
@@ -141,10 +172,13 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(32.))
+                    .size(px(28.))
                     .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_color(muted)
                     .aria_label(i18n::t(lang, "chrome.sidebar.collapse"))
-                    .hover(move |style| style.bg(hover))
+                    .hover(move |style| style.bg(hover).text_color(foreground))
+                    .active(move |style| style.bg(press_bg))
                     .tooltip(move |window, cx| {
                         crate::ui::tooltip(i18n::t(lang, "chrome.sidebar.collapse"))
                             .build(window, cx)
@@ -152,11 +186,20 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
                     .child(
                         Icon::empty()
-                            .path(crate::ui::icon_path("menu"))
+                            .path(crate::ui::icon_path("panel-left-close"))
                             .size(px(16.))
                             .text_color(muted),
                     ),
-            )
+            ),
+    );
+
+    // 搜索行：32px 输入框，与左侧行内缩进对齐。
+    let column = column.child(
+        div()
+            .flex_shrink_0()
+            .px(px(8.))
+            .pt(px(2.))
+            .pb(px(10.))
             .child(
                 div()
                     .flex_1()
@@ -187,6 +230,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                     .child(
                         Input::new(shell.search_input())
                             .cleanable(true)
+                            .h(px(32.))
                             .aria_label(i18n::t(lang, "chrome.sidebar.search_label"))
                             .prefix(
                                 Icon::empty()
@@ -219,6 +263,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                 div()
                     .id("sidebar-search-empty")
                     .test_support()
+                    .flex_shrink_0()
                     .px(px(8.))
                     .py(px(24.))
                     .text_center()
@@ -289,10 +334,20 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                     )
                     .into_any_element()
                 },
-            ));
+            ))
+            .child(section_rule(border));
 
-        // 收藏区（平铺，无分组标题；与 Tauri 一致）。
-        for entry in shell.favorite_entries() {
+        // 收藏区：分组小标题 + 平铺工具行（Arke 式分组标题）。
+        let favorites = shell.favorite_entries();
+        if !favorites.is_empty() {
+            list = list.child(section_heading(
+                "star",
+                i18n::t(lang, "chrome.sidebar.favorites"),
+                foreground,
+                muted,
+            ));
+        }
+        for entry in favorites {
             let active = view == View::Tool && Some(entry.id) == current_id;
             list = list.child(tool_row(
                 shell,
@@ -356,9 +411,9 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             .border_color(border)
             .flex()
             .flex_col()
-            .gap(px(1.))
-            .px(px(6.))
-            .py(px(6.))
+            .gap(px(2.))
+            .px(px(8.))
+            .py(px(8.))
             .child(footer_row(
                 shell,
                 "sidebar-extensions",
@@ -426,6 +481,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
     cx: &Context<QraftShell>,
 ) -> E {
     let lang = shell.lang();
+    let press = cx.theme().secondary_active;
     let editor_label = catalog::find(catalog::DEFAULT_TOOL_ID)
         .map_or("Text Editor", |entry| catalog::name(entry, lang));
     let view = shell.view();
@@ -438,7 +494,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
     column = column
         .child(
             div()
-                .h(px(48.))
+                .h(px(BRAND_ROW_HEIGHT))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
@@ -466,9 +522,12 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                         .items_center()
                         .justify_center()
                         .size(px(32.))
-                        .rounded(px(6.))
+                        .rounded(px(ROW_RADIUS))
+                        .cursor_pointer()
+                        .text_color(muted)
                         .aria_label(i18n::t(lang, "chrome.sidebar.expand"))
-                        .hover(move |style| style.bg(hover))
+                        .hover(move |style| style.bg(hover).text_color(foreground))
+                        .active(move |style| style.bg(press))
                         .tooltip(move |window, cx| {
                             crate::ui::tooltip(i18n::t(lang, "chrome.sidebar.expand"))
                                 .build(window, cx)
@@ -476,7 +535,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
                         .child(
                             Icon::empty()
-                                .path(crate::ui::icon_path("menu"))
+                                .path(crate::ui::icon_path("panel-left-open"))
                                 .size(px(16.))
                                 .text_color(muted),
                         ),
@@ -494,14 +553,14 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                 .flex_col()
                 .items_center()
                 .gap(px(2.))
-                .py(px(4.))
+                .py(px(8.))
                 .child(rail_icon(
                     shell,
                     "rail-home",
                     "house",
                     i18n::t(lang, "chrome.sidebar.tools"),
                     view == View::Welcome,
-                    foreground,
+                    muted,
                     hover,
                     item_background,
                     item_foreground,
@@ -516,7 +575,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     "file-code",
                     editor_label,
                     view == View::Tool && current_id == Some(catalog::DEFAULT_TOOL_ID),
-                    foreground,
+                    muted,
                     hover,
                     item_background,
                     item_foreground,
@@ -525,7 +584,14 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     |this, window, cx| this.open_tool(catalog::DEFAULT_TOOL_ID, window, cx),
                     nav,
                 ))
-                .child(div().my(px(4.)).h(px(1.)).w(px(24.)).bg(border))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .my(px(4.))
+                        .h(px(1.))
+                        .w(px(24.))
+                        .bg(border),
+                )
                 .children(Category::ALL.iter().map(|category| {
                     let id = category.id();
                     let icon = category.icon();
@@ -552,12 +618,15 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                                 }
                             },
                         ))
+                        .relative()
                         .flex()
                         .items_center()
                         .justify_center()
                         .size(px(36.))
-                        .rounded(px(6.))
+                        .flex_shrink_0()
+                        .rounded(px(ROW_RADIUS))
                         .hover(move |style| style.bg(hover))
+                        .active(move |style| style.bg(press))
                         .tooltip(move |window, cx| crate::ui::tooltip(label).build(window, cx))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.expand_category(id, cx);
@@ -567,7 +636,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                             Icon::empty()
                                 .path(crate::ui::icon_path(icon))
                                 .size(px(16.))
-                                .text_color(foreground),
+                                .text_color(muted),
                         )
                 })),
         )
@@ -580,14 +649,14 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                 .flex_col()
                 .items_center()
                 .gap(px(2.))
-                .py(px(6.))
+                .py(px(8.))
                 .child(rail_icon(
                     shell,
                     "rail-settings",
                     "settings",
                     i18n::t(lang, "chrome.sidebar.settings"),
                     settings_active,
-                    foreground,
+                    muted,
                     hover,
                     item_background,
                     item_foreground,
@@ -602,7 +671,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     "info",
                     i18n::t(lang, "chrome.sidebar.about"),
                     about_active,
-                    foreground,
+                    muted,
                     hover,
                     item_background,
                     item_foreground,
@@ -637,6 +706,8 @@ fn nav_row(
     nav.push_list(format!("sidebar-nav-{id}"));
     let menu_this = cx.entity();
     let focus = shell.row_focus(format!("sidebar-nav-{id}"), cx);
+    let press = cx.theme().secondary_active;
+    let muted = cx.theme().muted_foreground;
     let activate = std::rc::Rc::new(on_click);
     let click_activate = activate.clone();
 
@@ -667,14 +738,18 @@ fn nav_row(
         .items_center()
         .gap(px(8.))
         .h(px(ROW_HEIGHT))
+        .flex_shrink_0()
         .relative()
         .px(px(8.))
-        .rounded(px(6.))
+        .rounded(px(ROW_RADIUS))
+        .cursor_pointer()
         .when(active, |this| this.bg(item_background))
         .text_color(if active { item_foreground } else { foreground })
-        // 仅底色变化，hover 原地填充；改文字色会让整行重绘（缓存视图）。
-        .hover(move |style| style.bg(hover))
-        .active(move |style| style.bg(hover))
+        // 选中行保持选中底色；仅未选中行响应 hover，避免悬停时底色变浅。
+        .when(!active, move |this| {
+            this.hover(move |style| style.bg(hover))
+                .active(move |style| style.bg(press))
+        })
         .on_click(cx.listener(move |this, _, window, cx| {
             click_activate(this, window, cx);
         }))
@@ -682,13 +757,14 @@ fn nav_row(
             Icon::empty()
                 .path(crate::ui::icon_path(icon))
                 .size(px(16.))
-                .text_color(if active { item_foreground } else { foreground }),
+                .text_color(if active { item_foreground } else { muted }),
         )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(gpui::rems(1.0))
+                .truncate()
+                .text_size(gpui::rems(14.0 / 15.0))
                 .font_weight(if active {
                     gpui::FontWeight::MEDIUM
                 } else {
@@ -760,8 +836,10 @@ fn category_header(
         .items_center()
         .gap(px(8.))
         .h(px(ROW_HEIGHT))
+        .flex_shrink_0()
         .px(px(8.))
-        .rounded(px(6.))
+        .rounded(px(ROW_RADIUS))
+        .cursor_pointer()
         .text_color(foreground)
         .hover(move |style| style.bg(hover))
         .active(move |style| style.bg(press))
@@ -770,13 +848,15 @@ fn category_header(
             Icon::empty()
                 .path(crate::ui::icon_path(category.icon()))
                 .size(px(16.))
-                .text_color(foreground),
+                .text_color(muted),
         )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(gpui::rems(1.0))
+                .truncate()
+                .text_size(gpui::rems(14.0 / 15.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(catalog::category_label(category, lang)),
         )
         .child(
@@ -854,20 +934,28 @@ fn tool_row(
         .items_center()
         .gap(px(8.))
         .h(px(ROW_HEIGHT))
+        .flex_shrink_0()
         .relative()
         .pl(px(if nested { 28. } else { 10. }))
         .pr(px(8.))
-        .rounded(px(6.))
+        .rounded(px(ROW_RADIUS))
+        .cursor_pointer()
         .when(active, |this| this.bg(item_background))
         .text_color(if active { item_foreground } else { foreground })
-        .hover(move |style| style.bg(hover))
-        .active(move |style| style.bg(press))
+        .when(!active, move |this| {
+            this.hover(move |style| style.bg(hover))
+                .active(move |style| style.bg(press))
+        })
         .on_click(cx.listener(move |this, _, window, cx| this.open_entry(id, window, cx)))
         .child(
             Icon::empty()
                 .path(crate::ui::icon_path(entry.icon))
                 .size(px(16.))
-                .text_color(if active { item_foreground } else { foreground }),
+                .text_color(if active {
+                    item_foreground
+                } else {
+                    cx.theme().muted_foreground
+                }),
         )
         .child(
             div()
@@ -875,7 +963,12 @@ fn tool_row(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(gpui::rems(1.0))
+                .text_size(gpui::rems(14.0 / 15.0))
+                .font_weight(if active {
+                    gpui::FontWeight::MEDIUM
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
                 .child(name)
                 .tooltip(move |window, cx| crate::ui::tooltip(name).build(window, cx)),
         );
@@ -976,6 +1069,7 @@ fn rail_icon(
     nav: &mut NavLog,
 ) -> impl IntoElement {
     nav.push_chrome(format!("sidebar-{id}"));
+    let press = cx.theme().secondary_active;
     let focus = shell.row_focus(format!("sidebar-{id}"), cx);
     let activate = std::rc::Rc::new(on_click);
     let click_activate = activate.clone();
@@ -1007,10 +1101,14 @@ fn rail_icon(
         .items_center()
         .justify_center()
         .size(px(36.))
-        .rounded(px(6.))
+        .flex_shrink_0()
+        .rounded(px(ROW_RADIUS))
+        .cursor_pointer()
         .when(active, |this| this.bg(item_background))
-        .hover(move |style| style.bg(hover))
-        .active(move |style| style.bg(hover))
+        .when(!active, move |this| {
+            this.hover(move |style| style.bg(hover))
+                .active(move |style| style.bg(press))
+        })
         .on_click(cx.listener(move |this, _, window, cx| {
             click_activate(this, window, cx);
         }))
@@ -1071,13 +1169,17 @@ fn footer_row(
         .items_center()
         .gap(px(8.))
         .h(px(ROW_HEIGHT))
+        .flex_shrink_0()
         .relative()
         .px(px(8.))
-        .rounded(px(6.))
+        .rounded(px(ROW_RADIUS))
+        .cursor_pointer()
         .when(active, |this| this.bg(item_background))
         .text_color(if active { item_foreground } else { foreground })
-        .hover(move |style| style.bg(hover))
-        .active(move |style| style.bg(press))
+        .when(!active, move |this| {
+            this.hover(move |style| style.bg(hover))
+                .active(move |style| style.bg(press))
+        })
         .on_click(cx.listener(move |this, _, window, cx| {
             click_activate(this, window, cx);
         }))
@@ -1085,13 +1187,23 @@ fn footer_row(
             Icon::empty()
                 .path(crate::ui::icon_path(icon))
                 .size(px(16.))
-                .text_color(if active { item_foreground } else { foreground }),
+                .text_color(if active {
+                    item_foreground
+                } else {
+                    cx.theme().muted_foreground
+                }),
         )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(gpui::rems(1.0))
+                .truncate()
+                .text_size(gpui::rems(14.0 / 15.0))
+                .font_weight(if active {
+                    gpui::FontWeight::MEDIUM
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
                 .child(label),
         )
 }
@@ -1118,6 +1230,48 @@ fn handle_tab(
     true
 }
 
+/// 分组之间的发丝分隔线（两端内缩，与行圆角对齐）。
+fn section_rule(border: Hsla) -> impl IntoElement {
+    div()
+        .flex_shrink_0()
+        .h(px(1.))
+        .mx(px(4.))
+        .my(px(6.))
+        .bg(border)
+}
+
+/// 收藏区的分组标题：与分类标题行同高、同缩进、同字重，仅不可折叠。
+fn section_heading(
+    icon: &'static str,
+    label: &'static str,
+    foreground: Hsla,
+    muted: Hsla,
+) -> impl IntoElement {
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .h(px(ROW_HEIGHT))
+        .px(px(8.))
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path(icon))
+                .size(px(16.))
+                .text_color(muted),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(gpui::rems(14.0 / 15.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(foreground)
+                .child(label),
+        )
+}
+
 /// 行焦点环：相对行外扩 2px 的描边子元素，不改变布局、不会填充透明行。
 fn focus_outline(cx: &Context<QraftShell>) -> impl IntoElement {
     div()
@@ -1126,7 +1280,7 @@ fn focus_outline(cx: &Context<QraftShell>) -> impl IntoElement {
         .left(px(-2.))
         .right(px(-2.))
         .bottom(px(-2.))
-        .rounded(px(6.))
+        .rounded(px(ROW_RADIUS))
         .border_2()
         .border_color(cx.theme().primary.opacity(0.6))
 }

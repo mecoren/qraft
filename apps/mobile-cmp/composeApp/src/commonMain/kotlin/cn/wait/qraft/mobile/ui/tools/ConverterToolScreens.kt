@@ -30,6 +30,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.engines.ColorConverter
+import cn.wait.qraft.mobile.core.engines.ContrastResult
+import cn.wait.qraft.mobile.core.engines.RgbColor
 import cn.wait.qraft.mobile.core.engines.EpochUnit
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.core.engines.CronParser
@@ -433,7 +435,7 @@ fun NumberBaseToolScreen() {
     var mode by remember { mutableStateOf(0) }
     val bases = listOf(2, 8, 10, 16, 36)
     val widths = listOf(0, 8, 16, 32, 64)
-    val rows = remember(input, from, mode) {
+    val rows = rememberComputation(40, input, from, mode) {
         runCatching {
             bases.map { base ->
                 val value = if (mode == 0) {
@@ -454,11 +456,11 @@ fun NumberBaseToolScreen() {
         }
     }
     LabeledField(tr("数值", "Value"), input, { input = it }, "255")
-    rows.getOrNull()?.let { resultRows ->
+    rows?.getOrNull()?.let { resultRows ->
         Spacer(Modifier.height(10.dp))
         ResultCard(tr("转换结果", "Converted"), resultRows)
     }
-    rows.exceptionOrNull()?.let { ErrorCard(it.message ?: "进制转换失败") }
+    rows?.exceptionOrNull()?.let { ErrorCard(it.message ?: "进制转换失败") }
 }
 
 @Composable
@@ -466,7 +468,7 @@ fun JsonArrayTableToolScreen() {
     var input by remember { mutableStateOf("") }
     var delimiter by remember { mutableStateOf(0) }
     val char = if (delimiter == 0) '\t' else ','
-    val result = remember(input, delimiter) {
+    val result = rememberComputation(60, input, delimiter) {
         runCatching {
             val text = JsonCsvEngine.tableText(input, char)
             text
@@ -484,7 +486,7 @@ fun JsonArrayTableToolScreen() {
         placeholder = "[{\"id\":1,\"name\":\"Qraft\"}]",
     )
     Spacer(Modifier.height(12.dp))
-    val output = result.getOrNull().orEmpty()
+    val output = result?.getOrNull().orEmpty()
     EditorPanel(
         title = tr("表格预览", "Table preview"),
         value = output,
@@ -492,7 +494,7 @@ fun JsonArrayTableToolScreen() {
         readOnly = true,
         actions = { CopyAction(output) },
     )
-    result.exceptionOrNull()?.let { ErrorCard(it.message ?: "生成表格失败") }
+    result?.exceptionOrNull()?.let { ErrorCard(it.message ?: "生成表格失败") }
 }
 
 @Composable
@@ -522,6 +524,14 @@ fun ColorToolScreen() {
             add("HSV" to ColorConverter.toHsv(c))
             add("CMYK" to ColorConverter.toCmyk(c))
             if (name != null) add(tr("CSS 名称", "CSS name") to name)
+            fun contrastSummary(result: ContrastResult): String {
+                val ratio = kotlin.math.round(result.ratio * 100) / 100.0
+                val aa = if (result.aaNormal) "AA✓" else "AA✗"
+                val aaa = if (result.aaaNormal) "AAA✓" else "AAA✗"
+                return "$ratio:1 · $aa · $aaa"
+            }
+            add(tr("白底对比", "On white") to contrastSummary(ColorConverter.contrast(c, RgbColor(255, 255, 255))))
+            add(tr("黑底对比", "On black") to contrastSummary(ColorConverter.contrast(c, RgbColor(0, 0, 0))))
         }
         ResultCard(title = tr("颜色转换", "Conversions"), rows = rows)
         Spacer(Modifier.height(10.dp))

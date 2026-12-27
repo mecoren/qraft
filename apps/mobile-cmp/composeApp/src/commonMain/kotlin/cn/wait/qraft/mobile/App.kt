@@ -6,6 +6,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -67,8 +69,18 @@ fun App() {
                         alpha = 1f - progress * 0.08f
                     },
                     transitionSpec = {
-                        (slideInHorizontally { it / 5 } + fadeIn()) togetherWith
-                            (slideOutHorizontally { -it / 8 } + fadeOut())
+                        val forward = screenDepth(targetState) >= screenDepth(initialState)
+                        if (forward) {
+                            (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it / 4 } +
+                                fadeIn(tween(220, easing = FastOutSlowInEasing))) togetherWith
+                                (slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 } +
+                                    fadeOut(tween(180)))
+                        } else {
+                            (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 5 } +
+                                fadeIn(tween(220, easing = FastOutSlowInEasing))) togetherWith
+                                (slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 6 } +
+                                    fadeOut(tween(180)))
+                        }
                     },
                     label = "screen",
                 ) { screen ->
@@ -93,4 +105,12 @@ fun App() {
             }
         }
     }
+}
+
+/** 页面层级：前进时从右侧进入，返回时从左侧退回。 */
+private fun screenDepth(screen: Screen): Int = when (screen) {
+    Screen.Home -> 0
+    is Screen.Tool -> 1
+    Screen.Settings -> 1
+    Screen.ThemeSettings, Screen.Extensions, Screen.About, Screen.Changelog -> 2
 }

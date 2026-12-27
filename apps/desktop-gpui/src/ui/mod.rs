@@ -5,6 +5,7 @@ use gpui::component::menu::PopupMenu;
 use gpui::component::tooltip::TooltipDefaults;
 
 pub mod about;
+pub mod caption;
 pub mod extensions;
 pub mod history;
 pub mod icon_motion;

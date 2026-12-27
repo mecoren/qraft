@@ -5,6 +5,64 @@
 > 仓库内无 Flutter 工程，功能基线取桌面端工具目录与 PRD 契约，视觉基线取
 > `refproj/c001apk` 与 `refproj/Melox` 的 Miuix 原生设计语言。
 
+## 1.11.0 表现力、功能覆盖与运行时性能专项（2026-12-27）
+
+> 目标：在 1.10.0 基础上继续提升 UI 表现力、功能覆盖与运行时性能，按「性能 → 功能 → UI」三个独立大步骤推进，
+> 每步通过 `check.sh` 门禁后立即提交并合并 `main`。`1000x` 作为方向目标，以可复测的算法基准与交互指标度量实际提升。
+
+| 节点 | 交付物 | 验收条件 | 状态 |
+| --- | --- | --- | --- |
+| B1 运行时性能 | 大数进制转换改走平台 `BigInteger`；Base64 解码/URL 整链编码/文本统计/语言识别热路径去分配与去重复正则；Base64/GZip/HTML/JWT/HMAC/证书/公钥/进制/JSON 嗅探等重计算移入后台防抖；PDFBox 资源改为首次使用 PDF 时初始化 | 100k 位二进制转十进制由秒级降至亚 100ms 级并可往返；新增性能回归用例；`check.sh` 全绿 | ✅ |
+| B2 功能覆盖 | 证书/公钥深度信息（ASN.1 结构、扩展用途、RSA/EC 参数）、GZip/Base64 文件流程扩展、颜色 WCAG 对比度 | 新增引擎与能力用例；`check.sh` 全绿 | ✅ |
+| B3 UI 表现力 | 方向感知页面转场；首页行按压/筛选选中/搜索聚焦动效；分类图标渐变描边；复制/清空/芯片反馈；统计数字滚动；主题预览缩放描边；底栏宽度弹簧 | 单测全绿且无回归；`check.sh` 全绿 | ✅ |
+| B4 收口 | 同步 README/PARITY/PERF/PLAN/CHANGELOG，刷新对标报告并复跑门禁 | 工作区干净；`main` 包含全部提交 | ✅ |
+
+### B1 交付结论（2026-12-27）
+
+- 大数进制：`NumberBaseConverter.convert` 的字符级 O(n²) 累乘/长除改为 `expect/actual` 平台 `BigInteger`（Android/JVM），
+  保留原有前缀、符号、分隔符与逐字符校验语义；100k 位二进制转十进制本机基准 69 ms 且可往返，旧实现 50k 位需 3,305 ms。
+- 编解码热路径：`Base64Codec.decode` 两趟索引扫描避免中间字符串；`TextCodec.urlEncodeUri` 按 UTF-8 字节单趟编码
+  （同时修正代理对字符编码）；`TextWorkspace.findReplace` 缓存最近一次正则；`textStats` 改为单趟统计并移除每次调用的三处
+  `Regex` 编译；`SyntaxHighlighter.detectLanguage` 仅采样前 4K 字符。
+- 交互响应：Base64/GZip/HTML/JWT/HMAC/证书/公钥/进制转换/JSON 树与格式嗅探、JSON 数组表格、文本编辑器查找计数全部
+  改走 `rememberComputation` 后台防抖，避免大输入阻塞主线程。
+- 启动：`AndroidRuntime.init` 不再扫描 PDFBox assets，改为 `PdfEditor` 首次调用时懒初始化。
+- 新增 `PerformanceRegressionTest` 5 项（含 100k 位进制往返与耗时上限、Base64 大负载/空白/补齐、UTF-8 URL 编码、正则缓存隔离），
+  单测总数 235 → 240；`docs/PERF.md` 记录本轮基准。
+
+### B2 交付结论（2026-12-27）
+
+- 证书解码：`CertInfo` 新增 EKU（映射 serverAuth/clientAuth/codeSigning 等常见 OID）、SKI、AKI 与 BouncyCastle ASN.1 dump；
+  证书页展示扩展用途/Key ID，并提供「查看 ASN.1 结构」展开只读面板与复制。
+- 公钥解析：`KeyInfo` 新增 RSA 模数（hex）与公钥指数、EC 曲线名（P-256/384/521、secp256k1 等）与公钥点 hex、
+  Ed25519/Ed448 公钥 hex；SEC1/PKCS#8/SPKI/加密 PEM 路径统一经 `buildKeyInfo` 填充。
+- 文件流程：GZip 支持选择文件压缩并保存 `.gz`、读取原始 `.gz` 或 Base64 文本自动解压/预览/另存，新增 `GzipCodec`
+  （魔数判定、自动识别、保存名推导）；Base64 解码方向支持选择 ≤12 MiB 文件读取 Base64 内容。
+- 颜色工具：`ColorConverter` 新增 WCAG 相对亮度与 `contrast` 分级（AA/AAA 普通与大字阈值），颜色页展示白底/黑底对比度。
+- 单测新增 `CoverageUpgradeTest` 2 项（GZip 文件辅助、WCAG 阈值）与 `CryptoFormatsTest` 扩展断言（ASN.1/EKU/SKI/AKI、RSA/EC 参数），
+  单测总数 240 → 243；`docs/PARITY.md` 同步能力描述。
+
+### B3 交付结论（2026-12-27）
+
+- 页面转场：`AnimatedContent` 按页面层级判断前进/返回方向（前进右侧滑入、返回左侧退回），统一 220–280ms
+  `FastOutSlowInEasing` 滑入/淡入，保留预测返回手势的位移/缩放/透明度联动。
+- 首页表现力：工具行增加按压缩放与触感；分类筛选 chip 选中态弹簧放大；搜索胶囊聚焦时底色、描边颜色与描边宽度联动动画；
+  分组标题色条颜色平滑过渡；`ToolGlyph` 改为分类识别色渐变淡底 + 同色系细描边。
+- 交互反馈：`CopyAction` / `CopyTextButton` 复制成功时弹簧放大并平滑变为成功色；`ClearAction` 增加按压缩放；
+  `ActionChip` 背景/描边颜色过渡；`OptionChips` 选中项弹簧放大；`ResultCard` / `InfoCard` 内容变化 `animateContentSize` 平滑。
+- 数据与设置：文本处理统计数字（字符/无空格/单词/字节/行/句/段）使用 `animateIntAsState` 过渡；主题明暗预览卡选中时
+  弹簧缩放并平滑切换描边与标签颜色；底部胶囊导航宽度改用弹簧动画。
+- 动效只读写绘制层（`graphicsLayer`/颜色/尺寸动画），不引入新依赖、不改变纯 Miuix 与离线约束；243 项单测与 `check.sh` 全绿。
+  本轮无连接的模拟器/真机，未做设备截图走查（既有设备验收证据保持在 1.10.0）。
+
+### B4 交付结论（2026-12-27）
+
+- 版本：`bump-version.sh 1.11.0` 同步 `version.properties` 与 `AppInfo.kt` 为 `1.11.0 / 13`；`CHANGELOG.md` 与
+  `Changelog.kt` 双语条目同步，README / PARITY 版本头与能力描述同步，`PARITY_REPORT.md` 重新生成（243 项单测）。
+- 门禁：`check.sh` 全绿（243 项单测、Debug APK、Android Lint、48 个目录 id 对标、能力矩阵 46 ✅ / 0 ◐、纯 Miuix 扫描、
+  对标报告校验与脚本语法）；三步改动已分别提交并合并 `main`。
+- 边界：本轮无连接模拟器/真机，未执行设备走查、冷启动/PSS 重采样与签名发版产物校验；仓库无 Flutter 工程，无法做同机 A/B。
+
 ## 1.10.0 表现力、功能覆盖与运行时性能优化（2026-12-25）
 
 > 目标：在 1.9.0 基础上对移动端做三项独立改造并逐大步骤提交合并：运行时性能、UI 表现力、功能覆盖。

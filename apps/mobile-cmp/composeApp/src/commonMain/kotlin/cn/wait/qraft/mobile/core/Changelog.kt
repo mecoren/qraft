@@ -10,6 +10,17 @@ data class ChangelogEntry(
 /** 应用内更新日志，与 `apps/mobile-cmp/CHANGELOG.md` 同源维护，中英文成对。 */
 val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "1.11.0",
+        date = "2026-12-27",
+        summary = LText("运行时性能、功能覆盖与 UI 表现力专项收口", "Runtime performance, feature coverage and UI expressiveness pass"),
+        changes = listOf(
+            LText("大数进制转换改用平台 BigInteger（100k 位本机 69ms）；Base64/URL/文本统计/语言识别热路径去分配与去重复正则，重计算统一后台防抖，PDFBox 资源懒初始化", "Big-number base conversion now uses platform BigInteger (100k digits in 69ms locally); Base64/URL/text stats/language detection hot paths drop allocations and repeat regex compiles, heavy work moves off the main thread and PDFBox resources load lazily"),
+            LText("证书新增 EKU/SKI/AKI 与完整 ASN.1 结构；公钥新增 RSA 模数/指数、EC 曲线/公钥点与 EdDSA 公钥 hex", "Certificates add EKU/SKI/AKI and full ASN.1 structure; keys add RSA modulus/exponent, EC curve/point and EdDSA public key hex"),
+            LText("GZip 支持文件压缩/解压/保存与自动识别，Base64 解码支持文件输入；颜色工具新增 WCAG 对比度与 AA/AAA 分级", "GZip adds file compress/decompress/save with auto-detection, Base64 decode accepts files, and the color tool adds WCAG contrast with AA/AAA grades"),
+            LText("页面转场按前进/返回方向滑入退回；按压/复制/筛选/主题预览/统计数字与底栏宽度动效增强；版本升至 1.11.0 / 13，单测 235 → 243", "Screen transitions now respect forward/back direction; press/copy/filter/theme-preview/stat-number and bottom-bar motion are richer; version bumped to 1.11.0 / 13 with 243 unit tests"),
+        ),
+    ),
+    ChangelogEntry(
         version = "1.10.0",
         date = "2026-12-27",
         summary = LText("性能、表现力与功能覆盖收口，BLAKE3/文件能力与 1.10.0 正式发版", "Performance, expressiveness and feature closure with BLAKE3, file capabilities and the 1.10.0 release"),

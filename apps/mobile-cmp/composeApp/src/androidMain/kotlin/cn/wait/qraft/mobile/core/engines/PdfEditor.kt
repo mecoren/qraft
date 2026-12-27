@@ -57,6 +57,7 @@ data class PdfEditResult(
  */
 object PdfEditor {
     fun formFields(bytes: ByteArray): Result<List<PdfEditableField>> = runCatching {
+        cn.wait.qraft.mobile.AndroidRuntime.preparePdf()
         PDDocument.load(bytes).use { doc ->
             if (doc.isEncrypted) error("加密 PDF 暂不支持填写")
             val form = doc.documentCatalog.acroForm ?: return@use emptyList()
@@ -69,6 +70,7 @@ object PdfEditor {
         values: Map<String, String>,
         overlays: List<PdfOverlayItem>,
     ): Result<PdfEditResult> = runCatching {
+        cn.wait.qraft.mobile.AndroidRuntime.preparePdf()
         PDDocument.load(bytes).use { doc ->
             if (doc.isEncrypted) error("加密 PDF 暂不支持编辑")
             val errors = mutableListOf<String>()
