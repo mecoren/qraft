@@ -4883,6 +4883,7 @@ pub(super) fn editor_element(tab: &EditorTab, font_size: f32) -> AnyElement {
     CodeEditor::new(editor)
         .find_labels(crate::ui::tools::config::current_editor_find_labels())
         .completion_labels(crate::ui::tools::config::current_editor_completion_labels())
+        .menu_labels(crate::ui::tools::config::current_editor_menu_labels())
         .h_full()
         .w_full()
         .text_size(px(font_size))

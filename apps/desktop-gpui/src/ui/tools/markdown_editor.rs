@@ -2971,6 +2971,9 @@ impl MarkdownEditorView {
                                 .find_labels(
                                     crate::ui::tools::config::current_editor_find_labels(),
                                 )
+                                .menu_labels(
+                                    crate::ui::tools::config::current_editor_menu_labels(),
+                                )
                                 .h_full()
                                 .w_full(),
                         ),

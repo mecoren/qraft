@@ -90,11 +90,33 @@ pub fn current_editor_completion_labels() -> CompletionLabels {
     editor_completion_labels(i18n::current())
 }
 
+/// 当前界面语言下的编辑器右键菜单文案。
+#[must_use]
+pub fn current_editor_menu_labels() -> qraft_editor_gpui::EditorMenuLabels {
+    let lang = i18n::current();
+    let text = |key: &'static str| i18n::t(lang, key).to_string().into();
+    qraft_editor_gpui::EditorMenuLabels {
+        undo: text("chrome.editor_menu.undo"),
+        redo: text("chrome.editor_menu.redo"),
+        cut: text("chrome.editor_menu.cut"),
+        copy: text("chrome.editor_menu.copy"),
+        paste: text("chrome.editor_menu.paste"),
+        select_all: text("chrome.editor_menu.select_all"),
+        find: text("chrome.editor_menu.find"),
+        replace: text("chrome.editor_menu.replace"),
+        toggle_fold: text("chrome.editor_menu.toggle_fold"),
+        fold_all: text("chrome.editor_menu.fold_all"),
+        unfold_all: text("chrome.editor_menu.unfold_all"),
+        word_wrap: text("chrome.editor_menu.word_wrap"),
+    }
+}
+
 /// 统一的代码编辑器元素：跟随设置页字号，可选只读。
 pub fn editor(state: &gpui::Entity<EditorState>, readonly: bool) -> AnyElement {
     let editor = CodeEditor::new(state)
         .find_labels(current_editor_find_labels())
         .completion_labels(current_editor_completion_labels())
+        .menu_labels(current_editor_menu_labels())
         .h_full()
         .w_full()
         .text_size(px(editor_font_size()));
@@ -393,6 +415,7 @@ pub fn text_editor(
     let eol = if cursor.crlf { "CRLF" } else { "LF" };
     let textarea = CodeEditor::new(state)
         .find_labels(current_editor_find_labels())
+        .menu_labels(current_editor_menu_labels())
         .h_full()
         .w_full();
     let textarea = if readonly {
