@@ -111,6 +111,15 @@ object NumberBaseConverter {
 
 data class RgbColor(val r: Int, val g: Int, val b: Int, val a: Double = 1.0)
 
+/** WCAG 2.1 对比度结果：普通文本 AA≥4.5 / AAA≥7，大号文本 AA≥3 / AAA≥4.5。 */
+data class ContrastResult(
+    val ratio: Double,
+    val aaNormal: Boolean,
+    val aaaNormal: Boolean,
+    val aaLarge: Boolean,
+    val aaaLarge: Boolean,
+)
+
 object ColorConverter {
     fun parse(input: String): Result<RgbColor> = runCatching {
         val text = input.trim().lowercase()
@@ -319,6 +328,35 @@ object ColorConverter {
         val shades = (1..5).map { mix(0, it / 6.0) }.reversed()
         val tints = (1..5).map { mix(255, it / 6.0) }
         return shades + toHex(RgbColor(c.r, c.g, c.b)) + tints
+    }
+
+    /** WCAG 相对亮度（sRGB 线性化，忽略 alpha）。 */
+    fun relativeLuminance(c: RgbColor): Double {
+        fun channel(value: Int): Double {
+            val s = value.coerceIn(0, 255) / 255.0
+            return if (s <= 0.04045) s / 12.92 else ((s + 0.055) / 1.055).pow(2.4)
+        }
+        return 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
+    }
+
+    /** 两色 WCAG 对比度（1.0–21.0，忽略 alpha）。 */
+    fun contrastRatio(a: RgbColor, b: RgbColor): Double {
+        val la = relativeLuminance(a)
+        val lb = relativeLuminance(b)
+        val hi = maxOf(la, lb)
+        val lo = minOf(la, lb)
+        return (hi + 0.05) / (lo + 0.05)
+    }
+
+    fun contrast(a: RgbColor, b: RgbColor): ContrastResult {
+        val ratio = contrastRatio(a, b)
+        return ContrastResult(
+            ratio = ratio,
+            aaNormal = ratio >= 4.5,
+            aaaNormal = ratio >= 7.0,
+            aaLarge = ratio >= 3.0,
+            aaaLarge = ratio >= 4.5,
+        )
     }
 }
 

@@ -15,6 +15,8 @@ class CryptoFormatsTest {
         assertEquals("EC", info.algorithm)
         assertEquals(256, info.keySize)
         assertTrue(info.format.contains("SEC1"))
+        assertTrue(info.ecCurve!!.contains("P-256"))
+        assertTrue(info.ecPublicPoint!!.startsWith("04"))
     }
 
     @Test
@@ -40,6 +42,8 @@ class CryptoFormatsTest {
         assertEquals("RSA", info.algorithm)
         assertEquals(2048, info.keySize)
         assertTrue(info.format.contains("加密"))
+        assertEquals("65537", info.rsaPublicExponent)
+        assertEquals(512, info.rsaModulus!!.length)
     }
 
     @Test
@@ -56,6 +60,10 @@ class CryptoFormatsTest {
         assertEquals("EC", cert.publicKeyAlgorithm.replace("ECDSA", "EC"))
         assertEquals(256, cert.publicKeySize)
         assertFalse(cert.sha256Fingerprint.isBlank())
+        assertTrue(cert.asn1.contains("Sequence"))
+        assertTrue(cert.asn1.length > 100)
+        assertTrue(cert.subjectKeyIdentifier != null)
+        assertTrue(cert.authorityKeyIdentifier != null)
 
         val pkcs7Base64 = Base64.getEncoder().encodeToString(PKCS7_DER)
         val fromBundle = PlatformCrypto.parseCertificate(pkcs7Base64)
@@ -63,7 +71,35 @@ class CryptoFormatsTest {
         assertEquals(1, fromBundle.chainLength)
     }
 
+    @Test
+    fun certificateDecodesExtendedUsageAndKeyIdentifiers() {
+        val cert = PlatformCrypto.parseCertificate(CERT_WITH_EKU)
+        assertEquals(listOf("serverAuth", "clientAuth", "codeSigning"), cert.extendedKeyUsage)
+        assertTrue(cert.keyUsage.contains("digitalSignature"))
+        assertTrue(cert.keyUsage.contains("keyAgreement"))
+        assertTrue(cert.isCertificateAuthority)
+        assertTrue(cert.subjectKeyIdentifier!!.isNotBlank())
+        assertTrue(cert.authorityKeyIdentifier!!.isNotBlank())
+        assertTrue(cert.subjectAlternativeNames.contains("DNS:eku.qraft.test"))
+        assertTrue(cert.asn1.contains("Sequence"))
+    }
+
     private companion object {
+        val CERT_WITH_EKU = """
+            -----BEGIN CERTIFICATE-----
+            MIIB/DCCAaOgAwIBAgIUE+Qn8ngdsskc/GD5k0FWfZ19eQYwCgYIKoZIzj0EAwIw
+            KTEXMBUGA1UEAwwOZWt1LnFyYWZ0LnRlc3QxDjAMBgNVBAoMBVFyYWZ0MB4XDTI2
+            MTIyNzA2NTAxMFoXDTM2MTIyNDA2NTAxMFowKTEXMBUGA1UEAwwOZWt1LnFyYWZ0
+            LnRlc3QxDjAMBgNVBAoMBVFyYWZ0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE
+            JHyySe3zsuhjWb02r3wU6Mb5nGqmLb3P5Fp/5RI2Z4Avhctz9ArT2SkYhiBqNpg+
+            eeXeeV1f6OWWtJW81ZllEaOBqDCBpTAdBgNVHQ4EFgQUJBopVmR4INc1Z8k3CFoi
+            ILE8rSswHwYDVR0jBBgwFoAUJBopVmR4INc1Z8k3CFoiILE8rSswDwYDVR0TAQH/
+            BAUwAwEB/zAOBgNVHQ8BAf8EBAMCA4gwJwYDVR0lBCAwHgYIKwYBBQUHAwEGCCsG
+            AQUFBwMCBggrBgEFBQcDAzAZBgNVHREEEjAQgg5la3UucXJhZnQudGVzdDAKBggq
+            hkjOPQQDAgNHADBEAiAyC6+fPWiV4+Ae2FugJ5UtPerZm7P3ozQ/YrGD9pOKiwIg
+            P4zM28SEZbYZ73oLEvBKAF49Mlv6FI1fGoG9zlUzxWg=
+            -----END CERTIFICATE-----
+        """.trimIndent()
         val EC_SEC1_KEY = """
             -----BEGIN EC PRIVATE KEY-----
             MHcCAQEEIB+FciamMylhg+4Wqbq1LAsAJ6bQq57I1vn8tUQwo2luoAoGCCqGSM49
