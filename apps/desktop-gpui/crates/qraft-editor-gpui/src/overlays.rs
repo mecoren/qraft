@@ -540,9 +540,10 @@ pub(crate) fn render_overview_ruler(
                     if height <= 1.0 || width <= 1.0 {
                         return;
                     }
-                    let inner = state.model.borrow();
-                    let document = inner.text.document();
-                    let line_count = document.line_count().max(1) as f32;
+                    let line_count = {
+                        let inner = state.model.borrow();
+                        inner.text.document().line_count().max(1) as f32
+                    };
                     let line_y = |line: usize| (line as f32 / line_count) * height;
                     let mut paint = |y: f32, h: f32, w: f32, x: f32, color: Hsla| {
                         let rect = Bounds::new(
@@ -577,18 +578,9 @@ pub(crate) fn render_overview_ruler(
                         };
                         paint(y, 2.0, 4.0, 3.0, color);
                     }
-                    for decoration in state.range_decorations.values().flatten() {
-                        let Some(color) = decoration.color() else {
-                            continue;
-                        };
-                        let range = decoration.range();
-                        let start = document
-                            .byte_offset_to_position_with_eol(range.start, inner.text.eol());
-                        let end =
-                            document.byte_offset_to_position_with_eol(range.end, inner.text.eol());
-                        let y = line_y(start.line);
-                        let bottom = line_y((end.line + 1).min(line_count as usize));
-                        paint(y, (bottom - y).max(2.0), 4.0, 3.0, color);
+                    for (bucket, color) in state.overview_decorations(mark_rows).iter() {
+                        let y = *bucket as f32 / mark_rows as f32 * height;
+                        paint(y, 2.0, 4.0, 3.0, *color);
                     }
                     if state.find.open {
                         let mark_rows = ((height / 2.0).ceil() as usize).max(1);
@@ -732,7 +724,11 @@ pub(crate) fn render_minimap(
                                     .collect()
                             };
                             let tab_size = state.model.tab_size();
-                            let renderer = qraft_editor::minimap::CharRenderer::create(1);
+                            static CHAR_RENDERER: std::sync::OnceLock<
+                                qraft_editor::minimap::CharRenderer,
+                            > = std::sync::OnceLock::new();
+                            let renderer = CHAR_RENDERER
+                                .get_or_init(|| qraft_editor::minimap::CharRenderer::create(1));
                             let glyph_width = (width.floor() as usize).max(8);
                             let glyph_height = renderer.char_height().max(1);
                             let mut canvas = qraft_editor::minimap::MinimapImage::new(
@@ -764,7 +760,7 @@ pub(crate) fn render_minimap(
                                     vec![(expanded.len().saturating_add(1), color)]
                                 };
                                 let style = qraft_editor::minimap::LineStyle {
-                                    renderer: &renderer,
+                                    renderer,
                                     render_characters: true,
                                     background: [0, 0, 0],
                                     background_alpha: 0,
@@ -791,7 +787,8 @@ pub(crate) fn render_minimap(
                                 });
                             }
                             let texture = if canvas.width > 0 && canvas.height > 0 {
-                                let mut bgra = canvas.data.clone();
+                                // 画布到此不再使用，直接搬移像素缓冲做 BGRA 转换，避免整块 clone。
+                                let mut bgra = std::mem::take(&mut canvas.data);
                                 for pixel in bgra.as_chunks_mut::<4>().0 {
                                     pixel.swap(0, 2);
                                 }

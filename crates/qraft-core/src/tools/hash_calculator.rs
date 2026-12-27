@@ -81,7 +81,7 @@ impl Tool for HashCalculator {
             .unwrap_or_else(|_| "sha256".to_string());
 
         let start = Instant::now();
-        let (data, input_bytes) = if let Some(text) = input.text.as_deref() {
+        let (hex_str, input_bytes) = if let Some(text) = input.text.as_deref() {
             let bytes = text.len();
             if bytes > MAX_TEXT_BYTES {
                 return Err(ToolError::InputTooLarge {
@@ -89,20 +89,19 @@ impl Tool for HashCalculator {
                     max: MAX_TEXT_BYTES,
                 });
             }
-            (text.as_bytes().to_vec(), bytes)
+            (hash_bytes(&algorithm, text.as_bytes())?, bytes)
         } else if let Some(path) = input.file_path.as_deref() {
             let bytes = tokio::fs::read(path)
                 .await
                 .map_err(|e| ToolError::Internal(format!("read file failed: {e}")))?;
             let n = bytes.len();
-            (bytes, n)
+            (hash_bytes(&algorithm, &bytes)?, n)
         } else {
             return Err(ToolError::InvalidInput(
                 "either 'text' or 'file_path' must be provided".to_string(),
             ));
         };
 
-        let hex_str = hash_bytes(&algorithm, &data)?;
         let output_bytes = hex_str.len();
 
         Ok(ToolOutput {

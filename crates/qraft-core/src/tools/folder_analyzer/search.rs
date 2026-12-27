@@ -221,9 +221,14 @@ pub fn search_folder(
                 break;
             }
             let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            // 匹配不重叠且按起点递增：增量累计字符列号，长行密集匹配不再 O(n²)。
+            let mut counted_end = 0usize;
+            let mut counted_chars = 0usize;
             for m in matcher.find_iter(line) {
-                let column = u32::try_from(line[..m.start()].chars().count())
-                    .map_or(u32::MAX, |v| v.saturating_sub(0));
+                let column_chars = counted_chars + line[counted_end..m.start()].chars().count();
+                counted_chars = column_chars + line[m.start()..m.end()].chars().count();
+                counted_end = m.end();
+                let column = u32::try_from(column_chars).unwrap_or(u32::MAX);
                 file_result.matches.push(SearchMatch {
                     line_number: u64::try_from(idx + 1).unwrap_or(u64::MAX),
                     column,
@@ -446,6 +451,35 @@ mod tests {
             &noop(),
         );
         assert_eq!(r.results[0].matches[0].column, 3);
+    }
+
+    #[test]
+    fn test_multiple_matches_columns_increment_across_multibyte_chars() {
+        let tmp = tempfile::tempdir().unwrap();
+        let line = "中a needle x needle 终needle";
+        fs::write(
+            tmp.path().join("multi.txt"),
+            format!(
+                "{line}
+"
+            ),
+        )
+        .unwrap();
+        let opts = base_opts("needle");
+        let r = search_folder(
+            tmp.path(),
+            &opts,
+            &build_matcher(&opts).unwrap(),
+            None,
+            &noop(),
+        );
+        let cols: Vec<u32> = r.results[0].matches.iter().map(|m| m.column).collect();
+        let expected: Vec<u32> = line
+            .match_indices("needle")
+            .map(|(byte, _)| u32::try_from(line[..byte].chars().count()).unwrap())
+            .collect();
+        assert_eq!(cols.len(), 3);
+        assert_eq!(cols, expected);
     }
 
     #[test]
