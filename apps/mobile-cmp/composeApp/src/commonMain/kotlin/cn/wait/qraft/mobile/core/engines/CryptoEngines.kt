@@ -14,6 +14,10 @@ data class CertInfo(
     val version: Int,
     val subjectAlternativeNames: List<String> = emptyList(),
     val keyUsage: List<String> = emptyList(),
+    val extendedKeyUsage: List<String> = emptyList(),
+    val subjectKeyIdentifier: String? = null,
+    val authorityKeyIdentifier: String? = null,
+    val asn1: String = "",
     val isCertificateAuthority: Boolean = false,
     val chainLength: Int = 1,
 )
@@ -24,6 +28,11 @@ data class KeyInfo(
     val format: String,
     val keySize: Int,
     val sha256Fingerprint: String,
+    val rsaModulus: String? = null,
+    val rsaPublicExponent: String? = null,
+    val ecCurve: String? = null,
+    val ecPublicPoint: String? = null,
+    val edPublicKey: String? = null,
 )
 
 expect object PlatformCrypto {
@@ -81,6 +90,34 @@ fun hashRows(data: ByteArray, uppercase: Boolean = false): List<Pair<String, Str
         algorithm to if (uppercase) hex.uppercase() else hex
     } + ("BLAKE3" to bytesToHex(Blake3.hash(data)).let { if (uppercase) it.uppercase() else it }) +
         ("CRC32" to PlatformCrypto.crc32(data).toString(16).padStart(8, '0').let { if (uppercase) it.uppercase() else it })
+}
+
+/** GZip 文件/文本共用的格式辅助：魔数判定、自动识别原始 GZip 与 Base64 文本、保存名推导。 */
+object GzipCodec {
+    fun isGzip(data: ByteArray): Boolean =
+        data.size >= 2 && data[0] == 0x1F.toByte() && data[1] == 0x8B.toByte()
+
+    fun compress(data: ByteArray): ByteArray = PlatformCrypto.gzip(data)
+
+    fun decompress(data: ByteArray): ByteArray = PlatformCrypto.gunzip(data)
+
+    /** 输入既可以是原始 .gz 字节，也可以是 GZip 数据的 Base64 文本（可含空白）。 */
+    fun decompressAuto(data: ByteArray): ByteArray {
+        if (isGzip(data)) return decompress(data)
+        val text = data.decodeToString(throwOnInvalidSequence = false).trim()
+        require(text.isNotEmpty()) { "GZip 输入为空" }
+        return decompress(Base64Codec.decode(text))
+    }
+
+    fun suggestedDecompressedName(name: String): String {
+        val clean = name.substringAfterLast('/').substringAfterLast('\\')
+        val base = when {
+            clean.endsWith(".gz", ignoreCase = true) -> clean.dropLast(3)
+            clean.endsWith(".gzip", ignoreCase = true) -> clean.dropLast(5)
+            else -> clean
+        }
+        return base.ifEmpty { "decompressed.bin" }
+    }
 }
 
 /** RFC 4648 Base32，用于 OTP 密钥。 */

@@ -160,6 +160,7 @@ private val errorTranslations = mapOf(
 
     // —— 编解码/加密 ——
     "Base64 长度非法" to "Invalid Base64 length",
+    "GZip 输入为空" to "GZip input is empty",
     "十六进制密钥长度必须为偶数" to "Hex key length must be even",
     "原始密钥不能为空" to "Raw key cannot be empty",
     "无法解析原始密钥：需为 64 位 hex 或 Base64" to "Cannot parse raw key: use 64-char hex or Base64",

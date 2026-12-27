@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import cn.wait.qraft.mobile.core.engines.AesEngine
 import cn.wait.qraft.mobile.core.engines.BasicAuthEngine
 import cn.wait.qraft.mobile.core.engines.Base64Codec
+import cn.wait.qraft.mobile.core.engines.GzipCodec
 import cn.wait.qraft.mobile.core.engines.HtmlCodec
 import cn.wait.qraft.mobile.core.engines.JwtEngine
 import cn.wait.qraft.mobile.core.engines.PlatformCrypto
@@ -44,6 +45,7 @@ fun Base64ToolScreen() {
     var padding by remember { mutableStateOf(true) }
     var textOutput by remember { mutableStateOf(true) }
     var pickedFile by remember { mutableStateOf<PickedFileData?>(null) }
+    var pickedDecodeFile by remember { mutableStateOf<PickedFileData?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     val readFailedText = tr("读取失败", "Read failed")
     val savedText = tr("已保存解码文件", "Decoded file saved")
@@ -57,26 +59,48 @@ fun Base64ToolScreen() {
             message = null
         }
     }
+    val openDecodeFile = rememberFilePicker(
+        maxBytes = 12L * 1024 * 1024,
+        onError = { message = it.message ?: readFailedText },
+    ) { file ->
+        if (file != null) {
+            pickedDecodeFile = file
+            message = null
+        }
+    }
     val saver = rememberTextSaver { ok ->
         message = if (ok) savedText else cancelledText
     }
-    val computed = rememberComputation(40, input, direction, urlSafe, padding, textOutput, pickedFile) {
+    val computed = rememberComputation(
+        40,
+        input,
+        direction,
+        urlSafe,
+        padding,
+        textOutput,
+        pickedFile,
+        pickedDecodeFile,
+    ) {
         var decoded: ByteArray? = null
         val output = runCatching {
             if (direction == 0) {
                 val data = pickedFile?.bytes ?: input.encodeToByteArray()
                 Base64Codec.encode(data, urlSafe, padding)
             } else {
-                val bytes = Base64Codec.decode(input, urlSafe)
+                val source = pickedDecodeFile?.bytes?.decodeToString(throwOnInvalidSequence = false) ?: input
+                val bytes = Base64Codec.decode(source, urlSafe)
                 decoded = bytes
                 if (textOutput) bytes.decodeToString(throwOnInvalidSequence = false) else bytesToHex(bytes, " ")
             }
         }
-        Base64Computation(input, direction, urlSafe, output, decoded)
+        Base64Computation(input, direction, urlSafe, pickedFile, pickedDecodeFile, output, decoded)
     }
     val result = computed?.result
     val decodedBytes = computed
-        ?.takeIf { it.input == input && it.direction == direction && it.urlSafe == urlSafe }
+        ?.takeIf {
+            it.input == input && it.direction == direction && it.urlSafe == urlSafe &&
+                it.encodeFile === pickedFile && it.decodeFile === pickedDecodeFile
+        }
         ?.decodedBytes
     ToolConfig {
         ConfigLine(tr("方向", "Direction")) {
@@ -105,6 +129,10 @@ fun Base64ToolScreen() {
                 ActionChip(text = tr("移除文件", "Remove file"), onClick = { pickedFile = null })
             }
         } else {
+            ActionChip(text = tr("从文件解码", "Decode file"), onClick = { openDecodeFile() })
+            if (pickedDecodeFile != null) {
+                ActionChip(text = tr("移除文件", "Remove file"), onClick = { pickedDecodeFile = null })
+            }
             val bytes = decodedBytes
             if (bytes != null && bytes.isNotEmpty()) {
                 ActionChip(
@@ -117,13 +145,16 @@ fun Base64ToolScreen() {
     message?.let {
         Text(it, style = Linear.Caption, color = Linear.AccentInk, modifier = Modifier.padding(bottom = 8.dp))
     }
-    val file = pickedFile
-    if (direction == 0 && file != null) {
+    val activeFile = if (direction == 0) pickedFile else pickedDecodeFile
+    if (activeFile != null) {
         QraftCard(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(file.name, style = Linear.BodyMedium, color = Linear.Ink, maxLines = 1)
+                Text(activeFile.name, style = Linear.BodyMedium, color = Linear.Ink, maxLines = 1)
                 Text(
-                    tr("${formatByteSize(file.bytes.size)} · 文件内容编码", "${formatByteSize(file.bytes.size)} · file encoding"),
+                    tr(
+                        "${formatByteSize(activeFile.bytes.size)} · 文件内容${if (direction == 0) "编码" else "解码"}",
+                        "${formatByteSize(activeFile.bytes.size)} · file ${if (direction == 0) "encoding" else "decoding"}",
+                    ),
                     style = Linear.Caption,
                     color = Linear.Ink3,
                 )
@@ -157,39 +188,146 @@ fun Base64ToolScreen() {
 fun GzipToolScreen() {
     var direction by remember { mutableStateOf(0) }
     var input by remember { mutableStateOf("") }
+    var file by remember { mutableStateOf<PickedFileData?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val readFailedText = tr("读取失败", "Read failed")
+    val savedText = tr("已保存文件", "File saved")
+    val cancelledText = tr("已取消保存", "Save cancelled")
+    val openFile = rememberFilePicker(
+        maxBytes = 16L * 1024 * 1024,
+        onError = { message = it.message ?: readFailedText },
+    ) { picked ->
+        if (picked != null) {
+            file = picked
+            message = null
+        }
+    }
+    val saver = rememberTextSaver { ok ->
+        message = if (ok) savedText else cancelledText
+    }
     val result = rememberComputation(40, input, direction) {
         runCatching {
             if (direction == 0) {
-                val gz = PlatformCrypto.gzip(input.encodeToByteArray())
-                Base64Codec.encode(gz)
+                Base64Codec.encode(GzipCodec.compress(input.encodeToByteArray()))
             } else {
-                PlatformCrypto.gunzip(Base64Codec.decode(input)).decodeToString()
+                GzipCodec.decompressAuto(input.encodeToByteArray()).decodeToString()
             }
         }
     }
+    val fileOutcome = rememberComputation<GzipFileOutcome?>(60, direction, file) {
+        val picked = file ?: return@rememberComputation null
+        runCatching {
+            if (direction == 0) GzipCodec.compress(picked.bytes) else GzipCodec.decompressAuto(picked.bytes)
+        }.fold(
+            onSuccess = { GzipFileOutcome(direction, picked, it, null) },
+            onFailure = { GzipFileOutcome(direction, picked, null, it.message ?: "处理失败") },
+        )
+    }
+    val activeOutcome = fileOutcome?.takeIf { it.direction == direction && it.file === file && file != null }
     ToolConfig {
         ConfigLine(tr("方向", "Direction")) {
             OptionRow(listOf(tr("压缩", "Compress"), tr("解压", "Decompress")), direction) { direction = it }
         }
     }
-    EditorPanel(
-        title = if (direction == 0) tr("原文", "Plain text") else tr("GZip Base64", "GZip Base64"),
-        value = input,
-        onValueChange = { input = it },
-        placeholder = if (direction == 0) tr("输入要压缩的文本", "Text to compress") else tr("粘贴 Base64 GZip", "Paste Base64 GZip"),
-    )
-    Spacer12()
-    val output = result?.getOrNull().orEmpty()
-    EditorPanel(
-        title = if (direction == 0) tr("压缩结果", "Compressed") else tr("解压结果", "Decompressed"),
-        value = output,
-        onValueChange = {},
-        readOnly = true,
-        placeholder = tr("结果会实时出现在这里", "The result appears here"),
-        actions = { CopyAction(output) },
-    )
-    result?.exceptionOrNull()?.let { ErrorSpacer(it.message ?: "处理失败") }
+    ToolActionRow {
+        if (file == null) {
+            ActionChip(
+                text = if (direction == 0) tr("选择文件压缩", "Compress file") else tr("读取 .gz 文件", "Read .gz file"),
+                onClick = { openFile() },
+            )
+        } else {
+            ActionChip(text = tr("移除文件", "Remove file"), onClick = { file = null })
+            val bytes = activeOutcome?.bytes
+            if (bytes != null) {
+                val name = if (direction == 0) {
+                    if (file!!.name.endsWith(".gz", ignoreCase = true)) file!!.name else "${file!!.name}.gz"
+                } else {
+                    GzipCodec.suggestedDecompressedName(file!!.name)
+                }
+                val mime = if (direction == 0) "application/gzip" else "application/octet-stream"
+                ActionChip(
+                    text = if (direction == 0) tr("保存 .gz", "Save .gz") else tr("保存解压文件", "Save decoded file"),
+                    onClick = { saver.saveBytes(name, mime, bytes) },
+                )
+            }
+        }
+    }
+    message?.let {
+        Text(it, style = Linear.Caption, color = Linear.AccentInk, modifier = Modifier.padding(bottom = 8.dp))
+    }
+    val picked = file
+    if (picked == null) {
+        EditorPanel(
+            title = if (direction == 0) tr("原文", "Plain text") else tr("GZip Base64", "GZip Base64"),
+            value = input,
+            onValueChange = { input = it },
+            placeholder = if (direction == 0) tr("输入要压缩的文本", "Text to compress") else tr("粘贴 Base64 GZip", "Paste Base64 GZip"),
+        )
+        Spacer12()
+        val output = result?.getOrNull().orEmpty()
+        EditorPanel(
+            title = if (direction == 0) tr("压缩结果", "Compressed") else tr("解压结果", "Decompressed"),
+            value = output,
+            onValueChange = {},
+            readOnly = true,
+            placeholder = tr("结果会实时出现在这里", "The result appears here"),
+            actions = { CopyAction(output) },
+        )
+        result?.exceptionOrNull()?.let { ErrorSpacer(it.message ?: "处理失败") }
+    } else {
+        QraftCard(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(picked.name, style = Linear.BodyMedium, color = Linear.Ink, maxLines = 1)
+                Text(
+                    tr(
+                        "${formatByteSize(picked.bytes.size)} · ${if (direction == 0) "待压缩文件" else "待解压文件"}",
+                        "${formatByteSize(picked.bytes.size)} · file to ${if (direction == 0) "compress" else "decompress"}",
+                    ),
+                    style = Linear.Caption,
+                    color = Linear.Ink3,
+                )
+            }
+        }
+        Spacer12()
+        when {
+            activeOutcome == null -> InfoCard(tr("正在处理文件…", "Processing file…"))
+            activeOutcome.error != null -> ErrorCard(activeOutcome.error)
+            activeOutcome.bytes != null -> {
+                val bytes = activeOutcome.bytes
+                ResultCard(
+                    title = if (direction == 0) tr("压缩结果", "Compressed") else tr("解压结果", "Decompressed"),
+                    rows = listOf(
+                        tr("原文件", "Source") to formatByteSize(picked.bytes.size),
+                        tr("结果", "Result") to formatByteSize(bytes.size),
+                    ),
+                    copyAll = false,
+                )
+                if (direction == 1 && bytes.isNotEmpty() && bytes.size <= 100_000) {
+                    val preview = remember(bytes) { bytes.decodeToString(throwOnInvalidSequence = false) }
+                    if (preview.none { it == '\uFFFD' }) {
+                        Spacer12()
+                        EditorPanel(
+                            title = tr("解压文本预览", "Decompressed preview"),
+                            value = preview,
+                            onValueChange = {},
+                            readOnly = true,
+                            minLines = 4,
+                            maxLines = 10,
+                            actions = { CopyAction(preview) },
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
+
+private data class GzipFileOutcome(
+    val direction: Int,
+    val file: PickedFileData?,
+    val bytes: ByteArray?,
+    val error: String?,
+)
 
 @Composable
 fun HtmlToolScreen() {
@@ -346,6 +484,7 @@ fun BasicAuthToolScreen() {
 @Composable
 fun CertificateToolScreen() {
     var input by remember { mutableStateOf("") }
+    var showAsn1 by remember { mutableStateOf(false) }
     val result = rememberComputation(70, input) {
         if (input.isBlank()) null else runCatching { PlatformCrypto.parseCertificate(input) }
     }
@@ -378,9 +517,35 @@ fun CertificateToolScreen() {
                 if (cert.keyUsage.isNotEmpty()) {
                     add(tr("用途", "Key usage") to cert.keyUsage.joinToString(", "))
                 }
+                if (cert.extendedKeyUsage.isNotEmpty()) {
+                    add(tr("扩展用途", "Extended key usage") to cert.extendedKeyUsage.joinToString(", "))
+                }
+                cert.subjectKeyIdentifier?.let { add(tr("SKI", "Subject key ID") to it) }
+                cert.authorityKeyIdentifier?.let { add(tr("AKI", "Authority key ID") to it) }
                 add("SHA-256" to cert.sha256Fingerprint)
             },
         )
+        if (cert.asn1.isNotBlank()) {
+            Spacer12()
+            ToolActionRow {
+                ActionChip(
+                    text = if (showAsn1) tr("隐藏 ASN.1 结构", "Hide ASN.1 structure") else tr("查看 ASN.1 结构", "View ASN.1 structure"),
+                    onClick = { showAsn1 = !showAsn1 },
+                    selected = showAsn1,
+                )
+            }
+            if (showAsn1) {
+                EditorPanel(
+                    title = "ASN.1",
+                    value = cert.asn1,
+                    onValueChange = {},
+                    readOnly = true,
+                    minLines = 6,
+                    maxLines = 12,
+                    actions = { CopyAction(cert.asn1) },
+                )
+            }
+        }
     } else if (input.isBlank()) {
         InfoCard(
             tr(
@@ -424,13 +589,18 @@ fun PublicKeyToolScreen() {
     if (key != null) {
         ResultCard(
             title = tr("密钥信息", "Key"),
-            rows = listOf(
-                tr("类型", "Kind") to key.kind,
-                tr("算法", "Algorithm") to key.algorithm,
-                tr("格式", "Format") to key.format,
-                tr("长度", "Size") to "${key.keySize} bit",
-                "SHA-256" to key.sha256Fingerprint,
-            ),
+            rows = buildList {
+                add(tr("类型", "Kind") to key.kind)
+                add(tr("算法", "Algorithm") to key.algorithm)
+                add(tr("格式", "Format") to key.format)
+                add(tr("长度", "Size") to "${key.keySize} bit")
+                key.ecCurve?.let { add(tr("曲线", "Curve") to it) }
+                key.ecPublicPoint?.let { add(tr("公钥点", "Public point") to it) }
+                key.rsaPublicExponent?.let { add(tr("公钥指数", "Exponent") to it) }
+                key.rsaModulus?.let { add(tr("模数 (hex)", "Modulus (hex)") to it) }
+                key.edPublicKey?.let { add(tr("公钥 (hex)", "Public key (hex)") to it) }
+                add("SHA-256" to key.sha256Fingerprint)
+            },
         )
     } else if (input.isBlank()) {
         InfoCard(
@@ -535,6 +705,8 @@ private data class Base64Computation(
     val input: String,
     val direction: Int,
     val urlSafe: Boolean,
+    val encodeFile: PickedFileData?,
+    val decodeFile: PickedFileData?,
     val result: Result<String>,
     val decodedBytes: ByteArray?,
 )

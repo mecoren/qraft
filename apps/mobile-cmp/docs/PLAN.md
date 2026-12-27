@@ -13,8 +13,8 @@
 | 节点 | 交付物 | 验收条件 | 状态 |
 | --- | --- | --- | --- |
 | B1 运行时性能 | 大数进制转换改走平台 `BigInteger`；Base64 解码/URL 整链编码/文本统计/语言识别热路径去分配与去重复正则；Base64/GZip/HTML/JWT/HMAC/证书/公钥/进制/JSON 嗅探等重计算移入后台防抖；PDFBox 资源改为首次使用 PDF 时初始化 | 100k 位二进制转十进制由秒级降至亚 100ms 级并可往返；新增性能回归用例；`check.sh` 全绿 | ✅ |
-| B2 功能覆盖 | 证书/公钥深度信息（ASN.1 结构、扩展用途、RSA/EC 参数）、GZip/Base64 文件流程扩展 | 新增引擎与能力用例；`check.sh` 全绿 | 进行中 |
-| B3 UI 表现力 | 动效、状态反馈与视觉层级增强 | 单测全绿且无回归；`check.sh` 全绿 | 待开始 |
+| B2 功能覆盖 | 证书/公钥深度信息（ASN.1 结构、扩展用途、RSA/EC 参数）、GZip/Base64 文件流程扩展、颜色 WCAG 对比度 | 新增引擎与能力用例；`check.sh` 全绿 | ✅ |
+| B3 UI 表现力 | 动效、状态反馈与视觉层级增强 | 单测全绿且无回归；`check.sh` 全绿 | 进行中 |
 | B4 收口 | 同步 README/PARITY/PERF/PLAN/CHANGELOG，刷新对标报告并复跑门禁 | 工作区干净；`main` 包含全部提交 | 待开始 |
 
 ### B1 交付结论（2026-12-27）
@@ -29,6 +29,18 @@
 - 启动：`AndroidRuntime.init` 不再扫描 PDFBox assets，改为 `PdfEditor` 首次调用时懒初始化。
 - 新增 `PerformanceRegressionTest` 5 项（含 100k 位进制往返与耗时上限、Base64 大负载/空白/补齐、UTF-8 URL 编码、正则缓存隔离），
   单测总数 235 → 240；`docs/PERF.md` 记录本轮基准。
+
+### B2 交付结论（2026-12-27）
+
+- 证书解码：`CertInfo` 新增 EKU（映射 serverAuth/clientAuth/codeSigning 等常见 OID）、SKI、AKI 与 BouncyCastle ASN.1 dump；
+  证书页展示扩展用途/Key ID，并提供「查看 ASN.1 结构」展开只读面板与复制。
+- 公钥解析：`KeyInfo` 新增 RSA 模数（hex）与公钥指数、EC 曲线名（P-256/384/521、secp256k1 等）与公钥点 hex、
+  Ed25519/Ed448 公钥 hex；SEC1/PKCS#8/SPKI/加密 PEM 路径统一经 `buildKeyInfo` 填充。
+- 文件流程：GZip 支持选择文件压缩并保存 `.gz`、读取原始 `.gz` 或 Base64 文本自动解压/预览/另存，新增 `GzipCodec`
+  （魔数判定、自动识别、保存名推导）；Base64 解码方向支持选择 ≤12 MiB 文件读取 Base64 内容。
+- 颜色工具：`ColorConverter` 新增 WCAG 相对亮度与 `contrast` 分级（AA/AAA 普通与大字阈值），颜色页展示白底/黑底对比度。
+- 单测新增 `CoverageUpgradeTest` 2 项（GZip 文件辅助、WCAG 阈值）与 `CryptoFormatsTest` 扩展断言（ASN.1/EKU/SKI/AKI、RSA/EC 参数），
+  单测总数 240 → 243；`docs/PARITY.md` 同步能力描述。
 
 ## 1.10.0 表现力、功能覆盖与运行时性能优化（2026-12-25）
 
