@@ -14,8 +14,8 @@
 | --- | --- | --- | --- |
 | B1 运行时性能 | 大数进制转换改走平台 `BigInteger`；Base64 解码/URL 整链编码/文本统计/语言识别热路径去分配与去重复正则；Base64/GZip/HTML/JWT/HMAC/证书/公钥/进制/JSON 嗅探等重计算移入后台防抖；PDFBox 资源改为首次使用 PDF 时初始化 | 100k 位二进制转十进制由秒级降至亚 100ms 级并可往返；新增性能回归用例；`check.sh` 全绿 | ✅ |
 | B2 功能覆盖 | 证书/公钥深度信息（ASN.1 结构、扩展用途、RSA/EC 参数）、GZip/Base64 文件流程扩展、颜色 WCAG 对比度 | 新增引擎与能力用例；`check.sh` 全绿 | ✅ |
-| B3 UI 表现力 | 动效、状态反馈与视觉层级增强 | 单测全绿且无回归；`check.sh` 全绿 | 进行中 |
-| B4 收口 | 同步 README/PARITY/PERF/PLAN/CHANGELOG，刷新对标报告并复跑门禁 | 工作区干净；`main` 包含全部提交 | 待开始 |
+| B3 UI 表现力 | 方向感知页面转场；首页行按压/筛选选中/搜索聚焦动效；分类图标渐变描边；复制/清空/芯片反馈；统计数字滚动；主题预览缩放描边；底栏宽度弹簧 | 单测全绿且无回归；`check.sh` 全绿 | ✅ |
+| B4 收口 | 同步 README/PARITY/PERF/PLAN/CHANGELOG，刷新对标报告并复跑门禁 | 工作区干净；`main` 包含全部提交 | 进行中 |
 
 ### B1 交付结论（2026-12-27）
 
@@ -41,6 +41,19 @@
 - 颜色工具：`ColorConverter` 新增 WCAG 相对亮度与 `contrast` 分级（AA/AAA 普通与大字阈值），颜色页展示白底/黑底对比度。
 - 单测新增 `CoverageUpgradeTest` 2 项（GZip 文件辅助、WCAG 阈值）与 `CryptoFormatsTest` 扩展断言（ASN.1/EKU/SKI/AKI、RSA/EC 参数），
   单测总数 240 → 243；`docs/PARITY.md` 同步能力描述。
+
+### B3 交付结论（2026-12-27）
+
+- 页面转场：`AnimatedContent` 按页面层级判断前进/返回方向（前进右侧滑入、返回左侧退回），统一 220–280ms
+  `FastOutSlowInEasing` 滑入/淡入，保留预测返回手势的位移/缩放/透明度联动。
+- 首页表现力：工具行增加按压缩放与触感；分类筛选 chip 选中态弹簧放大；搜索胶囊聚焦时底色、描边颜色与描边宽度联动动画；
+  分组标题色条颜色平滑过渡；`ToolGlyph` 改为分类识别色渐变淡底 + 同色系细描边。
+- 交互反馈：`CopyAction` / `CopyTextButton` 复制成功时弹簧放大并平滑变为成功色；`ClearAction` 增加按压缩放；
+  `ActionChip` 背景/描边颜色过渡；`OptionChips` 选中项弹簧放大；`ResultCard` / `InfoCard` 内容变化 `animateContentSize` 平滑。
+- 数据与设置：文本处理统计数字（字符/无空格/单词/字节/行/句/段）使用 `animateIntAsState` 过渡；主题明暗预览卡选中时
+  弹簧缩放并平滑切换描边与标签颜色；底部胶囊导航宽度改用弹簧动画。
+- 动效只读写绘制层（`graphicsLayer`/颜色/尺寸动画），不引入新依赖、不改变纯 Miuix 与离线约束；243 项单测与 `check.sh` 全绿。
+  本轮无连接的模拟器/真机，未做设备截图走查（既有设备验收证据保持在 1.10.0）。
 
 ## 1.10.0 表现力、功能覆盖与运行时性能优化（2026-12-25）
 

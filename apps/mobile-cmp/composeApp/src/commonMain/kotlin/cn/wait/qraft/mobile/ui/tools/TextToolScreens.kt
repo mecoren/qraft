@@ -1,6 +1,9 @@
 package cn.wait.qraft.mobile.ui.tools
 
 import cn.wait.qraft.mobile.ui.theme.Linear
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -177,19 +180,19 @@ fun TextProcessorToolScreen() {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Stat(tr("字符", "Chars"), stats.chars.toString())
-            Stat(tr("无空格", "No spaces"), stats.charsNoSpaces.toString())
-            Stat(tr("单词", "Words"), stats.words.toString())
-            Stat(tr("字节", "Bytes"), stats.bytes.toString())
+            Stat(tr("字符", "Chars"), stats.chars)
+            Stat(tr("无空格", "No spaces"), stats.charsNoSpaces)
+            Stat(tr("单词", "Words"), stats.words)
+            Stat(tr("字节", "Bytes"), stats.bytes)
         }
         Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Stat(tr("行", "Lines"), stats.lines.toString())
-            Stat(tr("句", "Sentences"), stats.sentences.toString())
-            Stat(tr("段落", "Paragraphs"), stats.paragraphs.toString())
+            Stat(tr("行", "Lines"), stats.lines)
+            Stat(tr("句", "Sentences"), stats.sentences)
+            Stat(tr("段落", "Paragraphs"), stats.paragraphs)
         }
     }
     Spacer(Modifier.height(10.dp))
@@ -211,9 +214,14 @@ fun TextProcessorToolScreen() {
 }
 
 @Composable
-private fun Stat(label: String, value: String) {
+private fun Stat(label: String, value: Int) {
+    val animated by animateIntAsState(
+        targetValue = value,
+        animationSpec = tween(240, easing = FastOutSlowInEasing),
+        label = "text-stat-$label",
+    )
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(value, style = Linear.Title, color = Linear.Ink)
+        Text(animated.toString(), style = Linear.Title, color = Linear.Ink)
         Text(label, style = Linear.Caption, color = Linear.Ink3)
     }
 }

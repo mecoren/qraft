@@ -1,5 +1,10 @@
 package cn.wait.qraft.mobile.ui.tools
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -26,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -142,6 +148,15 @@ fun CopyAction(text: String) {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
+    val feedbackScale by animateFloatAsState(
+        targetValue = if (copied) 1.08f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "copy-feedback-scale",
+    )
+    val feedbackColor by animateColorAsState(
+        targetValue = if (copied) Linear.Ok else if (text.isNotEmpty()) Linear.AccentInk else Linear.Ink3,
+        label = "copy-feedback-color",
+    )
     LaunchedEffect(copied) {
         if (copied) {
             delay(1200)
@@ -151,6 +166,10 @@ fun CopyAction(text: String) {
     Row(
         modifier = Modifier
             .qraftPressScale(interactionSource)
+            .graphicsLayer {
+                scaleX = feedbackScale
+                scaleY = feedbackScale
+            }
             .clip(Linear.ChipShape)
             .qraftClickable(
                 enabled = text.isNotEmpty(),
@@ -170,7 +189,7 @@ fun CopyAction(text: String) {
         Text(
             text = if (copied) tr("已复制", "Copied") else tr("复制", "Copy"),
             style = Linear.Meta,
-            color = if (copied) Linear.Ok else if (text.isNotEmpty()) Linear.AccentInk else Linear.Ink3,
+            color = feedbackColor,
         )
     }
 }
@@ -178,13 +197,15 @@ fun CopyAction(text: String) {
 @Composable
 fun ClearAction(onClick: () -> Unit) {
     val description = tr("清空", "Clear")
+    val interactionSource = remember { MutableInteractionSource() }
     QIcon(
         kind = QIconKind.Close,
         tint = Linear.Ink2,
         size = 16.dp,
         modifier = Modifier
+            .qraftPressScale(interactionSource, pressedScale = 0.9f)
             .clip(Linear.ChipShape)
-            .qraftClickable(role = Role.Button, onClick = onClick)
+            .qraftClickable(role = Role.Button, interactionSource = interactionSource, onClick = onClick)
             .semantics { contentDescription = description }
             .padding(8.dp),
     )
@@ -265,6 +286,7 @@ fun InfoCard(text: String, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .animateContentSize()
             .padding(bottom = 12.dp)
             .clip(Linear.PanelShape)
             .background(Linear.Surface1)
@@ -287,7 +309,7 @@ fun ResultCard(
     modifier: Modifier = Modifier,
     copyAll: Boolean = true,
 ) {
-    QraftCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
+    QraftCard(modifier = modifier.fillMaxWidth().animateContentSize(), contentPadding = PaddingValues(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = title,
@@ -361,13 +383,21 @@ fun ActionChip(
     selected: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val chipBackground by animateColorAsState(
+        targetValue = if (selected) Linear.Surface2 else Color.Transparent,
+        label = "action-chip-bg",
+    )
+    val chipBorder by animateColorAsState(
+        targetValue = if (selected) Linear.HairlineStrong else Linear.Hairline,
+        label = "action-chip-border",
+    )
     Box(
         modifier = Modifier
             .height(34.dp)
             .qraftPressScale(interactionSource, pressedScale = 0.94f)
             .clip(Linear.ChipShape)
-            .background(if (selected) Linear.Surface2 else Color.Transparent)
-            .border(1.dp, if (selected) Linear.HairlineStrong else Linear.Hairline, Linear.ChipShape)
+            .background(chipBackground)
+            .border(1.dp, chipBorder, Linear.ChipShape)
             .qraftSelectable(
                 selected = selected,
                 role = Role.Button,
