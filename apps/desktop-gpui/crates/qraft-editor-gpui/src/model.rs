@@ -52,6 +52,8 @@ pub(crate) struct EditorModelInner {
 #[derive(Clone)]
 pub struct EditorModel {
     inner: Rc<RefCell<EditorModelInner>>,
+    /// 按文本版本缓存的整篇文本（`SharedString` 克隆 O(1)），避免每帧拼接整篇 String。
+    value_cache: Rc<RefCell<Option<(u32, SharedString)>>>,
 }
 
 impl std::fmt::Debug for EditorModel {
@@ -91,6 +93,7 @@ impl EditorModel {
                 line_cache_version: 0,
                 tokens_ready_once: false,
             })),
+            value_cache: Rc::new(RefCell::new(None)),
         }
     }
 
@@ -118,10 +121,23 @@ impl EditorModel {
         self.borrow().views.clone()
     }
 
-    /// 当前文本（含文档行尾）。
+    /// 当前文本（含文档行尾）；按版本缓存，未编辑时零复制。
     #[must_use]
     pub fn value(&self) -> SharedString {
-        self.borrow().text.text().into()
+        let version = self.borrow().text.version();
+        let cached = {
+            let cache = self.value_cache.borrow();
+            cache
+                .as_ref()
+                .filter(|(cached_version, _)| *cached_version == version)
+                .map(|(_, text)| text.clone())
+        };
+        if let Some(text) = cached {
+            return text;
+        }
+        let text: SharedString = self.borrow().text.text().into();
+        *self.value_cache.borrow_mut() = Some((version, text.clone()));
+        text
     }
 
     #[must_use]

@@ -735,8 +735,19 @@ impl Json5Parser {
         }
     }
 
+    /// 零分配判断当前位置是否以 ASCII 字面量开头（避免为每个字面量复制余下全文）。
+    fn starts_with_ascii(&self, token: &str) -> bool {
+        let bytes = token.as_bytes();
+        let Some(slice) = self.chars.get(self.pos..self.pos + bytes.len()) else {
+            return false;
+        };
+        slice
+            .iter()
+            .zip(bytes)
+            .all(|(ch, byte)| *ch == char::from(*byte))
+    }
+
     fn parse_literal_or_number(&mut self) -> Result<Value, String> {
-        let rest: String = self.chars[self.pos..].iter().collect();
         for (token, value) in [
             ("Infinity", Value::Null),
             ("NaN", Value::Null),
@@ -746,8 +757,8 @@ impl Json5Parser {
             ("false", Value::Bool(false)),
             ("null", Value::Null),
         ] {
-            if rest.starts_with(token) {
-                self.pos += token.chars().count();
+            if self.starts_with_ascii(token) {
+                self.pos += token.len();
                 return Ok(value);
             }
         }
@@ -2476,6 +2487,26 @@ mod tests {
         let found = expression.search(&data).expect("run jmespath");
         let value = serde_json::to_value(&*found).expect("serialize jmespath result");
         assert_eq!(value, serde_json::json!("A"));
+    }
+
+    #[test]
+    #[ignore = "perf probe: 手动运行记录前后耗时"]
+    fn json5_large_array_parse_probe() {
+        let count = 20_000;
+        let mut input = String::with_capacity(count * 6 + 2);
+        input.push('[');
+        for index in 0..count {
+            if index > 0 {
+                input.push(',');
+            }
+            input.push_str(&index.to_string());
+        }
+        input.push(']');
+        let start = std::time::Instant::now();
+        let value = parse_json5(&input).expect("json5 array");
+        let elapsed = start.elapsed();
+        assert_eq!(value.as_array().map(Vec::len), Some(count));
+        eprintln!("json5_large_array_parse_probe: {count} elements in {elapsed:?}");
     }
 
     #[test]

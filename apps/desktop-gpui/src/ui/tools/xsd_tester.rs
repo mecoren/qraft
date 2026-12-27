@@ -308,11 +308,7 @@ impl XsdTesterView {
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
         let pane = |title: &'static str, state: &gpui::Entity<EditorState>| {
             let cursor = config::code_cursor(state, cx);
-            let eol = if cursor.text.contains("\r\n") {
-                "CRLF"
-            } else {
-                "LF"
-            };
+            let eol = if cursor.crlf { "CRLF" } else { "LF" };
             config::editor_pane(
                 title.to_string(),
                 Vec::new(),
@@ -322,7 +318,7 @@ impl XsdTesterView {
                     .w_full()
                     .child(config::editor(state, false))
                     .into_any_element(),
-                config::editor_status(&cursor.text, cursor.line, cursor.column, 2, eol, cx),
+                config::editor_status_metrics(cursor.chars, cursor.line, cursor.column, 2, eol, cx),
                 cx,
             )
         };

@@ -475,6 +475,7 @@ pub(crate) type DiagnosticSpan = (ModelPosition, ModelPosition, DiagnosticSeveri
 pub(crate) type DiagnosticLineMap = Rc<HashMap<usize, Vec<DiagnosticSpan>>>;
 type DiagnosticLineCache = Option<(u32, u64, DiagnosticLineMap)>;
 type MinimapMarksCache = Option<(u32, u64, usize, u64, HashMap<usize, Rc<Vec<(usize, u8)>>>)>;
+type OverviewDecorationsCache = Option<(u32, u64, usize, Rc<Vec<(usize, Hsla)>>)>;
 type FindMarksCache = Option<(
     u64,
     Option<usize>,
@@ -571,6 +572,10 @@ pub struct CodeEditorState {
     find_marks_cache: RefCell<FindMarksCache>,
     /// 诊断按行分桶缓存（版本/代次 → 行 → 位置与严重级别），避免每帧遍历全部诊断。
     diagnostic_line_cache: RefCell<DiagnosticLineCache>,
+    /// 滚动条概览范围装饰桶缓存（模型版本 / 装饰代次 / 行数 → 每桶颜色）。
+    overview_decorations_cache: RefCell<OverviewDecorationsCache>,
+    /// 范围装饰集合代次（增删改时递增，用于概览缓存失效）。
+    decoration_revision: u64,
     /// 宿主注入的问题标记装饰（1 基行列，随编辑跟踪）。
     pub(crate) marker_decorations: Vec<qraft_editor::MarkerDecoration>,
     /// 工作区共享的跨标签文本撤销栈；`None` 时使用模型本地撤销。
@@ -740,6 +745,8 @@ impl CodeEditorState {
             minimap_marks_cache: RefCell::new(None),
             find_marks_cache: RefCell::new(None),
             diagnostic_line_cache: RefCell::new(None),
+            overview_decorations_cache: RefCell::new(None),
+            decoration_revision: 0,
             marker_decorations: Vec::new(),
             shared_edit_stack: None,
             semantic_tokens: Vec::new(),
@@ -2926,6 +2933,7 @@ impl CodeEditorState {
         let id = self.alloc_decoration_id();
         if !decorations.is_empty() {
             self.range_decorations.insert(id, decorations);
+            self.decoration_revision = self.decoration_revision.wrapping_add(1);
         }
         RangeDecorationCollection::new(cx.weak_entity(), id)
     }
@@ -2956,10 +2964,12 @@ impl CodeEditorState {
         } else {
             self.range_decorations.insert(id, decorations);
         }
+        self.decoration_revision = self.decoration_revision.wrapping_add(1);
     }
 
     pub(crate) fn remove_range_decorations(&mut self, id: usize) {
         self.range_decorations.remove(&id);
+        self.decoration_revision = self.decoration_revision.wrapping_add(1);
     }
 
     #[must_use]
@@ -3256,6 +3266,50 @@ impl CodeEditorState {
         *self.diagnostic_line_cache.borrow_mut() =
             Some((version, self.severity_epoch, map.clone()));
         map
+    }
+
+    /// 滚动条概览上的范围装饰：按行桶聚合为每桶一种颜色，按模型版本 / 装饰代次 /
+    /// 行数缓存，避免每帧对全部 range decoration 做位置换算并逐个绘制 quad。
+    pub(crate) fn overview_decorations(&self, rows: usize) -> Rc<Vec<(usize, Hsla)>> {
+        let rows = rows.max(1);
+        let version = self.version();
+        {
+            let cache = self.overview_decorations_cache.borrow();
+            if let Some((cached_version, cached_revision, cached_rows, marks)) = &*cache
+                && *cached_version == version
+                && *cached_revision == self.decoration_revision
+                && *cached_rows == rows
+            {
+                return Rc::clone(marks);
+            }
+        }
+        let inner = self.model.borrow();
+        let document = inner.text.document();
+        let eol = inner.text.eol();
+        let line_count = document.line_count().max(1);
+        let mut buckets: HashMap<usize, Hsla> = HashMap::new();
+        for decoration in self.range_decorations.values().flatten() {
+            let Some(color) = decoration.color() else {
+                continue;
+            };
+            let range = decoration.range();
+            let start = document.byte_offset_to_position_with_eol(range.start, eol);
+            let end = document.byte_offset_to_position_with_eol(range.end, eol);
+            let first = (start.line.saturating_mul(rows) / line_count).min(rows - 1);
+            let end_line = (end.line + 1).min(line_count);
+            let last = ((end_line.saturating_mul(rows).saturating_sub(1) / line_count)
+                .min(rows - 1))
+            .max(first);
+            for bucket in first..=last {
+                buckets.insert(bucket, color);
+            }
+        }
+        let mut marks: Vec<(usize, Hsla)> = buckets.into_iter().collect();
+        marks.sort_by_key(|(bucket, _)| *bucket);
+        let marks = Rc::new(marks);
+        *self.overview_decorations_cache.borrow_mut() =
+            Some((version, self.decoration_revision, rows, Rc::clone(&marks)));
+        marks
     }
 
     /// minimap 概览标记：把诊断/marker 行级别合并后按 minimap 行桶聚合，
@@ -5724,5 +5778,108 @@ world",
                 assert_eq!(state.value().as_ref(), "你好！");
             });
         });
+    }
+
+    #[gpui::test]
+    fn overview_decorations_cache_buckets_and_invalidates(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let _window = cx.open_window(size(px(480.), px(320.)), |window, cx| {
+            let state = cx.new(|cx| {
+                let mut state = CodeEditorState::new(window, cx);
+                state.set_value(
+                    "line0\nline1\nline2\nline3\nline4\nline5\nline6\nline7",
+                    window,
+                    cx,
+                );
+                state
+            });
+            state.update(cx, |state, cx| {
+                state.create_range_decorations_collection(
+                    vec![
+                        RangeDecoration::new(0..4).with_color(gpui::red()),
+                        RangeDecoration::new(42..46).with_color(gpui::blue()),
+                    ],
+                    cx,
+                );
+            });
+            let first = state.read(cx).overview_decorations(8);
+            let second = state.read(cx).overview_decorations(8);
+            assert!(Rc::ptr_eq(&first, &second));
+            assert_eq!(first.len(), 2);
+            assert_eq!(first[0].0, 0);
+            assert_eq!(first[1].0, 7);
+
+            state.update(cx, |state, cx| {
+                state.create_range_decorations_collection(
+                    vec![RangeDecoration::new(18..22).with_color(gpui::green())],
+                    cx,
+                );
+            });
+            let updated = state.read(cx).overview_decorations(8);
+            assert!(!Rc::ptr_eq(&first, &updated));
+            assert_eq!(
+                updated
+                    .iter()
+                    .map(|(bucket, _)| *bucket)
+                    .collect::<Vec<_>>(),
+                vec![0, 3, 7]
+            );
+            let view = cx.new(|_| EditorHost {
+                state: state.clone(),
+            });
+            gpui::base::Root::new(view, window, cx)
+        });
+    }
+
+    #[gpui::test]
+    fn model_value_reuses_cache_until_text_changes(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let _window = cx.open_window(size(px(480.), px(320.)), |window, cx| {
+            let model =
+                EditorModel::new("hello world this is a long document text for cache", "text");
+            let state = cx.new(|cx| CodeEditorState::from_model(model.clone(), window, cx));
+            let first = model.value();
+            let second = model.value();
+            assert_eq!(first.as_ptr(), second.as_ptr());
+            assert_eq!(
+                first.as_ref(),
+                "hello world this is a long document text for cache"
+            );
+            state.update(cx, |state, cx| {
+                state.set_selection_raw(Selection::caret(ModelPosition::new(0, 1)), cx);
+                state.insert_text("X", cx);
+            });
+            let edited = model.value();
+            assert_eq!(
+                edited.as_ref(),
+                "hXello world this is a long document text for cache"
+            );
+            assert_ne!(first.as_ptr(), edited.as_ptr());
+            assert_eq!(edited.as_ptr(), model.value().as_ptr());
+            let view = cx.new(|_| EditorHost {
+                state: state.clone(),
+            });
+            gpui::base::Root::new(view, window, cx)
+        });
+    }
+
+    #[test]
+    #[ignore = "perf probe: 手动运行记录前后耗时"]
+    fn model_value_cache_probe() {
+        let source = "fn main() { println!(\"hello\"); }\n".repeat(60_000);
+        let model = EditorModel::new(&source, "rust");
+        let calls = 100;
+        let start = std::time::Instant::now();
+        for _ in 0..calls {
+            std::hint::black_box(model.value());
+        }
+        let cached = start.elapsed();
+        let start = std::time::Instant::now();
+        for _ in 0..calls {
+            std::hint::black_box(model.text());
+        }
+        let copied = start.elapsed();
+        eprintln!("model_value_cache_probe: {calls} calls cached={cached:?} copy={copied:?}");
+        assert!(cached <= copied);
     }
 }

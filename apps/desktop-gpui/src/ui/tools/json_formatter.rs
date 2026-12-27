@@ -2782,10 +2782,11 @@ impl JsonFormatterView {
         // 渲染都会复制最大 2MiB 的输入/输出（悬停、滚动都会触发）。
         let input_text = self.input().read(cx).value();
         let output_text = self.output().read(cx).value();
+        let (input_chars, input_crlf) = config::text_metrics(&input_text);
+        let (output_chars, output_crlf) = config::text_metrics(&output_text);
         let choice = self.resolved_indent();
         let tab_size = usize::try_from(choice.size).unwrap_or(2);
         let disabled = self.loading || input_text.trim().is_empty();
-        let eol = |text: &str| if text.contains("\r\n") { "CRLF" } else { "LF" };
 
         let mut input_actions = Vec::new();
         if let Some(format) = json_ops::detected_format_label(&input_text) {
@@ -2867,12 +2868,12 @@ impl JsonFormatterView {
             i18n::t(lang, "tools.json_formatter.input_title").to_string(),
             input_actions,
             input_body.into_any_element(),
-            config::editor_status(
-                &input_text,
+            config::editor_status_metrics(
+                input_chars,
                 input_cursor.line + 1,
                 input_cursor.character + 1,
                 tab_size,
-                eol(&input_text),
+                if input_crlf { "CRLF" } else { "LF" },
                 cx,
             ),
             cx,
@@ -3023,12 +3024,12 @@ impl JsonFormatterView {
             output_title.to_string(),
             output_actions,
             output_body.into_any_element(),
-            config::editor_status(
-                &output_text,
+            config::editor_status_metrics(
+                output_chars,
                 self.output().read(cx).cursor_position().line + 1,
                 self.output().read(cx).cursor_position().character + 1,
                 tab_size,
-                eol(&output_text),
+                if output_crlf { "CRLF" } else { "LF" },
                 cx,
             ),
             cx,

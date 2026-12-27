@@ -439,3 +439,39 @@ fn minimap_rebuild_frame_time(cx: &mut TestAppContext) {
         stats.p95
     );
 }
+
+#[gpui::test]
+#[ignore = "release frame probe"]
+fn range_decorations_scroll_frame_time(cx: &mut TestAppContext) {
+    const LINES: usize = 100_000;
+    let source = plain_source(LINES);
+    let width = line_len(&source);
+    let fixture = open_fixture(cx, source, "rust", false, false, Vec::new(), Vec::new());
+    let decorations: Vec<qraft_editor_gpui::RangeDecoration> = (0..LINES)
+        .filter(|line| line % 5 == 0)
+        .map(|line| {
+            let start = line * width;
+            qraft_editor_gpui::RangeDecoration::new(start..start + 5)
+                .with_style(qraft_editor_gpui::RangeDecorationStyle::Frame)
+                .with_color(gpui::hsla(0.6, 0.6, 0.5, 0.4))
+        })
+        .collect();
+    let highlights: Vec<(std::ops::Range<usize>, gpui::Hsla)> = (0..LINES)
+        .filter(|line| line % 5 == 1)
+        .map(|line| {
+            let start = line * width;
+            (start + 2..start + 6, gpui::hsla(0.1, 0.8, 0.5, 0.3))
+        })
+        .collect();
+    fixture.state.update(cx, |state, cx| {
+        state.create_range_decorations_collection(decorations, cx);
+        state.set_match_highlights(highlights, cx);
+    });
+    draw_frame(cx, fixture.window, |_| {});
+    let mut samples = measure_scroll(cx, &fixture, 20);
+    let label = "range_decorations_scroll_frame_time[100000 lines, 40k decorations/highlights]";
+    assert!(
+        check_scroll_budget(label, &mut samples, SCROLL_BUDGET_MS).is_ok(),
+        "{label} exceeded {SCROLL_BUDGET_MS} ms"
+    );
+}
