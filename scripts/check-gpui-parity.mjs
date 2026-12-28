@@ -453,7 +453,7 @@ check('PDF 缩放与 xlsx 编辑契约', () => {
   return 'PDF 50–300% 步进/滚轮 + xlsx 内联编辑/导出';
 });
 
-check('GPUI Kit 1.1 / GPUI Fast 锁版契约', () => {
+check('GPUI Kit 1.2 / GPUI Fast 锁版契约', () => {
   const manifest = read('apps/desktop-gpui/Cargo.toml');
   const lock = read('apps/desktop-gpui/Cargo.lock');
   const ratex = read('vendor/ratex-gpui/Cargo.toml');
@@ -465,7 +465,7 @@ check('GPUI Kit 1.1 / GPUI Fast 锁版契约', () => {
   const portable = read('prd/gpui-migration/PORTABLE-README.md');
 
   for (const marker of [
-    'package = "gpui-kit", version = "=1.1.0"',
+    'package = "gpui-kit", version = "=1.2.0"',
     'default-features = false',
     'features = ["gpui-fast"',
     'ratex-gpui = { path = "../../vendor/ratex-gpui" }',
@@ -480,37 +480,37 @@ check('GPUI Kit 1.1 / GPUI Fast 锁版契约', () => {
       'desktop-gpui/Cargo.toml 仍接回官方 gpui 的 Windows 平台补丁（GPUI Fast 后端不需要）',
     );
   }
-  if (!/name = "gpui-kit"\r?\nversion = "1\.1\.0"/.test(lock)) {
-    throw new Error('Cargo.lock 未锁定 gpui-kit 1.1.0');
+  if (!/name = "gpui-kit"\r?\nversion = "1\.2\.0"/.test(lock)) {
+    throw new Error('Cargo.lock 未锁定 gpui-kit 1.2.0');
   }
   if (!/name = "gpui"\r?\nversion = "0\.3\.0"/.test(lock)) {
     throw new Error('Cargo.lock 未锁定官方 gpui 0.3.0');
   }
-  if (!/name = "gpui-fast"\r?\nversion = "0\.1\.24"/.test(lock)) {
-    throw new Error('Cargo.lock 未锁定 GPUI Fast 0.1.24');
+  if (!/name = "gpui-fast"\r?\nversion = "0\.1\.25"/.test(lock)) {
+    throw new Error('Cargo.lock 未锁定 GPUI Fast 0.1.25');
   }
   if (/name = "gpui-pre"\r?\n/.test(lock)) {
     throw new Error('Cargo.lock 仍链接 gpui-pre');
   }
   if (
     !ratex.includes('package = "gpui-fast"') ||
-    !ratex.includes('version = "=0.1.24"') ||
+    !ratex.includes('version = "=0.1.25"') ||
     ratex.includes('package = "gpui-pre"')
   ) {
-    throw new Error('vendor/ratex-gpui 未改接 GPUI Fast 0.1.24');
+    throw new Error('vendor/ratex-gpui 未改接 GPUI Fast 0.1.25');
   }
   for (const marker of ['set_ui_rem_size', 'UI_REM_SIZE', 'ui_rem_size()']) {
     if (!rootPlugin.includes(marker)) throw new Error(`root_plugin.rs 缺少：${marker}`);
   }
-  if (!about.includes('GPUI (gpui-kit 1.1)')) {
-    throw new Error('About 未显示 gpui-kit 1.1');
+  if (!about.includes('GPUI (gpui-kit 1.2)')) {
+    throw new Error('About 未显示 gpui-kit 1.2');
   }
   for (const doc of [report, capability, comparison, portable]) {
     if (!doc.includes('CAP-UPSTREAM-01')) {
       throw new Error('文档缺少 CAP-UPSTREAM-01 登记');
     }
   }
-  return 'gpui-kit 1.1.0 / GPUI Fast 0.1.24 / 官方 gpui 0.3.0 / ratex-gpui 本体补丁 / 字号与字重档位 / CAP-UPSTREAM-01';
+  return 'gpui-kit 1.2.0 / GPUI Fast 0.1.25 / 官方 gpui 0.3.0 / ratex-gpui 本体补丁 / 字号与字重档位 / CAP-UPSTREAM-01';
 });
 
 check('PDF / Office 多文档契约', () => {
