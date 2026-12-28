@@ -655,3 +655,10 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 - 测试：GPUI `cargo test --locked --workspace` → qraft-gpui **733 passed / 0 failed / 2 ignored**（两遍 33.69s / 74.66s）、qraft-editor-gpui **73 passed / 4 ignored**、frame_probe 1 passed / 7 ignored；根 workspace **723 passed / 0 failed / 2 ignored**；GPUI / 根 fmt + clippy 全绿；静态门禁 parity 20/20、tools 46/46、i18n 2362、capability 108 行 3.7%、ledger / gen-i18n / gen-about 一致；Tauri 共享 locale `en-locale-sweep` 8 passed。
 - 功能/UI：文本编辑器 Markdown 编辑/分屏/预览（按 Tab 记忆、块按版本缓存）；`search` 快捷键根上下文打开全局搜索、编辑器内仍为查找栏；编辑器右键菜单追加命名风格切换/大小写切换；历史页展示输出摘要与耗时 + 骨架/空态/右键菜单/行焦点环；搜索开关键盘可达与 aria；命令面板匹配高亮/选中指示条/空态图标；`ToastKind::Warning`。
 - 边界：未重建 release；未做 `render_editor` 主题借用（借用与 `&mut App` 冲突）；U1.5 编辑器 chrome 可访问性留待下一轮。
+
+## 第 77 轮（2026-12-28）：desktop-rune 编辑器派生计算缓存与粘性作用域预计算（未重建 release）
+
+- 热点：`apps/desktop-rune` 文本编辑器每帧重复执行 `language_snapshot`（符号/诊断）、`stats`、`fold_ranges`、`minimap_buckets`、`sticky_scope` 与全文 `split`；滚动时粘性作用域还按 top_line 重扫全文。
+- 修复：`EditorDerivedCache` 以 `tab_id + content_revision + len + language + 首尾中段采样指纹` 失效，一次同步缓存语言快照/字符与行数/行首索引/折叠区间/96 桶 minimap/预计算行作用域表（`build_scope_table` 单趟建表，粘性条 O(1)）；文本编辑器语法高亮交由 `CodeEditor` 内置增量 `SyntaxSession` 缓存；查找匹配每帧只算一次；`top_line` 由行首索引二分。
+- 实测（`editor_derived_probe`，60,002 行 Rust，test profile opt-level=2，`#[inline(never)]` + `black_box`，仅宿主派生计算子路径，不含布局/绘制）：legacy **14.9–25.9 ms/帧** → cached **0.12–0.13 µs/帧**；滚动变化 top_line 的 `sticky` **0.03 µs/帧**；每次文本变化 `sync` **17.5–25 ms**（未做后台去抖，如实登记为边界）。完整记录见 `prd/rune-migration/66-round77-verification.md`。
+- 门禁：`check.sh` ×2 → **651 passed / 0 failed / 4 ignored**；check-rune-parity `--release` 24/24、i18n 1295 对、ledger 101 行 5.9%、release assets 通过；debug 构建 + 隔离无头冒烟 `welcome`/`editor`/`markdown` 快照非空。
