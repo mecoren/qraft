@@ -31,6 +31,7 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit) -> El {
             ToastKind::Info => (&icons::Info, theme.info),
             ToastKind::Success => (&icons::CircleCheck, theme.success),
             ToastKind::Error => (&icons::CircleAlert, theme.destructive),
+            ToastKind::Warning => (&icons::TriangleAlert, theme.warning),
         };
         let id = toast.id;
         let card = row()

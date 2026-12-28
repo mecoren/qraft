@@ -1666,16 +1666,17 @@ fn sheet_cell_el(
     width: f32,
     height: f32,
     value: String,
+    display: String,
     editable: bool,
     editing: bool,
 ) -> El {
-    let numeric = !value.trim().is_empty()
-        && value
+    let numeric = !display.trim().is_empty()
+        && display
             .trim()
             .chars()
             .next()
             .is_some_and(|ch| ch.is_ascii_digit() || ch == '-' || ch == '+')
-        && value.trim().replace(',', "").parse::<f64>().is_ok();
+        && display.trim().replace(',', "").parse::<f64>().is_ok();
     let mut cell_el = rune::el()
         .key(format!("office-cell-{row_index}-{column}"))
         .w(width)
@@ -1690,7 +1691,7 @@ fn sheet_cell_el(
         cell_el = cell_el.justify_end();
     }
     cell_el = cell_el.child(
-        rune::text(value.clone())
+        rune::text(display)
             .font(if row_index == 0 {
                 ui::small_medium()
             } else {
@@ -1926,6 +1927,10 @@ fn sheet_body(
     let merges: Vec<office_layout::MergeRange> = layout
         .map(|layout| layout.merges.clone())
         .unwrap_or_default();
+    let formatted_cells = layout
+        .map(|layout| layout.formatted_cells.clone())
+        .unwrap_or_default();
+    let sheet_has_edits = state.edit_sheets.contains_key(&index);
     let row_number_width = 44.0_f32;
     let total_width = row_number_width + widths.iter().sum::<f32>();
     let mut header = row()
@@ -2029,13 +2034,23 @@ fn sheet_body(
                                         .max(1)
                                         .min(row_count.saturating_sub(row_index));
                                     let height = 24.0 * row_span as f32;
+                                    let raw = cells.get(column).cloned().unwrap_or_default();
+                                    let display = if sheet_has_edits {
+                                        raw.clone()
+                                    } else {
+                                        formatted_cells
+                                            .get(&format!("{row_index}:{column}"))
+                                            .cloned()
+                                            .unwrap_or_else(|| raw.clone())
+                                    };
                                     line = line.child(sheet_cell_el(
                                         &theme_copy,
                                         row_index,
                                         column,
                                         width,
                                         height,
-                                        cells.get(column).cloned().unwrap_or_default(),
+                                        raw,
+                                        display,
                                         editable,
                                         editing_cell == Some((row_index, column)),
                                     ));
@@ -2059,13 +2074,23 @@ fn sheet_body(
                                 continue;
                             }
                             let width = widths.get(column).copied().unwrap_or(96.0);
+                            let raw = cells[column].clone();
+                            let display = if sheet_has_edits {
+                                raw.clone()
+                            } else {
+                                formatted_cells
+                                    .get(&format!("{row_index}:{column}"))
+                                    .cloned()
+                                    .unwrap_or_else(|| raw.clone())
+                            };
                             line = line.child(sheet_cell_el(
                                 &theme_copy,
                                 row_index,
                                 column,
                                 width,
                                 24.0,
-                                cells[column].clone(),
+                                raw,
+                                display,
                                 editable,
                                 editing_cell == Some((row_index, column)),
                             ));
@@ -2469,8 +2494,8 @@ fn word_layout_body(
                 }
                 element.key(format!("office-word-block-{index}"))
             }
-            office_layout::LayoutBlock::Table { rows } => {
-                word_layout_table(app, layout, rows, theme)
+            office_layout::LayoutBlock::Table { rows, col_widths } => {
+                word_layout_table(app, layout, rows, col_widths, theme)
                     .key(format!("office-word-block-{index}"))
             }
         };
@@ -2787,15 +2812,31 @@ fn word_layout_table(
     app: &QraftApp,
     layout: &office_layout::WordLayout,
     rows: &[Vec<office_layout::LayoutCell>],
+    col_widths: &[u32],
     theme: &Theme,
 ) -> El {
     let mut table = col().w_full().pb(10.0);
     for (row_index, row_cells) in rows.iter().enumerate() {
         let mut line = row().w_full().items_stretch();
-        for (column, cell) in row_cells.iter().enumerate() {
+        let mut column = 0_usize;
+        for cell in row_cells {
+            let span = usize::from(cell.span.max(1));
+            let weight = if col_widths.is_empty() {
+                f32::from(cell.span.max(1))
+            } else {
+                col_widths
+                    .iter()
+                    .skip(column)
+                    .take(span)
+                    .map(|width| *width as f32)
+                    .sum::<f32>()
+                    .max(1.0)
+            };
+            let cell_width_col = column;
+            column += span;
             let mut cell_col = col()
-                .key(format!("office-word-cell-{row_index}-{column}"))
-                .grow(f32::from(cell.span.max(1)))
+                .key(format!("office-word-cell-{row_index}-{cell_width_col}"))
+                .grow(weight)
                 .min_w(70.0)
                 .gap(4.0)
                 .px(8.0)
@@ -2806,8 +2847,10 @@ fn word_layout_table(
             } else if row_index == 0 {
                 cell_col = cell_col.fill(theme.muted);
             }
-            for paragraph in &cell.paragraphs {
-                cell_col = cell_col.child(word_layout_paragraph(app, layout, paragraph, theme));
+            if cell.v_merge != office_layout::VMerge::Continue {
+                for paragraph in &cell.paragraphs {
+                    cell_col = cell_col.child(word_layout_paragraph(app, layout, paragraph, theme));
+                }
             }
             line = line.child(cell_col);
         }
@@ -4533,6 +4576,14 @@ fn markdown_source_pane(
         .scroll_bar_styled(ui::scroll_style(kit, theme))
         .on_key(markdown_source_key)
         .on_edit(|app: &mut QraftApp| app.tool_input_mut("markdown_editor"))
+        .on_input_paste(
+            |app: &mut QraftApp, content: &rune::ClipboardContent, _tx: &mut Tx| {
+                let Some(image) = content.image() else {
+                    return false;
+                };
+                documents::insert_markdown_asset(app, image.png(), "png").is_some()
+            },
+        )
         .build(kit);
     let title = state.file.as_ref().map_or_else(
         || display_title.to_string(),
@@ -4756,6 +4807,8 @@ fn markdown_preview_pane(
         let markdown_images = app.markdown_images.clone();
         let frame_base = base_dir.clone();
         let find_highlights = documents::markdown_preview_find_highlights(state, &preview_source);
+        let frame_sizes =
+            std::rc::Rc::new(crate::logic::markdown_ext::image_sizes(&preview_source));
         let mut preview = Markdown::new(preview_source)
             .key("markdown-preview")
             .windowed(true)
@@ -4785,15 +4838,25 @@ fn markdown_preview_pane(
                     frame.alt.to_string()
                 };
                 let src = frame.src.to_string();
-                let el = el
-                    .key(format!("md-image:{src}"))
-                    .on_press(move |app: &mut QraftApp| {
-                        app.image_zoom.reset();
-                        app.markdown_image = Some(crate::app::MarkdownImagePreview {
-                            title: title.clone(),
-                            image: image.clone(),
+                let alt = frame.alt.to_string();
+                let mut el =
+                    el.key(format!("md-image:{src}"))
+                        .on_press(move |app: &mut QraftApp| {
+                            app.image_zoom.reset();
+                            app.markdown_image = Some(crate::app::MarkdownImagePreview {
+                                title: title.clone(),
+                                image: image.clone(),
+                            });
                         });
-                    });
+                if let Some(size) = frame_sizes.get(&(src.clone(), alt)) {
+                    el = el.max_w(640.0).max_h(360.0);
+                    if let Some(width) = size.width {
+                        el = el.w(width as f32);
+                    }
+                    if let Some(height) = size.height {
+                        el = el.h(height as f32);
+                    }
+                }
                 let mut menu = rune::ImageMenu::new(frame.image).address(src.clone());
                 if let Some(path) = documents::markdown_image_path(&src, frame_base.as_deref()) {
                     menu = menu.file_name(src.clone()).save_path(path);
@@ -4810,6 +4873,53 @@ fn markdown_preview_pane(
                     documents::toggle_markdown_task(app, marker, checked);
                 },
             )
+            .code_frame_key((preview_kit.dark, fg, muted, border));
+        let code_muted = muted;
+        let code_border = border;
+        let copy_label = bi(lang, "复制代码", "Copy code").to_string();
+        let toast_label = copy_label.clone();
+        preview = preview
+            .code_frame(move |card, frame| {
+                let index = frame.index;
+                let language = frame.language.unwrap_or("").to_ascii_uppercase();
+                let source = frame.source.to_string();
+                let label = copy_label.clone();
+                let toast_label = toast_label.clone();
+                let header = row()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap(8.0)
+                    .child(rune::text(language).font(ui::small()).color(code_muted))
+                    .child(
+                        row()
+                            .key(format!("md-code-copy-{index}"))
+                            .role("button")
+                            .label(label.clone())
+                            .focusable(true)
+                            .press_on_return()
+                            .h(20.0)
+                            .px(4.0)
+                            .items_center()
+                            .gap(4.0)
+                            .radius(4.0)
+                            .cursor(rune::Cursor::Pointer)
+                            .hover(code_border)
+                            .press(code_border)
+                            .help(label.clone())
+                            .on_press(move |app: &mut QraftApp, tx: &mut Tx| {
+                                app.copy_with_toast(tx, &source, toast_label.clone());
+                            })
+                            .child(glyph(&icons::Copy, 12.0, code_muted))
+                            .child(rune::text(label).font(ui::small()).color(code_muted)),
+                    );
+                col()
+                    .key(format!("md-code-block-{index}"))
+                    .w_full()
+                    .gap(4.0)
+                    .child(header)
+                    .child(card)
+            })
             .style(rune_kit::MarkdownStyle::from_kit(&preview_kit));
         if !find_highlights.is_empty() {
             preview = preview.highlights(find_highlights.into_iter().map(|(ranges, active)| {
@@ -4970,6 +5080,19 @@ fn markdown_status_bar(state: &ToolState, theme: &Theme, lang: Lang) -> El {
             summary_stats.words, summary_stats.chars, summary_stats.lines
         )
     };
+    let encoding_label = state
+        .markdown_tabs
+        .get(
+            state
+                .markdown_active_tab
+                .min(state.markdown_tabs.len().saturating_sub(1)),
+        )
+        .map_or("UTF-8", |tab| {
+            qraft_runtime::media::text_encoding::ENCODING_IDS
+                .iter()
+                .find_map(|(id, label)| (*id == tab.encoding.as_str()).then_some(*label))
+                .unwrap_or("UTF-8")
+        });
     row()
         .key("markdown-status")
         .w_full()
@@ -4985,7 +5108,7 @@ fn markdown_status_bar(state: &ToolState, theme: &Theme, lang: Lang) -> El {
                 .color(theme.muted_foreground),
         )
         .child(
-            rune::text("UTF-8")
+            rune::text(encoding_label)
                 .font(ui::code())
                 .color(theme.muted_foreground),
         )

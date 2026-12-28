@@ -431,6 +431,28 @@ pub fn palette_hits(app: &QraftApp, query: &str) -> Vec<Hit> {
     sort_hits(hits, query)
 }
 
+/// 大小写不敏感的非重叠命中范围（字节）；小写展开改变字节长度时回退为空。
+#[must_use]
+pub fn match_ranges(query: &str, text: &str) -> Vec<(usize, usize)> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let lower = text.to_lowercase();
+    if lower.len() != text.len() {
+        return Vec::new();
+    }
+    let mut ranges = Vec::new();
+    let mut offset = 0;
+    while let Some(found) = lower[offset..].find(&query) {
+        let start = offset + found;
+        let end = start + query.len();
+        ranges.push((start, end));
+        offset = end;
+    }
+    ranges
+}
+
 fn sort_hits(mut hits: Vec<(i32, Hit)>, query: &str) -> Vec<Hit> {
     if !query.trim().is_empty() {
         hits.sort_by(|a, b| {
@@ -441,7 +463,14 @@ fn sort_hits(mut hits: Vec<(i32, Hit)>, query: &str) -> Vec<Hit> {
                 .then_with(|| a.1.label.cmp(&b.1.label))
         });
     }
-    hits.into_iter().map(|(_, hit)| hit).collect()
+    hits.into_iter()
+        .map(|(_, mut hit)| {
+            if hit.highlight.is_empty() && hit.kind != HitKind::Text {
+                hit.highlight = match_ranges(query, &hit.label);
+            }
+            hit
+        })
+        .collect()
 }
 
 /// 文本搜索匹配器；非法正则返回错误文案。
@@ -619,6 +648,13 @@ pub fn hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
         theme.muted_foreground
     };
     let compact = hit.kind == HitKind::Action;
+    let highlight_bg = if hit.kind == HitKind::Text {
+        theme.warning.alpha(0.45)
+    } else if selected {
+        theme.primary.alpha(0.35)
+    } else {
+        theme.primary.alpha(0.18)
+    };
     let mut label = rune::text(hit.label.clone()).font(ui::body_medium());
     if hit.highlight.is_empty() {
         label = label.color(foreground);
@@ -628,7 +664,7 @@ pub fn hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
                 .iter()
                 .map(|&(start, end)| {
                     Span::new(start, end)
-                        .bg(theme.warning.alpha(0.45), 1.0)
+                        .bg(highlight_bg, 1.0)
                         .color(foreground)
                 })
                 .collect::<Vec<_>>(),
@@ -683,8 +719,12 @@ pub fn hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
             );
     }
     if selected {
-        row = row.fill(ui::active_fill(theme));
+        row = row
+            .checked(true)
+            .fill(ui::active_fill(theme))
+            .border_sides([0.0, 0.0, 0.0, 2.0], theme.primary);
     } else {
+        row = row.checked(false);
         row = ui::interactive_row(row, theme, 6.0);
     }
     let action = hit.action;
@@ -819,11 +859,13 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .child(input.grow(1.0));
 
     let mut replace_row = None;
+    let regex_invalid = app.search_options.regex && text_matcher(app).is_err();
     if !app.search_feature_mode {
         let mut toggles = row().items_center().gap(4.0).child(toggle_chip(
             &icons::CaseSensitive,
             bi(lang, "区分大小写", "Match case"),
             app.search_options.case_sensitive,
+            false,
             theme,
             |app: &mut QraftApp| {
                 app.search_options.case_sensitive = !app.search_options.case_sensitive;
@@ -834,6 +876,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 &icons::WholeWord,
                 bi(lang, "整词", "Whole word"),
                 app.search_options.whole_word,
+                false,
                 theme,
                 |app: &mut QraftApp| app.search_options.whole_word = !app.search_options.whole_word,
             ))
@@ -841,6 +884,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 &icons::Regex,
                 bi(lang, "正则", "Regex"),
                 app.search_options.regex,
+                regex_invalid,
                 theme,
                 |app: &mut QraftApp| app.search_options.regex = !app.search_options.regex,
             ))
@@ -848,6 +892,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 &icons::Replace,
                 bi(lang, "替换", "Replace"),
                 app.search_options.show_replace,
+                false,
                 theme,
                 |app: &mut QraftApp| {
                     app.search_options.show_replace = !app.search_options.show_replace;
@@ -894,10 +939,18 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                             )
                             .on_press(|app: &mut QraftApp| {
                                 let count = replace_all(app);
-                                app.notify(
-                                    bi(app.lang, "已替换", "Replaced").to_string(),
-                                    format!("{count} {}", bi(app.lang, "处匹配", "occurrences")),
-                                );
+                                let lang = app.lang;
+                                if count == 0 {
+                                    app.notify_warning(
+                                        bi(lang, "无匹配", "No matches").to_string(),
+                                        bi(lang, "未替换任何文本", "Nothing replaced").to_string(),
+                                    );
+                                } else {
+                                    app.notify(
+                                        bi(lang, "已替换", "Replaced").to_string(),
+                                        format!("{count} {}", bi(lang, "处匹配", "occurrences")),
+                                    );
+                                }
                             }),
                     ),
             );
@@ -1143,13 +1196,16 @@ fn toggle_chip(
     icon: &'static rune::Icon,
     label: &str,
     active: bool,
+    invalid: bool,
     theme: &Theme,
     action: impl Fn(&mut QraftApp) + 'static,
 ) -> El {
-    rune::el()
+    let mut chip = rune::el()
         .key(format!("toggle-{label}"))
         .role("button")
         .label(label.to_string())
+        .checked(active)
+        .help(label.to_string())
         .focusable(true)
         .press_on_return()
         .size(28.0, 28.0)
@@ -1168,12 +1224,18 @@ fn toggle_chip(
         .child(glyph(
             icon,
             14.0,
-            if active {
+            if invalid {
+                theme.destructive
+            } else if active {
                 theme.primary
             } else {
                 theme.muted_foreground
             },
-        ))
+        ));
+    if invalid {
+        chip = chip.border(1.0, theme.destructive);
+    }
+    chip
 }
 
 /// 按搜索模式替换文本：正则模式支持 `$1`/`${name}` 捕获组，普通模式按字面量替换。
@@ -1238,10 +1300,18 @@ fn replace_file_button(tab_id: u64, theme: &Theme, lang: Lang) -> El {
         .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .on_press(move |app: &mut QraftApp| {
             let count = replace_in_tab(app, tab_id);
-            app.notify(
-                bi(app.lang, "已替换", "Replaced").to_string(),
-                format!("{count} {}", bi(app.lang, "处匹配", "occurrences")),
-            );
+            let lang = app.lang;
+            if count == 0 {
+                app.notify_warning(
+                    bi(lang, "无匹配", "No matches").to_string(),
+                    bi(lang, "未替换任何文本", "Nothing replaced").to_string(),
+                );
+            } else {
+                app.notify(
+                    bi(lang, "已替换", "Replaced").to_string(),
+                    format!("{count} {}", bi(lang, "处匹配", "occurrences")),
+                );
+            }
         })
         .child(
             rune::text(label.to_string())

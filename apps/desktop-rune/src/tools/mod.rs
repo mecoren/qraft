@@ -40,7 +40,7 @@ pub enum Preview {
     None,
     /// 颜色色卡。
     Color(rune::Color),
-    /// 可保存的二进制结果（图片、GIF）。
+    /// 可保存的二进制结果（图片、GIF、PDF 等）。
     File {
         bytes: Vec<u8>,
         name: String,
@@ -292,6 +292,8 @@ pub struct ToolState {
     pub page_index: usize,
     /// PDF 当前页的位图（PNG 字节）。
     pub pdf_page_png: Option<Vec<u8>>,
+    /// 工具输出为 PDF 时的首页预览位图（PNG 字节）。
+    pub preview_pdf_png: Option<Vec<u8>>,
     /// PDF 渲染缩放（0.75 / 1.0 / 1.5 / 2.0）。
     pub pdf_zoom: f32,
     /// 连续页模式：所有页纵向排列并可滚动。
@@ -421,6 +423,8 @@ pub struct ToolState {
     pub compare_hide_unchanged: bool,
     /// 文本比较是否使用行内（统一 diff）视图；false 为并排双栏。
     pub compare_inline: bool,
+    /// 文本比较行内视图是否折叠长段未变更行。
+    pub compare_inline_fold: bool,
     /// 重复检测的结构化结果（结果表 / 统计 / 去重正文）。
     pub duplicates: Option<DuplicateTable>,
     /// 文件夹分析结构化报告（扫描/搜索）；文件模式或缺省为 None。
@@ -510,6 +514,7 @@ impl ToolState {
             document_ext: String::new(),
             page_index: 0,
             pdf_page_png: None,
+            preview_pdf_png: None,
             pdf_zoom: 1.5,
             pdf_continuous: false,
             pdf_page_images: std::collections::BTreeMap::new(),
@@ -599,6 +604,7 @@ impl ToolState {
             compare: None,
             compare_hide_unchanged: false,
             compare_inline: false,
+            compare_inline_fold: false,
             duplicates: None,
             folder_report: None,
             folder_tab: 0,
@@ -670,6 +676,7 @@ impl ToolState {
         self.error = None;
         self.status = None;
         self.preview = Preview::None;
+        self.preview_pdf_png = None;
         self.compare = None;
         if self.id == "text_compare" {
             self.compare_tabs = vec![CompareTab {
@@ -1041,6 +1048,14 @@ fn apply_result(
                 state.output = TextEdit::new(outcome.text);
                 state.status = outcome.status;
                 state.preview = outcome.preview;
+                state.preview_pdf_png = match &state.preview {
+                    Preview::File { bytes, name, .. }
+                        if name.to_ascii_lowercase().ends_with(".pdf") =>
+                    {
+                        crate::tools::documents::render_pdf_preview(bytes)
+                    }
+                    _ => None,
+                };
                 state.compare = compare;
                 state.duplicates = duplicates;
                 state.folder_report = folder_report;

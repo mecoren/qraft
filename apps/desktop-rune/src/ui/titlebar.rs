@@ -411,6 +411,13 @@ fn view_menu(app: &QraftApp, lang: crate::i18n::Lang) -> Menu {
             app.titlebar_menu = None;
             crate::tools::editor::set_all_folds(app, false);
         });
+    let word_wrap = MenuItem::new(bi(lang, "自动换行", "Word wrap").to_string())
+        .key("titlebar-view-word-wrap")
+        .checked(crate::tools::editor::effective_word_wrap(app))
+        .on_select(|app: &mut QraftApp| {
+            app.titlebar_menu = None;
+            crate::tools::editor::toggle_word_wrap(app);
+        });
     Menu::new("titlebar-view")
         .label(bi(lang, "视图", "View"))
         .open(open)
@@ -421,6 +428,7 @@ fn view_menu(app: &QraftApp, lang: crate::i18n::Lang) -> Menu {
             }
         })
         .item(entry)
+        .item(word_wrap)
         .item(fold_all)
         .item(unfold_all)
 }

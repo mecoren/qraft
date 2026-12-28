@@ -151,6 +151,8 @@ pub struct MarkdownTab {
     pub saved_text: String,
     /// 打开/保存时磁盘 mtime（Unix 毫秒）。
     pub saved_mtime: Option<u64>,
+    /// 打开时的文本编码标识（`qraft_runtime::media::text_encoding` 的 9 项之一）。
+    pub encoding: String,
 }
 
 impl MarkdownTab {
@@ -1038,7 +1040,7 @@ pub fn close_office_tab(app: &mut QraftApp, index: usize) {
 }
 
 /// Markdown 文件扩展名。
-pub const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown"];
+pub const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdx"];
 /// PDF 扩展名。
 pub const PDF_EXTENSIONS: &[&str] = &["pdf"];
 /// Office 扩展名（与 GPUI 工具条一致）。
@@ -1108,6 +1110,7 @@ fn push_markdown_draft(state: &mut ToolState, content: String, saved: String) ->
         text: TextEdit::new(content),
         saved_text: saved,
         saved_mtime: None,
+        encoding: "utf-8".to_string(),
     });
     state.markdown_tabs.len() - 1
 }
@@ -1375,6 +1378,7 @@ pub fn ensure_markdown_loaded(app: &mut QraftApp) {
                 text: TextEdit::new(doc.content),
                 saved_text,
                 saved_mtime: doc.mtime_ms,
+                encoding: doc.encoding.unwrap_or_else(|| "utf-8".to_string()),
             });
         }
         state.markdown_tabs = tabs;
@@ -1414,6 +1418,7 @@ pub fn persist_markdown_workspace(app: &mut QraftApp) {
                 path: tab.path.as_ref().map(|path| path.display().to_string()),
                 saved_content: tab.path.as_ref().map(|_| tab.saved_text.clone()),
                 mtime_ms: tab.saved_mtime,
+                encoding: Some(tab.encoding.clone()),
             })
             .collect();
         state.markdown_persist_fingerprint = markdown_fingerprint(state);
@@ -1559,7 +1564,7 @@ pub fn poll_markdown_external(app: &mut QraftApp) -> bool {
             if metadata_len > 8 * 1024 * 1024 {
                 mtime != expected
             } else {
-                std::fs::read_to_string(&path).map_or(true, |disk| disk != saved)
+                read_markdown_disk(&path).map_or(true, |(disk, _)| disk != saved)
             }
         };
         results.push((index, id, mtime, changed, active));
@@ -1601,8 +1606,8 @@ pub fn markdown_reload_external(app: &mut QraftApp, tab_id: u64) -> bool {
     let Some((index, Some(path))) = target else {
         return false;
     };
-    let disk = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
+    let (disk, encoding) = match read_markdown_disk(&path) {
+        Ok(loaded) => loaded,
         Err(error) => {
             let message = format!("{}: {error}", bi(lang, "无法重新载入", "Cannot reload"));
             if let Some(state) = app.tools.get_mut("markdown_editor") {
@@ -1630,6 +1635,7 @@ pub fn markdown_reload_external(app: &mut QraftApp, tab_id: u64) -> bool {
             tab.text = TextEdit::new(disk.clone());
             tab.saved_text.clone_from(&disk);
             tab.saved_mtime = mtime;
+            tab.encoding.clone_from(&encoding);
         }
         if index == active {
             state.input = TextEdit::new(disk.clone());
@@ -1751,11 +1757,25 @@ pub fn markdown_display_order(state: &ToolState) -> Vec<usize> {
     order
 }
 
+/// 读取磁盘 Markdown 文件并按探测编码解码；非 UTF-16 且含 NUL 的二进制文件拒绝。
+fn read_markdown_disk(path: &Path) -> std::io::Result<(String, String)> {
+    let bytes = std::fs::read(path)?;
+    let encoding = qraft_runtime::media::text_encoding::detect_encoding(&bytes);
+    if !matches!(encoding, "utf-16le" | "utf-16be") && bytes.contains(&0) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "binary file",
+        ));
+    }
+    let text = qraft_runtime::media::text_encoding::decode_text(&bytes, encoding);
+    Ok((text, encoding.to_string()))
+}
+
 /// 读取 Markdown 文件到输入编辑器（多文档标签；同路径复用刷新）。
 pub fn open_markdown(app: &mut QraftApp, path: PathBuf) {
     ensure_markdown_loaded(app);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => {
+    match read_markdown_disk(&path) {
+        Ok((text, encoding)) => {
             let mtime = file_mtime_ms(&path);
             let title = markdown_file_title(&path);
             {
@@ -1781,6 +1801,7 @@ pub fn open_markdown(app: &mut QraftApp, path: PathBuf) {
                     text: TextEdit::new(text.clone()),
                     saved_text: text,
                     saved_mtime: mtime,
+                    encoding,
                 };
                 let index = if let Some(index) = existing {
                     state.markdown_tabs[index] = tab;
@@ -2169,7 +2190,79 @@ pub fn set_markdown_theme(app: &mut QraftApp, theme: MarkdownTheme) {
     persist_markdown_workspace(app);
 }
 
-/// 解析 Markdown 图片源为本地路径：接受本地相对/绝对路径与 `file://`。
+/// Markdown 图片资产目录（剪贴板/拖入图片，`mdasset:` 引用指向此处）。
+#[must_use]
+pub fn markdown_assets_dir() -> PathBuf {
+    crate::prefs::data_dir().join("markdown-assets")
+}
+
+/// 资产名合法性：只允许 ASCII 字母数字与 `._-`，禁止路径分隔/隐藏文件/`..`。
+fn valid_markdown_asset_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 80
+        && !name.starts_with('.')
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
+}
+
+/// 写入图片资产并在光标处插入 `![](mdasset:name)` 引用。
+pub fn insert_markdown_asset(app: &mut QraftApp, bytes: &[u8], extension: &str) -> Option<String> {
+    let raw_ext = extension.trim_start_matches('.').to_ascii_lowercase();
+    let ext = if !raw_ext.is_empty()
+        && raw_ext.len() <= 5
+        && raw_ext.chars().all(|ch| ch.is_ascii_alphanumeric())
+    {
+        raw_ext
+    } else {
+        "png".to_string()
+    };
+    let dir = markdown_assets_dir();
+    std::fs::create_dir_all(&dir).ok()?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_millis());
+    let mut name = format!("image-{stamp}.{ext}");
+    let mut suffix = 1_u32;
+    while dir.join(&name).exists() {
+        name = format!("image-{stamp}-{suffix}.{ext}");
+        suffix = suffix.saturating_add(1);
+    }
+    std::fs::write(dir.join(&name), bytes).ok()?;
+    let reference = format!("mdasset:{name}");
+    markdown_insert(app, &format!("![image]({reference})\n"));
+    Some(reference)
+}
+
+/// 是否为可插入 Markdown 的图片路径。
+pub fn is_markdown_image_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp"
+            )
+        })
+}
+
+/// 读取本地图片文件并插入为 Markdown 资产。
+pub fn insert_markdown_image_file(app: &mut QraftApp, path: &Path) -> bool {
+    if !is_markdown_image_path(path) {
+        return false;
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    let ext = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("png");
+    insert_markdown_asset(app, &bytes, ext).is_some()
+}
+
+/// 解析 Markdown 图片源为本地路径：接受本地相对/绝对路径、`file://` 与 `mdasset:`。
 ///
 /// 远程 `http(s)`/`data:`/`mailto:` 一律返回 `None`（预览按 alt 文本展示，不联网，
 /// 保持本地优先）；相对路径相对当前文档目录解析，无路径文档返回 `None`。
@@ -2177,6 +2270,9 @@ pub fn markdown_image_path(src: &str, base_dir: Option<&Path>) -> Option<PathBuf
     let trimmed = src.trim();
     if trimmed.is_empty() {
         return None;
+    }
+    if let Some(name) = trimmed.strip_prefix("mdasset:") {
+        return valid_markdown_asset_name(name).then(|| markdown_assets_dir().join(name));
     }
     let lower = trimmed.to_ascii_lowercase();
     if lower.starts_with("http://")
@@ -2903,6 +2999,12 @@ fn render_pdf_page_async(
 fn render_pdf_page(path: &Path, index: usize, zoom: f32) -> Result<Vec<u8>, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("pdf read: {error}"))?;
     render_pdf_page_bytes(&bytes, index, zoom)
+}
+
+/// 工具输出 PDF 的首页预览位图（PNG）；解析/渲染失败返回 `None`。
+#[must_use]
+pub fn render_pdf_preview(bytes: &[u8]) -> Option<Vec<u8>> {
+    render_pdf_page_bytes(bytes, 0, 1.0).ok()
 }
 
 fn render_pdf_page_bytes(bytes: &[u8], index: usize, zoom: f32) -> Result<Vec<u8>, String> {
@@ -4160,7 +4262,7 @@ fn write_markdown_file(
             && tab.saved_mtime.is_some_and(|expected| {
                 file_mtime_ms(&path).is_some_and(|current| current != expected)
             })
-            && std::fs::read_to_string(&path).is_ok_and(|disk| disk != tab.saved_text)
+            && read_markdown_disk(&path).is_ok_and(|(disk, _)| disk != tab.saved_text)
     };
     if conflict && !force {
         if let Some(state) = app.tools.get_mut("markdown_editor") {
@@ -4170,7 +4272,22 @@ fn write_markdown_file(
         return false;
     }
 
-    let written = std::fs::write(&path, &text);
+    let encoding = app
+        .tools
+        .get("markdown_editor")
+        .and_then(|state| state.markdown_tabs.get(tab_index))
+        .map_or_else(|| "utf-8".to_string(), |tab| tab.encoding.clone());
+    let bytes = match qraft_runtime::media::text_encoding::encode_text(&text, &encoding) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            if let Some(state) = app.tools.get_mut("markdown_editor") {
+                state.error = Some(format!("{}: {error}", bi(lang, "保存失败", "Save failed")));
+                state.markdown_close_after_save = None;
+            }
+            return false;
+        }
+    };
+    let written = std::fs::write(&path, &bytes);
     let saved = {
         let Some(state) = app.tools.get_mut("markdown_editor") else {
             return false;
@@ -5688,6 +5805,7 @@ mod tests {
                     path: Some("C:/x/one.md".to_string()),
                     saved_content: Some("one".to_string()),
                     mtime_ms: Some(42),
+                    encoding: Some("utf-8".to_string()),
                 },
                 crate::prefs::MarkdownDocPrefs {
                     id: 9,
@@ -5698,6 +5816,7 @@ mod tests {
                     path: None,
                     saved_content: None,
                     mtime_ms: None,
+                    encoding: None,
                 },
             ],
             active_doc_id: Some(9),
@@ -5790,6 +5909,12 @@ mod tests {
             markdown_image_path("data:image/png;base64,AAAA", Some(base)),
             None
         );
+        assert!(
+            markdown_image_path("mdasset:image-1.png", None)
+                .is_some_and(|path| path.ends_with("markdown-assets/image-1.png"))
+        );
+        assert_eq!(markdown_image_path("mdasset:../evil.png", None), None);
+        assert_eq!(markdown_image_path("mdasset:.hidden", None), None);
         let absolute = std::env::temp_dir().join("qraft-md-image.png");
         let absolute_text = absolute.to_string_lossy().into_owned();
         assert_eq!(
@@ -6019,6 +6144,7 @@ mod tests {
             text: TextEdit::new(text),
             saved_text: text.to_string(),
             saved_mtime: mtime,
+            encoding: "utf-8".to_string(),
         }];
         state.markdown_active_tab = 0;
         state.markdown_next_id = 2;
@@ -6101,5 +6227,71 @@ mod tests {
         let state = app.tool_state("markdown_editor");
         assert_eq!(state.markdown_conflict, None);
         assert_eq!(state.input.text, "disk again");
+    }
+
+    #[test]
+    fn markdown_preserves_legacy_encodings_and_handles_utf16_bom() {
+        use qraft_runtime::media::text_encoding::{decode_text, encode_text};
+        let (mut app, dir) = markdown_app();
+        let path = dir.path().join("legacy.md");
+        let text = "# 中文标题\n\n正文\n";
+        let bytes = encode_text(text, "gb18030").expect("encode gb18030");
+        std::fs::write(&path, &bytes).expect("write gb18030 fixture");
+        open_markdown(&mut app, path.clone());
+        {
+            let state = app.tool_state("markdown_editor");
+            let tab = state
+                .markdown_tabs
+                .iter()
+                .find(|tab| tab.path.as_deref() == Some(path.as_path()))
+                .expect("gb18030 tab");
+            assert_eq!(tab.encoding, "gb18030");
+            assert_eq!(tab.text.text, text);
+            assert_eq!(state.input.text, text);
+        }
+        let next = "# 中文标题\n\n修改后的正文\n";
+        {
+            let state = app.tool_state("markdown_editor");
+            state.input = TextEdit::new(next);
+            let index = state
+                .markdown_tabs
+                .iter()
+                .position(|tab| tab.path.as_deref() == Some(path.as_path()))
+                .expect("active gb18030 tab");
+            state.markdown_tabs[index].text = TextEdit::new(next);
+            state.markdown_active_tab = index;
+        }
+        let mut tx = Tx::default();
+        save_markdown(&mut app, &mut tx, false);
+        let saved = std::fs::read(&path).expect("read saved");
+        assert_eq!(
+            saved,
+            encode_text(next, "gb18030").expect("expected encoding")
+        );
+        assert_eq!(decode_text(&saved, "gb18030"), next);
+
+        let utf16_path = dir.path().join("utf16.md");
+        let utf16_bytes = encode_text("hello 世界\n", "utf-16le").expect("encode utf16");
+        std::fs::write(&utf16_path, &utf16_bytes).expect("write utf16 fixture");
+        open_markdown(&mut app, utf16_path.clone());
+        let state = app.tool_state("markdown_editor");
+        let tab = state
+            .markdown_tabs
+            .iter()
+            .find(|tab| tab.path.as_deref() == Some(utf16_path.as_path()))
+            .expect("utf16 tab");
+        assert_eq!(tab.encoding, "utf-16le");
+        assert_eq!(tab.text.text, "hello 世界\n");
+
+        let binary_path = dir.path().join("binary.md");
+        std::fs::write(&binary_path, [0_u8, 1, 2, 0, 255]).expect("write binary");
+        open_markdown(&mut app, binary_path.clone());
+        assert!(
+            !app.tool_state("markdown_editor")
+                .markdown_tabs
+                .iter()
+                .any(|tab| tab.path.as_deref() == Some(binary_path.as_path())),
+            "non-UTF-16 binary file must be rejected"
+        );
     }
 }
