@@ -85,7 +85,7 @@ use qraft_editor::{
 
 pub use command::{EditorCommand, command_for_keystroke};
 pub use cursor_blink::CursorBlinkStyle;
-pub use edit_stack::SharedEditStack;
+pub use edit_stack::{SharedEditStack, same_text};
 pub use find::{FindLabels, FindSnapshot};
 pub use model::EditorModel;
 pub use tabs::EditorTab;
@@ -707,6 +707,17 @@ pub struct CodeEditorState {
     folding_generation: u64,
     wrap_cache: RefCell<WrapCache>,
     max_line_columns_cache: RefCell<Option<(u32, usize, usize)>>,
+    /// 按模型版本缓存的文档指标（字符数 / 字节数 / 行尾），避免状态栏每帧整篇扫描。
+    document_metrics_cache: RefCell<Option<DocumentMetrics>>,
+}
+
+/// 文档派生指标快照；`version` 与模型版本对齐，用于失效判断。
+#[derive(Clone, Copy)]
+struct DocumentMetrics {
+    version: u32,
+    char_count: usize,
+    byte_len: usize,
+    eol: qraft_editor::Eol,
 }
 
 impl EventEmitter<InputEvent> for CodeEditorState {}
@@ -849,6 +860,7 @@ impl CodeEditorState {
             folding_generation,
             wrap_cache: RefCell::new(WrapCache::default()),
             max_line_columns_cache: RefCell::new(None),
+            document_metrics_cache: RefCell::new(None),
         };
         let focus_in = cx.on_focus_in(&state.focus_handle, window, |state, _window, cx| {
             if !state.cursor_blink_focused {
@@ -1058,10 +1070,51 @@ impl CodeEditorState {
         self.model.version()
     }
 
-    /// 当前文档字节长度（不复制文本）。
+    /// 当前文档字节长度（按模型版本缓存，不复制文本）。
     #[must_use]
     pub fn document_byte_len(&self) -> usize {
-        self.model.borrow().text.document().byte_len()
+        self.document_metrics().byte_len
+    }
+
+    /// 当前文档字符数（Unicode 标量，按当前行尾口径与 `value().chars().count()` 等价；
+    /// 按模型版本缓存，复用行首偏移索引）。
+    #[must_use]
+    pub fn document_char_count(&self) -> usize {
+        self.document_metrics().char_count
+    }
+
+    /// 当前文档行尾（不复制文本）。
+    #[must_use]
+    pub fn document_eol(&self) -> qraft_editor::Eol {
+        self.document_metrics().eol
+    }
+
+    fn document_metrics(&self) -> DocumentMetrics {
+        let version = self.model.version();
+        if let Some(cached) = *self.document_metrics_cache.borrow()
+            && cached.version == version
+        {
+            return cached;
+        }
+        let metrics = {
+            let inner = self.model.borrow();
+            let document = inner.text.document();
+            // `char_len()` 按归一化后的 LF 统计行尾；CRLF 文档每个换行多一个 `\r` 字符，
+            // 补回后与状态栏旧口径 `value().chars().count()` 完全一致。
+            let crlf_extra = if document.eol == qraft_editor::Eol::Crlf {
+                document.line_count().saturating_sub(1)
+            } else {
+                0
+            };
+            DocumentMetrics {
+                version,
+                char_count: document.char_len() + crlf_extra,
+                byte_len: document.cached_byte_len(),
+                eol: document.eol,
+            }
+        };
+        *self.document_metrics_cache.borrow_mut() = Some(metrics);
+        metrics
     }
 
     #[must_use]
@@ -6019,5 +6072,67 @@ world",
         let copied = start.elapsed();
         eprintln!("model_value_cache_probe: {calls} calls cached={cached:?} copy={copied:?}");
         assert!(cached <= copied);
+    }
+
+    #[gpui::test]
+    fn document_metrics_cache_tracks_edits(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let _window = cx.open_window(size(px(480.), px(320.)), |window, cx| {
+            let state = cx.new(|cx| CodeEditorState::new(window, cx));
+            state.update(cx, |state, cx| {
+                state.set_value("a\r\n你好\r\n", window, cx);
+                assert_eq!(state.document_char_count(), 7);
+                assert_eq!(state.document_byte_len(), "a\r\n你好\r\n".len());
+                assert_eq!(state.document_eol(), qraft_editor::Eol::Crlf);
+                let version = state.version();
+                assert_eq!(state.document_char_count(), 7);
+                assert_eq!(state.version(), version);
+                state.set_value("plain\n", window, cx);
+                assert_eq!(state.document_char_count(), 6);
+                assert_eq!(state.document_eol(), qraft_editor::Eol::Lf);
+                assert_eq!(state.document_byte_len(), "plain\n".len());
+            });
+            gpui::base::Root::new(
+                cx.new(|_| EditorHost {
+                    state: state.clone(),
+                }),
+                window,
+                cx,
+            )
+        });
+    }
+
+    #[test]
+    #[ignore = "perf probe: 手动运行记录前后耗时"]
+    fn document_metrics_probe() {
+        let source = "fn main() { println!(\"hello\"); }\n".repeat(60_000);
+        let model = EditorModel::new(&source, "rust");
+        let calls = 100;
+        let old_start = std::time::Instant::now();
+        for _ in 0..calls {
+            let document = model.borrow();
+            let document = document.text.document();
+            let value = model.value().to_string();
+            std::hint::black_box((
+                value.chars().count(),
+                value.contains("\r\n"),
+                value.len(),
+                document.line_count(),
+            ));
+        }
+        let old = old_start.elapsed();
+        let new_start = std::time::Instant::now();
+        for _ in 0..calls {
+            let document = model.borrow();
+            let document = document.text.document();
+            std::hint::black_box((
+                document.char_len(),
+                document.eol,
+                document.cached_byte_len(),
+                document.line_count(),
+            ));
+        }
+        let new = new_start.elapsed();
+        eprintln!("document_metrics_probe: {calls} calls old={old:?} indexed={new:?}");
     }
 }

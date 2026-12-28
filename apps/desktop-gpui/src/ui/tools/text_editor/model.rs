@@ -79,6 +79,15 @@ impl Eol {
             Self::Lf
         }
     }
+
+    /// 从编辑器内核行尾转换（避免为读 EOL 复制整篇文本）。
+    #[must_use]
+    pub const fn from_editor(eol: qraft_editor::Eol) -> Self {
+        match eol {
+            qraft_editor::Eol::Lf => Self::Lf,
+            qraft_editor::Eol::Crlf => Self::Crlf,
+        }
+    }
 }
 
 /// 切换行尾序列；只做文本转换，不落盘。
