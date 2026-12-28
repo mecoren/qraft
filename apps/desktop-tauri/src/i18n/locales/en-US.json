@@ -98,7 +98,11 @@
       "clear_aria": "Clear history",
       "clear": "Clear history",
       "empty": "No history yet",
-      "list_aria": "History list"
+      "list_aria": "History list",
+      "copy_input": "Copy input",
+      "copy_output": "Copy output",
+      "open_palette": "Open command palette",
+      "duration_ms": "Took {{ms}}ms"
     },
     "font_picker": {
       "clear_aria": "Clear",

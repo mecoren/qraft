@@ -98,7 +98,11 @@
       "clear_aria": "清空历史记录",
       "clear": "清空历史",
       "empty": "暂无历史记录",
-      "list_aria": "历史记录列表"
+      "list_aria": "历史记录列表",
+      "copy_input": "复制输入",
+      "copy_output": "复制输出",
+      "open_palette": "打开命令面板",
+      "duration_ms": "耗时 {{ms}}ms"
     },
     "font_picker": {
       "clear_aria": "清空",
