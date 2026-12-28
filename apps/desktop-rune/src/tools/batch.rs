@@ -84,6 +84,7 @@ pub fn set_paths(app: &mut QraftApp, tool_id: &'static str, paths: Vec<PathBuf>)
     state.output_text.clear();
     state.output = rune::TextEdit::new("");
     state.preview = Preview::None;
+    state.preview_pdf_png = None;
     app.prefs.batch_queues.insert(
         tool_id.to_string(),
         paths

@@ -78,6 +78,8 @@ pub struct MarkdownDocPrefs {
     pub saved_content: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mtime_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<String>,
 }
 
 /// 文本比较工作区持久化（`prefs.json#compareWorkspace`）。

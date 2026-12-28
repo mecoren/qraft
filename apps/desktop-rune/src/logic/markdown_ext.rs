@@ -4,6 +4,41 @@
 //! 保持偏移映射可回溯到原始源码，供预览与 Rich 模式共用。
 
 use crate::i18n::{Lang, bi};
+use crate::logic::markdown::{Block, ImageSize, InlineRun};
+use std::collections::BTreeMap;
+
+/// 收集文档中所有图片的 `=WxH` 尺寸约束，键为 `(src, alt)`。
+#[must_use]
+pub fn image_sizes(source: &str) -> BTreeMap<(String, String), ImageSize> {
+    let mut out = BTreeMap::new();
+    collect_image_sizes(&crate::logic::markdown::parse_markdown(source), &mut out);
+    out
+}
+
+fn collect_image_sizes(blocks: &[Block], out: &mut BTreeMap<(String, String), ImageSize>) {
+    for block in blocks {
+        match block {
+            Block::Heading { runs, .. } | Block::Paragraph(runs) => {
+                for run in runs {
+                    push_run_image_size(run, out);
+                }
+            }
+            Block::Quote(inner) => collect_image_sizes(inner, out),
+            Block::List { items, .. } => {
+                for item in items {
+                    collect_image_sizes(&item.blocks, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn push_run_image_size(run: &InlineRun, out: &mut BTreeMap<(String, String), ImageSize>) {
+    if let (Some(src), Some(size)) = (run.image.as_ref(), run.image_size) {
+        out.insert((src.clone(), run.text.clone()), size);
+    }
+}
 
 /// front matter 一条键值（只做一级 `key: value` 宽容提取，与 Tauri `stripFrontMatter` 同口径）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -247,6 +282,28 @@ mod tests {
         assert_eq!(&source[offsets[0]..offsets[0] + 3], "[ ]");
         assert_eq!(&source[offsets[1]..offsets[1] + 3], "[x]");
         assert_eq!(&source[offsets[2]..offsets[2] + 3], "[~]");
+    }
+
+    #[test]
+    fn image_sizes_reads_typora_size_from_nested_blocks() {
+        let sizes = image_sizes(
+            "![alt](img.png \"=120x60\")\n\n> - ![nested](a.png \"caption = 80x\")\n\n![plain](b.png)\n",
+        );
+        assert_eq!(
+            sizes.get(&("img.png".to_string(), "alt".to_string())),
+            Some(&ImageSize {
+                width: Some(120),
+                height: Some(60)
+            })
+        );
+        assert_eq!(
+            sizes.get(&("a.png".to_string(), "nested".to_string())),
+            Some(&ImageSize {
+                width: Some(80),
+                height: None
+            })
+        );
+        assert_eq!(sizes.len(), 2);
     }
 
     #[test]

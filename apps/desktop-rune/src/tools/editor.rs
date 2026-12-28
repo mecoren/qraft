@@ -134,6 +134,30 @@ pub fn write_text_file(path: &Path, text: &str, encoding: &str, eol: Eol) -> std
     std::fs::write(path, bytes)
 }
 
+/// 文本编辑器中 `.md` 标签的三态视图（编辑 / 分屏 / 预览），按标签记忆。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EditorMarkdownView {
+    /// 仅源码编辑（默认）。
+    #[default]
+    Edit,
+    /// 左侧源码 + 右侧预览。
+    Split,
+    /// 仅预览。
+    Preview,
+}
+
+impl EditorMarkdownView {
+    /// 控件/测试使用的稳定标识。
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Edit => "edit",
+            Self::Split => "split",
+            Self::Preview => "preview",
+        }
+    }
+}
+
 /// 一个打开的文件标签。
 pub struct EditorTab {
     /// 会话内稳定 id：重开/草稿/位置历史用它定位，避免下标漂移。
@@ -162,6 +186,10 @@ pub struct EditorTab {
     pub indent: IndentSettings,
     /// 语言模式覆盖；`None` 表示按路径推断。
     pub language: Option<String>,
+    /// `.md` 标签当前视图（编辑 / 分屏 / 预览）；非 Markdown 标签忽略。
+    pub markdown_view: EditorMarkdownView,
+    /// 每标签自动换行覆盖；`None` 跟随全局偏好。
+    pub word_wrap: Option<bool>,
     /// 大文件只读会话（>20MB）；`None` 表示普通可编辑标签。
     pub large: Option<crate::tools::large_file::LargeFileState>,
 }
@@ -183,6 +211,8 @@ impl EditorTab {
             saved_eol: Eol::Lf,
             indent: IndentSettings::default(),
             language: None,
+            markdown_view: EditorMarkdownView::Edit,
+            word_wrap: None,
             large: None,
         }
     }
@@ -642,6 +672,8 @@ pub fn ensure_restored(app: &mut QraftApp) {
                     tab_size: draft.indent_width.unwrap_or(app.prefs.editor_tab_size),
                 },
                 language: draft.language,
+                markdown_view: EditorMarkdownView::Edit,
+                word_wrap: None,
                 large: None,
             });
         }
@@ -1087,6 +1119,8 @@ fn tab_for_path(path: PathBuf, loaded: LoadedText, id: u64, indent: IndentSettin
         saved_eol: loaded.eol,
         indent,
         language: None,
+        markdown_view: EditorMarkdownView::Edit,
+        word_wrap: None,
         large: None,
     }
 }
@@ -1543,6 +1577,8 @@ pub fn open_large(app: &mut QraftApp, path: PathBuf) {
         saved_eol: Eol::Lf,
         indent,
         language: None,
+        markdown_view: EditorMarkdownView::Edit,
+        word_wrap: None,
         large: Some(crate::tools::large_file::LargeFileState::default()),
     });
     app.editor.active = app.editor.tabs.len() - 1;
@@ -2471,6 +2507,8 @@ pub fn reopen_closed(app: &mut QraftApp) -> bool {
         saved_eol: closed.saved_eol,
         indent: closed.indent,
         language: closed.language,
+        markdown_view: EditorMarkdownView::Edit,
+        word_wrap: None,
         large: None,
     });
     app.editor.active = app.editor.tabs.len() - 1;
@@ -2954,7 +2992,45 @@ pub fn replace_all(app: &mut QraftApp) -> usize {
 
 /// 按扩展名取语法高亮语言（rune-kit 的命名）。
 pub fn language_for(path: Option<&Path>) -> Option<&'static str> {
-    rune_kit::syntax::lang_for_path(path?.to_str()?)
+    let path = path?;
+    if path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("mdx"))
+    {
+        return Some("markdown");
+    }
+    rune_kit::syntax::lang_for_path(path.to_str()?)
+}
+
+/// 当前标签是否为 Markdown 文档（`.md` / `.markdown` / `.mdx` 或手动语言覆盖）。
+#[must_use]
+pub fn is_markdown_tab(tab: &EditorTab) -> bool {
+    tab.effective_language() == Some("markdown")
+}
+
+/// 设置活动标签的 Markdown 视图（编辑 / 分屏 / 预览）。
+pub fn set_markdown_view(app: &mut QraftApp, view: EditorMarkdownView) {
+    if let Some(tab) = app.editor.tabs.get_mut(app.editor.active) {
+        tab.markdown_view = view;
+    }
+}
+
+/// 当前标签生效的自动换行：标签覆盖优先，否则跟随全局偏好。
+#[must_use]
+pub fn effective_word_wrap(app: &QraftApp) -> bool {
+    app.editor
+        .active_tab()
+        .and_then(|tab| tab.word_wrap)
+        .unwrap_or(app.prefs.editor_word_wrap)
+}
+
+/// 切换当前标签的自动换行覆盖（写入标签，不改全局偏好）。
+pub fn toggle_word_wrap(app: &mut QraftApp) {
+    let default = app.prefs.editor_word_wrap;
+    if let Some(tab) = app.editor.tabs.get_mut(app.editor.active) {
+        let current = tab.word_wrap.unwrap_or(default);
+        tab.word_wrap = Some(!current);
+    }
 }
 
 /// 单次补全最多返回的候选数（与 GPUI/NSH 同口径）。
@@ -5696,6 +5772,56 @@ pub fn toggle_case_selection(app: &mut QraftApp) -> bool {
     transform_selection(app, toggle_case_text)
 }
 
+/// 指针位置下的可打开链接：`http(s)://` / `mailto:` URL 或裸邮箱（补 `mailto:`）。
+#[must_use]
+pub fn link_at(text: &str, offset: usize) -> Option<String> {
+    let offset = char_boundary(text, offset);
+    let is_token = |ch: char| {
+        !ch.is_whitespace()
+            && !matches!(
+                ch,
+                '(' | ')' | '[' | ']' | '<' | '>' | '"' | '\'' | '`' | '，' | '。' | '；' | '：'
+            )
+    };
+    let mut start = offset;
+    while let Some(ch) = text[..start].chars().next_back() {
+        if !is_token(ch) {
+            break;
+        }
+        start -= ch.len_utf8();
+    }
+    let mut end = offset;
+    while let Some(ch) = text[end..].chars().next() {
+        if !is_token(ch) {
+            break;
+        }
+        end += ch.len_utf8();
+    }
+    let token = text[start..end].trim_end_matches(['.', ',', ';', ':', '!', '?', '。', '，']);
+    if token.is_empty() {
+        return None;
+    }
+    let lower = token.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")
+    {
+        return Some(token.to_string());
+    }
+    if let Some((user, domain)) = token.split_once('@')
+        && !user.is_empty()
+        && !domain.is_empty()
+        && !domain.contains('@')
+        && domain.contains('.')
+        && domain
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-'))
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+    {
+        return Some(format!("mailto:{token}"));
+    }
+    None
+}
+
 /// 字节偏移对齐到字符边界（输入来自指针命中或外部调用时防御越界）。
 fn char_boundary(text: &str, offset: usize) -> usize {
     let mut offset = offset.min(text.len());
@@ -6962,6 +7088,8 @@ mod tests {
             saved_eol: Eol::Lf,
             indent: IndentSettings::default(),
             language: None,
+            markdown_view: EditorMarkdownView::Edit,
+            word_wrap: None,
             large: None,
         });
         // 外部改写：内容与上次保存不同 → 冲突。

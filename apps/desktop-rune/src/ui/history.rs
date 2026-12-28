@@ -148,7 +148,32 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                         .font(ui::small())
                         .color(theme.muted_foreground),
                     )
-                    .child(browse),
+                    .child(
+                        row().items_center().gap(8.0).child(browse).child(
+                            rune::el()
+                                .key("history-empty-palette")
+                                .role("button")
+                                .label(bi(lang, "打开命令面板", "Open command palette").to_string())
+                                .focusable(true)
+                                .press_on_return()
+                                .h(28.0)
+                                .px(12.0)
+                                .center()
+                                .radius(6.0)
+                                .fill(theme.muted)
+                                .cursor(rune::Cursor::Pointer)
+                                .hover(ui::hover_fill(theme))
+                                .press(ui::press_fill(theme))
+                                .on_press(|app: &mut QraftApp| {
+                                    app.open_overlay(crate::app::Overlay::Palette);
+                                })
+                                .child(
+                                    rune::text(bi(lang, "打开命令面板", "Open command palette"))
+                                        .font(ui::small_medium())
+                                        .color(theme.foreground),
+                                ),
+                        ),
+                    ),
             );
     }
 
@@ -158,6 +183,7 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
             continue;
         };
         let selected = index == app.history_selected;
+        let timestamp = record.timestamp;
         let mut item = row()
             .key(format!("history-row-{}", record.timestamp))
             .role("button")
@@ -168,14 +194,18 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
             ))
             .focusable(true)
             .press_on_return()
+            .checked(selected)
             .w_full()
-            .h(56.0)
+            .h(64.0)
             .items_center()
-            .gap(12.0)
+            .gap(10.0)
             .px(8.0)
             .radius(7.0)
             .cursor(rune::Cursor::Pointer)
             .on_press(move |app: &mut QraftApp| app.open_tool(entry.id))
+            .on_secondary_press(move |app: &mut QraftApp, press, _tx| {
+                app.history_menu = Some((timestamp, press));
+            })
             .child(ui::icon_box(
                 catalog::icon(entry),
                 28.0,
@@ -189,10 +219,30 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                     .min_w(0.0)
                     .gap(1.0)
                     .child(
-                        rune::text(catalog::name(entry, lang).to_string())
-                            .font(ui::title())
-                            .color(theme.foreground)
-                            .truncate(),
+                        row()
+                            .w_full()
+                            .items_center()
+                            .gap(6.0)
+                            .child(
+                                rune::text(catalog::name(entry, lang).to_string())
+                                    .font(ui::title())
+                                    .color(theme.foreground)
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .truncate(),
+                            )
+                            .child(
+                                rune::text(relative_time(app.lang, record.timestamp))
+                                    .font(ui::small())
+                                    .color(theme.ink_3),
+                            )
+                            .child(if record.duration_ms > 0 {
+                                rune::text(format!("{} ms", record.duration_ms))
+                                    .font(ui::small())
+                                    .color(theme.ink_3)
+                            } else {
+                                rune::text(String::new())
+                            }),
                     )
                     .child({
                         let summary = if record.input_summary.is_empty() {
@@ -206,12 +256,18 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                             .color(theme.ink_2)
                             .truncate()
                             .help_when_truncated(tooltip)
-                    }),
-            )
-            .child(
-                rune::text(relative_time(app.lang, record.timestamp))
-                    .font(ui::small())
-                    .color(theme.ink_3),
+                    })
+                    .child(
+                        rune::text(if record.output_summary.is_empty() {
+                            bi(lang, "→ (无输出)", "→ (no output)").to_string()
+                        } else {
+                            format!("→ {}", record.output_summary)
+                        })
+                        .font(ui::small())
+                        .color(theme.ink_3)
+                        .truncate()
+                        .help_when_truncated(record.output_summary.clone()),
+                    ),
             );
         if selected {
             item = item

@@ -774,6 +774,7 @@ fn markdown_preview_local_image_opens_lightbox() {
             text: rune::TextEdit::new(source),
             saved_text: source.to_string(),
             saved_mtime: None,
+            encoding: "utf-8".to_string(),
         }];
         state.markdown_active_tab = 0;
         state.markdown_next_id = 2;
@@ -3735,12 +3736,14 @@ fn office_word_layout_and_sheet_merge_render() {
                     LayoutBlock::Table {
                         rows: vec![vec![LayoutCell {
                             span: 2,
+                            v_merge: crate::logic::office_layout::VMerge::None,
                             shading: Some("#DDEBF7".to_string()),
                             paragraphs: vec![LayoutParagraph {
                                 runs: vec![run("合并表头", RunStyle::default())],
                                 ..LayoutParagraph::default()
                             }],
                         }]],
+                        col_widths: vec![2400, 1200],
                     },
                 ],
                 images: std::collections::BTreeMap::new(),
@@ -3799,6 +3802,7 @@ fn office_word_layout_and_sheet_merge_render() {
                         col_span: 2,
                     },
                 ],
+                formatted_cells: std::collections::BTreeMap::new(),
             }],
         });
     });
@@ -4209,4 +4213,281 @@ fn welcome_quick_actions_open_palette_and_global_search() {
     runtime.frame(0.0);
     runtime.update(|state, _| assert_eq!(state.overlay, Some(app::Overlay::Search)));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn text_editor_markdown_view_modes_switch_and_remember_per_tab() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-md-editor-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        app.open_tool("text_editor");
+        crate::tools::editor::open_path(
+            app,
+            dir.join("note.md"),
+            "# Title\n\n**bold**\n\n```rust\nfn main() {}\n```\n",
+        );
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-md-mode-edit").is_some());
+    assert!(runtime.find("editor-md-mode-split").is_some());
+    assert!(runtime.find("editor-md-mode-preview").is_some());
+
+    runtime.click("editor-md-mode-preview");
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("editor-md-preview").is_some(),
+        "preview pane missing in preview mode"
+    );
+    assert!(
+        runtime.find("text-editor-code").is_none(),
+        "code editor should be hidden in preview mode"
+    );
+
+    runtime.click("editor-md-mode-split");
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-md-split").is_some());
+    assert!(runtime.find("editor-md-preview").is_some());
+
+    let mut md_index = 0_usize;
+    runtime.update(|app, _| md_index = app.editor.active);
+    runtime.update(|app, _| {
+        crate::tools::editor::new_tab(app);
+    });
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("editor-md-mode-edit").is_none(),
+        "non-markdown tab must not show markdown mode control"
+    );
+    runtime.update(|app, _| crate::tools::editor::switch(app, md_index));
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("editor-md-mode-split").is_some()
+            && runtime.find("editor-md-preview").is_some(),
+        "per-tab markdown mode should be remembered"
+    );
+    runtime.click("editor-md-mode-edit");
+    runtime.frame(0.0);
+    assert!(runtime.find("text-editor-code").is_some());
+    assert!(runtime.find("editor-md-preview").is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn editor_diagnostics_badge_jumps_to_first_diagnostic_line() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-editor-diag-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        app.open_tool("text_editor");
+        crate::tools::editor::open_path(
+            app,
+            dir.join("broken.json"),
+            "{\n  \"a\": ,\n  \"b\": 2\n}\n",
+        );
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-diagnostics-badge").is_some());
+    runtime.click("editor-diagnostics-badge");
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        let state = app.tool_state("text_editor");
+        let line = crate::tools::editor::line_of_offset(&state.input.text, state.input.focus);
+        assert!(
+            line >= 1,
+            "diagnostic badge should jump past first line, got {line}"
+        );
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn editor_word_wrap_toggle_is_per_tab() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-editor-wrap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut app = app::QraftApp::default();
+    app.open_tool("text_editor");
+    crate::tools::editor::new_tab(&mut app);
+    let default_wrap = app.prefs.editor_word_wrap;
+    assert_eq!(
+        crate::tools::editor::effective_word_wrap(&app),
+        default_wrap
+    );
+    let first = app.editor.active;
+    crate::tools::editor::toggle_word_wrap(&mut app);
+    assert_eq!(
+        crate::tools::editor::effective_word_wrap(&app),
+        !default_wrap
+    );
+    assert_eq!(app.editor.tabs[first].word_wrap, Some(!default_wrap));
+    crate::tools::editor::new_tab(&mut app);
+    assert_eq!(
+        crate::tools::editor::effective_word_wrap(&app),
+        default_wrap,
+        "new tab follows global default"
+    );
+    crate::tools::editor::switch(&mut app, first);
+    assert_eq!(
+        crate::tools::editor::effective_word_wrap(&app),
+        !default_wrap
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn root_ctrl_f_opens_global_search_while_editor_keeps_find() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-search-key-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.on_key = Some(app::QraftApp::on_key);
+    runtime.frame(0.0);
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Command('f'),
+        mods: rune::Mods {
+            cmd: true,
+            ctrl: true,
+            ..rune::Mods::default()
+        },
+    });
+    runtime.frame(0.0);
+    runtime.update(|app, _| assert_eq!(app.overlay, Some(app::Overlay::Search)));
+    assert!(runtime.find("search-scrim").is_some());
+
+    runtime.update(|app, _| {
+        app.close_overlay();
+        app.open_tool("text_editor");
+        crate::tools::editor::new_tab(app);
+    });
+    runtime.frame(0.0);
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Command('f'),
+        mods: rune::Mods {
+            cmd: true,
+            ctrl: true,
+            ..rune::Mods::default()
+        },
+    });
+    runtime.frame(0.0);
+    runtime.update(|app, _| assert_eq!(app.overlay, None));
+    assert!(runtime.find("editor-find-input").is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn history_page_shows_metadata_menu_and_empty_palette_action() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-history-menu-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let timestamp = 1_700_000_000_000_u64;
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|app, tx| {
+        app.open_history_page(tx);
+        app.history_rows = vec![crate::prefs::HistoryRow {
+            tool_id: "base64_codec".to_string(),
+            input_summary: "hello".to_string(),
+            output_summary: "aGVsbG8=".to_string(),
+            timestamp,
+            duration_ms: 42,
+        }];
+        app.history_loaded = true;
+        app.history_selected = 0;
+        app.history_menu = Some((timestamp, rune::PointerPress { x: 240.0, y: 220.0 }));
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find(&format!("history-row-{timestamp}")).is_some());
+    assert!(runtime.find("history-item-menu-menu").is_some());
+    runtime.update(|app, _| {
+        app.history_menu = None;
+        app.history_rows.clear();
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("history-empty-palette").is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn palette_match_ranges_and_warning_toast() {
+    assert_eq!(
+        crate::ui::search::match_ranges("json", "JSON Formatter"),
+        vec![(0, 4)]
+    );
+    assert_eq!(
+        crate::ui::search::match_ranges("for", "JSON Formatter"),
+        vec![(5, 8)]
+    );
+    assert_eq!(
+        crate::ui::search::match_ranges("", "JSON"),
+        Vec::<(usize, usize)>::new()
+    );
+    assert_eq!(
+        crate::ui::search::match_ranges("xyz", "JSON"),
+        Vec::<(usize, usize)>::new()
+    );
+    let dir = std::env::temp_dir().join(format!("qraft-rune-warning-toast-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        app.notify_warning("No matches".to_string(), "Nothing replaced".to_string());
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("toast-1").is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn editor_link_detection_handles_urls_emails_and_plain_words() {
+    let text = "see https://example.com/a?b=1 and mail a@b.co now";
+    assert_eq!(
+        crate::tools::editor::link_at(text, text.find("https").unwrap()),
+        Some("https://example.com/a?b=1".to_string())
+    );
+    assert_eq!(
+        crate::tools::editor::link_at(text, text.find("a@b").unwrap()),
+        Some("mailto:a@b.co".to_string())
+    );
+    assert_eq!(crate::tools::editor::link_at("notepad.exe", 2), None);
+    assert_eq!(
+        crate::tools::editor::link_at("mailto:dev@qraft.dev", 3),
+        Some("mailto:dev@qraft.dev".to_string())
+    );
 }

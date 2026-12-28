@@ -52,10 +52,12 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 .items_center()
                 .justify_center()
                 .gap(6.0)
-                .child(crate::ui::glyph(
+                .child(ui::icon_box(
                     &crate::catalog::icons::Search,
-                    20.0,
-                    theme.ink_3,
+                    36.0,
+                    18.0,
+                    theme.primary.alpha(if theme.light { 0.08 } else { 0.14 }),
+                    theme.primary,
                 ))
                 .child(
                     rune::text(bi(lang, "没有匹配的命令", "No matching commands"))

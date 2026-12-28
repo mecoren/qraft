@@ -1116,12 +1116,14 @@ fn save_encoding(app: &mut QraftApp, encoding: &'static str) {
 }
 
 /// 编辑器状态栏：左侧编码 / 行尾 / 缩进 / 语言菜单，右侧光标与字符统计。
+#[allow(clippy::too_many_arguments)]
 fn editor_status_bar(
     app: &QraftApp,
     state: &ToolState,
     theme: &Theme,
     kit: &Kit,
     lang: Lang,
+    service: Option<&crate::logic::lang_service::LanguageSnapshot>,
     layers: &mut Vec<El>,
 ) -> El {
     let Some(tab) = app.editor.active_tab() else {
@@ -1363,23 +1365,10 @@ fn editor_status_bar(
         )
         .build(kit, layers);
 
-    let service = if tab.large.is_none() {
-        Some(crate::logic::lang_service::language_snapshot(
-            &state.input.text,
-            language.as_deref(),
-        ))
-    } else {
-        None
-    };
-    let diagnostic_count = service
-        .as_ref()
-        .map_or(0, |snapshot| snapshot.diagnostics.len());
-    let symbol_count = service
-        .as_ref()
-        .map_or(0, |snapshot| snapshot.symbols.len());
-    let first_diagnostic = service
-        .as_ref()
-        .and_then(|snapshot| snapshot.diagnostics.first());
+    let diagnostic_count = service.map_or(0, |snapshot| snapshot.diagnostics.len());
+    let symbol_count = service.map_or(0, |snapshot| snapshot.symbols.len());
+    let first_diagnostic = service.and_then(|snapshot| snapshot.diagnostics.first());
+    let first_line = first_diagnostic.map(|diagnostic| diagnostic.line);
     let diagnostic_color = if diagnostic_count == 0 {
         theme.success
     } else {
@@ -1400,9 +1389,13 @@ fn editor_status_bar(
             )
         },
     );
-    let diagnostic_badge = row()
+    let mut diagnostic_badge = row()
         .key("editor-diagnostics-badge")
-        .role("status")
+        .role(if first_line.is_some() {
+            "button"
+        } else {
+            "status"
+        })
         .label(diagnostic_help.clone())
         .help(diagnostic_help)
         .items_center()
@@ -1421,6 +1414,16 @@ fn editor_status_bar(
                 .font(ui::small())
                 .color(diagnostic_color),
         );
+    if let Some(line) = first_line {
+        diagnostic_badge = diagnostic_badge
+            .focusable(true)
+            .press_on_return()
+            .cursor(rune::Cursor::Pointer)
+            .hover(ui::hover_fill(theme))
+            .on_press(move |app: &mut QraftApp| {
+                crate::tools::editor::goto_line(app, line);
+            });
+    }
 
     let editor_stats = stats(&state.input);
     let summary = if lang.is_zh() {
@@ -3160,6 +3163,8 @@ struct InlineCompareRow {
     text: String,
     kind: crate::tools::CompareKind,
     spans: SpanRanges,
+    /// 占位行隐藏的未变更行数；0 表示普通行。
+    folded: usize,
 }
 
 /// 把并排比较行展开成统一 diff 行（Replace 拆成删除行 + 新增行）；隐藏未变更与并排同口径。
@@ -3182,6 +3187,7 @@ fn compare_inline_rows(
                     text: row.left.clone(),
                     kind: row.kind,
                     spans: Vec::new(),
+                    folded: 0,
                 });
             }
             crate::tools::CompareKind::Delete => out.push(InlineCompareRow {
@@ -3192,6 +3198,7 @@ fn compare_inline_rows(
                 text: row.left.clone(),
                 kind: row.kind,
                 spans: Vec::new(),
+                folded: 0,
             }),
             crate::tools::CompareKind::Insert => out.push(InlineCompareRow {
                 row_index,
@@ -3201,6 +3208,7 @@ fn compare_inline_rows(
                 text: row.right.clone(),
                 kind: row.kind,
                 spans: Vec::new(),
+                folded: 0,
             }),
             crate::tools::CompareKind::Replace => {
                 let (left_spans, right_spans) = inline_change_spans(&row.left, &row.right);
@@ -3212,6 +3220,7 @@ fn compare_inline_rows(
                     text: row.left.clone(),
                     kind: crate::tools::CompareKind::Delete,
                     spans: left_spans,
+                    folded: 0,
                 });
                 out.push(InlineCompareRow {
                     row_index,
@@ -3221,8 +3230,48 @@ fn compare_inline_rows(
                     text: row.right.clone(),
                     kind: crate::tools::CompareKind::Insert,
                     spans: right_spans,
+                    folded: 0,
                 });
             }
+        }
+    }
+    out
+}
+
+/// 行内折叠时每个未变更段保留的上下上下文行数。
+const INLINE_FOLD_CONTEXT: usize = 2;
+
+/// 把行内视图中的长未变更段折叠成「上下文 + 占位行」；占位行 `folded` 为隐藏行数。
+fn fold_inline_rows(lines: &[InlineCompareRow], context: usize) -> Vec<InlineCompareRow> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut index = 0;
+    while index < lines.len() {
+        if lines[index].kind != crate::tools::CompareKind::Equal {
+            out.push(lines[index].clone());
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < lines.len() && lines[index].kind == crate::tools::CompareKind::Equal {
+            index += 1;
+        }
+        let run = &lines[start..index];
+        let min_fold = context.saturating_mul(2).saturating_add(2);
+        if run.len() >= min_fold {
+            out.extend_from_slice(&run[..context]);
+            out.push(InlineCompareRow {
+                row_index: run[0].row_index,
+                old_no: None,
+                new_no: None,
+                marker: " ",
+                text: String::new(),
+                kind: crate::tools::CompareKind::Equal,
+                spans: Vec::new(),
+                folded: run.len() - context * 2,
+            });
+            out.extend_from_slice(&run[run.len() - context..]);
+        } else {
+            out.extend_from_slice(run);
         }
     }
     out
@@ -3458,6 +3507,44 @@ fn compare_output_card(
                 },
             )),
     );
+    if inline {
+        let inline_fold = state.compare_inline_fold;
+        actions = actions.child(
+            rune::el()
+                .key("compare-inline-fold")
+                .role("button")
+                .label(bi(lang, "折叠未变更", "Fold unchanged").to_string())
+                .checked(inline_fold)
+                .focusable(true)
+                .press_on_return()
+                .help(bi(lang, "折叠长段未变更行", "Fold long unchanged runs").to_string())
+                .size(22.0, 20.0)
+                .center()
+                .radius(6.0)
+                .fill(if inline_fold {
+                    theme.primary.alpha(0.14)
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .hover(ui::hover_fill(theme))
+                .press(ui::press_fill(theme))
+                .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
+                .cursor(rune::Cursor::Pointer)
+                .on_press(|app: &mut QraftApp| {
+                    let state = app.tool_state("text_compare");
+                    state.compare_inline_fold = !state.compare_inline_fold;
+                })
+                .child(glyph(
+                    &icons::ChevronDown,
+                    13.0,
+                    if inline_fold {
+                        theme.primary
+                    } else {
+                        theme.muted_foreground
+                    },
+                )),
+        );
+    }
     if block_count > 0 {
         actions = actions.child(
             rune::text(format!("{}/{}", compare.current + 1, block_count))
@@ -3479,10 +3566,35 @@ fn compare_output_card(
 
     let mut list = col().w_full();
     if inline {
-        for (index, line) in compare_inline_rows(&compare.rows, hide_unchanged)
-            .into_iter()
-            .enumerate()
-        {
+        let mut lines = compare_inline_rows(&compare.rows, hide_unchanged);
+        if state.compare_inline_fold {
+            lines = fold_inline_rows(&lines, INLINE_FOLD_CONTEXT);
+        }
+        for (index, line) in lines.into_iter().enumerate() {
+            if line.folded > 0 {
+                let label = format!(
+                    "⋯ {} {}",
+                    line.folded,
+                    bi(lang, "行未变更", "unchanged lines")
+                );
+                list = list.child(
+                    row()
+                        .key(format!("compare-inline-fold-{index}"))
+                        .w_full()
+                        .min_w(0.0)
+                        .h(18.0)
+                        .items_center()
+                        .justify_center()
+                        .fill(theme.muted.alpha(0.3))
+                        .child(
+                            rune::text(label.clone())
+                                .font(ui::small())
+                                .color(theme.muted_foreground)
+                                .help(label),
+                        ),
+                );
+                continue;
+            }
             let in_current = current
                 .is_some_and(|block| line.row_index >= block.first && line.row_index <= block.last);
             let fill = match line.kind {
@@ -4803,6 +4915,50 @@ fn output_card(
                             .w_full()
                             .h(140.0)
                             .radius(10.0)
+                            .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
+                    )
+                    .child(area.w_full().grow(1.0).min_h(0.0)),
+            )
+            .child(status_bar(stats(&state.output), theme, lang));
+    }
+
+    if let Preview::File { name, .. } = &state.preview
+        && name.to_ascii_lowercase().ends_with(".pdf")
+        && let Some(png) = state.preview_pdf_png.as_ref()
+        && let Some(image) = app
+            .image_cache
+            .as_ref()
+            .map(|cache| cache.load(png.clone()))
+    {
+        let area = TextArea::new(&state.output)
+            .plain()
+            .label("Output")
+            .width(None)
+            .rows(200)
+            .read_only(true)
+            .scroll_bar_styled(ui::scroll_style(kit, theme))
+            .on_edit(move |app: &mut QraftApp| app.tool_output_mut(tool_id))
+            .build(kit);
+        return col()
+            .key("output-card")
+            .h_full()
+            .min_h(0.0)
+            .w_full()
+            .child(header)
+            .child(
+                col()
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .padding(12.0)
+                    .gap(8.0)
+                    .child(
+                        rune::el()
+                            .key("base64-pdf-preview")
+                            .w_full()
+                            .h(220.0)
+                            .radius(10.0)
+                            .border(1.0, theme.border)
                             .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
                     )
                     .child(area.w_full().grow(1.0).min_h(0.0)),
@@ -6373,6 +6529,26 @@ fn editor_card(
 
     let text = &state.input.text;
     let language = crate::tools::editor::active_language(app);
+    let service = if app
+        .editor
+        .active_tab()
+        .is_some_and(|tab| tab.large.is_none())
+    {
+        Some(crate::logic::lang_service::language_snapshot(
+            text, language,
+        ))
+    } else {
+        None
+    };
+    let active_tab = app.editor.active_tab();
+    let markdown_tab = active_tab.is_some_and(crate::tools::editor::is_markdown_tab);
+    let md_view = if markdown_tab {
+        active_tab.map_or(crate::tools::editor::EditorMarkdownView::Edit, |tab| {
+            tab.markdown_view
+        })
+    } else {
+        crate::tools::editor::EditorMarkdownView::Edit
+    };
     let top_line = app.editor.layout.read_anchor().map_or_else(
         || crate::tools::editor::line_of_offset(text, state.input.focus),
         |anchor| anchor.line,
@@ -6401,7 +6577,7 @@ fn editor_card(
         ));
     }
     let (line_byte_start, line_byte_end) = current_line_range(&state.input);
-    let fills = if app.prefs.editor_current_line {
+    let mut fills = if app.prefs.editor_current_line {
         vec![
             LineFill::new(line_byte_start, line_byte_end)
                 .bg(theme.editor_line_highlight_bg)
@@ -6410,6 +6586,58 @@ fn editor_card(
     } else {
         Vec::new()
     };
+    let mut markers: Vec<rune_kit::GutterMarker> = Vec::new();
+    if let Some(snapshot) = &service
+        && !snapshot.diagnostics.is_empty()
+    {
+        let mut per_line: std::collections::BTreeMap<usize, (bool, String)> =
+            std::collections::BTreeMap::new();
+        for diagnostic in &snapshot.diagnostics {
+            let is_error =
+                diagnostic.severity == crate::logic::lang_service::DiagnosticSeverity::Error;
+            per_line
+                .entry(diagnostic.line)
+                .and_modify(|(existing_error, message)| {
+                    if is_error && !*existing_error {
+                        *existing_error = true;
+                        message.clone_from(&diagnostic.message);
+                    }
+                })
+                .or_insert_with(|| (is_error, diagnostic.message.clone()));
+        }
+        let mut offset = 0_usize;
+        for (index, line) in text.split_inclusive('\n').enumerate() {
+            let line_number = index + 1;
+            if let Some((is_error, message)) = per_line.get(&line_number) {
+                let content = line.strip_suffix('\n').unwrap_or(line);
+                let content = content.strip_suffix('\r').unwrap_or(content);
+                let end = (offset + content.len()).max(offset);
+                let color = if *is_error {
+                    theme.destructive
+                } else {
+                    theme.warning
+                };
+                let alpha = if theme.light { 0.08 } else { 0.16 };
+                fills.push(
+                    LineFill::new(offset, end)
+                        .bg(color.alpha(alpha))
+                        .radius(0.0),
+                );
+                let (icon, tone) = if *is_error {
+                    (&icons::CircleAlert, rune_kit::MarkerTone::Danger)
+                } else {
+                    (&icons::TriangleAlert, rune_kit::MarkerTone::Warning)
+                };
+                markers.push(
+                    rune_kit::GutterMarker::new(format!("diag-{index}"), index, icon)
+                        .tone(tone)
+                        .label(message.clone())
+                        .help(message.clone()),
+                );
+            }
+            offset += line.len();
+        }
+    }
     let line_count = text.split('\n').count();
     let folded = app
         .editor
@@ -6429,7 +6657,7 @@ fn editor_card(
     } else {
         Vec::new()
     };
-    let area = rune_kit::CodeEditor::new(&state.input)
+    let mut code_editor = rune_kit::CodeEditor::new(&state.input)
         .plain()
         .key("text-editor-code")
         .label("Text")
@@ -6442,7 +6670,7 @@ fn editor_card(
         .auto_indent(true)
         .auto_close_pairs(true)
         .reveal_caret_on_focus(true)
-        .wrap(app.prefs.editor_word_wrap)
+        .wrap(crate::tools::editor::effective_word_wrap(app))
         .tab_width(usize::from(indent.tab_size))
         .use_tabs(!indent.insert_spaces)
         .layout_handle(&app.editor.layout)
@@ -6470,22 +6698,85 @@ fn editor_card(
         .on_hover_offset(|app: &mut QraftApp, offset: Option<usize>, tx: &mut Tx| {
             crate::tools::editor::update_hover(app, offset, tx);
         })
-        .build(kit);
+        .field_menu(
+            |app: &mut QraftApp, _ctx, menu| {
+                let lang = app.lang;
+                menu.separator()
+                    .item(rune::PopupItem::new(
+                        "editor-naming-case",
+                        bi(lang, "切换字符命名风格", "Cycle naming case"),
+                    ))
+                    .item(rune::PopupItem::new(
+                        "editor-toggle-case",
+                        bi(lang, "切换大小写", "Toggle case"),
+                    ))
+            },
+            |app: &mut QraftApp, id, ctx, tx| {
+                let (start, end) = ctx.selection();
+                let range = if start < end {
+                    start..end
+                } else {
+                    let text = app.tool_state("text_editor").input.text.clone();
+                    crate::tools::editor::word_range_at(&text, ctx.caret())
+                };
+                if range.start < range.end {
+                    app.tool_state("text_editor")
+                        .input
+                        .set_selection(range.start, range.end);
+                    if id == "editor-naming-case" {
+                        crate::tools::editor::cycle_naming_case_selection(app);
+                    } else if id == "editor-toggle-case" {
+                        crate::tools::editor::toggle_case_selection(app);
+                    }
+                    tx.focus("text-editor-code", true);
+                }
+            },
+        );
+    if !markers.is_empty() {
+        code_editor = code_editor.markers(markers).gutter_marker_lanes(1);
+    }
+    let area = code_editor.build(kit);
 
     let show_minimap = app.prefs.editor_minimap
+        && md_view == crate::tools::editor::EditorMarkdownView::Edit
         && line_count <= crate::tools::editor::MINIMAP_LINE_LIMIT
         && text.len() <= crate::tools::editor::MINIMAP_BYTE_LIMIT;
-    let editor_area = if show_minimap {
-        row()
-            .key("editor-code-row")
-            .w_full()
-            .h(editor_height)
-            .min_h(0.0)
-            .min_w(0.0)
-            .child(col().grow(1.0).min_w(0.0).min_h(0.0).h_full().child(area))
-            .child(editor_minimap(text, top_line, editor_height, theme, lang))
-    } else {
-        area.w_full().h(editor_height)
+    let base_editor = area.w_full().h(editor_height);
+    let preview_area = editor_markdown_preview(text, theme, kit, lang, editor_height);
+    let editor_area = match md_view {
+        crate::tools::editor::EditorMarkdownView::Preview => preview_area,
+        crate::tools::editor::EditorMarkdownView::Split => {
+            SplitPane::horizontal(0.5, base_editor, preview_area)
+                .key("editor-md-split")
+                .min_sizes(160.0, 160.0)
+                .divider_width(1.0)
+                .divider_color(theme.border)
+                .build(kit)
+                .w_full()
+                .h(editor_height)
+                .min_h(0.0)
+        }
+        crate::tools::editor::EditorMarkdownView::Edit => {
+            if show_minimap {
+                row()
+                    .key("editor-code-row")
+                    .w_full()
+                    .h(editor_height)
+                    .min_h(0.0)
+                    .min_w(0.0)
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .min_h(0.0)
+                            .h_full()
+                            .child(base_editor),
+                    )
+                    .child(editor_minimap(text, top_line, editor_height, theme, lang))
+            } else {
+                base_editor
+            }
+        }
     };
 
     let mut card = col()
@@ -6498,12 +6789,13 @@ fn editor_card(
         .fill(theme.card)
         .border(1.0, theme.border)
         .child(tabs)
-        .child(
-            row()
+        .child({
+            let mut header_row = row()
                 .w_full()
                 .min_w(0.0)
                 .h(22.0)
                 .items_center()
+                .gap(6.0)
                 .px(10.0)
                 .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
                 .child(
@@ -6515,8 +6807,12 @@ fn editor_card(
                         .min_w(0.0)
                         .truncate()
                         .help_when_truncated(breadcrumb),
-                ),
-        );
+                );
+            if markdown_tab {
+                header_row = header_row.child(editor_md_mode_control(md_view, theme, lang));
+            }
+            header_row
+        });
     if let Some(external) = app.editor.external_change.as_ref() {
         let name = external.file_name().map_or_else(
             || external.display().to_string(),
@@ -6604,8 +6900,15 @@ fn editor_card(
         card = card.child(editor_sticky_scope(scope, theme, lang));
     }
     editor_hover_overlay(app, theme, kit, lang, layers);
-    card.child(editor_area)
-        .child(editor_status_bar(app, state, theme, kit, lang, layers))
+    card.child(editor_area).child(editor_status_bar(
+        app,
+        state,
+        theme,
+        kit,
+        lang,
+        service.as_ref(),
+        layers,
+    ))
 }
 
 /// 编辑器顶部粘性作用域条：显示已滚出视口的作用域头（函数 / 类型 / 标题）。
@@ -6826,6 +7129,102 @@ fn editor_completion_bar(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
         )
 }
 
+/// 文本编辑器 `.md` 标签的「编辑 / 分屏 / 预览」三态控件。
+fn editor_md_mode_control(
+    view: crate::tools::editor::EditorMarkdownView,
+    theme: &Theme,
+    lang: Lang,
+) -> El {
+    use crate::tools::editor::EditorMarkdownView;
+    let mut buttons = row().items_center().gap(1.0);
+    for (mode, zh, en) in [
+        (EditorMarkdownView::Edit, "编辑", "Edit"),
+        (EditorMarkdownView::Split, "分屏", "Split"),
+        (EditorMarkdownView::Preview, "预览", "Preview"),
+    ] {
+        let active = view == mode;
+        let label = bi(lang, zh, en);
+        let text_color = if active {
+            theme.accent_foreground
+        } else {
+            theme.muted_foreground
+        };
+        let mut button = row()
+            .key(format!("editor-md-mode-{}", mode.id()))
+            .role("button")
+            .label(label.to_string())
+            .checked(active)
+            .focusable(true)
+            .press_on_return()
+            .h(20.0)
+            .px(6.0)
+            .items_center()
+            .radius(4.0)
+            .cursor(rune::Cursor::Pointer)
+            .hover(ui::hover_fill(theme))
+            .press(ui::press_fill(theme))
+            .help(label.to_string())
+            .on_press(move |app: &mut QraftApp| {
+                crate::tools::editor::set_markdown_view(app, mode);
+            })
+            .child(rune::text(label).font(ui::small()).color(text_color));
+        if active {
+            button = button.fill(theme.accent);
+        }
+        buttons = buttons.child(button);
+    }
+    row()
+        .key("editor-md-modes")
+        .items_center()
+        .radius(5.0)
+        .fill(theme.muted)
+        .padding(1.0)
+        .child(buttons)
+}
+
+/// 文本编辑器 `.md` 预览区：与 Markdown 编辑器同一套 rune-kit 渲染。
+fn editor_markdown_preview(text: &str, theme: &Theme, kit: &Kit, lang: Lang, height: f32) -> El {
+    let (_, source) = crate::logic::markdown_ext::preview_markdown(text, lang);
+    if text.trim().is_empty() {
+        return col()
+            .key("editor-md-preview")
+            .w_full()
+            .h(height)
+            .min_h(0.0)
+            .fill(theme.card)
+            .items_center()
+            .justify_center()
+            .child(
+                rune::text(bi(lang, "在左侧输入 Markdown", "Type Markdown on the left"))
+                    .font(ui::body_medium())
+                    .color(theme.muted_foreground),
+            );
+    }
+    let doc = rune_kit::Markdown::new(source)
+        .key("editor-md-preview-doc")
+        .windowed(true)
+        .selectable(true)
+        .scroll_wide(true)
+        .missing_image(rune_kit::MissingImage::AltText)
+        .on_link_tx(|_app: &mut QraftApp, url: &str, tx: &mut Tx| {
+            if !url.starts_with('#') {
+                let _ = tx.open_url(url);
+            }
+        })
+        .style(rune_kit::MarkdownStyle::from_kit(kit))
+        .build(kit);
+    col()
+        .key("editor-md-preview")
+        .w_full()
+        .h(height)
+        .min_h(0.0)
+        .fill(theme.card)
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(16.0)
+        .padding(14.0)
+        .child(doc)
+}
+
 /// 右侧文档缩略图：按 96 个采样桶渲染缩进/行宽条带，当前视口所在桶高亮，点击跳转到桶首行。
 fn editor_minimap(text: &str, top_line: usize, height: f32, theme: &Theme, lang: Lang) -> El {
     let line_count = text.split('\n').count().max(1);
@@ -6896,14 +7295,21 @@ fn current_line_range(edit: &rune::TextEdit) -> (usize, usize) {
 }
 
 /// Alt+点击：在指针落点追加一个光标（命中不到字符时放行普通点击）。
-fn editor_press(app: &mut QraftApp, press: &rune::InputPress, _tx: &mut Tx) -> bool {
-    if !press.mods().alt {
-        return false;
-    }
+fn editor_press(app: &mut QraftApp, press: &rune::InputPress, tx: &mut Tx) -> bool {
     let Some(offset) = press.offset() else {
         return false;
     };
-    app.tool_state("text_editor").input.add_caret(offset)
+    if press.mods().alt {
+        return app.tool_state("text_editor").input.add_caret(offset);
+    }
+    if press.mods().ctrl || press.mods().cmd {
+        let text = app.tool_state("text_editor").input.text.clone();
+        if let Some(url) = crate::tools::editor::link_at(&text, offset) {
+            let _ = tx.open_url(&url);
+            return true;
+        }
+    }
+    false
 }
 
 /// 文本编辑器的 Zed 风格命令层（只处理组合键，普通输入与移动键放行）。
@@ -7067,8 +7473,8 @@ fn is_image_name(name: &str) -> bool {
 #[cfg(test)]
 mod layout_tests {
     use super::{
-        JsonLeafChip, compare_inline_rows, inline_change_spans, json_leaf_chip,
-        parse_json_hex_color, tool_body_metrics,
+        INLINE_FOLD_CONTEXT, JsonLeafChip, compare_inline_rows, fold_inline_rows,
+        inline_change_spans, json_leaf_chip, parse_json_hex_color, tool_body_metrics,
     };
 
     #[test]
@@ -7189,6 +7595,38 @@ mod layout_tests {
         let hidden = compare_inline_rows(&rows, true);
         assert_eq!(hidden.len(), 4);
         assert!(hidden.iter().all(|line| line.text != "same"));
+    }
+
+    #[test]
+    fn fold_inline_rows_collapses_long_equal_runs_and_keeps_context() {
+        use crate::tools::{CompareKind, CompareRow};
+        let mut rows: Vec<CompareRow> = (1..=12)
+            .map(|line| CompareRow {
+                left_no: Some(line),
+                left: format!("same-{line}"),
+                right_no: Some(line),
+                right: format!("same-{line}"),
+                kind: CompareKind::Equal,
+            })
+            .collect();
+        rows.push(CompareRow {
+            left_no: Some(13),
+            left: "old".to_string(),
+            right_no: None,
+            right: String::new(),
+            kind: CompareKind::Delete,
+        });
+        let folded = fold_inline_rows(&compare_inline_rows(&rows, false), INLINE_FOLD_CONTEXT);
+        assert_eq!(folded.len(), 6);
+        assert_eq!(folded[0].old_no, Some(1));
+        assert_eq!(folded[1].old_no, Some(2));
+        assert_eq!(folded[2].folded, 8);
+        assert_eq!(folded[3].old_no, Some(11));
+        assert_eq!(folded[4].old_no, Some(12));
+        assert_eq!(folded[5].marker, "-");
+        let short = fold_inline_rows(&compare_inline_rows(&rows[..3], false), INLINE_FOLD_CONTEXT);
+        assert_eq!(short.len(), 3);
+        assert!(short.iter().all(|line| line.folded == 0));
     }
 
     #[test]

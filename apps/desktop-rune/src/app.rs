@@ -154,6 +154,7 @@ pub enum ToastKind {
     Success,
     Info,
     Error,
+    Warning,
 }
 
 /// Markdown 预览图片灯箱：点击预览中的本地图片打开。
@@ -246,6 +247,8 @@ pub struct QraftApp {
     pub import_confirm: bool,
     /// 历史页缓存（进入页面时读取一次，渲染不再读盘）。
     pub history_rows: Vec<crate::prefs::HistoryRow>,
+    /// 历史页右键菜单（记录时间戳 + 指针位置）。
+    pub history_menu: Option<(u64, rune::PointerPress)>,
     pub history_loaded: bool,
     pub history_selected: usize,
     /// 上次应用的 UI 缩放（字体档位），避免每帧重复调用 `cx.zoom`。
@@ -407,6 +410,7 @@ impl Default for QraftApp {
             history_confirm: false,
             import_confirm: false,
             history_rows: Vec::new(),
+            history_menu: None,
             history_loaded: false,
             history_selected: 0,
             applied_scale: std::cell::Cell::new(1.0),
@@ -785,6 +789,11 @@ impl QraftApp {
         self.notify_kind(title, body, ToastKind::Success);
     }
 
+    /// 警告提示（黄色色条 + 警示三角，用于无匹配等非错误提醒）。
+    pub fn notify_warning(&mut self, title: String, body: String) {
+        self.notify_kind(title, body, ToastKind::Warning);
+    }
+
     /// 失败提示（红色色条 + 警示图标）。
     pub fn notify_error(&mut self, title: String, body: String) {
         self.notify_kind(title, body, ToastKind::Error);
@@ -906,9 +915,9 @@ impl QraftApp {
         .filter(
             "Supported files",
             &[
-                "txt", "md", "markdown", "json", "yaml", "yml", "toml", "xml", "csv", "log", "rs",
-                "ts", "tsx", "js", "css", "html", "pdf", "docx", "xlsx", "pptx", "doc", "xls",
-                "ppt",
+                "txt", "md", "markdown", "mdx", "json", "yaml", "yml", "toml", "xml", "csv", "log",
+                "rs", "ts", "tsx", "js", "css", "html", "pdf", "docx", "xlsx", "pptx", "doc",
+                "xls", "ppt",
             ],
         );
         tx.open_file(
@@ -1597,6 +1606,10 @@ impl QraftApp {
                 crate::tools::documents::open_markdown_find(self);
                 tx.focus_when_shown("markdown-find-input", true);
             }
+            "search" if self.overlay.is_none() => {
+                self.open_overlay(Overlay::Search);
+                tx.focus_when_shown("input", true);
+            }
             "close_panel" => {
                 if !self.close_top_panel() {
                     return false;
@@ -1993,6 +2006,18 @@ impl QraftApp {
             {
                 crate::tools::documents::open_markdown_find(self);
                 tx.focus_when_shown("markdown-find-input", true);
+                true
+            }
+            Key::Command('f')
+                if primary
+                    && !shift
+                    && self.prefs.shortcut_is_default("search")
+                    && self.overlay.is_none()
+                    && self.current_tool != Some("text_editor")
+                    && self.current_tool != Some("markdown_editor") =>
+            {
+                self.open_overlay(Overlay::Search);
+                tx.focus_when_shown("input", true);
                 true
             }
             Key::Command('s')
@@ -2941,6 +2966,27 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
             if files.is_empty() {
                 return;
             }
+            if app.current_tool == Some("markdown_editor")
+                && files
+                    .iter()
+                    .all(|path| crate::tools::documents::is_markdown_image_path(path))
+            {
+                let mut inserted = 0_usize;
+                for path in files {
+                    if crate::tools::documents::insert_markdown_image_file(app, path) {
+                        inserted += 1;
+                    }
+                }
+                if inserted > 0 {
+                    let lang = app.lang;
+                    app.notify_info(
+                        bi(lang, "已插入图片", "Images inserted").to_string(),
+                        format!("{inserted}"),
+                    );
+                    crate::tools::documents::persist_markdown_workspace(app);
+                    return;
+                }
+            }
             if let Some(tool_id) = app.current_tool
                 && crate::tools::fields::file_picker(tool_id).is_some()
             {
@@ -3333,6 +3379,56 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         let trigger = menu.build(kit, &mut overlays);
         overlays.push(trigger);
     }
+    if let Some((timestamp, press)) = app.history_menu
+        && let Some(record) = app
+            .history_rows
+            .iter()
+            .find(|row| row.timestamp == timestamp)
+    {
+        let tool_id = record.tool_id.clone();
+        let tool_name = catalog::by_id(&tool_id).map_or_else(
+            || tool_id.clone(),
+            |entry| catalog::name(entry, app.lang).to_string(),
+        );
+        let input_summary = record.input_summary.clone();
+        let output_summary = record.output_summary.clone();
+        let can_open = catalog::by_id(&tool_id).is_some();
+        let mut menu = rune_kit::context_menu("history-item-menu", rune::el(), Some(press))
+            .label(tool_name)
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "复制输入", "Copy input"))
+                    .key("history-copy-input")
+                    .disabled(input_summary.is_empty())
+                    .on_select_tx(move |app: &mut QraftApp, tx: &mut Tx| {
+                        app.history_menu = None;
+                        app.copy_with_toast(tx, &input_summary, bi(app.lang, "输入", "Input"));
+                    }),
+            )
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "复制输出", "Copy output"))
+                    .key("history-copy-output")
+                    .disabled(output_summary.is_empty())
+                    .on_select_tx(move |app: &mut QraftApp, tx: &mut Tx| {
+                        app.history_menu = None;
+                        app.copy_with_toast(tx, &output_summary, bi(app.lang, "输出", "Output"));
+                    }),
+            );
+        if can_open {
+            menu = menu.separator().item(
+                rune_kit::MenuItem::new(bi(app.lang, "打开工具", "Open tool"))
+                    .key("history-open-tool")
+                    .on_select(move |app: &mut QraftApp| {
+                        app.history_menu = None;
+                        if let Some(entry) = catalog::by_id(&tool_id) {
+                            app.open_tool(entry.id);
+                        }
+                    }),
+            );
+        }
+        let menu = menu.on_close(|app: &mut QraftApp| app.history_menu = None);
+        let trigger = menu.build(kit, &mut overlays);
+        overlays.push(trigger);
+    }
     if let Some((index, press)) = app.json_tab_menu
         && let Some(tool_id) = app.current_tool
         && let Some(state) = app.tools.get(tool_id)
@@ -3549,6 +3645,7 @@ fn markdown_scene(app: &mut QraftApp, source: Option<&str>) {
         text: TextEdit::new(text.clone()),
         saved_text: text.clone(),
         saved_mtime: None,
+        encoding: "utf-8".to_string(),
     }];
     state.markdown_active_tab = 0;
     state.markdown_next_id = 2;
@@ -3668,6 +3765,7 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
                 text: TextEdit::new(first.clone()),
                 saved_text: first,
                 saved_mtime: None,
+                encoding: "utf-8".to_string(),
             },
             crate::tools::documents::MarkdownTab {
                 id: 2,
@@ -3678,6 +3776,7 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
                 text: TextEdit::new(second),
                 saved_text: second.to_string(),
                 saved_mtime: None,
+                encoding: "utf-8".to_string(),
             },
         ];
         state.markdown_active_tab = 0;
@@ -3885,6 +3984,7 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
                     vec![
                         LayoutCell {
                             span: 1,
+                            v_merge: crate::logic::office_layout::VMerge::None,
                             shading: Some("#DDEBF7".to_string()),
                             paragraphs: vec![LayoutParagraph {
                                 runs: vec![run(
@@ -3899,6 +3999,7 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
                         },
                         LayoutCell {
                             span: 1,
+                            v_merge: crate::logic::office_layout::VMerge::None,
                             shading: Some("#DDEBF7".to_string()),
                             paragraphs: vec![LayoutParagraph {
                                 runs: vec![run(
@@ -3915,6 +4016,7 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
                     vec![
                         LayoutCell {
                             span: 1,
+                            v_merge: crate::logic::office_layout::VMerge::None,
                             shading: None,
                             paragraphs: vec![LayoutParagraph {
                                 runs: vec![run("版式", RunStyle::default())],
@@ -3923,6 +4025,7 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
                         },
                         LayoutCell {
                             span: 1,
+                            v_merge: crate::logic::office_layout::VMerge::None,
                             shading: None,
                             paragraphs: vec![LayoutParagraph {
                                 runs: vec![run("100%", RunStyle::default())],
@@ -3931,6 +4034,7 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
                         },
                     ],
                 ],
+                col_widths: vec![2400, 2400],
             },
         ];
         let state = app.tool_state("office_editor");
@@ -4005,6 +4109,7 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
                     row_span: 1,
                     col_span: 2,
                 }],
+                formatted_cells: std::collections::BTreeMap::new(),
             }],
         });
     }),

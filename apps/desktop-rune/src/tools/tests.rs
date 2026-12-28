@@ -43,6 +43,30 @@ fn base64_encode_and_decode() {
 }
 
 #[test]
+fn base64_pdf_decode_exposes_preview() {
+    use base64::Engine as _;
+    let pdf = include_bytes!("../../../desktop-nsh/assets/fixtures/sample.pdf");
+    let encoded = base64::engine::general_purpose::STANDARD.encode(pdf);
+    let out = run_tool(
+        "base64_codec",
+        &encoded,
+        &[("direction", json!("decode")), ("mode", json!("pdf"))],
+    );
+    match &out.preview {
+        Preview::File { bytes, name, .. } => {
+            assert_eq!(name, "decoded.pdf");
+            assert_eq!(bytes.as_slice(), pdf.as_slice());
+        }
+        other => panic!("expected decoded PDF file preview, got {other:?}"),
+    }
+    assert!(
+        crate::tools::documents::render_pdf_preview(pdf).is_some(),
+        "valid PDF should render a preview bitmap"
+    );
+    assert!(crate::tools::documents::render_pdf_preview(b"not a pdf").is_none());
+}
+
+#[test]
 fn gzip_roundtrip() {
     let compressed = run_tool(
         "gzip_codec",
