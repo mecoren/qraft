@@ -20,10 +20,10 @@ use gpui::{
 };
 
 use crate::i18n::{self, Lang};
-use crate::ui::tools::ToolView;
+use crate::ui::tools::{ToolView, config};
 use qraft_editor_gpui::EditorTab as EditorTabView;
 
-use super::{BatchClose, TextEditorView, model, pickers};
+use super::{BatchClose, MarkdownViewMode, TextEditorView, markdown_preview, model, pickers};
 
 /// 渲染整个编辑器工作区。
 pub(super) fn render(
@@ -47,7 +47,7 @@ pub(super) fn render(
                     cx,
                 ))),
         )
-        .child(resizable_panel().child(main_card(view, lang, cx)));
+        .child(resizable_panel().child(main_card(view, lang, window, cx)));
 
     div()
         .id("text-editor")
@@ -748,7 +748,12 @@ fn folder_section(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> 
 }
 
 /// 右侧主卡片：Tab 栏 + 面包屑 + 编辑器 + 状态栏。
-fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+fn main_card(
+    view: &TextEditorView,
+    lang: Lang,
+    window: &Window,
+    cx: &Context<ToolView>,
+) -> AnyElement {
     let theme = cx.theme();
     let body = if view.active_compare.is_some() {
         super::compare::render(view, lang, cx)
@@ -757,6 +762,21 @@ fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEl
     } else if let Some(tab) = view.active_tab() {
         if let Some(large) = tab.large_file.as_ref() {
             super::large_file::render(tab, large, lang, cx)
+        } else if tab.language == "markdown" {
+            match tab.md_view_mode {
+                MarkdownViewMode::Edit => editor_body(view, tab, cx),
+                MarkdownViewMode::Preview => {
+                    markdown_preview::render(tab, &view.md_preview_scroll, cx)
+                }
+                MarkdownViewMode::Split => config::split_ratio(
+                    "editor-md-split",
+                    config::viewport_size(window).0,
+                    50.0,
+                    editor_body(view, tab, cx),
+                    markdown_preview::render(tab, &view.md_preview_scroll, cx),
+                    cx,
+                ),
+            }
         } else {
             editor_body(view, tab, cx)
         }
@@ -779,7 +799,7 @@ fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEl
         .child(tabs_bar(view, lang, cx))
         .when(
             view.active_compare.is_none() && !view.active_tab().is_some_and(|tab| tab.is_large()),
-            |this| this.child(breadcrumb(view, cx)),
+            |this| this.child(breadcrumb(view, lang, cx)),
         )
         .when_some(external_banner(view, lang, cx), ParentElement::child)
         .when_some(view.error.as_ref(), |this, error| {
@@ -824,15 +844,18 @@ fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEl
 fn editor_body(
     view: &TextEditorView,
     tab: &super::EditorTab,
-    _cx: &Context<ToolView>,
+    cx: &Context<ToolView>,
 ) -> AnyElement {
+    let entity = cx.entity();
     div()
+        .id("editor-canvas-host")
+        .test_support()
         .relative()
         .flex_1()
         .h_full()
         .min_w_0()
         .min_h_0()
-        .child(super::editor_element(tab, view.editor_font_size))
+        .child(super::editor_element(tab, view.editor_font_size, &entity))
         .into_any_element()
 }
 
@@ -1042,7 +1065,7 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
     bar.into_any_element()
 }
 
-fn breadcrumb(view: &TextEditorView, cx: &Context<ToolView>) -> AnyElement {
+fn breadcrumb(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
     let theme = cx.theme();
     let Some(tab) = view.active_tab() else {
         return div().h(px(0.)).into_any_element();
@@ -1098,7 +1121,92 @@ fn breadcrumb(view: &TextEditorView, cx: &Context<ToolView>) -> AnyElement {
                 .child(tab.title.clone()),
         );
     }
+    if tab.language == "markdown" {
+        crumb = crumb
+            .child(div().flex_1())
+            .child(markdown_mode_switch(tab, lang, cx));
+    }
     crumb.into_any_element()
+}
+
+/// Markdown 标签的「编辑 / 分屏 / 预览」分段控件。
+fn markdown_mode_switch(
+    tab: &super::EditorTab,
+    lang: Lang,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let tab_id = tab.id;
+    let options = [
+        (
+            MarkdownViewMode::Edit,
+            "edit",
+            "pencil",
+            "tools.text_editor.md_view_edit",
+        ),
+        (
+            MarkdownViewMode::Split,
+            "split",
+            "columns-2",
+            "tools.text_editor.md_view_split",
+        ),
+        (
+            MarkdownViewMode::Preview,
+            "preview",
+            "eye",
+            "tools.text_editor.md_view_preview",
+        ),
+    ];
+    let mut group = div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(2.))
+        .p(px(2.))
+        .rounded(px(5.))
+        .bg(theme.muted);
+    for (mode, id, icon, key) in options {
+        let label = i18n::t(lang, key);
+        let selected = tab.md_view_mode == mode;
+        let title = i18n::t_with(
+            lang,
+            "tools.text_editor.md_view_title",
+            &[("label", label)],
+        );
+        group = group.child(
+            div()
+                .id(gpui::SharedString::from(format!("editor-md-mode-{id}")))
+                .test_support()
+                .role(gpui::Role::Tab)
+                .aria_label(title)
+                .aria_selected(selected)
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .h(px(20.))
+                .px(px(6.))
+                .rounded(px(4.))
+                .cursor_pointer()
+                .text_size(gpui::rems(11.0 / 15.0))
+                .text_color(if selected {
+                    theme.foreground
+                } else {
+                    theme.muted_foreground
+                })
+                .when(selected, |this| this.bg(theme.background))
+                .when(!selected, |this| {
+                    this.hover(move |style| style.text_color(theme.foreground))
+                })
+                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.set_markdown_view_mode(tab_id, mode, window, cx);
+                    }
+                }))
+                .child(Icon::empty().path(crate::ui::icon_path(icon)).size(px(11.)))
+                .child(label),
+        );
+    }
+    group.into_any_element()
 }
 
 fn external_banner(

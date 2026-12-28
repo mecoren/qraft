@@ -1687,25 +1687,12 @@ fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
         let value = shell.shortcut_edit_value(key).to_string();
         let has_value = !value.is_empty();
         let capturing = shell.capturing_shortcut() == Some(key);
-        let mut label_row = div().flex().items_center().gap(px(4.)).child(
+        let label_row = div().flex().items_center().gap(px(4.)).child(
             div()
                 .text_size(gpui::rems(12.0 / 15.0))
                 .text_color(theme.foreground)
                 .child(i18n::t(lang, label_key)),
         );
-        // 与 Tauri 一致:搜索快捷键暂未接线,标签旁给出「暂未生效」徽标。
-        if key == "search" {
-            label_row = label_row.child(
-                div()
-                    .px(px(4.))
-                    .py(px(1.))
-                    .rounded(px(6.))
-                    .bg(theme.muted)
-                    .text_size(gpui::rems(11.0 / 15.0))
-                    .text_color(theme.muted_foreground)
-                    .child(i18n::t(lang, "settings.pending_badge")),
-            );
-        }
 
         let item = div()
             .min_w_0()
