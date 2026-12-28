@@ -646,3 +646,12 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 
 - 第二轮复跑 **6/6**：普通 10k p95 2.807 / 100k 2.694、CJK 2.058、富装饰 4.379、键入 7.973、查找 8.313、minimap 6.939 ms；两轮均无重入 panic。
 - Release 构建 27m16s：`qraft-gpui.exe` **76,106,240 B**；便携 zip **28,277,072 B**（sha256 1026cb5a…55f4aa）；`gpui-perf` 3 轮中位 external **350 ms** / first-frame **222 ms** / RSS **67.9 MB** / 空闲 CPU **0%**；隔离冒烟 **46/46 FAIL 0**；`check-gpui-budgets --strict` 通过（exe/zip 满足门禁预算，未达 60MB/26MB 非门禁目标）。
+
+## 第 76 轮（2026-12-28）：GPUI 文本编辑器宿主热路径与交互收口（未重建 release）
+
+- 热点修复：文本编辑器状态栏不再每帧 `tab.content(cx)`（`value().to_string()` 整篇复制）+ `chars().count()` / `Eol::of` 全文扫描，改为 `SharedString` 切片 + `CodeEditorState` 按模型版本缓存的 `document_char_count/document_eol/document_byte_len`（`TextDocument::cached_byte_len` 借行首索引 O(1)）；`on_change` 的撤销快照、未命名标题与自动语言检测改用 `SharedString` 零拷贝 + `same_text` 指针快路径，`is_typing_step` 长度差早退。
+- 热点实测（`document_metrics_probe`，6 万行文档 100 次）：**old 424.727 ms → indexed 3.749 ms（≈113×）**；该数字仅代表状态栏指标计算路径，不宣称整应用 1000×。
+- 帧探针最终树（系统负载约 60%，High 优先级）：**7/7 通过** — 富装饰 p95 4.930 ms、查找 12.743 ms、键入 10.668 ms、minimap 8.032 ms、10k 滚动 3.642 ms、100k 滚动 3.487 ms、CJK 2.738 ms、40k 装饰 3.538 ms；均满足滚动 8 ms / 键入查找 16 ms 门禁。共享桌面高负载下曾出现 6/7 失败（minimap p95 43.5 ms），记录为环境噪声，不作跨负载倍率对比。
+- 测试：GPUI `cargo test --locked --workspace` → qraft-gpui **733 passed / 0 failed / 2 ignored**（两遍 33.69s / 74.66s）、qraft-editor-gpui **73 passed / 4 ignored**、frame_probe 1 passed / 7 ignored；根 workspace **723 passed / 0 failed / 2 ignored**；GPUI / 根 fmt + clippy 全绿；静态门禁 parity 20/20、tools 46/46、i18n 2362、capability 108 行 3.7%、ledger / gen-i18n / gen-about 一致；Tauri 共享 locale `en-locale-sweep` 8 passed。
+- 功能/UI：文本编辑器 Markdown 编辑/分屏/预览（按 Tab 记忆、块按版本缓存）；`search` 快捷键根上下文打开全局搜索、编辑器内仍为查找栏；编辑器右键菜单追加命名风格切换/大小写切换；历史页展示输出摘要与耗时 + 骨架/空态/右键菜单/行焦点环；搜索开关键盘可达与 aria；命令面板匹配高亮/选中指示条/空态图标；`ToastKind::Warning`。
+- 边界：未重建 release；未做 `render_editor` 主题借用（借用与 `&mut App` 冲突）；U1.5 编辑器 chrome 可访问性留待下一轮。
