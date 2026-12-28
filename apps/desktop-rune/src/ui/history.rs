@@ -272,7 +272,8 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
         if selected {
             item = item
                 .fill(ui::active_fill(theme))
-                .border_sides([0.0, 0.0, 0.0, 2.0], theme.primary);
+                .border_sides([0.0, 0.0, 0.0, 2.0], theme.primary)
+                .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0));
         } else {
             item = item
                 .hover(ui::hover_fill(theme))

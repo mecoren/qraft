@@ -835,11 +835,14 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
     } else {
         bi(lang, "在所有打开的编辑器中搜索", "Search all open editors")
     };
+    let regex_invalid =
+        !app.search_feature_mode && app.search_options.regex && text_matcher(app).is_err();
     let input = TextInput::new(&app.search_query)
         .width(None)
         .label(bi(lang, "全局搜索", "Global search").to_string())
         .placeholder(placeholder.to_string())
         .leading_icon(&icons::Search)
+        .invalid(regex_invalid)
         .on_edit(|app: &mut QraftApp| &mut app.search_query)
         .on_change(|app: &mut QraftApp, _tx| {
             app.palette_selected = Some(0);
@@ -859,7 +862,6 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .child(input.grow(1.0));
 
     let mut replace_row = None;
-    let regex_invalid = app.search_options.regex && text_matcher(app).is_err();
     if !app.search_feature_mode {
         let mut toggles = row().items_center().gap(4.0).child(toggle_chip(
             &icons::CaseSensitive,
@@ -1211,8 +1213,10 @@ fn toggle_chip(
         .size(28.0, 28.0)
         .center()
         .radius(6.0)
-        .fill(if active {
-            theme.primary.alpha(0.12)
+        .fill(if invalid {
+            theme.destructive.alpha(0.14)
+        } else if active {
+            theme.primary.alpha(0.18)
         } else {
             theme.muted
         })
@@ -1234,6 +1238,8 @@ fn toggle_chip(
         ));
     if invalid {
         chip = chip.border(1.0, theme.destructive);
+    } else if active {
+        chip = chip.border(1.0, theme.primary.alpha(0.45));
     }
     chip
 }

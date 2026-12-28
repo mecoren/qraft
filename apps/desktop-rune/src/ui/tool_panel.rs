@@ -1048,6 +1048,7 @@ fn status_badge(label: String, theme: &Theme) -> El {
         .radius(6.0)
         .hover(theme.foreground.alpha(0.06))
         .press(theme.foreground.alpha(0.12))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(label)
@@ -1420,6 +1421,8 @@ fn editor_status_bar(
             .press_on_return()
             .cursor(rune::Cursor::Pointer)
             .hover(ui::hover_fill(theme))
+            .press(ui::press_fill(theme))
+            .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
             .on_press(move |app: &mut QraftApp| {
                 crate::tools::editor::goto_line(app, line);
             });
