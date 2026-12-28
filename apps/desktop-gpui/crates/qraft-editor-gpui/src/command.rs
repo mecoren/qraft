@@ -880,7 +880,7 @@ impl CodeEditorState {
     fn selections_clipboard_text(&self) -> String {
         let inner = self.model.borrow();
         let document = inner.text.document();
-        let text = document.text_lf();
+        let text = document.text_lf_cached();
         let mut parts = Vec::new();
         for selection in &self.selections {
             if selection.is_empty() {

@@ -5,6 +5,7 @@
 
 use std::cell::{Ref, RefCell};
 use std::ops::Range;
+use std::rc::Rc;
 
 use crate::config::{Eol, Indentation, LanguageConfig};
 use crate::selection::Position;
@@ -49,6 +50,8 @@ pub struct TextDocument {
     pub indentation: Indentation,
     pub language: LanguageConfig,
     line_index: RefCell<LineIndex>,
+    /// 按 `\n` 拼接的 LF 文本缓存；随行首索引一起在编辑后失效。
+    lf_cache: RefCell<Option<Rc<str>>>,
 }
 
 impl PartialEq for TextDocument {
@@ -85,12 +88,14 @@ impl TextDocument {
             indentation: Indentation::default(),
             language: LanguageConfig::for_id("plaintext"),
             line_index: RefCell::new(LineIndex::default()),
+            lf_cache: RefCell::new(None),
         }
     }
 
     /// 使行首偏移缓存失效（`lines` 被直接修改后调用）。
     pub fn invalidate_line_index(&self) {
         self.line_index.borrow_mut().valid = false;
+        self.lf_cache.borrow_mut().take();
     }
 
     fn ensure_index(&self) {
@@ -139,7 +144,19 @@ impl TextDocument {
     /// 仅按 `\n` 拼接的文本，供查找、tokenize 等内部算法使用。
     #[must_use]
     pub fn text_lf(&self) -> String {
-        self.lines.join("\n")
+        self.text_lf_cached().to_string()
+    }
+
+    /// 按 `\n` 拼接文本的共享缓存；同一文档版本内多次调用零拷贝，
+    /// 编辑（`invalidate_line_index`）后首次调用重建。
+    #[must_use]
+    pub fn text_lf_cached(&self) -> Rc<str> {
+        if let Some(cached) = self.lf_cache.borrow().as_ref() {
+            return cached.clone();
+        }
+        let joined: Rc<str> = self.lines.join("\n").into();
+        *self.lf_cache.borrow_mut() = Some(joined.clone());
+        joined
     }
 
     fn approx_len(&self) -> usize {
@@ -420,5 +437,42 @@ cd",
         document.lines[0] = "abcd".to_string();
         document.invalidate_line_index();
         assert_eq!(document.cached_byte_len(), document.byte_len());
+    }
+
+    #[test]
+    fn text_lf_cached_matches_join_and_invalidates_after_edit() {
+        let document = TextDocument::from_text("alpha\r\nbeta\ngamma");
+        let first = document.text_lf_cached();
+        let second = document.text_lf_cached();
+        assert_eq!(first.as_ref(), "alpha\nbeta\ngamma");
+        assert!(Rc::ptr_eq(&first, &second), "同版本重复读取应零拷贝");
+        assert_eq!(document.text_lf(), "alpha\nbeta\ngamma");
+
+        let mut document = TextDocument::from_text("alpha\nbeta");
+        let _warm = document.text_lf_cached();
+        document.lines[1] = "gamma".to_string();
+        document.invalidate_line_index();
+        assert_eq!(document.text_lf_cached().as_ref(), "alpha\ngamma");
+    }
+
+    #[test]
+    #[ignore = "perf probe"]
+    fn text_lf_cache_probe() {
+        let document =
+            TextDocument::from_text(&"fn main() { let value = compute(42); }\n".repeat(100_000));
+        let calls = 100;
+        let old_start = std::time::Instant::now();
+        for _ in 0..calls {
+            std::hint::black_box(document.lines.join("\n"));
+        }
+        let old = old_start.elapsed();
+        let new_start = std::time::Instant::now();
+        for _ in 0..calls {
+            std::hint::black_box(document.text_lf_cached());
+        }
+        let new = new_start.elapsed();
+        eprintln!(
+            "text_lf_cache_probe: {calls} calls (100k lines) join_each={old:?} cached={new:?} (cached includes first rebuild)"
+        );
     }
 }

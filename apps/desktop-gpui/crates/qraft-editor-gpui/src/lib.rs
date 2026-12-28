@@ -1494,7 +1494,7 @@ impl CodeEditorState {
     pub(crate) fn selection_text(&self, selection: Selection) -> String {
         let inner = self.model.borrow();
         let document = inner.text.document();
-        let text = document.text_lf();
+        let text = document.text_lf_cached();
         let start = char_to_byte_offset(&text, document.position_to_offset(selection.start()));
         let end = char_to_byte_offset(&text, document.position_to_offset(selection.end()));
         text.get(start..end).unwrap_or_default().to_string()
