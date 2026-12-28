@@ -1116,6 +1116,13 @@ fn save_encoding(app: &mut QraftApp, encoding: &'static str) {
     }
 }
 
+/// 编辑器诊断摘要（缓存快照投影，避免状态栏直接扫描全文）。
+struct EditorDiagnostics {
+    count: usize,
+    symbols: usize,
+    first: Option<(usize, usize, String)>,
+}
+
 /// 编辑器状态栏：左侧编码 / 行尾 / 缩进 / 语言菜单，右侧光标与字符统计。
 #[allow(clippy::too_many_arguments)]
 fn editor_status_bar(
@@ -1124,7 +1131,8 @@ fn editor_status_bar(
     theme: &Theme,
     kit: &Kit,
     lang: Lang,
-    service: Option<&crate::logic::lang_service::LanguageSnapshot>,
+    diagnostics: Option<&EditorDiagnostics>,
+    editor_stats: crate::tools::EditorStats,
     layers: &mut Vec<El>,
 ) -> El {
     let Some(tab) = app.editor.active_tab() else {
@@ -1366,10 +1374,10 @@ fn editor_status_bar(
         )
         .build(kit, layers);
 
-    let diagnostic_count = service.map_or(0, |snapshot| snapshot.diagnostics.len());
-    let symbol_count = service.map_or(0, |snapshot| snapshot.symbols.len());
-    let first_diagnostic = service.and_then(|snapshot| snapshot.diagnostics.first());
-    let first_line = first_diagnostic.map(|diagnostic| diagnostic.line);
+    let diagnostic_count = diagnostics.map_or(0, |summary| summary.count);
+    let symbol_count = diagnostics.map_or(0, |summary| summary.symbols);
+    let first_diagnostic = diagnostics.and_then(|summary| summary.first.as_ref());
+    let first_line = first_diagnostic.map(|(line, _, _)| *line);
     let diagnostic_color = if diagnostic_count == 0 {
         theme.success
     } else {
@@ -1383,12 +1391,7 @@ fn editor_status_bar(
                 format!("Language service: {symbol_count} symbols, no diagnostics")
             }
         },
-        |diagnostic| {
-            format!(
-                "{} {}:{} · {}",
-                diagnostic.message, diagnostic.line, diagnostic.column, diagnostic_count
-            )
-        },
+        |(line, column, message)| format!("{message} {line}:{column} · {diagnostic_count}"),
     );
     let mut diagnostic_badge = row()
         .key("editor-diagnostics-badge")
@@ -1428,7 +1431,6 @@ fn editor_status_bar(
             });
     }
 
-    let editor_stats = stats(&state.input);
     let summary = if lang.is_zh() {
         format!(
             "{} 字符  行 {}, 列 {}",
@@ -6351,9 +6353,15 @@ fn editor_card(
         );
         content_height = (content_height - 38.0).max(100.0);
     }
+    let find_matches = app
+        .editor
+        .find
+        .open
+        .then(|| crate::tools::editor::matches(app));
+    let empty_matches: Result<Vec<(usize, usize)>, String> = Ok(Vec::new());
     let mut find_area = None;
     if app.editor.find.open {
-        let found = crate::tools::editor::matches(app);
+        let found = find_matches.as_ref().unwrap_or(&empty_matches);
         let (count, invalid) = (found.as_ref().map_or(0, Vec::len), found.is_err());
         let options = row()
             .items_center()
@@ -6532,18 +6540,8 @@ fn editor_card(
 
     let text = &state.input.text;
     let language = crate::tools::editor::active_language(app);
-    let service = if app
-        .editor
-        .active_tab()
-        .is_some_and(|tab| tab.large.is_none())
-    {
-        Some(crate::logic::lang_service::language_snapshot(
-            text, language,
-        ))
-    } else {
-        None
-    };
     let active_tab = app.editor.active_tab();
+    let active_tab_id = active_tab.map_or(0, |tab| tab.id);
     let markdown_tab = active_tab.is_some_and(crate::tools::editor::is_markdown_tab);
     let md_view = if markdown_tab {
         active_tab.map_or(crate::tools::editor::EditorMarkdownView::Edit, |tab| {
@@ -6552,33 +6550,148 @@ fn editor_card(
     } else {
         crate::tools::editor::EditorMarkdownView::Edit
     };
-    let top_line = app.editor.layout.read_anchor().map_or_else(
-        || crate::tools::editor::line_of_offset(text, state.input.focus),
-        |anchor| anchor.line,
+    let anchor_line = app.editor.layout.read_anchor().map(|anchor| anchor.line);
+    let folded = app
+        .editor
+        .active_tab()
+        .map_or_else(std::collections::BTreeSet::new, |tab| tab.folded.clone());
+    let indent = app.editor.active_tab().map_or_else(
+        || crate::tools::editor::default_indent(app),
+        |tab| tab.indent,
     );
-    let sticky_scope = crate::tools::editor::sticky_scope(text, top_line, language);
+    let (
+        top_line,
+        sticky_scope,
+        line_count,
+        folds,
+        diagnostic_summary,
+        diagnostic_fills,
+        markers,
+        minimap_buckets,
+        editor_stats,
+    ) = {
+        let mut derived = app.editor.derived.borrow_mut();
+        derived.sync(active_tab_id, &state.input, language);
+        let top_line = anchor_line.unwrap_or_else(|| {
+            derived
+                .line_starts
+                .partition_point(|&start| start <= state.input.focus.min(text.len()))
+                .saturating_sub(1)
+        });
+        let sticky_scope = derived.sticky(top_line);
+        let line_count = derived.line_count;
+        let folds: Vec<rune_kit::FoldRange> = derived
+            .fold_ranges
+            .iter()
+            .map(|&(header, last)| rune_kit::FoldRange::new(header, last, folded.contains(&header)))
+            .collect();
+        let diagnostic_summary = derived.snapshot.as_ref().map(|snapshot| EditorDiagnostics {
+            count: snapshot.diagnostics.len(),
+            symbols: snapshot.symbols.len(),
+            first: snapshot.diagnostics.first().map(|diagnostic| {
+                (
+                    diagnostic.line,
+                    diagnostic.column,
+                    diagnostic.message.clone(),
+                )
+            }),
+        });
+        let mut diagnostic_fills = Vec::new();
+        let mut markers: Vec<rune_kit::GutterMarker> = Vec::new();
+        if let Some(snapshot) = &derived.snapshot
+            && !snapshot.diagnostics.is_empty()
+        {
+            let mut per_line: std::collections::BTreeMap<usize, (bool, String)> =
+                std::collections::BTreeMap::new();
+            for diagnostic in &snapshot.diagnostics {
+                let is_error =
+                    diagnostic.severity == crate::logic::lang_service::DiagnosticSeverity::Error;
+                per_line
+                    .entry(diagnostic.line)
+                    .and_modify(|(existing_error, message)| {
+                        if is_error && !*existing_error {
+                            *existing_error = true;
+                            message.clone_from(&diagnostic.message);
+                        }
+                    })
+                    .or_insert_with(|| (is_error, diagnostic.message.clone()));
+            }
+            for (line_number, (is_error, message)) in per_line {
+                if line_number == 0 || line_number > derived.line_starts.len() {
+                    continue;
+                }
+                let start = derived.line_starts[line_number - 1];
+                let next = derived
+                    .line_starts
+                    .get(line_number)
+                    .copied()
+                    .unwrap_or(text.len());
+                let raw = &text[start..next.min(text.len())];
+                let content = raw.strip_suffix('\n').unwrap_or(raw);
+                let content = content.strip_suffix('\r').unwrap_or(content);
+                let end = (start + content.len()).max(start);
+                let color = if is_error {
+                    theme.destructive
+                } else {
+                    theme.warning
+                };
+                let alpha = if theme.light { 0.08 } else { 0.16 };
+                diagnostic_fills.push(LineFill::new(start, end).bg(color.alpha(alpha)).radius(0.0));
+                let (icon, tone) = if is_error {
+                    (&icons::CircleAlert, rune_kit::MarkerTone::Danger)
+                } else {
+                    (&icons::TriangleAlert, rune_kit::MarkerTone::Warning)
+                };
+                markers.push(
+                    rune_kit::GutterMarker::new(
+                        format!("diag-{}", line_number - 1),
+                        line_number - 1,
+                        icon,
+                    )
+                    .tone(tone)
+                    .label(message.clone())
+                    .help(message.clone()),
+                );
+            }
+        }
+        let minimap_buckets = if app.prefs.editor_minimap
+            && md_view == crate::tools::editor::EditorMarkdownView::Edit
+            && line_count <= crate::tools::editor::MINIMAP_LINE_LIMIT
+            && text.len() <= crate::tools::editor::MINIMAP_BYTE_LIMIT
+        {
+            derived.minimap_buckets.clone()
+        } else {
+            Vec::new()
+        };
+        let editor_stats = derived.editor_stats(&state.input);
+        (
+            top_line,
+            sticky_scope,
+            line_count,
+            folds,
+            diagnostic_summary,
+            diagnostic_fills,
+            markers,
+            minimap_buckets,
+            editor_stats,
+        )
+    };
     if sticky_scope.is_some() {
         content_height = (content_height - 24.0).max(100.0);
     }
     let editor_height = content_height.max(160.0);
-    let mut spans = if text.len() <= 1_500_000 {
-        rune_kit::syntax::SyntaxTheme::from_kit(kit)
-            .spans(&app.editor.highlighter.highlight(language, text), 0)
-    } else {
-        Vec::new()
-    };
-    if app.editor.find.open
+    let spans = if app.editor.find.open
         && !app.editor.find.query.text.is_empty()
         && text.len() <= 1_500_000
-        && let Ok(ranges) = crate::tools::editor::matches(app)
+        && let Some(Ok(ranges)) = &find_matches
     {
         let selection = crate::tools::editor::selection_range(&state.input);
         let normal = theme.primary.alpha(if theme.light { 0.18 } else { 0.3 });
         let active = theme.primary.alpha(if theme.light { 0.45 } else { 0.6 });
-        spans.extend(crate::tools::editor::match_highlight_spans(
-            &ranges, selection, normal, active, 5_000,
-        ));
-    }
+        crate::tools::editor::match_highlight_spans(ranges, selection, normal, active, 5_000)
+    } else {
+        Vec::new()
+    };
     let (line_byte_start, line_byte_end) = current_line_range(&state.input);
     let mut fills = if app.prefs.editor_current_line {
         vec![
@@ -6589,82 +6702,18 @@ fn editor_card(
     } else {
         Vec::new()
     };
-    let mut markers: Vec<rune_kit::GutterMarker> = Vec::new();
-    if let Some(snapshot) = &service
-        && !snapshot.diagnostics.is_empty()
-    {
-        let mut per_line: std::collections::BTreeMap<usize, (bool, String)> =
-            std::collections::BTreeMap::new();
-        for diagnostic in &snapshot.diagnostics {
-            let is_error =
-                diagnostic.severity == crate::logic::lang_service::DiagnosticSeverity::Error;
-            per_line
-                .entry(diagnostic.line)
-                .and_modify(|(existing_error, message)| {
-                    if is_error && !*existing_error {
-                        *existing_error = true;
-                        message.clone_from(&diagnostic.message);
-                    }
-                })
-                .or_insert_with(|| (is_error, diagnostic.message.clone()));
-        }
-        let mut offset = 0_usize;
-        for (index, line) in text.split_inclusive('\n').enumerate() {
-            let line_number = index + 1;
-            if let Some((is_error, message)) = per_line.get(&line_number) {
-                let content = line.strip_suffix('\n').unwrap_or(line);
-                let content = content.strip_suffix('\r').unwrap_or(content);
-                let end = (offset + content.len()).max(offset);
-                let color = if *is_error {
-                    theme.destructive
-                } else {
-                    theme.warning
-                };
-                let alpha = if theme.light { 0.08 } else { 0.16 };
-                fills.push(
-                    LineFill::new(offset, end)
-                        .bg(color.alpha(alpha))
-                        .radius(0.0),
-                );
-                let (icon, tone) = if *is_error {
-                    (&icons::CircleAlert, rune_kit::MarkerTone::Danger)
-                } else {
-                    (&icons::TriangleAlert, rune_kit::MarkerTone::Warning)
-                };
-                markers.push(
-                    rune_kit::GutterMarker::new(format!("diag-{index}"), index, icon)
-                        .tone(tone)
-                        .label(message.clone())
-                        .help(message.clone()),
-                );
-            }
-            offset += line.len();
-        }
-    }
-    let line_count = text.split('\n').count();
-    let folded = app
-        .editor
-        .active_tab()
-        .map_or_else(std::collections::BTreeSet::new, |tab| tab.folded.clone());
-    let indent = app.editor.active_tab().map_or_else(
-        || crate::tools::editor::default_indent(app),
-        |tab| tab.indent,
-    );
-    let folds: Vec<rune_kit::FoldRange> = if line_count <= crate::tools::editor::FOLD_LINE_LIMIT
-        && text.len() <= crate::tools::editor::FOLD_SCAN_MAX_BYTES
-    {
-        crate::tools::editor::fold_ranges(text)
-            .into_iter()
-            .map(|(header, last)| rune_kit::FoldRange::new(header, last, folded.contains(&header)))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    fills.extend(diagnostic_fills);
     let mut code_editor = rune_kit::CodeEditor::new(&state.input)
         .plain()
         .key("text-editor-code")
         .label("Text")
         .style(rune::TextStyle::new(13.0, 400.0).lh(20.0).mono())
+        .language_opt(if text.len() <= 1_500_000 {
+            language.map(ToOwned::to_owned)
+        } else {
+            None
+        })
+        .syntax_theme(rune_kit::syntax::SyntaxTheme::from_kit(kit))
         .width(None)
         .height(editor_height)
         .line_numbers(app.prefs.editor_line_numbers && line_count <= 20_000)
@@ -6740,10 +6789,6 @@ fn editor_card(
     }
     let area = code_editor.build(kit);
 
-    let show_minimap = app.prefs.editor_minimap
-        && md_view == crate::tools::editor::EditorMarkdownView::Edit
-        && line_count <= crate::tools::editor::MINIMAP_LINE_LIMIT
-        && text.len() <= crate::tools::editor::MINIMAP_BYTE_LIMIT;
     let base_editor = area.w_full().h(editor_height);
     let preview_area = editor_markdown_preview(text, theme, kit, lang, editor_height);
     let editor_area = match md_view {
@@ -6760,7 +6805,9 @@ fn editor_card(
                 .min_h(0.0)
         }
         crate::tools::editor::EditorMarkdownView::Edit => {
-            if show_minimap {
+            if minimap_buckets.is_empty() {
+                base_editor
+            } else {
                 row()
                     .key("editor-code-row")
                     .w_full()
@@ -6775,9 +6822,14 @@ fn editor_card(
                             .h_full()
                             .child(base_editor),
                     )
-                    .child(editor_minimap(text, top_line, editor_height, theme, lang))
-            } else {
-                base_editor
+                    .child(editor_minimap(
+                        &minimap_buckets,
+                        line_count,
+                        top_line,
+                        editor_height,
+                        theme,
+                        lang,
+                    ))
             }
         }
     };
@@ -6909,7 +6961,8 @@ fn editor_card(
         theme,
         kit,
         lang,
-        service.as_ref(),
+        diagnostic_summary.as_ref(),
+        editor_stats,
         layers,
     ))
 }
@@ -7228,12 +7281,18 @@ fn editor_markdown_preview(text: &str, theme: &Theme, kit: &Kit, lang: Lang, hei
         .child(doc)
 }
 
-/// 右侧文档缩略图：按 96 个采样桶渲染缩进/行宽条带，当前视口所在桶高亮，点击跳转到桶首行。
-fn editor_minimap(text: &str, top_line: usize, height: f32, theme: &Theme, lang: Lang) -> El {
-    let line_count = text.split('\n').count().max(1);
-    let bucket_count = crate::tools::editor::MINIMAP_BUCKETS;
-    let buckets = crate::tools::editor::minimap_buckets(text, bucket_count);
-    let current = (top_line * bucket_count / line_count).min(bucket_count - 1);
+/// 右侧文档缩略图：按缓存的 96 个采样桶渲染缩进/行宽条带，当前视口所在桶高亮，点击跳转到桶首行。
+fn editor_minimap(
+    buckets: &[crate::tools::editor::MinimapBucket],
+    line_count: usize,
+    top_line: usize,
+    height: f32,
+    theme: &Theme,
+    lang: Lang,
+) -> El {
+    let line_count = line_count.max(1);
+    let bucket_count = buckets.len().max(1);
+    let current = (top_line * bucket_count / line_count).min(bucket_count.saturating_sub(1));
     let width = 72.0_f32;
     let max_bar = width - 18.0;
     let mut rows = col().key("editor-minimap-rows").w_full().h_full().gap(0.0);

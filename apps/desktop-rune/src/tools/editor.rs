@@ -471,6 +471,139 @@ pub const MINIMAP_BYTE_LIMIT: usize = 1_500_000;
 /// 缩略图默认采样桶数。
 pub const MINIMAP_BUCKETS: usize = 96;
 
+/// 编辑器派生缓存失效键：标签、文本修订号、长度、语言与首尾采样指纹。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EditorDerivedKey {
+    tab_id: u64,
+    revision: u64,
+    len: usize,
+    language: Option<String>,
+    sample: u64,
+}
+
+/// 文本首尾/中段采样哈希（O(1)），用于兜底检测绕过修订号的整串替换。
+fn text_sample_hash(text: &str) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let bytes = text.as_bytes();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.len().hash(&mut hasher);
+    if bytes.len() <= 96 {
+        bytes.hash(&mut hasher);
+    } else {
+        bytes[..32].hash(&mut hasher);
+        let middle = bytes.len() / 2;
+        bytes[middle..middle + 24].hash(&mut hasher);
+        bytes[bytes.len() - 32..].hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// 文本编辑器每帧复用的一揽子派生计算（按文本修订号失效）。
+#[derive(Default)]
+pub struct EditorDerivedCache {
+    key: Option<EditorDerivedKey>,
+    /// 语言服务快照（符号与诊断）。
+    pub snapshot: Option<crate::logic::lang_service::LanguageSnapshot>,
+    /// 行数（空文本按 1 行计）。
+    pub line_count: usize,
+    /// 全文 Unicode 字符数。
+    pub char_count: usize,
+    /// 是否包含 CRLF。
+    pub crlf: bool,
+    /// 每行行首字节偏移（含末尾换行后的空行）。
+    pub line_starts: Vec<usize>,
+    /// 折叠区间（行号 0 基）。
+    pub fold_ranges: Vec<(usize, usize)>,
+    /// 缩略图采样桶。
+    pub minimap_buckets: Vec<MinimapBucket>,
+    /// 每行对应的作用域头 id（0 表示无作用域）。
+    scope_ids: Vec<u32>,
+    /// 作用域头表（`scope_ids` 的 1-based 索引）。
+    scope_headers: Vec<ScopeHeader>,
+}
+
+impl EditorDerivedCache {
+    /// 文本/语言变化时重建派生数据；未变化时直接复用。
+    pub fn sync(&mut self, tab_id: u64, edit: &TextEdit, language: Option<&str>) {
+        let text = &edit.text;
+        let key = EditorDerivedKey {
+            tab_id,
+            revision: edit.content_revision(),
+            len: text.len(),
+            language: language.map(ToOwned::to_owned),
+            sample: text_sample_hash(text),
+        };
+        if self.key.as_ref() == Some(&key) {
+            return;
+        }
+        let mut line_starts = Vec::new();
+        line_starts.push(0);
+        for (index, byte) in text.bytes().enumerate() {
+            if byte == b'\n' {
+                line_starts.push(index + 1);
+            }
+        }
+        let line_count = line_starts.len().max(1);
+        let char_count = text.chars().count();
+        let crlf = text.contains("\r\n");
+        let snapshot = crate::logic::lang_service::language_snapshot(text, language);
+        let ranges = if line_count <= FOLD_LINE_LIMIT && text.len() <= FOLD_SCAN_MAX_BYTES {
+            fold_ranges(text)
+        } else {
+            Vec::new()
+        };
+        let buckets = if line_count <= MINIMAP_LINE_LIMIT && text.len() <= MINIMAP_BYTE_LIMIT {
+            minimap_buckets(text, MINIMAP_BUCKETS)
+        } else {
+            Vec::new()
+        };
+        self.key = Some(key);
+        self.snapshot = Some(snapshot);
+        self.line_count = line_count;
+        self.char_count = char_count;
+        self.crlf = crlf;
+        self.line_starts = line_starts;
+        self.fold_ranges = ranges;
+        self.minimap_buckets = buckets;
+        let (scope_ids, scope_headers) = build_scope_table(text, &self.line_starts, language);
+        self.scope_ids = scope_ids;
+        self.scope_headers = scope_headers;
+    }
+
+    /// 顶部粘性作用域：按预计算行作用域表 O(1) 查询，滚动不再逐行重扫全文。
+    pub fn sticky(&self, top_line: usize) -> Option<ScopeHeader> {
+        let id = *self.scope_ids.get(top_line)?;
+        if id == 0 {
+            return None;
+        }
+        let scope = self.scope_headers.get(usize::try_from(id - 1).ok()?)?;
+        (scope.line < top_line).then(|| scope.clone())
+    }
+
+    /// 用缓存的全文统计与行首索引计算光标行列（O(log n) + 当前行长度）。
+    pub fn editor_stats(&self, edit: &TextEdit) -> crate::tools::EditorStats {
+        let text = &edit.text;
+        let focus = char_boundary(text, edit.focus.min(text.len()));
+        let line = self
+            .line_starts
+            .partition_point(|&start| start <= focus)
+            .max(1);
+        let line_start = self
+            .line_starts
+            .get(line.saturating_sub(1))
+            .copied()
+            .unwrap_or(0);
+        let column = text[line_start..focus].chars().count() + 1;
+        crate::tools::EditorStats {
+            chars: self.char_count,
+            line,
+            column,
+            spaces: 2,
+            crlf: self.crlf,
+        }
+    }
+}
+
 /// 编辑器本地历史弹窗状态（保存前快照元数据与选中项）。
 #[derive(Clone, Debug)]
 pub struct EditorHistoryDialog {
@@ -499,6 +632,8 @@ pub struct EditorWorkspace {
     /// `CodeEditor` 布局/滚动句柄（缩略图视口高亮与跳转行定位）。
     pub layout: rune_kit::CodeLayoutHandle,
     pub highlighter: Highlighter,
+    /// 每帧派生计算缓存（诊断/折叠/缩略图/行索引，按文本修订号失效）。
+    pub derived: std::cell::RefCell<EditorDerivedCache>,
     /// 左栏（打开的编辑器 / 文件夹）是否显示（View 菜单与 Ctrl+B）。
     pub sidebar_visible: bool,
     /// 左栏文件夹树（多根、懒加载）。
@@ -545,6 +680,7 @@ impl Default for EditorWorkspace {
             hover: None,
             layout: rune_kit::CodeLayoutHandle::new(),
             highlighter: Highlighter::builtin(),
+            derived: std::cell::RefCell::new(EditorDerivedCache::default()),
             sidebar_visible: true,
             tree: FolderTree::default(),
             pending_close: None,
@@ -5288,55 +5424,6 @@ fn indent_width(line: &str) -> usize {
         .sum()
 }
 
-fn markdown_scope(lines: &[&str], target: usize) -> Option<ScopeHeader> {
-    let mut in_fence = false;
-    let mut heading: Option<ScopeHeader> = None;
-    for (index, raw) in lines.iter().enumerate().take(target + 1) {
-        let trimmed = raw.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
-            continue;
-        }
-        let hashes = trimmed.bytes().take_while(|byte| *byte == b'#').count();
-        if (1..=6).contains(&hashes) && trimmed.as_bytes().get(hashes) == Some(&b' ') {
-            let title = trimmed[hashes..].trim();
-            if !title.is_empty() {
-                heading = Some(ScopeHeader {
-                    line: index,
-                    text: normalize_scope_text(&format!("{} {}", "#".repeat(hashes), title)),
-                    kind: ScopeKind::Heading,
-                });
-            }
-        }
-    }
-    heading
-}
-
-fn python_scope(lines: &[&str], target: usize) -> Option<ScopeHeader> {
-    let target_indent = indent_width(lines[target]);
-    for index in (0..=target).rev() {
-        let raw = lines[index];
-        let trimmed = raw.trim_start();
-        let is_decl = trimmed.starts_with("def ")
-            || trimmed.starts_with("async def ")
-            || trimmed.starts_with("class ");
-        if !is_decl {
-            continue;
-        }
-        if index == target || indent_width(raw) < target_indent {
-            return Some(ScopeHeader {
-                line: index,
-                text: normalize_scope_text(trimmed.trim_end_matches(':')),
-                kind: ScopeKind::Declaration,
-            });
-        }
-    }
-    None
-}
-
 fn is_declaration_header(line: &str) -> bool {
     let trimmed = line.trim_start_matches(['}', ' ', '\t']);
     if trimmed.is_empty() || trimmed.starts_with('.') || trimmed.starts_with('|') {
@@ -5405,50 +5492,105 @@ fn is_declaration_header(line: &str) -> bool {
                 .any(|word| matches!(*word, "const" | "let" | "var" | "function")))
 }
 
-fn open_brace_header(lines: &[&str], line_index: usize, col: usize) -> String {
-    let prefix = lines.get(line_index).map_or("", |line| &line[..col]).trim();
-    if !prefix.is_empty() && !matches!(prefix, "{" | "else" | "do" | "try" | "finally") {
-        return prefix.to_string();
-    }
-    let mut pieces = Vec::new();
-    let mut index = line_index;
-    while index > 0 && pieces.len() < 3 {
-        index -= 1;
-        let trimmed = lines[index].trim();
-        if trimmed.is_empty() || trimmed == "{" {
-            continue;
-        }
-        if trimmed.ends_with(';')
-            || trimmed.ends_with('}')
-            || trimmed.starts_with('}')
-            || trimmed.starts_with("//")
-            || trimmed.starts_with('#')
-        {
-            break;
-        }
-        pieces.push(trimmed);
-        if trimmed.contains('(')
-            || trimmed.starts_with("fn ")
-            || trimmed.starts_with("impl ")
-            || trimmed.starts_with("pub ")
-        {
-            break;
-        }
-    }
-    pieces.reverse();
-    if pieces.is_empty() {
-        prefix.to_string()
-    } else {
-        pieces.join(" ")
-    }
+/// 读取行首索引表中的第 `index` 行（去除行尾 `\n`/`\r`，越界返回空串）。
+fn scope_line<'a>(text: &'a str, starts: &[usize], index: usize) -> &'a str {
+    let Some(&start) = starts.get(index) else {
+        return "";
+    };
+    let start = start.min(text.len());
+    let end = starts
+        .get(index + 1)
+        .map_or(text.len(), |next| next.saturating_sub(1));
+    let raw = &text[start..end.min(text.len())];
+    raw.strip_suffix('\r').unwrap_or(raw)
 }
 
-fn brace_scope(lines: &[&str], target: usize) -> Option<ScopeHeader> {
-    let mut stack: Vec<(usize, String)> = Vec::new();
+fn push_scope_id(headers: &mut Vec<ScopeHeader>, scope: ScopeHeader) -> u32 {
+    headers.push(scope);
+    u32::try_from(headers.len()).unwrap_or(u32::MAX)
+}
+
+/// 预计算每行所属作用域（0 = 无）；与 `enclosing_scope` 同语义，供粘性条 O(1) 查询。
+fn build_scope_table(
+    text: &str,
+    starts: &[usize],
+    language: Option<&str>,
+) -> (Vec<u32>, Vec<ScopeHeader>) {
+    let line_count = starts.len();
+    let mut ids = Vec::with_capacity(line_count);
+    let mut headers = Vec::new();
+    if text.is_empty() {
+        ids.push(0);
+        return (ids, headers);
+    }
+    if language == Some("markdown") {
+        let mut in_fence = false;
+        let mut current = 0_u32;
+        for index in 0..line_count {
+            let raw = scope_line(text, starts, index);
+            let trimmed = raw.trim_start();
+            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                in_fence = !in_fence;
+                ids.push(current);
+                continue;
+            }
+            if in_fence {
+                ids.push(current);
+                continue;
+            }
+            let hashes = trimmed.bytes().take_while(|byte| *byte == b'#').count();
+            if (1..=6).contains(&hashes) && trimmed.as_bytes().get(hashes) == Some(&b' ') {
+                let title = trimmed[hashes..].trim();
+                if !title.is_empty() {
+                    let scope = ScopeHeader {
+                        line: index,
+                        text: normalize_scope_text(&format!("{} {}", "#".repeat(hashes), title)),
+                        kind: ScopeKind::Heading,
+                    };
+                    current = push_scope_id(&mut headers, scope);
+                }
+            }
+            ids.push(current);
+        }
+        return (ids, headers);
+    }
+    if language == Some("python") {
+        let mut stack: Vec<(usize, u32)> = Vec::new();
+        for index in 0..line_count {
+            let raw = scope_line(text, starts, index);
+            let trimmed = raw.trim_start();
+            let indent = indent_width(raw);
+            while stack
+                .last()
+                .is_some_and(|&(decl_indent, _)| decl_indent >= indent)
+            {
+                stack.pop();
+            }
+            let is_decl = trimmed.starts_with("def ")
+                || trimmed.starts_with("async def ")
+                || trimmed.starts_with("class ");
+            if is_decl {
+                let scope = ScopeHeader {
+                    line: index,
+                    text: normalize_scope_text(trimmed.trim_end_matches(':')),
+                    kind: ScopeKind::Declaration,
+                };
+                let id = push_scope_id(&mut headers, scope);
+                stack.push((indent, id));
+                ids.push(id);
+            } else {
+                ids.push(stack.last().map_or(0, |&(_, id)| id));
+            }
+        }
+        return (ids, headers);
+    }
+    let mut stack: Vec<(u32, bool)> = Vec::new();
+    let mut decl_stack: Vec<u32> = Vec::new();
     let mut in_block_comment = false;
-    for (index, raw) in lines.iter().enumerate().take(target + 1) {
+    for index in 0..line_count {
+        let raw = scope_line(text, starts, index);
         let bytes = raw.as_bytes();
-        let mut col = 0usize;
+        let mut col = 0_usize;
         let mut in_double = false;
         let mut in_backtick = false;
         while col < bytes.len() {
@@ -5493,62 +5635,122 @@ fn brace_scope(lines: &[&str], target: usize) -> Option<ScopeHeader> {
                 continue;
             }
             if byte == b'{' {
-                stack.push((index, open_brace_header(lines, index, col)));
-            } else if byte == b'}' {
-                stack.pop();
+                let header = open_brace_header_at(text, starts, index, col);
+                let decl = is_declaration_header(&header);
+                let kind = if decl {
+                    ScopeKind::Declaration
+                } else {
+                    ScopeKind::Block
+                };
+                let scope = ScopeHeader {
+                    line: index,
+                    text: normalize_scope_text(&header),
+                    kind,
+                };
+                let id = push_scope_id(&mut headers, scope);
+                stack.push((id, decl));
+                if decl {
+                    decl_stack.push(id);
+                }
+            } else if byte == b'}'
+                && let Some((id, decl)) = stack.pop()
+                && decl
+                && decl_stack.last() == Some(&id)
+            {
+                decl_stack.pop();
             }
             col += 1;
         }
+        if stack.is_empty() {
+            let trimmed = raw.trim();
+            if is_declaration_header(trimmed) {
+                let scope = ScopeHeader {
+                    line: index,
+                    text: normalize_scope_text(trimmed),
+                    kind: ScopeKind::Declaration,
+                };
+                ids.push(push_scope_id(&mut headers, scope));
+            } else {
+                ids.push(0);
+            }
+        } else {
+            ids.push(
+                decl_stack
+                    .last()
+                    .copied()
+                    .or_else(|| stack.last().map(|&(id, _)| id))
+                    .unwrap_or(0),
+            );
+        }
     }
-    if stack.is_empty() {
-        let trimmed = lines[target].trim();
-        return is_declaration_header(trimmed).then(|| ScopeHeader {
-            line: target,
-            text: normalize_scope_text(trimmed),
-            kind: ScopeKind::Declaration,
-        });
+    (ids, headers)
+}
+
+fn open_brace_header_at(text: &str, starts: &[usize], line_index: usize, col: usize) -> String {
+    let current = scope_line(text, starts, line_index);
+    let prefix = current.get(..col).unwrap_or(current).trim();
+    if !prefix.is_empty() && !matches!(prefix, "{" | "else" | "do" | "try" | "finally") {
+        return prefix.to_string();
     }
-    if let Some((line, header)) = stack
-        .iter()
-        .rev()
-        .find(|(_, header)| is_declaration_header(header))
-    {
-        return Some(ScopeHeader {
-            line: *line,
-            text: normalize_scope_text(header),
-            kind: ScopeKind::Declaration,
-        });
+    let mut pieces = Vec::new();
+    let mut index = line_index;
+    while index > 0 && pieces.len() < 3 {
+        index -= 1;
+        let trimmed = scope_line(text, starts, index).trim();
+        if trimmed.is_empty() || trimmed == "{" {
+            continue;
+        }
+        if trimmed.ends_with(';')
+            || trimmed.ends_with('}')
+            || trimmed.starts_with('}')
+            || trimmed.starts_with("//")
+            || trimmed.starts_with('#')
+        {
+            break;
+        }
+        pieces.push(trimmed);
+        if trimmed.contains('(')
+            || trimmed.starts_with("fn ")
+            || trimmed.starts_with("impl ")
+            || trimmed.starts_with("pub ")
+        {
+            break;
+        }
     }
-    let (line, header) = stack.last()?;
-    Some(ScopeHeader {
-        line: *line,
-        text: normalize_scope_text(header),
-        kind: ScopeKind::Block,
-    })
+    pieces.reverse();
+    if pieces.is_empty() {
+        prefix.to_string()
+    } else {
+        pieces.join(" ")
+    }
 }
 
 /// 计算 `line` 处所在的作用域头（Markdown 标题 / Python def / 花括号声明或块）。
 #[must_use]
+#[allow(dead_code)]
 pub fn enclosing_scope(text: &str, line: usize, language: Option<&str>) -> Option<ScopeHeader> {
     if text.is_empty() {
         return None;
     }
-    let lines: Vec<&str> = text.split('\n').collect();
-    if lines.is_empty() {
+    let mut starts = Vec::new();
+    starts.push(0);
+    for (index, byte) in text.bytes().enumerate() {
+        if byte == b'\n' {
+            starts.push(index + 1);
+        }
+    }
+    let target = line.min(starts.len().saturating_sub(1));
+    let (ids, headers) = build_scope_table(text, &starts, language);
+    let id = *ids.get(target)?;
+    if id == 0 {
         return None;
     }
-    let target = line.min(lines.len() - 1);
-    if language == Some("markdown") {
-        return markdown_scope(&lines, target);
-    }
-    if language == Some("python") {
-        return python_scope(&lines, target);
-    }
-    brace_scope(&lines, target)
+    headers.get(usize::try_from(id - 1).ok()?).cloned()
 }
 
 /// 顶部粘性条内容：仅当作用域头已滚出视口顶缘（`scope.line < top_line`）时显示。
 #[must_use]
+#[allow(dead_code)]
 pub fn sticky_scope(text: &str, top_line: usize, language: Option<&str>) -> Option<ScopeHeader> {
     let scope = enclosing_scope(text, top_line, language)?;
     (scope.line < top_line).then_some(scope)
@@ -7632,5 +7834,149 @@ mod history_tests {
             Some(3)
         );
         assert!(sticky_scope(markdown, 0, Some("markdown")).is_none());
+    }
+
+    #[test]
+    fn derived_cache_tracks_edits_stats_and_language() {
+        let mut cache = EditorDerivedCache::default();
+        let mut edit = TextEdit::new("fn main() {\n  let x = 1;\n}\n");
+        cache.sync(7, &edit, Some("rust"));
+        assert_eq!(cache.line_count, 4);
+        assert_eq!(cache.char_count, edit.text.chars().count());
+        assert!(
+            cache
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| !snapshot.symbols.is_empty())
+        );
+        edit.set_selection(12, 12);
+        let stats = cache.editor_stats(&edit);
+        assert_eq!(stats.line, 2);
+        assert_eq!(stats.column, 1);
+        assert_eq!(stats.chars, edit.text.chars().count());
+        edit.replace_text_recorded("fn main() {\n  let y = 222;\n}\n");
+        cache.sync(7, &edit, Some("rust"));
+        assert_eq!(cache.char_count, edit.text.chars().count());
+        edit.set_selection(edit.text.len(), edit.text.len());
+        let stats = cache.editor_stats(&edit);
+        assert_eq!(stats.line, 4);
+    }
+
+    #[inline(never)]
+    fn legacy_editor_frame(
+        text: &str,
+        edit: &TextEdit,
+        language: Option<&str>,
+        top_line: usize,
+    ) -> usize {
+        let stats = crate::tools::stats(edit);
+        let snapshot = crate::logic::lang_service::language_snapshot(text, language);
+        let folds = fold_ranges(text);
+        let buckets = minimap_buckets(text, MINIMAP_BUCKETS);
+        let scope = sticky_scope(text, top_line, language);
+        stats.chars
+            + snapshot.symbols.len()
+            + folds.len()
+            + buckets.len()
+            + usize::from(scope.is_some())
+    }
+
+    #[inline(never)]
+    fn cached_editor_frame(cache: &EditorDerivedCache, edit: &TextEdit, top_line: usize) -> usize {
+        let stats = cache.editor_stats(edit);
+        let symbols = cache.snapshot.as_ref().map_or(0, |s| s.symbols.len());
+        let folds = cache.fold_ranges.len();
+        let buckets = cache.minimap_buckets.len();
+        let scope = cache.sticky(top_line);
+        stats.chars + symbols + folds + buckets + usize::from(scope.is_some())
+    }
+
+    #[test]
+    #[ignore = "microbenchmark; run with --ignored --nocapture"]
+    fn editor_derived_probe() {
+        use std::fmt::Write as _;
+        let mut text = String::with_capacity(20_000 * 32);
+        for index in 0..20_000 {
+            let _ = writeln!(text, "fn f{index}() {{\n    let x = {index};\n}}");
+        }
+        text.push('\n');
+        let edit = TextEdit::new(text.clone());
+        let language = Some("rust");
+        let start = std::time::Instant::now();
+        let iterations = 5_u32;
+        let mut sink = 0_usize;
+        for _ in 0..iterations {
+            sink += legacy_editor_frame(
+                std::hint::black_box(text.as_str()),
+                std::hint::black_box(&edit),
+                language,
+                30_001,
+            );
+        }
+        let legacy = start.elapsed().as_secs_f64() * 1000.0 / f64::from(iterations);
+        let mut cache = EditorDerivedCache::default();
+        let sync_start = std::time::Instant::now();
+        cache.sync(1, &edit, language);
+        let sync_ms = sync_start.elapsed().as_secs_f64() * 1000.0;
+        let cached_iterations = 10_000_u32;
+        let start = std::time::Instant::now();
+        for _ in 0..cached_iterations {
+            sink += cached_editor_frame(
+                std::hint::black_box(&cache),
+                std::hint::black_box(&edit),
+                std::hint::black_box(30_001),
+            );
+        }
+        let cached_us = start.elapsed().as_secs_f64() * 1_000_000.0 / f64::from(cached_iterations);
+        let start = std::time::Instant::now();
+        for index in 0..cached_iterations {
+            let top = 30_001 + usize::try_from(index % 200).unwrap_or(0);
+            let scope = cache.sticky(std::hint::black_box(top));
+            sink += usize::from(scope.is_some());
+            std::hint::black_box(scope);
+        }
+        let scroll_us = start.elapsed().as_secs_f64() * 1_000_000.0 / f64::from(cached_iterations);
+        eprintln!(
+            "editor_derived_probe: lines={} legacy={legacy:.3}ms/frame cached={cached_us:.3}us/frame ratio={:.1}x sync={sync_ms:.2}ms scroll_sticky={scroll_us:.3}us/frame sink={sink}",
+            cache.line_count,
+            (legacy * 1000.0) / cached_us
+        );
+        assert!(legacy > cached_us / 1000.0);
+    }
+
+    #[test]
+    fn scope_table_matches_legacy_for_rust_python_and_markdown() {
+        let fixtures: [(&str, Option<&str>); 5] = [
+            (
+                "impl Foo {\n    fn bar(&self) {\n        if self.ok {\n            let x = 1;\n        }\n    }\n}\n",
+                Some("rust"),
+            ),
+            (
+                "fn main() {\n    let s = \"}\";\n    // }\n    let t = `{`;\n}\nfn other() {\n}\n",
+                Some("rust"),
+            ),
+            (
+                "class Foo:\n    def bar(self):\n        x = 1\n\n    def baz(self):\n        y = 2\n",
+                Some("python"),
+            ),
+            (
+                "# Title\n\nintro\n## Section\n\nbody\n```md\n# not heading\n```\n### Sub\n",
+                Some("markdown"),
+            ),
+            ("plain text\nline two\n", None),
+        ];
+        for (text, language) in fixtures {
+            let edit = TextEdit::new(text);
+            let mut cache = EditorDerivedCache::default();
+            cache.sync(1, &edit, language);
+            let line_count = text.split('\n').count();
+            for line in 0..line_count {
+                assert_eq!(
+                    cache.sticky(line),
+                    sticky_scope(text, line, language),
+                    "mismatch at line {line} for {language:?}"
+                );
+            }
+        }
     }
 }
