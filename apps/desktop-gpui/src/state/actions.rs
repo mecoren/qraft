@@ -402,6 +402,11 @@ pub fn apply_config(cx: &App, shortcuts: &qraft_runtime::store::config::Shortcut
     );
     add(&shortcuts.open_history, Box::new(OpenHistory), KEY_CONTEXT);
     add(&shortcuts.global_search, Box::new(FocusSearch), KEY_CONTEXT);
+    // 根上下文里的「搜索」快捷键（默认 Ctrl+F）打开全局搜索面板；焦点落进编辑器时
+    // 由下方 `EDITOR_KEY_CONTEXT` / `Input && mode == editor` 的 EditorFind 接管。
+    if shortcuts.search != shortcuts.global_search {
+        add(&shortcuts.search, Box::new(FocusSearch), KEY_CONTEXT);
+    }
     add(&shortcuts.execute_tool, Box::new(ExecuteTool), KEY_CONTEXT);
     add(&shortcuts.clear_input, Box::new(ClearInput), KEY_CONTEXT);
     add(&shortcuts.copy_output, Box::new(CopyOutput), KEY_CONTEXT);

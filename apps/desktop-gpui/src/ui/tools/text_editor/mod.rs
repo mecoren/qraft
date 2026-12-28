@@ -19,6 +19,7 @@
 mod compare;
 mod completion;
 mod large_file;
+mod markdown_preview;
 mod model;
 
 
@@ -32,11 +33,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::component::input::{InputState, TabSize};
+use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use gpui::component::resizable::ResizableState;
 use gpui::component::ActiveTheme;
 use gpui::{
-    AnyElement, AppContext as _, Context, HighlightStyle, IntoElement, ScrollHandle, SharedString,
-    Styled, Subscription, Task, Window, div, px, rgb,
+    AnyElement, AppContext as _, Context, HighlightStyle, InteractiveElement, IntoElement,
+    ParentElement, ScrollHandle, SharedString, Styled, Subscription, Task, TestSupportExt as _,
+    Window, div, px, rgb,
 };
 
 use crate::i18n::{self, Lang};
@@ -71,6 +74,18 @@ pub(super) enum EncodingMode {
     Change,
     Reopen,
     Save,
+}
+
+/// 文本编辑器中 Markdown 标签的三态视图（按标签记忆）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum MarkdownViewMode {
+    /// 仅源码编辑。
+    #[default]
+    Edit,
+    /// 左源码右预览。
+    Split,
+    /// 仅预览。
+    Preview,
 }
 
 /// 当前打开的浮层（一次只显示一个）。
@@ -199,6 +214,10 @@ pub(super) struct EditorTab {
     pub(super) bracket_color_decorations: Option<TextDecorationCollection>,
     /// 缩略图 / 吸顶作用域 / 括号配对的分析缓存。
     analysis: RefCell<AnalysisCache>,
+    /// Markdown 标签视图模式（按标签记忆；非 Markdown 标签恒为编辑）。
+    pub(super) md_view_mode: MarkdownViewMode,
+    /// Markdown 预览块缓存（编辑器版本 → 解析块）。
+    md_blocks_cache: RefCell<Option<(u32, Rc<Vec<crate::logic::markdown::Block>>)>>,
     /// 最近一次已记入共享撤销栈的内容与选区；用于计算下一次编辑的 `before` 快照。
     last_undo_content: SharedString,
     last_undo_selection: Option<qraft_editor::Selection>,
@@ -219,6 +238,26 @@ impl EditorTab {
         self.editor
             .as_ref()
             .map_or_else(SharedString::default, |editor| editor.read(cx).value())
+    }
+
+    /// 当前 Markdown 预览块（按编辑器版本缓存，避免每帧重新解析）。
+    pub(super) fn markdown_blocks(
+        &self,
+        cx: &gpui::App,
+    ) -> Rc<Vec<crate::logic::markdown::Block>> {
+        let Some(editor) = self.editor.as_ref() else {
+            return Rc::new(Vec::new());
+        };
+        let version = editor.read(cx).version();
+        if let Some((cached_version, blocks)) = &*self.md_blocks_cache.borrow()
+            && *cached_version == version
+        {
+            return blocks.clone();
+        }
+        let content = editor.read(cx).value();
+        let blocks = Rc::new(crate::logic::markdown::parse_markdown(&content));
+        *self.md_blocks_cache.borrow_mut() = Some((version, blocks.clone()));
+        blocks
     }
 
     /// 取缓存的诊断结果；小文档仅在内容/语言变化后的首次访问重算，
@@ -260,6 +299,8 @@ pub struct TextEditorView {
     pub(super) global_sticky_scroll: bool,
     pub(super) global_minimap: bool,
     pub(super) global_hover: bool,
+    /// Markdown 预览独立滚动位置。
+    pub(super) md_preview_scroll: ScrollHandle,
     /// Tab 栏水平滚动状态与最近一次滚动的活动 Tab id（避免每帧重置用户滚动）。
     pub(super) tabs_scroll: ScrollHandle,
     pub(super) tab_scroll_target: Cell<Option<u64>>,
@@ -377,6 +418,7 @@ impl TextEditorView {
             global_sticky_scroll: defaults.sticky_scroll,
             global_minimap: defaults.minimap,
             global_hover: defaults.hover,
+            md_preview_scroll: ScrollHandle::new(),
             tabs_scroll: ScrollHandle::new(),
             tab_scroll_target: Cell::new(None),
             find_visible: false,
@@ -821,6 +863,8 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            md_view_mode: MarkdownViewMode::Edit,
+            md_blocks_cache: RefCell::new(None),
             last_undo_content,
             last_undo_selection,
             _sub: Some(sub),
@@ -884,6 +928,8 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            md_view_mode: MarkdownViewMode::Edit,
+            md_blocks_cache: RefCell::new(None),
             last_undo_content,
             last_undo_selection,
             _sub: Some(sub),
@@ -1024,6 +1070,8 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            md_view_mode: MarkdownViewMode::Edit,
+            md_blocks_cache: RefCell::new(None),
             last_undo_content,
             last_undo_selection,
             _sub: Some(sub),
@@ -1094,6 +1142,8 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            md_view_mode: MarkdownViewMode::Edit,
+            md_blocks_cache: RefCell::new(None),
             last_undo_content: SharedString::default(),
             last_undo_selection: None,
             _sub: Some(EditorSub::Plain { _subscription: search_sub }),
@@ -1495,6 +1545,27 @@ impl TextEditorView {
         cx.notify();
     }
 
+    /// 切换当前 Markdown 标签的视图模式（编辑 / 分屏 / 预览）。
+    pub(super) fn set_markdown_view_mode(
+        &mut self,
+        tab_id: u64,
+        mode: MarkdownViewMode,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(index) = self.tab_index(tab_id) else {
+            return;
+        };
+        if self.tabs[index].md_view_mode == mode {
+            return;
+        }
+        self.tabs[index].md_view_mode = mode;
+        if mode != MarkdownViewMode::Preview && self.active == index {
+            self.focus_active_editor(window, cx);
+        }
+        cx.notify();
+    }
+
     fn select_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<ToolView>) {
         if index >= self.tabs.len() {
             return;
@@ -1810,6 +1881,8 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            md_view_mode: MarkdownViewMode::Edit,
+            md_blocks_cache: RefCell::new(None),
             last_undo_content,
             last_undo_selection,
             _sub: Some(sub),
@@ -3068,6 +3141,8 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            md_view_mode: MarkdownViewMode::Edit,
+            md_blocks_cache: RefCell::new(None),
             last_undo_content,
             last_undo_selection,
             _sub: Some(sub),
@@ -3371,6 +3446,8 @@ impl TextEditorView {
                 bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
+            md_view_mode: MarkdownViewMode::Edit,
+            md_blocks_cache: RefCell::new(None),
                 last_undo_content,
                 last_undo_selection,
                 _sub: Some(sub),
@@ -4611,6 +4688,39 @@ impl TextEditorView {
             .map(|editor| editor.read(cx).selected_range())
     }
 
+    /// 无头测试：切换活动 Markdown 标签视图模式（`edit` / `split` / `preview`）。
+    pub fn test_set_markdown_mode(
+        &mut self,
+        mode: &str,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(id) = self.active_tab().map(|tab| tab.id) else {
+            return;
+        };
+        let mode = match mode {
+            "split" => MarkdownViewMode::Split,
+            "preview" => MarkdownViewMode::Preview,
+            _ => MarkdownViewMode::Edit,
+        };
+        self.set_markdown_view_mode(id, mode, window, cx);
+    }
+
+    /// 无头测试：活动 Tab 的 Markdown 视图模式。
+    pub fn test_markdown_mode(&self) -> &'static str {
+        match self.active_tab().map(|tab| tab.md_view_mode) {
+            Some(MarkdownViewMode::Split) => "split",
+            Some(MarkdownViewMode::Preview) => "preview",
+            _ => "edit",
+        }
+    }
+
+    /// 无头测试：活动 Tab 已解析的 Markdown 预览块数。
+    pub fn test_markdown_block_count(&self, cx: &gpui::App) -> usize {
+        self.active_tab()
+            .map_or(0, |tab| tab.markdown_blocks(cx).len())
+    }
+
     /// 无头测试：固定活动 Tab 的语言（跳过内容嗅探）。
     pub fn test_set_language(&mut self, language: &str) {
         if let Some(tab) = self.tabs.get_mut(self.active) {
@@ -4911,16 +5021,82 @@ fn bracket_decorations(spans: Vec<model::BracketSpan>) -> Vec<TextDecoration> {
 }
 
 /// 编辑器需要调用编辑器组件的 `Editor`（供 render 使用）。
-pub(super) fn editor_element(tab: &EditorTab, font_size: f32) -> AnyElement {
+pub(super) fn editor_element(
+    tab: &EditorTab,
+    font_size: f32,
+    entity: &gpui::Entity<ToolView>,
+) -> AnyElement {
     let Some(editor) = tab.editor.as_ref() else {
         return div().into_any_element();
     };
+    let entity = entity.clone();
     CodeEditor::new(editor)
         .find_labels(crate::ui::tools::config::current_editor_find_labels())
         .completion_labels(crate::ui::tools::config::current_editor_completion_labels())
         .menu_labels(crate::ui::tools::config::current_editor_menu_labels())
+        .context_menu_extender(Rc::new(move |menu, _window, _cx| {
+            editor_context_menu(menu, &entity)
+        }))
         .h_full()
         .w_full()
         .text_size(px(font_size))
         .into_any_element()
+}
+
+/// 文本编辑器右键菜单追加项：命名风格循环与大小写切换（对齐 Tauri 编辑器菜单）。
+fn editor_context_menu(
+    mut menu: PopupMenu,
+    entity: &gpui::Entity<ToolView>,
+) -> PopupMenu {
+    let lang = i18n::current();
+    let enabled: Vec<String> = naming::DEFAULT_ENABLED
+        .iter()
+        .map(|value| (*value).to_string())
+        .collect();
+    let order: Vec<String> = naming::DEFAULT_ORDER
+        .iter()
+        .map(|value| (*value).to_string())
+        .collect();
+    menu = menu
+        .separator()
+        .item(context_menu_item(
+            "editor-menu-naming-case",
+            i18n::t(lang, "tools.text_editor.ctx_naming_case").to_string(),
+            entity.clone(),
+            move |this, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.naming_cycle(&enabled, &order, window, cx);
+                }
+            },
+        ))
+        .item(context_menu_item(
+            "editor-menu-toggle-case",
+            i18n::t(lang, "tools.text_editor.ctx_toggle_case").to_string(),
+            entity.clone(),
+            move |this, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.naming_toggle(window, cx);
+                }
+            },
+        ));
+    menu
+}
+
+fn context_menu_item(
+    id: &'static str,
+    label: String,
+    entity: gpui::Entity<ToolView>,
+    action: impl Fn(&mut ToolView, &mut Window, &mut Context<ToolView>) + 'static,
+) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, _cx| {
+        div()
+            .id(id)
+            .test_support()
+            .w_full()
+            .child(label.clone())
+            .into_any_element()
+    })
+    .on_click(move |_, window, cx| {
+        entity.update(cx, |this, cx| action(this, window, cx));
+    })
 }

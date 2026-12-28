@@ -12001,4 +12001,249 @@ mod tests {
             });
         });
     }
+
+    #[gpui::test]
+    #[allow(clippy::too_many_lines)]
+    fn text_editor_markdown_view_modes_switch_and_remember_per_tab(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let tool = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.editor_new_tab(window, cx);
+                view.editor_test_set_text_cursor(
+                    "# 标题\n\n段落 **加粗** 与 `code`\n\n- 条目一\n- 条目二",
+                    0,
+                    window,
+                    cx,
+                );
+            });
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("editor-md-mode-edit").is_none(),
+                "普通标签不显示 Markdown 三态控件"
+            );
+            tool
+        });
+
+        visual.update(|window, cx| {
+            tool.update(cx, |view, cx| {
+                view.editor_test_set_language("markdown");
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("editor-md-mode-edit").is_some());
+            assert!(window.try_find("editor-md-mode-split").is_some());
+            assert!(window.try_find("editor-md-mode-preview").is_some());
+            assert!(window.try_find("editor-md-preview").is_none());
+        });
+
+        visual.update(|window, cx| {
+            tool.update(cx, |view, cx| {
+                view.editor_test_set_markdown_mode("split", window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("editor-md-preview").is_some());
+            assert_eq!(
+                tool.update(cx, |view, _| view.editor_test_markdown_mode()),
+                "split"
+            );
+        });
+
+        let preview_button = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("editor-md-mode-preview")
+                .expect("preview button")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(preview_button, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("editor-md-preview").is_some());
+            let (mode, blocks) = tool.update(cx, |view, cx| {
+                (
+                    view.editor_test_markdown_mode(),
+                    view.editor_test_markdown_block_count(cx),
+                )
+            });
+            assert_eq!(mode, "preview");
+            assert!(
+                blocks >= 3,
+                "Markdown 预览应解析出标题/段落/列表块，实际 {blocks}"
+            );
+        });
+
+        visual.update(|window, cx| {
+            tool.update(cx, |view, cx| {
+                view.editor_new_tab(window, cx);
+                view.editor_test_set_language("markdown");
+                view.editor_test_set_text_cursor("# 第二页", 0, window, cx);
+                assert_eq!(view.editor_test_markdown_mode(), "edit");
+                view.editor_test_select_tab(0);
+                assert_eq!(view.editor_test_markdown_mode(), "preview");
+                view.editor_test_select_tab(1);
+                cx.notify();
+            });
+        });
+
+        let edit_button = visual.update(|window, cx| {
+            tool.update(cx, |view, cx| {
+                view.editor_test_select_tab(0);
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            window
+                .try_find("editor-md-mode-edit")
+                .expect("edit button")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(edit_button, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("editor-md-preview").is_none());
+            assert_eq!(
+                tool.update(cx, |view, _| view.editor_test_markdown_mode()),
+                "edit"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn global_ctrl_f_opens_search_and_editor_ctrl_f_still_finds(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes(any, "ctrl-f");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(shell.read(cx).overlay(), Some(Overlay::Search));
+            assert!(window.try_find("search-panel").is_some());
+        });
+
+        cx.simulate_keystrokes(any, "escape");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(shell.read(cx).overlay(), None);
+        });
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.editor_new_tab(window, cx);
+                view.editor_test_focus(window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes(any, "ctrl-f");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(shell.read(cx).overlay(), None);
+            let (find_visible, _) = editor_test_state(&shell, cx);
+            assert!(
+                find_visible,
+                "编辑器内 Ctrl+F 仍应打开查找栏，而不是抢占全局搜索"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn text_editor_context_menu_cycles_naming_and_toggles_case(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let tool = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.editor_new_tab(window, cx);
+                view.editor_test_set_text_cursor("helloWorld", 0, window, cx);
+                view.editor_test_focus(window, cx);
+            });
+            window.draw(cx).clear(cx);
+            tool
+        });
+
+        let open_menu = |visual: &mut gpui::VisualTestContext| {
+            let center = visual.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window
+                    .try_find("editor-canvas-host")
+                    .expect("editor canvas")
+                    .bounds()
+                    .center()
+            });
+            visual.simulate_mouse_down(
+                center,
+                gpui::MouseButton::Right,
+                gpui::Modifiers::default(),
+            );
+            visual.simulate_mouse_up(center, gpui::MouseButton::Right, gpui::Modifiers::default());
+            visual.run_until_parked();
+            visual.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let naming = window
+                    .try_find("editor-menu-naming-case")
+                    .expect("naming case menu item")
+                    .bounds()
+                    .center();
+                let toggle = window
+                    .try_find("editor-menu-toggle-case")
+                    .expect("toggle case menu item")
+                    .bounds()
+                    .center();
+                (naming, toggle)
+            })
+        };
+
+        // 右键菜单「切换字符命名风格」：helloWorld → SNAKE_CASE。
+        let (naming_point, _) = open_menu(&mut visual);
+        visual.simulate_click(naming_point, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            assert_eq!(tool.read(cx).editor_test_text(cx), "HELLO_WORLD");
+            window.draw(cx).clear(cx);
+        });
+
+        // 右键菜单「切换大小写」：HELLO_WORLD → hello_world。
+        let (_, toggle_point) = open_menu(&mut visual);
+        visual.simulate_click(toggle_point, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|_window, cx| {
+            assert_eq!(tool.read(cx).editor_test_text(cx), "hello_world");
+        });
+    }
 }

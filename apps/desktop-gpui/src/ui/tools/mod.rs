@@ -591,6 +591,41 @@ impl ToolView {
         }
     }
 
+    /// 无头测试：切换活动 Markdown 标签视图模式。
+    pub fn editor_test_set_markdown_mode(
+        &mut self,
+        mode: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Self::TextEditor(view) = self {
+            view.test_set_markdown_mode(mode, window, cx);
+        }
+    }
+
+    /// 无头测试：激活第 `index` 个 Tab。
+    pub fn editor_test_select_tab(&mut self, index: usize) {
+        if let Self::TextEditor(view) = self {
+            view.test_select_tab(index);
+        }
+    }
+
+    /// 无头测试：活动 Tab 的 Markdown 视图模式。
+    pub fn editor_test_markdown_mode(&self) -> &'static str {
+        match self {
+            Self::TextEditor(view) => view.test_markdown_mode(),
+            _ => "edit",
+        }
+    }
+
+    /// 无头测试：活动 Tab 已解析的 Markdown 预览块数。
+    pub fn editor_test_markdown_block_count(&self, cx: &gpui::App) -> usize {
+        match self {
+            Self::TextEditor(view) => view.test_markdown_block_count(cx),
+            _ => 0,
+        }
+    }
+
     /// 无头测试：写入编辑器内容并把光标放到指定字节偏移。
     pub fn editor_test_set_text_cursor(
         &mut self,

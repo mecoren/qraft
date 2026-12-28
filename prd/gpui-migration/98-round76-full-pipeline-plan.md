@@ -29,7 +29,7 @@
 | F1.1 文本编辑器 Markdown 视图模式 | `.md` 标签支持「编辑 / 分屏 / 预览」三态切换（复用 `tools.text_editor.md_view_*` 文案），模式按 Tab 记忆；预览复用 `logic::markdown::parse_markdown` 并按编辑器版本缓存块；分屏复用 `config::split_ratio`；非 Markdown 标签行为不变 | 交互测试：`.md` 标签出现三态控件、切换后预览渲染块生效、编辑态仍可写、两个 Tab 模式互不串；非 `.md` 无控件 |
 | F1.2 搜索快捷键收口 | `shortcuts.search` 在根上下文中绑定 `FocusSearch`（无编辑器焦点时打开搜索面板），编辑器上下文中仍绑定 `EditorFind`；移除设置页 `search` 行「暂未生效」徽标 | `apply_config` 后根上下文触发 `FocusSearch`、编辑器上下文触发 `EditorFind`；设置页渲染无 `settings.pending_badge` |
 | F1.3 文本编辑器 Tab 菜单补齐 | Tab 右键菜单补「命名格式循环 / 大小写切换」并复用现有 `editor_cycle_naming_case` / `editor_toggle_case` 行为 | 菜单项存在且触发后选区文本按命名顺序/大小写变化 |
-| F1.4 小项 | 文本编辑器状态栏文本操作补齐可复制统计（或等价小缺口，按现场最小改动落地） | 单测通过 + i18n 门禁 0 违规 |
+| F1.4 小项（调整） | 历史页 `output_summary` / `duration_ms` 展示并入阶段三 U1.1 一并落地；本轮功能阶段不硬塞低价值小项 | 由 U1.1 验收覆盖 |
 
 阶段二提交：`feat(gpui): 补齐文本编辑器 Markdown 视图与搜索快捷键`；合并 `main`。
 
