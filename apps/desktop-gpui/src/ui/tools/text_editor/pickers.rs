@@ -14,7 +14,7 @@ use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    StatefulInteractiveElement, Styled, TestSupportExt as _, Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
@@ -37,6 +37,7 @@ pub(super) fn render_picker(
         Picker::Indent => indent_picker(view, lang, cx),
         Picker::Goto | Picker::LargeGoto => goto_picker(view, lang, window, cx),
         Picker::RenameTab { .. }
+        | Picker::RenameSymbol { .. }
         | Picker::CreateEntry { .. }
         | Picker::RenameEntry { .. } => name_picker(view, lang, cx),
         Picker::DeleteEntry { name, is_dir, .. } => {
@@ -76,6 +77,7 @@ fn modal(
     let theme = cx.theme();
     let mut panel = div()
         .id(id)
+        .test_support()
         .track_focus(focus)
         .w(px(width))
         .flex()
@@ -682,6 +684,10 @@ fn name_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> Any
         ),
         Some(Picker::RenameEntry { .. }) => (
             i18n::t(lang, "tools.text_editor.rename").to_string(),
+            i18n::t(lang, "tools.text_editor.rename").to_string(),
+        ),
+        Some(Picker::RenameSymbol { .. }) => (
+            i18n::t(lang, "tools.text_editor.rename_symbol").to_string(),
             i18n::t(lang, "tools.text_editor.rename").to_string(),
         ),
         _ => (

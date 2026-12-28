@@ -100,6 +100,11 @@ pub(super) enum Picker {
     /// 二进制文件确认「仍要打开」。
     ForceOpen { path: PathBuf, name: String },
     RenameTab { tab_id: u64 },
+    /// F2 重命名符号：`occurrences` 为待替换的全部字节区间（`value()` 口径），按单次撤销应用。
+    RenameSymbol {
+        original: String,
+        occurrences: Vec<Range<usize>>,
+    },
     CreateEntry { parent: PathBuf, is_dir: bool },
     RenameEntry { path: PathBuf, name: String, is_dir: bool },
     DeleteEntry { path: PathBuf, name: String, is_dir: bool },
@@ -819,6 +824,41 @@ impl TextEditorView {
             .is_some_and(|(left, right)| left == id || right == id)
         {
             self.recompute_compare(cx);
+        }
+        self.refresh_signature_help(id, cx);
+    }
+
+    /// 输入变化后刷新参数提示：光标位于可解析的调用参数上下文时显示，否则清除。
+    fn refresh_signature_help(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.tab(id) else {
+            return;
+        };
+        let Some(editor) = tab.editor.clone() else {
+            return;
+        };
+        let language = tab.language.clone();
+        let (content, cursor) = {
+            let state = editor.read(cx);
+            (state.value(), state.cursor())
+        };
+        let help = crate::logic::lang_service::signature_help(&content, cursor, Some(&language));
+        editor.update(cx, |state, cx| match help {
+            Some(help) => state.set_signature_help(
+                help.prefix,
+                help.parameters,
+                help.active_parameter,
+                cx,
+            ),
+            None => state.clear_signature_help(cx),
+        });
+    }
+
+    /// 清除全部标签页的参数提示浮层（切换标签/关闭兜底）。
+    fn clear_signature_help_all(&mut self, cx: &mut Context<ToolView>) {
+        for tab in &self.tabs {
+            if let Some(editor) = tab.editor.as_ref() {
+                editor.update(cx, |state, cx| state.clear_signature_help(cx));
+            }
         }
     }
 
@@ -1581,6 +1621,7 @@ impl TextEditorView {
         self.status = None;
         self.error = None;
         self.workspace_dirty = true;
+        self.clear_signature_help_all(cx);
         self.refresh_tab_language(self.tabs[index].id, cx);
         self.sync_find_after_switch(cx);
         self.record_location(cx);
@@ -3686,6 +3727,44 @@ impl TextEditorView {
         cx.notify();
     }
 
+    /// F2 重命名符号：打开预填原名的输入浮层；非标识符位置给出状态提示。
+    pub(super) fn begin_rename_symbol(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        if tab.is_large() {
+            return;
+        }
+        let language = tab.language.clone();
+        let Some(editor) = tab.editor.clone() else {
+            return;
+        };
+        let (content, cursor) = {
+            let state = editor.read(cx);
+            (state.value(), state.cursor())
+        };
+        if let Some(plan) =
+            crate::logic::lang_service::rename_plan(&content, cursor, Some(&language))
+        {
+            let original = plan.name;
+            self.open_input_picker(
+                Picker::RenameSymbol {
+                    original: original.clone(),
+                    occurrences: plan.occurrences,
+                },
+                &original,
+                window,
+                cx,
+            );
+        } else {
+            self.status = Some(
+                i18n::t(i18n::current(), "tools.text_editor.rename_symbol_unavailable")
+                    .to_string(),
+            );
+            cx.notify();
+        }
+    }
+
     /// F12 转到定义：命中标识符声明时选中定义名并滚动到声明行。
     pub(super) fn goto_definition(&mut self, cx: &mut Context<ToolView>) -> bool {
         let Some(tab) = self.active_tab() else {
@@ -3809,6 +3888,51 @@ impl TextEditorView {
                 }
                 self.picker = None;
                 self.picker_input = None;
+                cx.notify();
+            }
+            Picker::RenameSymbol {
+                original,
+                occurrences,
+            } => {
+                let new_name = value.trim().to_string();
+                let language = self
+                    .active_tab()
+                    .map(|tab| tab.language.clone())
+                    .unwrap_or_default();
+                let valid = new_name != original
+                    && crate::logic::lang_service::valid_identifier(&new_name, Some(&language));
+                if !valid {
+                    self.status = Some(
+                        i18n::t(i18n::current(), "tools.text_editor.rename_symbol_invalid")
+                            .to_string(),
+                    );
+                    self.picker = Some(Picker::RenameSymbol {
+                        original,
+                        occurrences,
+                    });
+                    cx.notify();
+                    return;
+                }
+                let Some(editor) = self.active_tab().and_then(|tab| tab.editor.clone()) else {
+                    self.picker = None;
+                    self.picker_input = None;
+                    self.picker_sub = None;
+                    return;
+                };
+                let count = occurrences.len().to_string();
+                let changed = editor.update(cx, |state, cx| {
+                    state.replace_byte_ranges(&occurrences, &new_name, cx)
+                });
+                if changed {
+                    self.status = Some(i18n::t_with(
+                        i18n::current(),
+                        "tools.text_editor.rename_symbol_done",
+                        &[("name", &new_name), ("count", &count)],
+                    ));
+                }
+                self.picker = None;
+                self.picker_input = None;
+                self.picker_sub = None;
                 cx.notify();
             }
             Picker::CreateEntry { parent, is_dir } => {
@@ -4516,6 +4640,9 @@ fn picker_placeholder(picker: &Picker, lang: Lang) -> String {
         Picker::RenameTab { .. } | Picker::RenameEntry { .. } => {
             i18n::t(lang, "tools.text_editor.rename").to_string()
         }
+        Picker::RenameSymbol { .. } => {
+            i18n::t(lang, "tools.text_editor.rename_symbol_placeholder").to_string()
+        }
         Picker::CreateEntry { is_dir, .. } => i18n::t(
             lang,
             if *is_dir {
@@ -4652,6 +4779,14 @@ impl TextEditorView {
             apply_fold_candidates(state, &text, 4, cx);
             state.set_selected_range(offset..offset, cx);
         });
+        let (snapshot, selection) = {
+            let state = editor.read(cx);
+            (state.value(), state.primary_selection())
+        };
+        if let Some(tab) = self.tab_mut(id) {
+            tab.last_undo_content = snapshot;
+            tab.last_undo_selection = Some(selection);
+        }
         self.refresh_tab_bracket_colors(id, cx);
     }
 
@@ -4733,6 +4868,43 @@ impl TextEditorView {
     /// 无头测试：触发 F12 转到定义，返回是否命中。
     pub fn test_goto_definition(&mut self, cx: &mut Context<ToolView>) -> bool {
         self.goto_definition(cx)
+    }
+
+    /// 无头测试：当前是否打开重命名符号浮层。
+    pub fn test_rename_symbol_picker(&self) -> bool {
+        matches!(self.picker, Some(Picker::RenameSymbol { .. }))
+    }
+
+    /// 无头测试：当前重命名输入框内容。
+    pub fn test_picker_input_value(&self, cx: &gpui::App) -> Option<String> {
+        self.picker_input
+            .as_ref()
+            .map(|input| input.read(cx).value().to_string())
+    }
+
+    /// 无头测试：写入重命名输入框内容。
+    pub fn test_set_picker_input(
+        &mut self,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if let Some(input) = self.picker_input.as_ref() {
+            input.update(cx, |state, cx| {
+                state.set_value(value.to_string(), window, cx);
+            });
+        }
+    }
+
+    /// 无头测试：确认当前输入型浮层（Enter）。
+    pub fn test_confirm_picker(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.confirm_picker(window, cx);
+    }
+
+    /// 无头测试：活动编辑器参数提示快照。
+    pub fn test_signature_help(&self, cx: &gpui::App) -> Option<(String, Vec<String>, usize)> {
+        self.active_editor()
+            .and_then(|editor| editor.read(cx).signature_help_snapshot())
     }
 
     /// 无头测试：活动 Tab 的诊断数量（复用渲染缓存）。
@@ -5059,6 +5231,16 @@ fn editor_context_menu(
         .collect();
     menu = menu
         .separator()
+        .item(context_menu_item(
+            "editor-menu-rename-symbol",
+            i18n::t(lang, "tools.text_editor.rename_symbol").to_string(),
+            entity.clone(),
+            |this, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.begin_rename_symbol(window, cx);
+                }
+            },
+        ))
         .item(context_menu_item(
             "editor-menu-naming-case",
             i18n::t(lang, "tools.text_editor.ctx_naming_case").to_string(),

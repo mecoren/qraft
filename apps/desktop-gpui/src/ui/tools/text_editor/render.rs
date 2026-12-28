@@ -133,6 +133,16 @@ pub(super) fn render(
             },
         ))
         .on_action(cx.listener(
+            |this: &mut ToolView,
+             _: &crate::state::actions::EditorRenameSymbol,
+             window,
+             cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.begin_rename_symbol(window, cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
             |this: &mut ToolView, _: &crate::state::actions::EditorNextTab, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.cycle_tab(true, window, cx);

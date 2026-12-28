@@ -10,9 +10,9 @@
 ## 汇总
 
 - 工具数：**46/46**
-- 能力行数：**106**（每工具 2 行基础能力 + 4 行深能力 + 8 行跨工具边界 + 表格编辑能力 1 行 + Base64 PDF 预览 1 行）
-- 已实现：**102**；降级：**4**；砍掉：**0**
-- 降级+砍掉占比：**3.8%**（≤30% 门槛）
+- 能力行数：**109**（每工具 2 行基础能力 + 4 行深能力 + 8 行跨工具边界 + 表格编辑能力 1 行 + Base64 PDF 预览 1 行 + 文本编辑器重命名/参数提示 1 行）
+- 已实现：**105**；降级：**4**；砍掉：**0**
+- 降级+砍掉占比：**3.7%**（≤30% 门槛）
 - 第 63 轮补齐：Markdown 预览保留 HTML 块为可内联编辑源码卡片（`html_block_spans` / `replace_html_block`，回车回写源码并保留后续块），CAP-01 转已实现。
 
 ## 台账
@@ -127,3 +127,4 @@
 | CAP-08 | markdown_editor | 富文本表格网格化编辑 | 已实现 | apps/desktop-gpui/src/ui/tools/markdown_editor.rs:3606 | 点击预览单元格弹出内联输入，回车经 markdown_ext::replace_table_cell 回写源码 |
 | TOOL-text_editor-004 | text_editor | 内置查找/替换浮层（历史/IME/选区内/保留大小写/正则捕获）与选区同词高亮、自动闭合 | 已实现 | apps/desktop-gpui/crates/qraft-editor-gpui/src/find.rs:278 | 组件内置可编辑查找替换浮层与替换模式解析；选区同词高亮缓存；自动闭合/包围/成对删除；宿主注入本地化文案 |
 | TOOL-text_editor-005 | text_editor | 可复用 EditorTab 标签组件（文本/Markdown/JSON/PDF/Office 共用） | 已实现 | apps/desktop-gpui/crates/qraft-editor-gpui/src/tabs.rs:1 | 统一激活/脏点/固定/关闭/中键/右键/拖拽语义与 rscode 连接式视觉，保留各工具 testid 与关闭确认 |
+| TOOL-text_editor-006 | text_editor | 重命名符号（F2）与参数提示（Signature Help） | 已实现 | apps/desktop-gpui/src/logic/lang_service.rs:1 | F2 打开预填原名的重命名浮层，按标识符边界跳过字符串/注释后以单次撤销原子替换；输入调用参数时按顶层逗号高亮当前参数并解析文档声明与内建签名表 |

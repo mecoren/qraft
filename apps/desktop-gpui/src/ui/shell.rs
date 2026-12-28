@@ -12251,6 +12251,27 @@ mod tests {
         visual.update(|_window, cx| {
             assert_eq!(tool.read(cx).editor_test_text(cx), "hello_world");
         });
+
+        // 右键菜单「重命名符号」：打开预填当前标识符的重命名浮层。
+        let _ = open_menu(&mut visual);
+        let rename_point = visual.update(|window, _cx| {
+            window
+                .try_find("editor-menu-rename-symbol")
+                .expect("rename symbol menu item")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(rename_point, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("editor-name-picker").is_some());
+            assert!(tool.read(cx).editor_test_rename_symbol_picker());
+            assert_eq!(
+                tool.read(cx).editor_test_picker_input_value(cx),
+                Some("hello_world".to_string())
+            );
+        });
     }
 
     #[gpui::test]
@@ -12410,6 +12431,143 @@ mod tests {
         assert_eq!(
             cx.update(|cx| shell.read(cx).toasts().last().map(|toast| toast.kind)),
             Some(ToastKind::Warning)
+        );
+    }
+
+    /// F2 重命名符号：浮层预填原名 → 非法名保留浮层 → 全量替换 → 单次撤销恢复。
+    #[gpui::test]
+    fn editor_rename_symbol_renames_occurrences_and_single_undo_restores(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let source = "fn total(a: i32) -> i32 {\n    let note = \"total\";\n    // total\n    total(a) + total(a)\n}\nfn main() {}\n";
+        let call_offset = source.find("total(a)").expect("call") + 1;
+        let tool = cx
+            .update_window(any, |_, window, cx| {
+                shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+                let tool = shell
+                    .read(cx)
+                    .tool_view()
+                    .expect("text editor view")
+                    .clone();
+                tool.update(cx, |view, cx| {
+                    view.editor_new_tab(window, cx);
+                    view.editor_test_set_language("rust");
+                    view.editor_test_set_text_cursor(source, call_offset, window, cx);
+                });
+                window.draw(cx).clear(cx);
+                tool.update(cx, |view, cx| view.editor_test_focus(window, cx));
+                tool
+            })
+            .expect("open editor window");
+
+        cx.simulate_keystrokes(any, "f2");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("editor-name-picker").is_some(),
+                "F2 应打开重命名浮层"
+            );
+            assert!(tool.read(cx).editor_test_rename_symbol_picker());
+            assert_eq!(
+                tool.read(cx).editor_test_picker_input_value(cx),
+                Some("total".to_string())
+            );
+            tool.update(cx, |view, cx| {
+                view.editor_test_set_picker_input("2bad", window, cx);
+                view.editor_test_confirm_picker(window, cx);
+            });
+            assert!(
+                tool.read(cx).editor_test_rename_symbol_picker(),
+                "非法标识符不应关闭浮层"
+            );
+            tool.update(cx, |view, cx| {
+                view.editor_test_set_picker_input("sum", window, cx);
+                view.editor_test_confirm_picker(window, cx);
+            });
+            assert!(!tool.read(cx).editor_test_rename_symbol_picker());
+        });
+        let expected = "fn sum(a: i32) -> i32 {\n    let note = \"total\";\n    // total\n    sum(a) + sum(a)\n}\nfn main() {}\n";
+        assert_eq!(
+            cx.update(|cx| tool.read(cx).editor_test_text(cx)),
+            expected,
+            "仅重命名代码区域出现，跳过字符串与注释"
+        );
+
+        cx.simulate_keystrokes(any, "ctrl-z");
+        assert_eq!(
+            cx.update(|cx| tool.read(cx).editor_test_text(cx)),
+            source,
+            "一次撤销应恢复全部重命名"
+        );
+    }
+
+    /// 输入调用参数时显示参数提示，逗号切换活动参数，Esc 收起。
+    #[gpui::test]
+    fn editor_signature_help_tracks_active_parameter_and_dismisses(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let source = "fn greet(name: &str, times: usize) -> String {\n    String::new()\n}\n";
+        let tool = cx
+            .update_window(any, |_, window, cx| {
+                shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+                let tool = shell
+                    .read(cx)
+                    .tool_view()
+                    .expect("text editor view")
+                    .clone();
+                tool.update(cx, |view, cx| {
+                    view.editor_new_tab(window, cx);
+                    view.editor_test_set_language("rust");
+                    view.editor_test_set_text_cursor(source, source.len(), window, cx);
+                });
+                window.draw(cx).clear(cx);
+                tool.update(cx, |view, cx| view.editor_test_focus(window, cx));
+                tool
+            })
+            .expect("open editor window");
+
+        cx.simulate_input(any, "greet(");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("editor-signature-help").is_some(),
+                "输入 ( 后应显示参数提示"
+            );
+        });
+        assert_eq!(
+            cx.update(|cx| tool.read(cx).editor_test_signature_help(cx)),
+            Some((
+                "fn greet".to_string(),
+                vec!["name: &str".to_string(), "times: usize".to_string()],
+                0
+            ))
+        );
+
+        cx.simulate_input(any, "\"a\", ");
+        assert_eq!(
+            cx.update(|cx| tool.read(cx).editor_test_signature_help(cx))
+                .map(|(_, _, active)| active),
+            Some(1),
+            "逗号后活动参数应切到第二个"
+        );
+
+        cx.simulate_keystrokes(any, "escape");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("editor-signature-help").is_none(),
+                "Esc 应收起参数提示"
+            );
+        });
+        assert!(
+            cx.update(|cx| tool.read(cx).editor_test_signature_help(cx))
+                .is_none()
         );
     }
 }
