@@ -22,7 +22,7 @@ path = "src/main.rs"
 [dependencies]
 # 唯一直接依赖：gpui-kit 统一钉住 gpui-base / gpui-component，并在这里选择
 # GPUI Fast 后端；不要直接依赖 gpui，升级时整套一起动。
-gpui = { package = "gpui-kit", version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "syntect", "x11", "web-threads"] }
+gpui = { package = "gpui-kit", version = "=1.2.0", default-features = false, features = ["gpui-fast", "component", "assets", "syntect", "x11", "web-threads"] }
 qraft-core = { path = "../../crates/qraft-core" }
 qraft-editor = { path = "../../crates/qraft-editor" }
 qraft-editor-gpui = { path = "crates/qraft-editor-gpui" }
@@ -148,7 +148,7 @@ embed-resource = "3.0"
 [dev-dependencies]
 # 同一包在测试构建里启用 test-support；正常二进制不受影响。
 # 显式关闭默认特性，避免把 gpui-pre 后端重新拉回测试依赖图。
-gpui = { package = "gpui-kit", version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "syntect", "x11", "web-threads", "test-support"] }
+gpui = { package = "gpui-kit", version = "=1.2.0", default-features = false, features = ["gpui-fast", "component", "assets", "syntect", "x11", "web-threads", "test-support"] }
 tempfile = "3.10"
 
 [lints.clippy]

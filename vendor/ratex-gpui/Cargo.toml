@@ -52,10 +52,10 @@ name = "editor"
 path = "examples/editor.rs"
 required-features = ["editor"]
 
-# Local patch: upstream depends on gpui-pre; gpui-kit 1.1 builds on gpui-fast.
+# Local patch: upstream depends on gpui-pre; gpui-kit 1.2 builds on gpui-fast.
 [dependencies.gpui]
 package = "gpui-fast"
-version = "=0.1.24"
+version = "=0.1.25"
 default-features = false
 
 [dependencies.image]
