@@ -12470,6 +12470,10 @@ mod tests {
                 window.try_find("editor-name-picker").is_some(),
                 "F2 应打开重命名浮层"
             );
+            assert!(
+                window.try_find("editor-rename-count").is_some(),
+                "重命名浮层应显示将替换的标识符数量"
+            );
             assert!(tool.read(cx).editor_test_rename_symbol_picker());
             assert_eq!(
                 tool.read(cx).editor_test_picker_input_value(cx),
@@ -12569,5 +12573,104 @@ mod tests {
             cx.update(|cx| tool.read(cx).editor_test_signature_help(cx))
                 .is_none()
         );
+    }
+
+    /// 编辑器 chrome：标签/侧栏行/状态栏按钮可聚焦，Enter/Space 激活，a11y 节点唯一。
+    #[gpui::test]
+    #[allow(clippy::too_many_lines)] // 单用例覆盖标签、侧栏行、状态栏三条键盘路径
+    fn text_editor_chrome_is_keyboard_accessible_and_a11y_unique(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+        visual.simulate_accessibility_activation();
+
+        let tool = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.editor_new_tab(window, cx);
+                view.editor_test_set_text_cursor("alpha", 0, window, cx);
+                view.editor_new_tab(window, cx);
+                view.editor_test_set_text_cursor("beta", 0, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            tool
+        });
+        assert_eq!(
+            visual.update(|_, cx| tool.update(cx, |view, _| view.editor_test_active_index())),
+            1,
+            "两个新标签就绪，第二个为活动标签"
+        );
+
+        // 标签项：聚焦首个标签后 Enter 激活。
+        let tab_focus = visual.update(|_, cx| {
+            tool.update(cx, |view, cx| {
+                view.editor_test_chrome_focus("tab-1", cx)
+                    .expect("tab focus handle")
+            })
+        });
+        visual.update(|window, cx| window.focus(&tab_focus, cx));
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                tool.update(cx, |view, _| view.editor_test_active_index()),
+                0,
+                "Enter 应激活聚焦标签"
+            );
+        });
+
+        // 左栏打开的编辑器行：聚焦第二行后 Space 切回。
+        let side_focus = visual.update(|_, cx| {
+            tool.update(cx, |view, cx| {
+                view.editor_test_chrome_focus("side-tab-2", cx)
+                    .expect("sidebar focus handle")
+            })
+        });
+        visual.update(|window, cx| window.focus(&side_focus, cx));
+        visual.simulate_keystrokes("space");
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                tool.update(cx, |view, _| view.editor_test_active_index()),
+                1,
+                "Space 应激活聚焦侧栏行"
+            );
+            assert!(window.try_find("editor-side-tab-1").is_some());
+            assert!(window.try_find("editor-tab-1").is_some());
+        });
+
+        // 状态栏按钮：聚焦行列位置后 Enter 打开转到行浮层，Esc 收起。
+        let pos_focus = visual.update(|_, cx| {
+            tool.update(cx, |view, cx| {
+                view.editor_test_chrome_focus("status-pos", cx)
+                    .expect("status pos focus handle")
+            })
+        });
+        visual.update(|window, cx| window.focus(&pos_focus, cx));
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("editor-goto-picker").is_some(),
+                "Enter 应打开转到行浮层"
+            );
+        });
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("editor-goto-picker").is_none());
+        });
     }
 }

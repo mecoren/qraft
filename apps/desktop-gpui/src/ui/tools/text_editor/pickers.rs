@@ -695,12 +695,32 @@ fn name_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> Any
             i18n::t(lang, "tools.text_editor.save").to_string(),
         ),
     };
+    let rename_count = match view.picker.as_ref() {
+        Some(Picker::RenameSymbol { occurrences, .. }) => {
+            let count = occurrences.len().to_string();
+            Some(
+                div()
+                    .id("editor-rename-count")
+                    .test_support()
+                    .text_size(gpui::rems(12.0 / 15.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(i18n::t_with(
+                        lang,
+                        "tools.text_editor.rename_symbol_count",
+                        &[("count", &count)],
+                    ))
+                    .into_any_element(),
+            )
+        }
+        _ => None,
+    };
     let content = div()
         .flex()
         .flex_col()
         .gap(px(8.))
         .child(title(heading, cx))
         .child(picker_input(view))
+        .when_some(rename_count, ParentElement::child)
         .child(
             div()
                 .flex()

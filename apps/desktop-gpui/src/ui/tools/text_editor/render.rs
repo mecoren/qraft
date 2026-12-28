@@ -44,6 +44,7 @@ pub(super) fn render(
                 .child(div().h_full().w_full().pr(px(2.)).child(sidebar_card(
                     view,
                     lang,
+                    window,
                     cx,
                 ))),
         )
@@ -346,7 +347,12 @@ pub(super) fn render(
 }
 
 /// 左侧卡片：打开的编辑器 + 文件夹树。
-fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+fn sidebar_card(
+    view: &TextEditorView,
+    lang: Lang,
+    window: &Window,
+    cx: &Context<ToolView>,
+) -> AnyElement {
     let theme = cx.theme();
     let dirty_count = view.tabs.iter().filter(|tab| tab.dirty).count();
     let mut header = div()
@@ -391,6 +397,8 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
             "file-plus",
             i18n::t(lang, "tools.text_editor.menu_new"),
             false,
+            view.chrome_focus_handle("sidebar-new", cx),
+            window,
             cx,
             |view, window, cx| view.new_tab(window, cx),
         ))
@@ -399,6 +407,8 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
             "save",
             i18n::t(lang, "tools.text_editor.save_all"),
             view.tabs.is_empty(),
+            view.chrome_focus_handle("sidebar-save-all", cx),
+            window,
             cx,
             |view, window, cx| view.save_all(window, cx),
         ))
@@ -407,6 +417,8 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
             "x",
             i18n::t(lang, "tools.text_editor.close_all"),
             view.tabs.is_empty(),
+            view.chrome_focus_handle("sidebar-close-all", cx),
+            window,
             cx,
             |view, window, cx| view.close_all(window, cx),
         ));
@@ -435,9 +447,17 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
         );
         let selected = view.compare_selected.contains(&tab.id);
         let selected_count = view.compare_selected.len();
+        let row_focus = view.chrome_focus_handle(format!("side-tab-{tab_id}"), cx);
+        let row_focused = row_focus.is_focused(window);
+        let row_focus_key = row_focus.clone();
+        let row_title = tab.title.clone();
         list = list.child(
             div()
                 .id(SharedString::from(format!("editor-side-tab-{}", tab.id)))
+                .test_support()
+                .role(gpui::Role::Button)
+                .aria_label(row_title)
+                .relative()
                 .flex()
                 .items_center()
                 .gap(px(5.))
@@ -451,6 +471,26 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
                 })
                 .text_color(theme.sidebar_foreground)
                 .hover(move |style| style.bg(theme.accent))
+                .track_focus(&row_focus)
+                .on_key_down(cx.listener(
+                    move |this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
+                        if crate::ui::interaction::handle_tab(event, window, cx) {
+                            return;
+                        }
+                        if crate::ui::interaction::is_activate_key(event) {
+                            cx.stop_propagation();
+                            if let Some(view) = this.text_editor_mut() {
+                                view.select_tab(index, window, cx);
+                            }
+                        }
+                    },
+                ))
+                .when(row_focused, |this| {
+                    this.child(crate::ui::interaction::focus_ring_inside(
+                        theme.primary.opacity(0.6),
+                        6.0,
+                    ))
+                })
                 .on_click(cx.listener(
                     move |this: &mut ToolView, event: &gpui::ClickEvent, window, cx| {
                         if let Some(view) = this.text_editor_mut() {
@@ -462,6 +502,7 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
                             if ctrl {
                                 view.toggle_compare_selection(tab_id, window, cx);
                             } else {
+                                window.focus(&row_focus_key, cx);
                                 view.select_tab(index, window, cx);
                             }
                         }
@@ -525,6 +566,9 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
                 .child(
                     div()
                         .id(SharedString::from(format!("editor-side-close-{}", tab.id)))
+                        .test_support()
+                        .role(gpui::Role::Button)
+                        .aria_label(i18n::t(lang, "tools.text_editor.close"))
                         .flex()
                         .flex_shrink_0()
                         .items_center()
@@ -572,17 +616,28 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)] // 图标按钮的 id/图标/标签/禁用/焦点/窗口/上下文/动作各自独立
 fn sidebar_action(
     id: &'static str,
     icon: &'static str,
-    _label: &'static str,
+    label: &'static str,
     disabled: bool,
+    focus: gpui::FocusHandle,
+    window: &Window,
     cx: &Context<ToolView>,
     action: fn(&mut TextEditorView, &mut Window, &mut Context<ToolView>),
 ) -> AnyElement {
     let theme = cx.theme();
+    let focused = focus.is_focused(window);
+    let click_focus = focus.clone();
+    let key_focus = focus;
+    let aria_label = label.to_string();
     div()
         .id(id)
+        .test_support()
+        .role(gpui::Role::Button)
+        .aria_label(aria_label)
+        .relative()
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -593,11 +648,33 @@ fn sidebar_action(
         .when(!disabled, |this| {
             this.hover(move |style| style.bg(theme.accent))
         })
+        .track_focus(&key_focus)
+        .on_key_down(cx.listener(
+            move |this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
+                if crate::ui::interaction::handle_tab(event, window, cx) {
+                    return;
+                }
+                if crate::ui::interaction::is_activate_key(event) {
+                    cx.stop_propagation();
+                    if !disabled && let Some(view) = this.text_editor_mut() {
+                        window.focus(&key_focus, cx);
+                        action(view, window, cx);
+                    }
+                }
+            },
+        ))
         .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
             if !disabled && let Some(view) = this.text_editor_mut() {
+                window.focus(&click_focus, cx);
                 action(view, window, cx);
             }
         }))
+        .when(focused, |this| {
+            this.child(crate::ui::interaction::focus_ring_inside(
+                theme.primary.opacity(0.6),
+                6.0,
+            ))
+        })
         .child(
             Icon::empty()
                 .path(crate::ui::icon_path(icon))
@@ -806,7 +883,7 @@ fn main_card(
         .border_1()
         .border_color(theme.border)
         .bg(theme.background)
-        .child(tabs_bar(view, lang, cx))
+        .child(tabs_bar(view, lang, window, cx))
         .when(
             view.active_compare.is_none() && !view.active_tab().is_some_and(|tab| tab.is_large()),
             |this| this.child(breadcrumb(view, lang, cx)),
@@ -831,7 +908,7 @@ fn main_card(
         })
         .child(div().flex().flex_1().min_h_0().min_w_0().child(body));
     if view.active_compare.is_none() && !view.active_tab().is_some_and(|tab| tab.is_large()) {
-        card = card.child(status_bar(view, lang, cx));
+        card = card.child(status_bar(view, lang, window, cx));
     }
     if let Some(status) = view.status.as_ref() {
         card = card.child(
@@ -896,10 +973,17 @@ impl gpui::Render for TabDragGhost {
     }
 }
 
-fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+fn tabs_bar(
+    view: &TextEditorView,
+    lang: Lang,
+    window: &Window,
+    cx: &Context<ToolView>,
+) -> AnyElement {
     let theme = cx.theme();
     let mut scroll = div()
         .id("editor-tabs")
+        .role(gpui::Role::TabList)
+        .aria_label(i18n::t(lang, "tools.text_editor.tabs_aria"))
         .flex()
         .h_full()
         .flex_1()
@@ -934,6 +1018,14 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
         let active = index == view.active;
         let tab_id = tab.id;
         let entity = cx.entity();
+        let tab_focus = view.chrome_focus_handle(format!("tab-{tab_id}"), cx);
+        let tab_focused = tab_focus.is_focused(window);
+        let close_focus = view.chrome_focus_handle(format!("tab-close-{tab_id}"), cx);
+        let close_focused = close_focus.is_focused(window);
+        let close_entity = cx.entity();
+        let select_focus = tab_focus.clone();
+        let key_focus = tab_focus;
+        let aria_title = tab.title.clone();
         let mut item = EditorTabView::new(
             format!("editor-tab-{}", tab.id),
             tab.title.clone(),
@@ -944,6 +1036,7 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
         .dirty(tab.dirty)
         .pinned(tab.pinned)
         .on_select(cx.listener(move |this: &mut ToolView, _, window, cx| {
+            window.focus(&select_focus, cx);
             if let Some(view) = this.text_editor_mut() {
                 view.select_tab(index, window, cx);
             }
@@ -957,13 +1050,43 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
             if let Some(view) = this.text_editor_mut() {
                 view.request_close(tab_id, window, cx);
             }
-        }));
+        }))
+        .close_focus(close_focus, close_focused, move |window, cx| {
+            close_entity.update(cx, |this, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.request_close(tab_id, window, cx);
+                }
+            });
+        });
         if tab.is_large() {
             item = item.badge(i18n::t(lang, "tools.text_editor.large_badge").to_string());
         }
         let item = item
             .render(cx)
             .test_support()
+            .role(gpui::Role::Tab)
+            .aria_selected(active)
+            .aria_label(aria_title)
+            .track_focus(&key_focus)
+            .on_key_down(cx.listener(
+                move |this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
+                    if crate::ui::interaction::handle_tab(event, window, cx) {
+                        return;
+                    }
+                    if crate::ui::interaction::is_activate_key(event) {
+                        cx.stop_propagation();
+                        if let Some(view) = this.text_editor_mut() {
+                            view.select_tab(index, window, cx);
+                        }
+                    }
+                },
+            ))
+            .when(tab_focused, |this| {
+                this.child(crate::ui::interaction::focus_ring_inside(
+                    theme.primary.opacity(0.6),
+                    6.0,
+                ))
+            })
             .on_drag(
                 TabDrag {
                     index,
@@ -1048,6 +1171,7 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
                 .compact()
                 .h(px(26.))
                 .w(px(24.))
+                .accessibility_label(i18n::t(lang, "tools.text_editor.tabs_overflow_aria"))
                 .icon(
                     Icon::empty()
                         .path(crate::ui::icon_path("chevron-down"))
@@ -1275,7 +1399,12 @@ fn external_banner(
     Some(bar.into_any_element())
 }
 
-fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+fn status_bar(
+    view: &TextEditorView,
+    lang: Lang,
+    window: &Window,
+    cx: &Context<ToolView>,
+) -> AnyElement {
     let theme = cx.theme();
     let Some(tab) = view.active_tab() else {
         return div()
@@ -1324,26 +1453,56 @@ fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
         )
     });
 
-    let item =
-        |id: &'static str,
-         text: String,
-         cx: &Context<ToolView>,
-         action: fn(&mut TextEditorView, &mut Window, &mut Context<ToolView>)| {
-            div()
-                .id(id)
-                .flex_shrink_0()
-                .whitespace_nowrap()
-                .rounded(px(6.))
-                .px(px(4.))
-                .py(px(1.))
-                .hover(move |style| style.bg(theme.accent))
-                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.text_editor_mut() {
-                        action(view, window, cx);
+    let item = |id: &'static str,
+                text: String,
+                aria: &'static str,
+                focus: gpui::FocusHandle,
+                cx: &Context<ToolView>,
+                action: fn(&mut TextEditorView, &mut Window, &mut Context<ToolView>)| {
+        let focused = focus.is_focused(window);
+        let click_focus = focus.clone();
+        let key_focus = focus;
+        div()
+            .id(id)
+            .test_support()
+            .role(gpui::Role::Button)
+            .aria_label(aria)
+            .relative()
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .rounded(px(6.))
+            .px(px(4.))
+            .py(px(1.))
+            .hover(move |style| style.bg(theme.accent))
+            .track_focus(&key_focus)
+            .on_key_down(cx.listener(
+                move |this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
+                    if crate::ui::interaction::handle_tab(event, window, cx) {
+                        return;
                     }
-                }))
-                .child(text)
-        };
+                    if crate::ui::interaction::is_activate_key(event) {
+                        cx.stop_propagation();
+                        if let Some(view) = this.text_editor_mut() {
+                            window.focus(&key_focus, cx);
+                            action(view, window, cx);
+                        }
+                    }
+                },
+            ))
+            .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    window.focus(&click_focus, cx);
+                    action(view, window, cx);
+                }
+            }))
+            .when(focused, |this| {
+                this.child(crate::ui::interaction::focus_ring_inside(
+                    theme.primary.opacity(0.6),
+                    6.0,
+                ))
+            })
+            .child(text)
+    };
 
     div()
         .flex()
@@ -1393,6 +1552,8 @@ fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
                 "chrome.code_editor.status_pos",
                 &[("line", &line.to_string()), ("column", &column.to_string())],
             ),
+            i18n::t(lang, "tools.text_editor.status_pos_aria"),
+            view.chrome_focus_handle("status-pos", cx),
             cx,
             |view, window, cx| view.open_goto_picker(window, cx),
         ))
@@ -1407,18 +1568,24 @@ fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
             } else {
                 i18n::t(lang, "chrome.code_editor.indent_label_tabs").to_string()
             },
+            i18n::t(lang, "tools.text_editor.status_indent_aria"),
+            view.chrome_focus_handle("status-indent", cx),
             cx,
             |view, window, cx| view.open_indent_picker(window, cx),
         ))
         .child(item(
             "editor-status-encoding",
             model::encoding_label(&tab.encoding).to_string(),
+            i18n::t(lang, "tools.text_editor.status_encoding_aria"),
+            view.chrome_focus_handle("status-encoding", cx),
             cx,
             |view, window, cx| view.open_encoding_picker(super::EncodingMode::Change, window, cx),
         ))
         .child(item(
             "editor-status-eol",
             eol.label().to_string(),
+            i18n::t(lang, "tools.text_editor.status_eol_aria"),
+            view.chrome_focus_handle("status-eol", cx),
             cx,
             |view, window, cx| view.open_eol_picker(window, cx),
         ))
@@ -1428,9 +1595,17 @@ fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
                 .whitespace_nowrap()
                 .child(model::format_bytes(u64::try_from(size).unwrap_or(0))),
         )
-        .child(
+        .child({
+            let lang_focus = view.chrome_focus_handle("status-language", cx);
+            let lang_focused = lang_focus.is_focused(window);
+            let click_focus = lang_focus.clone();
+            let key_focus = lang_focus;
             div()
                 .id("editor-language-badge")
+                .test_support()
+                .role(gpui::Role::Button)
+                .aria_label(i18n::t(lang, "tools.text_editor.select_language_mode"))
+                .relative()
                 .flex_shrink_0()
                 .whitespace_nowrap()
                 .flex()
@@ -1440,19 +1615,41 @@ fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
                 .px(px(4.))
                 .py(px(1.))
                 .hover(move |style| style.bg(theme.accent))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                .track_focus(&key_focus)
+                .on_key_down(cx.listener(
+                    move |this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
+                        if crate::ui::interaction::handle_tab(event, window, cx) {
+                            return;
+                        }
+                        if crate::ui::interaction::is_activate_key(event) {
+                            cx.stop_propagation();
+                            if let Some(view) = this.text_editor_mut() {
+                                window.focus(&key_focus, cx);
+                                view.open_language_picker(window, cx);
+                            }
+                        }
+                    },
+                ))
+                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.text_editor_mut() {
+                        window.focus(&click_focus, cx);
                         view.open_language_picker(window, cx);
                     }
                 }))
+                .when(lang_focused, |this| {
+                    this.child(crate::ui::interaction::focus_ring_inside(
+                        theme.primary.opacity(0.6),
+                        6.0,
+                    ))
+                })
                 .child(
                     Icon::empty()
                         .path(crate::ui::icon_path(language_badge_icon(&tab.language)))
                         .size(px(12.))
                         .text_color(theme.muted_foreground),
                 )
-                .child(model::language_label(&tab.language).to_string()),
-        )
+                .child(model::language_label(&tab.language).to_string())
+        })
         .into_any_element()
 }
 
