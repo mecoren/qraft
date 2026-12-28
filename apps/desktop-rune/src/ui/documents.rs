@@ -4875,7 +4875,6 @@ fn markdown_preview_pane(
             )
             .code_frame_key((preview_kit.dark, fg, muted, border));
         let code_muted = muted;
-        let code_border = border;
         let copy_label = bi(lang, "复制代码", "Copy code").to_string();
         let toast_label = copy_label.clone();
         preview = preview
@@ -4899,13 +4898,18 @@ fn markdown_preview_pane(
                             .focusable(true)
                             .press_on_return()
                             .h(20.0)
-                            .px(4.0)
+                            .px(5.0)
                             .items_center()
                             .gap(4.0)
                             .radius(4.0)
+                            .fill(code_muted.alpha(0.1))
                             .cursor(rune::Cursor::Pointer)
-                            .hover(code_border)
-                            .press(code_border)
+                            .hover(code_muted.alpha(0.24))
+                            .press(code_muted.alpha(0.32))
+                            .hover_motion(
+                                rune::Spring::new(0.12, 0.0),
+                                rune::Spring::new(0.16, 0.0),
+                            )
                             .help(label.clone())
                             .on_press(move |app: &mut QraftApp, tx: &mut Tx| {
                                 app.copy_with_toast(tx, &source, toast_label.clone());
