@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, WeakEntity};
+use gpui::{App, Context, SharedString, WeakEntity};
 use qraft_editor::Selection;
 
 use super::CodeEditorState;
@@ -20,12 +20,24 @@ const COALESCE_WINDOW: Duration = Duration::from_millis(750);
 #[derive(Clone)]
 struct Entry {
     editor: WeakEntity<CodeEditorState>,
-    before: String,
-    after: String,
+    before: SharedString,
+    after: SharedString,
     before_selection: Option<Selection>,
     after_selection: Option<Selection>,
     at: Instant,
     ime_session: Option<u64>,
+}
+
+/// 共享文本相等判断：先比长度与分配指针，命中同一份 `SharedString` 时 O(1) 返回。
+#[must_use]
+pub fn same_text(left: &SharedString, right: &SharedString) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    if left.is_empty() {
+        return true;
+    }
+    left.as_ref().as_ptr() == right.as_ref().as_ptr() || left.as_ref() == right.as_ref()
 }
 
 type HostAction = Rc<dyn Fn(&mut App) -> bool>;
@@ -60,15 +72,15 @@ impl SharedEditStack {
     pub fn push(
         &self,
         editor: WeakEntity<CodeEditorState>,
-        before: String,
-        after: String,
+        before: impl Into<SharedString>,
+        after: impl Into<SharedString>,
         before_selection: Option<Selection>,
         after_selection: Option<Selection>,
     ) {
         self.push_with_session(
             editor,
-            before,
-            after,
+            before.into(),
+            after.into(),
             before_selection,
             after_selection,
             None,
@@ -80,13 +92,15 @@ impl SharedEditStack {
     pub fn push_with_session(
         &self,
         editor: WeakEntity<CodeEditorState>,
-        before: String,
-        after: String,
+        before: impl Into<SharedString>,
+        after: impl Into<SharedString>,
         before_selection: Option<Selection>,
         after_selection: Option<Selection>,
         ime_session: Option<u64>,
     ) {
-        if before == after {
+        let before = before.into();
+        let after = after.into();
+        if same_text(&before, &after) {
             return;
         }
         let now = Instant::now();
@@ -96,7 +110,7 @@ impl SharedEditStack {
         }
         if let Some(Item::Text(last)) = state.undo.last_mut()
             && last.editor == editor
-            && last.after == before
+            && same_text(&last.after, &before)
         {
             let merge = match (ime_session, last.ime_session) {
                 (Some(session), Some(last_session)) => {
@@ -205,7 +219,7 @@ impl SharedEditStack {
         &self,
         current: &mut CodeEditorState,
         editor: WeakEntity<CodeEditorState>,
-        text: String,
+        text: SharedString,
         selection: Option<Selection>,
         cx: &mut Context<CodeEditorState>,
     ) -> bool {
@@ -249,6 +263,12 @@ fn insertion_contains_newline(before: &str, after: &str) -> bool {
 
 /// 判断 `after` 相对 `before` 是否只是一次单字符输入/退格（不含换行）。
 fn is_typing_step(before: &str, after: &str) -> bool {
+    // 长度差先早退：单字节退格或 ≤8 字节插入之外的大段粘贴/删除直接排除，
+    // 避免大文档每次按键都从头尾扫描整篇比较。
+    let delta = after.len() as isize - before.len() as isize;
+    if !(-1..=8).contains(&delta) {
+        return false;
+    }
     let a = before.as_bytes();
     let b = after.as_bytes();
     let prefix = a
@@ -303,5 +323,27 @@ bc"
         assert!(!is_typing_step("a", "a long paste"));
         assert!(!is_typing_step("a", "a\n"));
         assert!(!is_typing_step("abc", "axc"));
+        // 大段插入/删除先按长度差早退，语义不变。
+        let long = "x".repeat(10_000);
+        assert!(!is_typing_step(&long, &format!("{long} long paste")));
+        assert!(!is_typing_step(&format!("{long}tail"), &long));
+    }
+
+    #[test]
+    fn same_text_compares_content_with_pointer_fast_path() {
+        let shared = SharedString::from("long text body");
+        assert!(same_text(&shared, &shared.clone()));
+        assert!(same_text(
+            &SharedString::from("same"),
+            &SharedString::from("same")
+        ));
+        assert!(!same_text(
+            &SharedString::from("same"),
+            &SharedString::from("diff")
+        ));
+        assert!(same_text(
+            &SharedString::default(),
+            &SharedString::default()
+        ));
     }
 }

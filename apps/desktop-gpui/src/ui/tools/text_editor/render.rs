@@ -1167,19 +1167,32 @@ fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
             .border_color(theme.input)
             .into_any_element();
     };
-    let content = tab.content(cx);
-    let chars = content.chars().count();
-    let selected = tab.editor.as_ref().map_or(0, |editor| {
-        let range = editor.read(cx).selected_range();
-        content.get(range).map_or(0, |slice| slice.chars().count())
-    });
-    let (line, column) = tab.editor.as_ref().map_or((1, 1), |editor| {
-        let position = editor.read(cx).cursor_position();
-        (position.line + 1, position.character + 1)
-    });
-    let eol = model::Eol::of(&content);
+    // 状态栏热路径：只读缓存的 SharedString / 文档指标，不整篇复制或逐字扫描。
+    let (chars, selected, line, column, eol, size) = match tab.editor.as_ref() {
+        Some(editor) => {
+            let state = editor.read(cx);
+            let range = state.selected_range();
+            let selected = if range.is_empty() {
+                0
+            } else {
+                state
+                    .value()
+                    .get(range)
+                    .map_or(0, |slice| slice.chars().count())
+            };
+            let position = state.cursor_position();
+            (
+                state.document_char_count(),
+                selected,
+                position.line + 1,
+                position.character + 1,
+                model::Eol::from_editor(state.document_eol()),
+                state.document_byte_len(),
+            )
+        }
+        None => (0, 0, 1, 1, model::Eol::Lf, 0),
+    };
     let indent = tab.indent_override.unwrap_or(view.global_indent);
-    let size = content.len();
     let diagnostics = tab.editor.as_ref().map_or_else(Vec::new, |editor| {
         tab.cached_diagnostics(editor, cx)
     });

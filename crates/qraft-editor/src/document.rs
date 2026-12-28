@@ -209,6 +209,19 @@ impl TextDocument {
         total
     }
 
+    /// 借行首偏移缓存 O(1) 返回与 [`Self::byte_len`] 等价的字节长度。
+    #[must_use]
+    pub fn cached_byte_len(&self) -> usize {
+        let index = self.index();
+        let last = self.lines.len().saturating_sub(1);
+        let starts = if self.eol == Eol::Crlf {
+            &index.byte_starts_crlf
+        } else {
+            &index.byte_starts_lf
+        };
+        starts.get(last).copied().unwrap_or(0) + self.lines.last().map_or(0, String::len)
+    }
+
     /// 字符列转该行的字节偏移。
     #[must_use]
     pub fn char_to_byte(line: &str, column: usize) -> usize {
@@ -384,5 +397,28 @@ cd",
         assert_eq!(document.word_at(Position::new(0, 4)), Some(4..6));
         assert_eq!(document.word_at(Position::new(0, 2)), Some(0..3));
         assert_eq!(document.word_at(Position::new(0, 7)), None);
+    }
+
+    #[test]
+    fn cached_byte_len_matches_byte_len_for_lf_crlf_and_unicode() {
+        for text in [
+            "",
+            "abc",
+            "a\nb\n",
+            "a\r\nb\r\n",
+            "你好\n世界\n",
+            "末尾无换行\r\n行",
+        ] {
+            let document = TextDocument::from_text(text);
+            assert_eq!(
+                document.cached_byte_len(),
+                document.byte_len(),
+                "mismatch for {text:?}"
+            );
+        }
+        let mut document = TextDocument::from_text("ab\ncd");
+        document.lines[0] = "abcd".to_string();
+        document.invalidate_line_index();
+        assert_eq!(document.cached_byte_len(), document.byte_len());
     }
 }

@@ -35,8 +35,8 @@ use gpui::component::input::{InputState, TabSize};
 use gpui::component::resizable::ResizableState;
 use gpui::component::ActiveTheme;
 use gpui::{
-    AnyElement, AppContext as _, Context, HighlightStyle, IntoElement, ScrollHandle, Styled,
-    Subscription, Task, Window, div, px, rgb,
+    AnyElement, AppContext as _, Context, HighlightStyle, IntoElement, ScrollHandle, SharedString,
+    Styled, Subscription, Task, Window, div, px, rgb,
 };
 
 use crate::i18n::{self, Lang};
@@ -44,7 +44,7 @@ use crate::logic::naming;
 use qraft_editor_gpui::{
     CodeEditor, CodeEditorEvent as InputEvent, CodeEditorState as EditorState, EditorCommand,
     RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, SharedEditStack,
-    TextDecoration, TextDecorationCollection, apply_fold_candidates,
+    TextDecoration, TextDecorationCollection, apply_fold_candidates, same_text,
 };
 use crate::ui::tools::ToolView;
 use crate::ui::tools::diff::{DiffOptions, DiffResult, compute_diff};
@@ -200,7 +200,7 @@ pub(super) struct EditorTab {
     /// 缩略图 / 吸顶作用域 / 括号配对的分析缓存。
     analysis: RefCell<AnalysisCache>,
     /// 最近一次已记入共享撤销栈的内容与选区；用于计算下一次编辑的 `before` 快照。
-    last_undo_content: String,
+    last_undo_content: SharedString,
     last_undo_selection: Option<qraft_editor::Selection>,
     _sub: Option<EditorSub>,
 }
@@ -211,9 +211,14 @@ impl EditorTab {
     }
 
     fn content(&self, cx: &gpui::App) -> String {
+        self.content_shared(cx).to_string()
+    }
+
+    /// 当前内容（`SharedString` 零拷贝克隆）；只读访问用，避免整篇复制。
+    fn content_shared(&self, cx: &gpui::App) -> SharedString {
         self.editor
             .as_ref()
-            .map_or_else(String::new, |editor| editor.read(cx).value().to_string())
+            .map_or_else(SharedString::default, |editor| editor.read(cx).value())
     }
 
     /// 取缓存的诊断结果；小文档仅在内容/语言变化后的首次访问重算，
@@ -705,7 +710,7 @@ impl TextEditorView {
             let state = editor.read(cx);
             Some((
                 tab.last_undo_content.clone(),
-                state.value().to_string(),
+                state.value(),
                 editor.downgrade(),
                 tab.last_undo_selection,
                 Some(state.primary_selection()),
@@ -717,7 +722,7 @@ impl TextEditorView {
                     tab.last_undo_content = now;
                     tab.last_undo_selection = after_selection;
                 }
-            } else if now != before {
+            } else if !same_text(&now, &before) {
                 self.edit_stack.push_with_session(
                     editor,
                     before,
@@ -736,15 +741,15 @@ impl TextEditorView {
         if let Some(tab) = self.tab_mut(id) {
             tab.dirty = true;
             tab.analysis.get_mut().dirty = true;
+            let content = tab.content_shared(cx);
             if tab.path.is_none()
                 && let Some(auto_title) = tab.auto_title.clone()
             {
-                let content = tab.content(cx);
                 tab.title = derive_untitled_title(&content).unwrap_or(auto_title);
             }
             if tab.language_auto
                 && tab.path.is_none()
-                && let Some(language) = model::detect_language_from_content(&tab.content(cx))
+                && let Some(language) = model::detect_language_from_content(&content)
                 && language != tab.language
                 && let Some(editor) = tab.editor.as_ref()
             {
@@ -793,7 +798,7 @@ impl TextEditorView {
             cx,
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
-        let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_content = editor.read(cx).value();
         let last_undo_selection = Some(editor.read(cx).primary_selection());
         self.tabs.push(EditorTab {
             id,
@@ -855,7 +860,7 @@ impl TextEditorView {
             cx,
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
-        let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_content = editor.read(cx).value();
         let last_undo_selection = Some(editor.read(cx).primary_selection());
         let dirty = !text.is_empty();
         self.tabs.push(EditorTab {
@@ -996,7 +1001,7 @@ impl TextEditorView {
             cx,
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
-        let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_content = editor.read(cx).value();
         let last_undo_selection = Some(editor.read(cx).primary_selection());
         self.tabs.push(EditorTab {
             id,
@@ -1089,7 +1094,7 @@ impl TextEditorView {
             bracket_decorations: None,
             bracket_color_decorations: None,
             analysis: RefCell::new(AnalysisCache::default()),
-            last_undo_content: String::new(),
+            last_undo_content: SharedString::default(),
             last_undo_selection: None,
             _sub: Some(EditorSub::Plain { _subscription: search_sub }),
         };
@@ -1778,7 +1783,7 @@ impl TextEditorView {
             cx,
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
-        let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_content = editor.read(cx).value();
         let last_undo_selection = Some(editor.read(cx).primary_selection());
         self.tabs.push(EditorTab {
             id,
@@ -2058,7 +2063,7 @@ impl TextEditorView {
             }
             return;
         }
-        let text = editor.read(cx).value().to_string();
+        let text = editor.read(cx).value();
         let pair = model::matching_bracket(&text, cursor);
         let collection = if let Some(collection) = tab.bracket_decorations.clone() {
             collection
@@ -3040,7 +3045,7 @@ impl TextEditorView {
             cx,
         );
         let sub = Self::subscribe_editor(&editor, id, cx);
-        let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_content = editor.read(cx).value();
         let last_undo_selection = Some(editor.read(cx).primary_selection());
         self.tabs.push(EditorTab {
             id,
@@ -3316,7 +3321,7 @@ impl TextEditorView {
                 cx,
             );
             let sub = Self::subscribe_editor(&editor, id, cx);
-        let last_undo_content = editor.read(cx).value().to_string();
+        let last_undo_content = editor.read(cx).value();
         let last_undo_selection = Some(editor.read(cx).primary_selection());
             if let Some(view_state) = memento_view_state.as_ref().or(saved.view_state.as_ref()) {
                 let anchor = qraft_editor::Position::new(
