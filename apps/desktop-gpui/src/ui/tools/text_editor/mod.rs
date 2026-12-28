@@ -28,6 +28,7 @@ mod render;
 mod tree;
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -323,6 +324,8 @@ pub struct TextEditorView {
     pub(super) picker_scroll: ScrollHandle,
     pub(super) picker_focus: gpui::FocusHandle,
     picker_sub: Option<Subscription>,
+    /// 编辑器工作区 chrome（标签项/左栏行/状态栏按钮）的稳定键盘焦点句柄。
+    chrome_focus: RefCell<HashMap<String, gpui::FocusHandle>>,
     pub(super) pending_close: Option<PendingClose>,
     /// 已建立的文件对比（会话内）。
     compares: Vec<ComparePair>,
@@ -438,6 +441,7 @@ impl TextEditorView {
             picker_scroll: ScrollHandle::new(),
             picker_focus: cx.focus_handle(),
             picker_sub: None,
+            chrome_focus: RefCell::new(HashMap::new()),
             pending_close: None,
             compares: Vec::new(),
             active_compare: None,
@@ -826,6 +830,19 @@ impl TextEditorView {
             self.recompute_compare(cx);
         }
         self.refresh_signature_help(id, cx);
+    }
+
+    /// 取或创建 chrome 元素的键盘焦点句柄（同一 key 在会话内稳定复用）。
+    pub(super) fn chrome_focus_handle(
+        &self,
+        key: impl Into<String>,
+        cx: &Context<ToolView>,
+    ) -> gpui::FocusHandle {
+        self.chrome_focus
+            .borrow_mut()
+            .entry(key.into())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
     }
 
     /// 输入变化后刷新参数提示：光标位于可解析的调用参数上下文时显示，否则清除。
@@ -4873,6 +4890,11 @@ impl TextEditorView {
     /// 无头测试：当前是否打开重命名符号浮层。
     pub fn test_rename_symbol_picker(&self) -> bool {
         matches!(self.picker, Some(Picker::RenameSymbol { .. }))
+    }
+
+    /// 无头测试：chrome 元素焦点句柄（供键盘可达性测试）。
+    pub fn test_chrome_focus(&self, key: &str, cx: &Context<ToolView>) -> gpui::FocusHandle {
+        self.chrome_focus_handle(key, cx)
     }
 
     /// 无头测试：当前重命名输入框内容。

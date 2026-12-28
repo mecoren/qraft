@@ -773,6 +773,26 @@ impl ToolView {
         }
     }
 
+    /// 无头测试：编辑器 chrome 元素焦点句柄。
+    pub fn editor_test_chrome_focus(
+        &mut self,
+        key: &str,
+        cx: &Context<Self>,
+    ) -> Option<gpui::FocusHandle> {
+        match self {
+            Self::TextEditor(view) => Some(view.test_chrome_focus(key, cx)),
+            _ => None,
+        }
+    }
+
+    /// 无头测试：文本编辑器当前激活标签下标。
+    pub fn editor_test_active_index(&self) -> usize {
+        match self {
+            Self::TextEditor(view) => view.test_active_index(),
+            _ => 0,
+        }
+    }
+
     /// 无头测试：写入重命名输入框内容。
     pub fn editor_test_set_picker_input(
         &mut self,
