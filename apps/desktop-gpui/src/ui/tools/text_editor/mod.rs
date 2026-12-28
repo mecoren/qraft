@@ -69,6 +69,9 @@ use tree::FolderTree;
 /// 对比视图单侧内容上限：超过后不计算 diff，避免 UI 冻结。
 const MAX_COMPARE_BYTES: usize = 2 * 1024 * 1024;
 
+/// 参数提示只在中小文档启用：每次输入都要做一遍全文代码区扫描，超大文档直接关闭以免拖慢键入。
+const SIGNATURE_HELP_MAX_BYTES: usize = 256 * 1024;
+
 /// 编码快捷选择器的三种入口：仅切换 / 通过编码重新打开 / 通过编码保存。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EncodingMode {
@@ -858,6 +861,10 @@ impl TextEditorView {
             let state = editor.read(cx);
             (state.value(), state.cursor())
         };
+        if content.len() > SIGNATURE_HELP_MAX_BYTES {
+            editor.update(cx, |state, cx| state.clear_signature_help(cx));
+            return;
+        }
         let help = crate::logic::lang_service::signature_help(&content, cursor, Some(&language));
         editor.update(cx, |state, cx| match help {
             Some(help) => state.set_signature_help(

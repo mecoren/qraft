@@ -571,8 +571,9 @@ impl CodeEditorState {
         let preserve_case = self.find.preserve_case;
         let replacement = {
             let inner = self.model.borrow();
+            let text = inner.text.document().text_lf_cached();
             match replace_match_text(
-                &inner.text.text_lf(),
+                &text,
                 matched.byte_range.clone(),
                 &query,
                 &replacement,
@@ -635,7 +636,7 @@ impl CodeEditorState {
                 }
             };
             let mut inner = self.model.borrow_mut();
-            let text = inner.text.text_lf();
+            let text = inner.text.document().text_lf_cached();
             let mut out = String::with_capacity(text.len());
             let mut cursor = 0usize;
             let mut count = 0usize;
@@ -1122,17 +1123,22 @@ fn extend_literal_matches(
     case_sensitive: bool,
 ) -> Vec<FindMatch> {
     let needed = query.chars().count();
+    let query_bytes = query.len();
     let mut matches = Vec::new();
     for matched in previous {
         if matched.start.line != matched.end.line {
             continue;
         }
         let line = document.line(matched.start.line);
-        let candidate: String = line
-            .chars()
-            .skip(matched.start.column)
-            .take(needed)
-            .collect();
+        let Some((start_byte, _)) = line.char_indices().nth(matched.start.column) else {
+            continue;
+        };
+        let rest = &line[start_byte..];
+        let end_rel = rest
+            .char_indices()
+            .nth(needed)
+            .map_or(rest.len(), |(index, _)| index);
+        let candidate = &rest[..end_rel];
         if candidate.chars().count() != needed {
             continue;
         }
@@ -1148,7 +1154,7 @@ fn extend_literal_matches(
         matches.push(FindMatch {
             start: matched.start,
             end: ModelPosition::new(matched.start.line, matched.start.column + needed),
-            byte_range: start_byte..start_byte + query.len(),
+            byte_range: start_byte..start_byte + query_bytes,
         });
         if matches.len() >= MATCHES_LIMIT {
             break;

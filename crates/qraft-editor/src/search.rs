@@ -180,7 +180,7 @@ pub fn find_matches_limited_with(
         return Ok(Vec::new());
     }
     let pattern = compile_pattern(query, options)?;
-    let text = document.text_lf();
+    let text = document.text_lf_cached();
     let mut matches = Vec::new();
     for matched in pattern.find_iter(&text) {
         if !valid_for(
@@ -257,7 +257,7 @@ pub fn replace_all_with(
     if query.is_empty() {
         return Ok((document.text(), 0));
     }
-    let text = document.text_lf();
+    let text = document.text_lf_cached();
     replace_all_text(&text, query, replacement, options, preserve_case)
 }
 
@@ -357,7 +357,7 @@ pub fn replace_all_edits_with(
     if query.is_empty() {
         return Ok(Vec::new());
     }
-    let text = document.text_lf();
+    let text = document.text_lf_cached();
     let pattern = compile_pattern(query, options)?;
     let parsed = ReplacePattern::parse(replacement);
     let mut edits = Vec::new();
