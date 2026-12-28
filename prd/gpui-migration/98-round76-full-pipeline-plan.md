@@ -40,8 +40,8 @@
 | U1.1 历史页表现力 | 行内展示耗时（`duration_ms`）与输出摘要；加载态骨架行（reduce-motion 降级为静态占位）；空态图标 + 「打开命令面板」动作；行焦点环 + 右键菜单（复制输入/输出、回到工具）；移除列表级阴影与 `dead_code` 豁免 | 页面渲染/交互测试：耗时/摘要可见、骨架与空态、键盘焦点与右键动作；`cargo check` 无 dead_code 豁免 |
 | U1.2 搜索浮层控件可访问性与视觉 | 替换/大小写/整词/正则四个开关升级为可聚焦按钮：`role=Button`、`aria_label/aria_pressed`、tooltip 语义、焦点环、Enter/Space 激活、选中态主色背景；非法正则保持危险色描边 | GPUI 测试：键盘 Enter/Space 切换各开关状态；焦点与 aria 属性存在 |
 | U1.3 命令面板匹配高亮与视觉 | 纯函数 `highlight_matches` 把查询命中拆为高亮 run（主色加粗），应用于工具名称/描述；选中行左侧 2px 主色指示条；空态增加图标 | `highlight_matches` 单测（大小写、空查询、无命中、多命中）；面板测试断言选中指示条与空态图标 |
-| U1.4 Toast Warning 级别 | 新增 `ToastKind::Warning`（warning 色 + `triangle-alert` 图标）与 `toast_bus::warn` 辅助；接入现有警告类消息（如替换无匹配/无结果等） | 单测/渲染断言 Warning 图标与颜色；现有 toast 测试全绿 |
-| U1.5 编辑器工作区 chrome（可选） | 状态栏项 / 诊断徽标加 role、aria、tooltip 与 Enter/Space 可达 | 交互/属性断言通过 |
+| U1.4 Toast Warning 级别 | 新增 `ToastKind::Warning`（warning 色 + `triangle-alert` 图标）；搜索替换无匹配类提示改用 Warning | 单测断言 Warning kind 与渲染；现有 toast 测试全绿 |
+| U1.5 编辑器工作区 chrome（可选） | 本轮不强制；未完成项留待下一轮 | — |
 
 阶段三提交：`style(gpui): 打磨历史页、搜索浮层与命令面板表现力`；合并 `main`。
 

@@ -63,9 +63,8 @@ fn is_newer_version(remote: &str, local: &str) -> bool {
     parts(remote) > parts(local)
 }
 
-/// 历史页的一行（与 `history.jsonl` `字段一致，tool_id` 已收窄为 String）。
+/// 历史页的一行（与 `history.jsonl` 字段一致，`tool_id` 已收窄为 String）。
 #[derive(Clone, Debug)]
-#[allow(dead_code)] // output_summary/duration_ms 属于数据契约，视图暂未全部展示
 pub struct HistoryRow {
     pub tool_id: String,
     pub input_summary: String,
@@ -255,6 +254,7 @@ fn resized_rect(
 pub enum ToastKind {
     Info,
     Success,
+    Warning,
     Error,
 }
 
@@ -2003,6 +2003,11 @@ impl QraftShell {
         catalog::search_catalog(&self.palette_query)
     }
 
+    /// 命令面板当前查询（供高亮命中拆分）。
+    pub fn palette_query(&self) -> &str {
+        &self.palette_query
+    }
+
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         let from = self.sidebar_visual_width;
         self.sidebar_collapsed = !self.sidebar_collapsed;
@@ -3595,7 +3600,7 @@ impl QraftShell {
                 "chrome.search_dialog.replace_file_none",
                 &[("title", title)],
             );
-            self.push_toast(message, ToastKind::Info, window, cx);
+            self.push_toast(message, ToastKind::Warning, window, cx);
         }
         cx.notify();
         replaced
@@ -3650,7 +3655,7 @@ impl QraftShell {
         } else {
             self.push_toast(
                 i18n::t(lang, "chrome.search_dialog.replace_all_none"),
-                ToastKind::Info,
+                ToastKind::Warning,
                 window,
                 cx,
             );
@@ -5689,6 +5694,7 @@ fn toast_layer(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement
         let (icon, color) = match toast.kind {
             ToastKind::Info => ("info", theme.primary),
             ToastKind::Success => ("circle-check", theme.success),
+            ToastKind::Warning => ("triangle-alert", theme.warning),
             ToastKind::Error => ("circle-alert", theme.danger),
         };
         let toast_id = toast.id;
@@ -12245,5 +12251,165 @@ mod tests {
         visual.update(|_window, cx| {
             assert_eq!(tool.read(cx).editor_test_text(cx), "hello_world");
         });
+    }
+
+    #[gpui::test]
+    #[allow(clippy::too_many_lines)]
+    fn history_page_renders_metadata_skeleton_empty_and_menu(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        visual.update(|window, cx| {
+            shell.update(cx, |this, cx| {
+                this.view = View::History;
+                this.history = std::sync::Arc::new(vec![HistoryRow {
+                    tool_id: "base64_codec".to_string(),
+                    input_summary: "hello".to_string(),
+                    output_summary: "aGVsbG8=".to_string(),
+                    timestamp: 0,
+                    duration_ms: 12,
+                }]);
+                this.history_loading = false;
+                this.history_selection = 0;
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("history-row-0-output").is_some());
+            assert!(window.try_find("history-row-0-duration").is_some());
+
+            shell.update(cx, |this, cx| {
+                this.history = std::sync::Arc::new(Vec::new());
+                this.history_loading = true;
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("history-skeleton").is_some());
+
+            shell.update(cx, |this, cx| {
+                this.history_loading = false;
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("history-empty").is_some());
+            assert!(window.try_find("history-empty-palette").is_some());
+
+            shell.update(cx, |this, cx| {
+                this.history = std::sync::Arc::new(vec![HistoryRow {
+                    tool_id: "base64_codec".to_string(),
+                    input_summary: "hello".to_string(),
+                    output_summary: "aGVsbG8=".to_string(),
+                    timestamp: 0,
+                    duration_ms: 12,
+                }]);
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+
+        // 右键菜单：复制输入 / 复制输出 / 打开工具。
+        let center = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("history-row-0")
+                .expect("history row")
+                .bounds()
+                .center()
+        });
+        visual.simulate_mouse_down(center, gpui::MouseButton::Right, gpui::Modifiers::default());
+        visual.simulate_mouse_up(center, gpui::MouseButton::Right, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("history-menu-copy-input").is_some());
+            assert!(window.try_find("history-menu-copy-output").is_some());
+            assert!(window.try_find("history-menu-open-tool").is_some());
+        });
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+
+        // 空态动作：打开命令面板。
+        visual.update(|window, cx| {
+            shell.update(cx, |this, cx| {
+                this.history = std::sync::Arc::new(Vec::new());
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+        let palette_point = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("history-empty-palette")
+                .expect("empty palette action")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(palette_point, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(shell.read(cx).overlay(), Some(Overlay::CommandPalette));
+        });
+    }
+
+    #[gpui::test]
+    fn search_dialog_toggle_buttons_activate_with_enter_and_space(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.open_overlay(Overlay::Search, window, cx);
+                this.set_search_mode(super::SearchMode::Text, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            let focus = shell.read(cx).row_focus("search-case", cx);
+            window.focus(&focus, cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(!cx.update(|cx| shell.read(cx).global_case_sensitive()));
+        cx.simulate_keystrokes(any, "enter");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            cx.update(|cx| shell.read(cx).global_case_sensitive()),
+            "Enter 应切换聚焦的区分大小写开关"
+        );
+        cx.simulate_keystrokes(any, "space");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            !cx.update(|cx| shell.read(cx).global_case_sensitive()),
+            "Space 应再次切换区分大小写开关"
+        );
+    }
+
+    #[gpui::test]
+    fn command_palette_empty_state_has_icon_and_warning_toast_kind(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.open_overlay(Overlay::CommandPalette, window, cx);
+                this.palette_query = "definitely-no-such-tool".to_string();
+                this.palette_input.update(cx, |state, cx| {
+                    state.set_value("definitely-no-such-tool", window, cx);
+                });
+                this.push_toast("warning text", ToastKind::Warning, window, cx);
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("palette-empty-icon").is_some());
+            assert!(window.try_find("command-palette-empty").is_some());
+        });
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).toasts().last().map(|toast| toast.kind)),
+            Some(ToastKind::Warning)
+        );
     }
 }

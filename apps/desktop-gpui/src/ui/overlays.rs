@@ -11,9 +11,9 @@ use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, StatefulInteractiveElement, Styled, TestSupportExt,
-    Window, div, hsla, px,
+    Animation, AnimationExt as _, AnyElement, Context, FontWeight, HighlightStyle, Hsla,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
+    StatefulInteractiveElement, Styled, StyledText, TestSupportExt, Window, div, hsla, px,
 };
 
 use crate::i18n;
@@ -260,6 +260,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         usize::MAX
     };
     let lang = shell.lang();
+    let query = shell.palette_query();
 
     let mut list = div()
         .id("command-palette-list")
@@ -300,6 +301,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             let mut row = div()
                 .id(format!("palette-detect-{tool_id}"))
                 .test_support()
+                .relative()
                 .role(gpui::Role::Button)
                 .aria_label(name)
                 .flex()
@@ -308,6 +310,17 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .h(px(48.))
                 .px(px(12.))
                 .bg(background)
+                .when(is_selected, |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(2.))
+                            .bg(theme.primary),
+                    )
+                })
                 .hover(move |style| style.bg(theme.accent))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let text = this.detected_text().to_string();
@@ -378,9 +391,30 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .test_support()
                 .px(px(24.))
                 .py(px(48.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(8.))
                 .text_center()
                 .text_size(gpui::rems(14.0 / 15.0))
                 .text_color(theme.muted_foreground)
+                .child(
+                    div()
+                        .id("palette-empty-icon")
+                        .test_support()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(38.))
+                        .rounded(px(10.))
+                        .bg(theme.secondary)
+                        .child(
+                            Icon::empty()
+                                .path(crate::ui::icon_path("search"))
+                                .size(px(18.))
+                                .text_color(theme.muted_foreground.opacity(0.7)),
+                        ),
+                )
                 .child(i18n::t(lang, "chrome.palette.no_match")),
         );
     } else if !results.is_empty() {
@@ -412,6 +446,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 div()
                     .id(format!("palette-item-{id}"))
                     .test_support()
+                    .relative()
                     .role(gpui::Role::Button)
                     .aria_label(crate::catalog::name(entry, lang))
                     .flex()
@@ -420,6 +455,17 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                     .h(px(48.))
                     .px(px(12.))
                     .bg(background)
+                    .when(is_selected, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_0()
+                                .bottom_0()
+                                .w(px(2.))
+                                .bg(theme.primary),
+                        )
+                    })
                     .hover(move |style| style.bg(theme.accent))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.open_entry(id, window, cx)),
@@ -446,13 +492,29 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                                     .text_size(gpui::rems(14.0 / 15.0))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(name_color)
-                                    .child(crate::catalog::name(entry, lang)),
+                                    .child(palette_highlighted_text(
+                                        crate::catalog::name(entry, lang),
+                                        query,
+                                        if is_selected {
+                                            theme.accent_foreground
+                                        } else {
+                                            theme.primary
+                                        },
+                                    )),
                             )
                             .child(
                                 div()
                                     .text_size(gpui::rems(12.0 / 15.0))
                                     .text_color(theme.muted_foreground)
-                                    .child(crate::catalog::description(entry, lang)),
+                                    .child(palette_highlighted_text(
+                                        crate::catalog::description(entry, lang),
+                                        query,
+                                        if is_selected {
+                                            theme.accent_foreground
+                                        } else {
+                                            theme.primary
+                                        },
+                                    )),
                             ),
                     )
                     .child(
@@ -497,6 +559,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         list = list.child(
             div()
                 .id(format!("palette-action-{index}"))
+                .relative()
                 .role(gpui::Role::Button)
                 .aria_label(i18n::t(lang, key))
                 .flex()
@@ -504,7 +567,17 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .gap(px(8.))
                 .h(px(32.))
                 .px(px(12.))
-                .when(selected, |this| this.bg(theme.accent))
+                .when(selected, |this| {
+                    this.bg(theme.accent).child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(2.))
+                            .bg(theme.primary),
+                    )
+                })
                 .hover(move |style| style.bg(theme.accent))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.run_palette_action(index, window, cx);
@@ -522,7 +595,11 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         .text_size(gpui::rems(14.0 / 15.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.foreground)
-                        .child(i18n::t(lang, key)),
+                        .child(palette_highlighted_text(
+                            i18n::t(lang, key),
+                            query,
+                            theme.primary,
+                        )),
                 ),
         );
     }
@@ -614,4 +691,81 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     .child(list)
     .child(footer)
     .into_any_element()
+}
+
+/// 命令面板查询命中范围：大小写不敏感、非重叠子串匹配。
+///
+/// 小写展开会改变字节长度（如 `İ`）时放弃高亮，避免返回错位的字节区间。
+fn palette_search_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() || text.is_empty() {
+        return Vec::new();
+    }
+    let lower = text.to_lowercase();
+    if lower.len() != text.len() {
+        return Vec::new();
+    }
+    let mut ranges = Vec::new();
+    let mut from = 0;
+    while from < lower.len() {
+        let Some(offset) = lower[from..].find(&query) else {
+            break;
+        };
+        let start = from + offset;
+        let end = start + query.len();
+        ranges.push(start..end);
+        from = end;
+    }
+    ranges
+}
+
+/// 把命令面板文本按查询命中拆成 `StyledText` 高亮 run。
+fn palette_highlighted_text(text: &str, query: &str, highlight: Hsla) -> StyledText {
+    let mut styled = StyledText::new(text.to_string());
+    let ranges = palette_search_ranges(text, query);
+    if !ranges.is_empty() {
+        let highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = ranges
+            .into_iter()
+            .map(|range| {
+                (
+                    range,
+                    HighlightStyle {
+                        color: Some(highlight),
+                        font_weight: Some(FontWeight::BOLD),
+                        ..HighlightStyle::default()
+                    },
+                )
+            })
+            .collect();
+        styled = styled.with_highlights(highlights);
+    }
+    styled
+}
+
+#[cfg(test)]
+mod tests {
+    use super::palette_search_ranges;
+
+    #[test]
+    fn palette_search_ranges_matches_case_insensitive_substrings() {
+        assert_eq!(palette_search_ranges("Base64 Codec", "base"), vec![0..4]);
+        assert_eq!(
+            palette_search_ranges("format data", "at"),
+            vec![4..6, 8..10]
+        );
+        assert_eq!(palette_search_ranges("文本比较", "比较"), vec![6..12]);
+        assert_eq!(
+            palette_search_ranges("Base64", "   "),
+            Vec::<std::ops::Range<usize>>::new()
+        );
+        assert_eq!(
+            palette_search_ranges("Base64", "zzz"),
+            Vec::<std::ops::Range<usize>>::new()
+        );
+        // 小写展开改变字节长度时不返回错位区间。
+        assert_eq!(
+            palette_search_ranges("İstanbul", "stan"),
+            Vec::<std::ops::Range<usize>>::new()
+        );
+    }
 }

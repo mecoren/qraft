@@ -156,34 +156,46 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             .items_center()
             .gap(px(4.))
             .child(toggle_button(
+                shell,
                 "search-replace",
                 "replace",
+                "chrome.search_dialog.toggle_replace",
                 shell.global_show_replace(),
                 false,
+                window,
                 cx,
                 QraftShell::toggle_search_replace,
             ))
             .child(toggle_button(
+                shell,
                 "search-case",
                 "case-sensitive",
+                "chrome.search_dialog.match_case",
                 shell.global_case_sensitive(),
                 false,
+                window,
                 cx,
                 QraftShell::toggle_search_case,
             ))
             .child(toggle_button(
+                shell,
                 "search-word",
                 "whole-word",
+                "chrome.search_dialog.match_word",
                 shell.global_whole_word(),
                 false,
+                window,
                 cx,
                 QraftShell::toggle_search_whole_word,
             ))
             .child(toggle_button(
+                shell,
                 "search-regex",
                 "regex",
+                "chrome.search_dialog.match_regex",
                 shell.global_regex(),
                 regex_invalid,
+                window,
                 cx,
                 QraftShell::toggle_search_regex,
             ))
@@ -254,20 +266,29 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                     .read(cx)
                     .focus_handle(cx)
                     .is_focused(window);
+            // Enter/Space 属于聚焦中的开关按钮，面板捕获阶段不得抢走激活键。
+            let toggle_focused = [
+                "search-replace",
+                "search-case",
+                "search-word",
+                "search-regex",
+            ]
+            .iter()
+            .any(|id| this.row_focus(*id, cx).is_focused(window));
             match event.keystroke.key.as_str() {
                 "escape" => {
                     cx.stop_propagation();
                     this.close_overlay(window, cx);
                 }
-                "down" if !replace_focused => {
+                "down" if !replace_focused && !toggle_focused => {
                     cx.stop_propagation();
                     this.move_global_selection(1, cx);
                 }
-                "up" if !replace_focused => {
+                "up" if !replace_focused && !toggle_focused => {
                     cx.stop_propagation();
                     this.move_global_selection(-1, cx);
                 }
-                "enter" if !replace_focused => {
+                "enter" if !replace_focused && !toggle_focused => {
                     cx.stop_propagation();
                     this.confirm_global_search(window, cx);
                 }
@@ -486,23 +507,44 @@ fn mode_button(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)] // 样式/语义/焦点/键盘回调均需宿主上下文
 fn toggle_button(
+    shell: &QraftShell,
     id: &'static str,
     icon: &'static str,
+    label_key: &'static str,
     active: bool,
     invalid: bool,
+    window: &Window,
     cx: &Context<QraftShell>,
-    toggle: impl Fn(&mut QraftShell, &mut Context<QraftShell>) + 'static,
+    toggle: fn(&mut QraftShell, &mut Context<QraftShell>),
 ) -> AnyElement {
     let theme = cx.theme();
+    let label = i18n::t(i18n::current(), label_key).to_string();
+    let tooltip_label = label.clone();
+    let focus = shell.row_focus(id, cx);
     div()
         .id(id)
+        .relative()
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .aria_selected(active)
+        .track_focus(&focus)
+        .when(focus.is_focused(window), |this| {
+            this.child(interaction::focus_ring(theme.primary.opacity(0.65), 5.))
+        })
+        .tooltip(move |window, cx| crate::ui::tooltip(tooltip_label.clone()).build(window, cx))
         .flex()
         .items_center()
         .justify_center()
         .size(px(28.))
         .rounded(px(6.))
-        .when(active, |this| this.bg(theme.sidebar_accent))
+        .cursor_pointer()
+        .when(active, |this| {
+            this.bg(theme.primary.opacity(0.18))
+                .border_1()
+                .border_color(theme.primary.opacity(0.45))
+        })
         .when(invalid, |this| this.border_1().border_color(theme.danger))
         .text_color(if invalid {
             theme.danger
@@ -512,6 +554,15 @@ fn toggle_button(
             theme.muted_foreground
         })
         .hover(move |style| style.bg(theme.accent))
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            if interaction::handle_tab(event, window, cx) {
+                return;
+            }
+            if interaction::is_activate_key(event) {
+                cx.stop_propagation();
+                toggle(this, cx);
+            }
+        }))
         .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)))
         .child(Icon::empty().path(crate::ui::icon_path(icon)).size(px(14.)))
         .into_any_element()
