@@ -432,6 +432,14 @@ pub(crate) struct HoverPopup {
     pub(crate) column: usize,
 }
 
+/// 参数提示浮层状态（Monaco `ParameterHintsWidget` 对齐）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SignatureHelpPopup {
+    pub(crate) prefix: String,
+    pub(crate) parameters: Vec<String>,
+    pub(crate) active_parameter: usize,
+}
+
 /// 内联幽灵文本（inline completion 建议），在光标处半透明绘制。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GhostText {
@@ -599,6 +607,8 @@ pub struct CodeEditorState {
     pub(crate) hover: Option<HoverPopup>,
     hover_position: Option<ModelPosition>,
     hover_task: Option<Task<()>>,
+    /// 参数提示浮层；`None` 表示未显示。
+    pub(crate) signature_help: Option<SignatureHelpPopup>,
     /// 内联幽灵文本（inline completion 建议）。
     pub(crate) ghost_text: Option<GhostText>,
     /// 宿主注入的诊断标记。
@@ -790,6 +800,7 @@ impl CodeEditorState {
             hover: None,
             hover_position: None,
             hover_task: None,
+            signature_help: None,
             ghost_text: None,
             diagnostics: Vec::new(),
             severity_epoch: 0,
@@ -1165,6 +1176,49 @@ impl CodeEditorState {
         self.scroll_top = px(0.);
         self.scroll_left = px(0.);
         self.after_model_changed(cx, true);
+    }
+
+    /// 用给定替换文本批量替换 `value()`/`cursor()` 口径的字节区间（重命名符号等），
+    /// 全部变更合并为单个撤销步骤；区间非法或只读时不修改并返回 `false`。
+    pub fn replace_byte_ranges(
+        &mut self,
+        ranges: &[Range<usize>],
+        replacement: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if ranges.is_empty() || self.is_read_only() || self.disabled {
+            return false;
+        }
+        let (applied, selections) = {
+            let mut inner = self.model.borrow_mut();
+            let eol = inner.text.eol();
+            let edits: Vec<qraft_editor::Replace> = {
+                let document = inner.text.document();
+                let byte_len = document.cached_byte_len();
+                ranges
+                    .iter()
+                    .filter(|range| range.start < range.end && range.end <= byte_len)
+                    .map(|range| {
+                        let start = document.byte_offset_to_position_with_eol(range.start, eol);
+                        let end = document.byte_offset_to_position_with_eol(range.end, eol);
+                        qraft_editor::Replace::new(start, end, replacement)
+                    })
+                    .collect()
+            };
+            if edits.is_empty() {
+                return false;
+            }
+            inner.text.set_selections_for_edit(self.selections.clone());
+            let applied = inner.text.apply_edits(edits);
+            (applied, inner.text.selections().to_vec())
+        };
+        if applied.is_empty() {
+            return false;
+        }
+        self.selections = selections;
+        self.clamp_selections();
+        self.after_model_changed(cx, true);
+        true
     }
 
     /// 用给定文本替换当前选区（可撤销）。
@@ -3674,6 +3728,50 @@ impl CodeEditorState {
         }
     }
 
+    /// 设置参数提示浮层：`prefix` 为括号前签名（如 `fn greet`），`parameters` 为参数标签，
+    /// `active_parameter` 为当前活动参数序号（0 基，越界时夹到末位）。
+    pub fn set_signature_help(
+        &mut self,
+        prefix: impl Into<String>,
+        parameters: Vec<String>,
+        active_parameter: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let active_parameter = if parameters.is_empty() {
+            0
+        } else {
+            active_parameter.min(parameters.len() - 1)
+        };
+        let popup = SignatureHelpPopup {
+            prefix: prefix.into(),
+            parameters,
+            active_parameter,
+        };
+        if self.signature_help.as_ref() != Some(&popup) {
+            self.signature_help = Some(popup);
+            cx.notify();
+        }
+    }
+
+    /// 关闭参数提示浮层。
+    pub fn clear_signature_help(&mut self, cx: &mut Context<Self>) {
+        if self.signature_help.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// 当前参数提示快照：`(签名前缀, 参数列表, 活动参数序号)`。
+    #[must_use]
+    pub fn signature_help_snapshot(&self) -> Option<(String, Vec<String>, usize)> {
+        self.signature_help.as_ref().map(|popup| {
+            (
+                popup.prefix.clone(),
+                popup.parameters.clone(),
+                popup.active_parameter,
+            )
+        })
+    }
+
     /// 在指定位置设置内联幽灵文本（inline completion 建议）；空文本等同清除。
     pub fn set_ghost_text_at(
         &mut self,
@@ -5831,6 +5929,104 @@ world",
             assert!(bounds.origin.y >= px(4.));
             assert!(bounds.origin.x + bounds.size.width <= px(420.));
             assert!(bounds.origin.y + bounds.size.height <= px(240.));
+        });
+    }
+
+    #[gpui::test]
+    fn signature_help_popup_renders_clamps_and_clears(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let handle = cx.open_window(size(px(420.), px(240.)), move |window, cx| {
+            let state = cx.new(|cx| {
+                let mut state = CodeEditorState::new(window, cx);
+                state.set_value("line\n".repeat(80), window, cx);
+                state
+            });
+            *slot.borrow_mut() = Some(state.clone());
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let state = state_slot.borrow().clone().expect("state");
+        let _ = cx.update_window(any, |_, window, cx| {
+            state.update(cx, |state, cx| {
+                state.set_selected_range(0..0, cx);
+                state.set_signature_help(
+                    "fn greet",
+                    vec!["name: &str".to_string(), "times: usize".to_string()],
+                    1,
+                    cx,
+                );
+            });
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                state.read(cx).signature_help_snapshot(),
+                Some((
+                    "fn greet".to_string(),
+                    vec!["name: &str".to_string(), "times: usize".to_string()],
+                    1
+                ))
+            );
+            let bounds = window
+                .try_find("editor-signature-help")
+                .expect("signature help popup")
+                .bounds();
+            assert!(bounds.origin.x >= px(4.));
+            assert!(bounds.origin.y >= px(4.));
+            assert!(bounds.origin.x + bounds.size.width <= px(420.));
+            assert!(bounds.origin.y + bounds.size.height <= px(240.));
+            state.update(cx, |state, cx| state.clear_signature_help(cx));
+            window.draw(cx).clear(cx);
+            assert!(state.read(cx).signature_help_snapshot().is_none());
+            assert!(window.try_find("editor-signature-help").is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn replace_byte_ranges_applies_rename_as_single_undo_step(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let state_slot = Rc::new(RefCell::new(None));
+        let slot = state_slot.clone();
+        let handle = cx.open_window(size(px(420.), px(240.)), move |window, cx| {
+            let state = cx.new(|cx| {
+                let mut state = CodeEditorState::new(window, cx);
+                state.set_value(
+                    "fn total() {}\nfn main() { total(); total(); }\n",
+                    window,
+                    cx,
+                );
+                state
+            });
+            *slot.borrow_mut() = Some(state.clone());
+            gpui::base::Root::new(cx.new(|_| EditorHost { state }), window, cx)
+        });
+        let any: AnyWindowHandle = handle.into();
+        let state = state_slot.borrow().clone().expect("state");
+        let _ = cx.update_window(any, |_, window, cx| {
+            let text = state.read(cx).value().to_string();
+            let ranges: Vec<Range<usize>> =
+                text.match_indices("total").map(|(i, _)| i..i + 5).collect();
+            assert_eq!(ranges.len(), 3);
+            let changed = state.update(cx, |state, cx| {
+                state.replace_byte_ranges(&ranges, "sum", cx)
+            });
+            assert!(changed);
+            assert_eq!(
+                state.read(cx).value().as_ref(),
+                "fn sum() {}\nfn main() { sum(); sum(); }\n"
+            );
+            state.update(cx, |state, cx| state.undo(cx));
+            assert_eq!(
+                state.read(cx).value().as_ref(),
+                "fn total() {}\nfn main() { total(); total(); }\n",
+                "一次撤销应恢复全部替换"
+            );
+            let invalid_ranges: Vec<Range<usize>> = std::iter::once(0..9999).collect();
+            let invalid = state.update(cx, |state, cx| {
+                state.replace_byte_ranges(&invalid_ranges, "x", cx)
+            });
+            assert!(!invalid, "越界区间不应修改文档");
+            let _ = window;
         });
     }
 

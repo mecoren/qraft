@@ -38,6 +38,7 @@ pub(crate) fn handle_key_down(
 
     if key == "escape" {
         state.clear_hover(cx);
+        state.clear_signature_help(cx);
         if state.completion.is_some() {
             state.close_completion(cx);
             state.end_snippet();
@@ -82,6 +83,24 @@ pub(crate) fn handle_key_down(
             }
             _ => {}
         }
+    }
+
+    if matches!(
+        key,
+        "up" | "arrowup"
+            | "down"
+            | "arrowdown"
+            | "left"
+            | "arrowleft"
+            | "right"
+            | "arrowright"
+            | "home"
+            | "end"
+            | "pageup"
+            | "pagedown"
+            | "tab"
+    ) {
+        state.clear_signature_help(cx);
     }
 
     if let Some(command) = command_for_keystroke(keystroke) {
@@ -863,6 +882,7 @@ pub(crate) fn handle_mouse_down(
     state.focus_handle.focus(window, cx);
     state.restart_cursor_blink(cx);
     state.end_middle_scroll(cx);
+    state.clear_signature_help(cx);
     if state.find.open && state.find.input_focused {
         state.set_find_input_focused(false, cx);
     }

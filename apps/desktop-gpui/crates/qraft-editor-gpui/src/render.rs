@@ -602,6 +602,17 @@ pub(crate) fn render_editor(
     ) {
         root = root.child(hover_popup);
     }
+    if let Some(signature_help) = render_signature_help(
+        &state_entity,
+        cx,
+        &theme,
+        gutter_width,
+        scroll_left,
+        line_height,
+        char_width,
+    ) {
+        root = root.child(signature_help);
+    }
 
     if let Some(find_bar) = super::find_view::render_find_bar(
         &state_entity,
@@ -2554,6 +2565,83 @@ fn render_hover_popup(
             .p(px(8.))
             .text_size(px(12.))
             .line_height(px(17.))
+            .text_color(theme.foreground)
+            .child(content)
+            .into_any_element(),
+    )
+}
+
+fn render_signature_help(
+    state_entity: &Entity<CodeEditorState>,
+    cx: &mut App,
+    theme: &gpui::component::Theme,
+    gutter_width: Pixels,
+    scroll_left: Pixels,
+    line_height: Pixels,
+    char_width: Pixels,
+) -> Option<AnyElement> {
+    let state = state_entity.read(cx);
+    let popup = state.signature_help.as_ref()?;
+    let head = state.primary_selection().head;
+    let text = state.model.line(head.line);
+    let visible = visible_column(&text, head.column, state.model.tab_size());
+    let view_line = state.view_line_for_position(head);
+    let left = gutter_width + char_width * visible as f32 - scroll_left;
+    let top = line_height * view_line as f32 + px(state.view_zones.offset_before_line(head.line))
+        - state.scroll_top
+        + line_height;
+    let viewport = state.frame.viewport;
+    let active = popup
+        .active_parameter
+        .min(popup.parameters.len().saturating_sub(1));
+    let mut content = div()
+        .flex()
+        .flex_wrap()
+        .items_baseline()
+        .font_family(theme.mono_font_family.clone())
+        .text_size(px(12.))
+        .line_height(px(18.))
+        .child(format!("{}(", popup.prefix));
+    for (index, parameter) in popup.parameters.iter().enumerate() {
+        if index > 0 {
+            content = content.child(", ");
+        }
+        if !popup.parameters.is_empty() && index == active {
+            content = content.child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.primary)
+                    .child(parameter.clone()),
+            );
+        } else {
+            content = content.child(parameter.clone());
+        }
+    }
+    content = content.child(")");
+    let max_left = (f32::from(viewport.width) - 520.0 - 4.0).max(4.0);
+    let max_top = (f32::from(viewport.height) - 46.0 - 4.0).max(4.0);
+    let panel_left = f32::from(left.max(px(4.))).min(max_left);
+    let panel_top = f32::from(top.max(px(4.))).min(max_top);
+    Some(
+        div()
+            .id("editor-signature-help")
+            .test_support()
+            .occlude()
+            .absolute()
+            .left(px(panel_left))
+            .top(px(panel_top))
+            .max_w(px(520.))
+            .overflow_hidden()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(theme.border.opacity(0.9))
+            .bg(theme.popover)
+            .shadow(vec![
+                gpui::BoxShadow::new(px(0.), px(4.), gpui::black().opacity(0.28))
+                    .blur_radius(px(8.)),
+            ])
+            .px(px(10.))
+            .py(px(6.))
             .text_color(theme.foreground)
             .child(content)
             .into_any_element(),

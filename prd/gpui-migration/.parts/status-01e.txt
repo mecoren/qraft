@@ -157,7 +157,7 @@ TOOL-text_editor-016 降级(DIFF-UI-06)
 TOOL-text_editor-017 降级(DIFF-BEH-01)
 TOOL-text_editor-018 降级(DIFF-BEH-01)
 TOOL-text_editor-019 降级(DIFF-CAP-01g)
-TOOL-text_editor-020 砍掉(CAP-04)
+TOOL-text_editor-020 已实现
 TOOL-text_editor-021 降级(DIFF-BEH-01)
 TOOL-text_editor-022 已实现
 TOOL-text_editor-023 砍掉(DIFF-CAP-01j)

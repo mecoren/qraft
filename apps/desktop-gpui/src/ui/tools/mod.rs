@@ -765,6 +765,52 @@ impl ToolView {
         }
     }
 
+    /// 无头测试：当前是否打开重命名符号浮层。
+    pub fn editor_test_rename_symbol_picker(&self) -> bool {
+        match self {
+            Self::TextEditor(view) => view.test_rename_symbol_picker(),
+            _ => false,
+        }
+    }
+
+    /// 无头测试：写入重命名输入框内容。
+    pub fn editor_test_set_picker_input(
+        &mut self,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Self::TextEditor(view) = self {
+            view.test_set_picker_input(value, window, cx);
+        }
+    }
+
+    /// 无头测试：确认当前输入型浮层。
+    pub fn editor_test_confirm_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.test_confirm_picker(window, cx);
+        }
+    }
+
+    /// 无头测试：当前重命名输入框内容。
+    pub fn editor_test_picker_input_value(&self, cx: &gpui::App) -> Option<String> {
+        match self {
+            Self::TextEditor(view) => view.test_picker_input_value(cx),
+            _ => None,
+        }
+    }
+
+    /// 无头测试：活动编辑器参数提示快照。
+    pub fn editor_test_signature_help(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<(String, Vec<String>, usize)> {
+        match self {
+            Self::TextEditor(view) => view.test_signature_help(cx),
+            _ => None,
+        }
+    }
+
     /// 无头测试：活动 Tab 的诊断数量。
     pub fn editor_test_diagnostics(&self, cx: &gpui::App) -> usize {
         match self {

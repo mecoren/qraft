@@ -26,8 +26,8 @@
 | 01b-shell.md | 壳层：对话框 / 状态 / 主题 / i18n / UI 原语（DIA / STATE / UI / THEME / I18N / SYS） | 352 | 27.8% | 已实现 211 / 降级 73 / 砍掉 68 |
 | 01c-tools-1.md | 工具台账第 1 组（16 个工具） | 175 | 13.8% | 已实现 92 / 降级 80 / 砍掉 3 |
 | 01d-tools-2.md | 工具台账第 2 组（16 个工具） | 211 | 16.7% | 已实现 133 / 降级 77 / 砍掉 1 |
-| 01e-tools-3.md | 工具台账第 3 组（复杂 / 重资产工具，14 个） | 233 | 18.4% | 已实现 134 / 降级 96 / 砍掉 3 |
-| **合计** |  | **1267** | 100% | 已实现 712 / 降级 399 / 砍掉 156 |
+| 01e-tools-3.md | 工具台账第 3 组（复杂 / 重资产工具，14 个） | 233 | 18.4% | 已实现 135 / 降级 96 / 砍掉 2 |
+| **合计** |  | **1267** | 100% | 已实现 713 / 降级 399 / 砍掉 155 |
 
 状态含义：`降级` = GPUI 侧以更弱但可用的形态交付（登记 DIFF 编号）；`砍掉` = GPUI 侧不交付（登记 CAP/DIFF 编号）；`已实现` = 已有代码路径。2026-12-05 收口轮已按 GPUI 实际代码逐行回填，零 `待实现`；2026-12-09 第十一轮 P2 清零后按 `check-gpui-ledger --strict` 重新校对本表。
 
@@ -44,6 +44,8 @@
 > **2026-12-17 第二轮（Markdown 工作区 + PDF 连续多页）**：Markdown `004/005/012/013`（标签右键菜单/重命名/关闭三选、路径栏、Tauri 同款状态栏、首次示例文档与光标选区缓存）与 PDF `013/023/024`（连续页 slot、页尺寸索引布局、可见页虚拟化与滚出释放）转已实现。状态分布：已实现 710 / 降级 401 / 砍掉 156（合计 1267；零待实现）。
 >
 > **2026-12-17 第三轮（输入交互 + 持久化 + 大小上限对齐）**：`TOOL-text_editor-007` 转为已实现（左栏「打开的编辑器」行接入原生拖放，`move_tab` 按显示序执行固定区约束，与 Tauri `reorderTabs` 一致）；`TOOL-pdf_editor-006` 转为已实现（读前 `metadata` 校验 100MB 上限 + 本地化 `err_file_too_large`）；Markdown 大纲宽度/显隐持久化到 `tool_prefs.markdown_editor_ui_v1`；Markdown 20MB / Office 100MB 上限对齐 Tauri；`.parts` 分册与组装脚本重新同步（此前 33 轮状态/封面仅在组装稿）。状态分布：已实现 712 / 降级 399 / 砍掉 156。
+>
+> **2026-12-29 第七十七轮复核**：文本编辑器 `TOOL-text_editor-020`（Markdown 三视图）由「砍掉(CAP-04)」转为已实现（第 76 轮落地）；新增 F2 重命名符号与参数提示能力行（见 `71-capability-ledger.md`）。状态分布：已实现 713 / 降级 399 / 砍掉 155。
 
 ### 里程碑分布
 
@@ -1867,7 +1869,7 @@ GPUI 复刻要点：这是本组唯一后端流式工具，难点在「Tauri eve
 | TOOL-text_editor-017 | 未保存确认状态机 | apps/desktop-tauri/src/tools/code-editor-workspace/EditorWorkbench.tsx:273-345,512-557 | `unsaved {mode: close-tab/close-pinned/close-all/close-batch, tabId?, batchAction?, source: tabs/sidebar}`；pinned→close-pinned；dirty→close-tab；干净直接关；批量 close-others/close-right 走 close-batch；UnsavedPopover 锚定 Tab/行下方，三选 保存/不保存/取消 | `component::popover::Popover` + `component::dialog::Dialog`（三选按钮）；状态机照搬 | M6 | 降级(DIFF-BEH-01) |
 | TOOL-text_editor-018 | 主编辑器单实例复用 | apps/desktop-tauri/src/tools/code-editor-workspace/EditorWorkbench.tsx:575-657 | 单个 Monaco 实例 + `modelKey=tabId` 模型池：切 Tab 只 setModel，undo/viewState 存活；`data-testid=editor`、searchAnchor、header=PathBreadcrumb 或标题、language、onChange 写 store、sizeBytes 字节统计（deferred） | 自研 `widgets/code_editor.rs`（GPUI 无 Monaco 等价；`component::input::editor::Editor` 只有基础文本，无模型池/大文件/多语言 LSP，需自研多 buffer 缓存） | M6 | 降级(DIFF-BEH-01) |
 | TOOL-text_editor-019 | 编辑器行为集（Tab 级） | apps/desktop-tauri/src/tools/code-editor-workspace/EditorWorkbench.tsx:600-651 | wordWrap 每 Tab 独立默认 true；indentOverride 覆盖全局或跟随；encoding（默认 utf-8，重开/另存编码）；EOL 切换 CRLF↔LF 后标记未保存；minimap 全局开关且内容 >200_000 字符强制关闭（MINIMAP_DISABLE_CONTENT_CHARS）；contextMenuSections 命名风格(Ctrl+Shift+U)/大小写(Ctrl+Shift+L) | `text_editor`：wordWrap/indent/encoding/EOL 每 Tab 独立；括号配对着色（按嵌套深度 6 色）、吸顶作用域条、Minimap（画布绘制 + 点击/拖动滚动，>200k 字符自动关闭）与命名/大小写命令已接入（`ui/tools/text_editor/{mod,render,model}.rs`） | M6 | 已实现 |
-| TOOL-text_editor-020 | Markdown 三视图 | apps/desktop-tauri/src/tools/code-editor-workspace/EditorWorkbench.tsx:196-267,780-830 | `isMarkdownDocument` 时三按钮 编辑/分屏/预览（PenLine/Columns2/Eye，testid editor-md-{edit,split,preview}，aria-pressed）；偏好存 markdownEditorStore；预览模式卸载编辑器、保留浮层按钮；分屏用 MarkdownEditorPane + 共享 TextDiffView | `component::resizable` 分屏 + 复用现有 Markdown 渲染管线（自研 `views/tools/markdown_preview.rs`） | M6 | 砍掉(CAP-04) |
+| TOOL-text_editor-020 | Markdown 三视图 | apps/desktop-tauri/src/tools/code-editor-workspace/EditorWorkbench.tsx:196-267,780-830 | `isMarkdownDocument` 时三按钮 编辑/分屏/预览（PenLine/Columns2/Eye，testid editor-md-{edit,split,preview}，aria-pressed）；偏好存 markdownEditorStore；预览模式卸载编辑器、保留浮层按钮；分屏用 MarkdownEditorPane + 共享 TextDiffView | GPUI 第 76 轮落地：`ui/tools/text_editor/{mod,render,markdown_preview}.rs` 三态控件 `editor-md-mode-{edit,split,preview}`、按 Tab 记忆 `MarkdownViewMode`、复用 `logic::markdown::parse_markdown` 与 `config::split_ratio("editor-md-split")` | M6 | 已实现 |
 | TOOL-text_editor-021 | 保存与冲突处理 | apps/desktop-tauri/src/tools/code-editor-workspace/EditorWorkbench.tsx:904-915 | useFileSaveActions：saveTabById/handleSave/handleSaveAll/reopenWithEncoding/saveWithEncoding；`fs_write_file_encoded` 带 expectedMtime 乐观锁；冲突弹 FileModifiedDialog 三选 覆盖/对比/重新加载 | `component::dialog::Dialog` + `component::notification::Notification`；IPC 桥 `tools/editor/files.rs` | M6 | 降级(DIFF-BEH-01) |
 | TOOL-text_editor-022 | 打开链路与系统打开 | apps/desktop-tauri/src/tools/code-editor-workspace/EditorWorkbench.tsx:125-163；apps/desktop-tauri/src/tools/code-editor-workspace/fileOps.ts:131-137,443-444 | useFileOpenActions：handleOpen（fs_open_dialog）/handleOpenFolder（fs_open_folder_dialog）/handleOpenTreeFile（失败分流）；系统文件关联 `app_pull_open_files` 拉取后在 handleOpen 打开；成功后 clearActiveCompare | `views/tools/code_editor.rs` 命令层 + `tools/fs/open.rs`（沿用现有 fs_authorize/单实例路由） | M6 | 已实现 |
 | TOOL-text_editor-023 | 文件对比视图 | apps/desktop-tauri/src/tools/code-editor-workspace/FileCompareView.tsx:1-159 | 内嵌主区：复用共享 `TextDiffView`（行级红绿 + 词级高亮 + gutter 色条 + 右缘标尺 + 统计/行内切换/滚动同步）；工具栏三个 ignore 开关（空白 ␣≠ / 大小写 Aa / 换行 ⇥≠）读写 textCompareStore 共享偏好；两侧可直接编辑回写 Tab；语言按扩展名分别推断（旧实现写死 plaintext 已修）；swap/导出补丁 | `component::diff::DiffView`（本组最强对应：gpui-component 自带 diff 模块）+ 自研 `views/tools/file_compare.rs` 工具栏；ignore 开关复用 text_compare 的 options store | M6 | 已实现 |

@@ -4,6 +4,7 @@
 //! Java / C / C++ / JSON / Markdown 等已支持语言族，未知语言回退为无符号/无补全。
 
 use std::collections::HashSet;
+use std::ops::Range;
 
 /// 文档符号种类。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -961,6 +962,530 @@ fn diagnose_markdown(text: &str) -> Vec<Diagnostic> {
     .unwrap_or_default()
 }
 
+/// 文本语言族关键字表查找。
+fn is_keyword(family: &str, name: &str) -> bool {
+    list_for(KEYWORDS, family).contains(&name)
+}
+
+const CONTROL_WORDS: &[&str] = &[
+    "if", "else", "elif", "for", "while", "match", "switch", "catch", "with", "return", "new",
+    "delete", "typeof", "sizeof", "case", "do", "try", "throw", "yield", "await", "in", "of",
+];
+
+fn valid_in_family(name: &str, family: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first == '_' || first.is_alphabetic())
+        && chars.all(is_ident_char)
+        && !is_keyword(family, name)
+        && !CONTROL_WORDS.contains(&name)
+        && !matches!(
+            name,
+            "true" | "false" | "null" | "undefined" | "nil" | "None" | "True" | "False"
+        )
+}
+
+/// 是否是可用于重命名/调用的标识符（非关键字、非字面量、首字符合法）。
+#[must_use]
+pub fn valid_identifier(name: &str, language: Option<&str>) -> bool {
+    valid_in_family(name, language_family(language))
+}
+
+/// 逐字节标记代码区域（`true`）；字符串与注释区域为 `false`。
+#[allow(clippy::too_many_lines)] // 单遍引号/注释状态机，拆开反而难核对状态迁移
+fn code_mask(text: &str, family: &str) -> Vec<bool> {
+    let bytes = text.as_bytes();
+    let mut mask = vec![false; bytes.len()];
+    let mut index = 0;
+    let mut quote: Option<Quote> = None;
+    let mut line_comment = false;
+    let mut block_comment = false;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if line_comment {
+            line_comment = byte != b'\n';
+            index += 1;
+            continue;
+        }
+        if block_comment {
+            if byte == b'*' && bytes.get(index + 1) == Some(&b'/') {
+                block_comment = false;
+                index += 2;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if let Some(active) = quote {
+            if byte == b'\\' && !matches!(active, Quote::Backtick) {
+                index = (index + 2).min(bytes.len());
+                continue;
+            }
+            let (closed, width) = match active {
+                Quote::Single => (byte == b'\'', 1),
+                Quote::Double => (byte == b'"', 1),
+                Quote::Backtick => (byte == b'`', 1),
+                Quote::TripleSingle => (
+                    byte == b'\''
+                        && bytes.get(index + 1) == Some(&b'\'')
+                        && bytes.get(index + 2) == Some(&b'\''),
+                    3,
+                ),
+                Quote::TripleDouble => (
+                    byte == b'"'
+                        && bytes.get(index + 1) == Some(&b'"')
+                        && bytes.get(index + 2) == Some(&b'"'),
+                    3,
+                ),
+            };
+            if closed {
+                index += width;
+                quote = None;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if byte == b'/' && bytes.get(index + 1) == Some(&b'/') {
+            line_comment = true;
+            index += 2;
+            continue;
+        }
+        if byte == b'/' && bytes.get(index + 1) == Some(&b'*') {
+            block_comment = true;
+            index += 2;
+            continue;
+        }
+        if family == "python" && byte == b'#' {
+            line_comment = true;
+            index += 1;
+            continue;
+        }
+        if family == "sql" && byte == b'-' && bytes.get(index + 1) == Some(&b'-') {
+            line_comment = true;
+            index += 2;
+            continue;
+        }
+        if byte == b'"' {
+            let triple = family == "python"
+                && bytes.get(index + 1) == Some(&b'"')
+                && bytes.get(index + 2) == Some(&b'"');
+            quote = Some(if triple {
+                Quote::TripleDouble
+            } else {
+                Quote::Double
+            });
+            index += if triple { 3 } else { 1 };
+            continue;
+        }
+        if byte == b'\'' {
+            if family == "rust" && is_rust_lifetime(bytes, index) {
+                mask[index] = true;
+                index += 1;
+                continue;
+            }
+            let triple = family == "python"
+                && bytes.get(index + 1) == Some(&b'\'')
+                && bytes.get(index + 2) == Some(&b'\'');
+            quote = Some(if triple {
+                Quote::TripleSingle
+            } else {
+                Quote::Single
+            });
+            index += if triple { 3 } else { 1 };
+            continue;
+        }
+        if byte == b'`' {
+            quote = Some(Quote::Backtick);
+            index += 1;
+            continue;
+        }
+        mask[index] = true;
+        index += 1;
+    }
+    mask
+}
+
+/// 扫描代码区域内与 `name` 完全一致的标识符字节区间。
+fn identifier_occurrences(text: &str, name: &str, mask: &[bool]) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut offset = 0;
+    while offset < text.len() {
+        let Some(ch) = text[offset..].chars().next() else {
+            break;
+        };
+        let in_code = mask.get(offset).copied().unwrap_or(false);
+        if !is_ident_char(ch) || !in_code {
+            offset += ch.len_utf8();
+            continue;
+        }
+        let start = offset;
+        offset += ch.len_utf8();
+        while offset < text.len() {
+            let Some(next) = text[offset..].chars().next() else {
+                break;
+            };
+            if !is_ident_char(next) || !mask.get(offset).copied().unwrap_or(false) {
+                break;
+            }
+            offset += next.len_utf8();
+        }
+        if &text[start..offset] == name {
+            ranges.push(start..offset);
+        }
+    }
+    ranges
+}
+
+/// 重命名计划：原标识符、光标处标识符范围与全文所有代码区出现区间（按字节递增）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenamePlan {
+    pub name: String,
+    pub start: usize,
+    pub end: usize,
+    pub occurrences: Vec<Range<usize>>,
+}
+
+/// 光标处符号的重命名计划；字符串/注释内、关键字或非法位置返回 `None`。
+#[must_use]
+pub fn rename_plan(text: &str, byte: usize, language: Option<&str>) -> Option<RenamePlan> {
+    let family = language_family(language);
+    let (start, end, name) = identifier_at(text, byte)?;
+    if !valid_in_family(name, family) {
+        return None;
+    }
+    let mask = code_mask(text, family);
+    if !mask.get(start).copied().unwrap_or(false) {
+        return None;
+    }
+    let occurrences = identifier_occurrences(text, name, &mask);
+    if occurrences.is_empty() {
+        return None;
+    }
+    Some(RenamePlan {
+        name: name.to_string(),
+        start,
+        end,
+        occurrences,
+    })
+}
+
+/// 参数提示结果：被调符号名、括号前签名前缀、参数标签列表与活动参数序号（0 基）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignatureHelp {
+    pub name: String,
+    pub prefix: String,
+    pub parameters: Vec<String>,
+    pub active_parameter: usize,
+}
+
+/// 内建函数签名表（`(语言族, 名称, 参数)`）；文档内声明优先。
+const BUILTIN_SIGNATURES: &[(&str, &str, &[&str])] = &[
+    ("rust", "println!", &["format", "..."]),
+    ("rust", "format!", &["format", "..."]),
+    ("rust", "vec!", &["elements..."]),
+    ("rust", "assert!", &["condition", "message"]),
+    ("rust", "assert_eq!", &["left", "right"]),
+    ("rust", "Some", &["value"]),
+    ("rust", "Ok", &["value"]),
+    ("rust", "Err", &["error"]),
+    ("jsts", "parseInt", &["string", "radix"]),
+    ("jsts", "parseFloat", &["string"]),
+    ("jsts", "setTimeout", &["callback", "delay"]),
+    ("jsts", "addEventListener", &["type", "listener"]),
+    ("python", "print", &["values...", "sep", "end"]),
+    ("python", "range", &["start", "stop", "step"]),
+    ("python", "len", &["obj"]),
+    ("go", "len", &["v"]),
+    ("go", "append", &["slice", "elems..."]),
+    ("go", "make", &["type", "len", "cap"]),
+    ("java", "println", &["message"]),
+    ("java", "printf", &["format", "args..."]),
+    ("c", "printf", &["format", "..."]),
+    ("c", "malloc", &["size"]),
+    ("c", "memcpy", &["dest", "src", "n"]),
+];
+
+/// 归一化参数文本：折叠换行与连续空白。
+fn normalize_param(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// 按顶层逗号切分参数列表（尊重嵌套括号/尖括号与字符串）。
+fn split_params(inner: &str) -> Vec<String> {
+    let mut params = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (index, ch) in inner.char_indices() {
+        if let Some(active) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == active {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' | '`' => quote = Some(ch),
+            '(' | '[' | '{' | '<' => depth += 1,
+            ')' | ']' | '}' => depth = (depth - 1).max(0),
+            '>' => {
+                let arrow = inner[..index].ends_with('-') || inner[..index].ends_with('=');
+                if !arrow {
+                    depth = (depth - 1).max(0);
+                }
+            }
+            ',' if depth == 0 => {
+                let param = normalize_param(&inner[start..index]);
+                if !param.is_empty() {
+                    params.push(param);
+                }
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    let last = normalize_param(&inner[start..]);
+    if !last.is_empty() {
+        params.push(last);
+    }
+    params
+}
+
+/// 返回 `open` 处 `(` 的匹配 `)` 字节位置与括号内文本。
+fn matching_parens(text: &str, open: usize) -> Option<(usize, &str)> {
+    let mut depth = 0i32;
+    for (offset, ch) in text[open..].char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    let close = open + offset;
+                    return Some((close, &text[open + 1..close]));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// 跳过 `name` 后的泛型参数 `<...>`，返回其后位置。
+fn skip_generics(text: &str, mut cursor: usize) -> usize {
+    loop {
+        let rest = text[cursor..].trim_start();
+        if !rest.starts_with('<') {
+            return text.len() - rest.len();
+        }
+        let mut depth = 0i32;
+        let mut close = None;
+        for (offset, ch) in rest.char_indices() {
+            match ch {
+                '<' => depth += 1,
+                '>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(offset);
+                        break;
+                    }
+                }
+                '\n' => break,
+                _ => {}
+            }
+        }
+        let Some(close) = close else {
+            return cursor;
+        };
+        cursor = text.len() - rest.len() + close + 1;
+    }
+}
+
+/// 在文档中寻找 `name` 的函数声明，返回签名前缀与参数标签。
+fn declared_signature(
+    text: &str,
+    name: &str,
+    family: &str,
+    mask: &[bool],
+) -> Option<(String, Vec<String>)> {
+    let keyword = match family {
+        "rust" => "fn",
+        "python" => "def",
+        "go" => "func",
+        _ => "",
+    };
+    let mut search_from = 0;
+    while let Some(relative) = text[search_from..].find(name) {
+        let start = search_from + relative;
+        search_from = start + name.len();
+        if text[..start].chars().next_back().is_some_and(is_ident_char)
+            || text[start + name.len()..]
+                .chars()
+                .next()
+                .is_some_and(is_ident_char)
+        {
+            continue;
+        }
+        if !mask.get(start).copied().unwrap_or(false) {
+            continue;
+        }
+        let cursor = skip_generics(text, start + name.len());
+        let rest = text[cursor..].trim_start();
+        let open = text.len() - rest.len();
+        if !rest.starts_with('(') {
+            continue;
+        }
+        let Some((close, inner)) = matching_parens(text, open) else {
+            continue;
+        };
+        let line_start = text[..start].rfind('\n').map_or(0, |index| index + 1);
+        let before = text[line_start..start].trim_end();
+        let tail = text[close + 1..].trim_start();
+        let is_declaration = match family {
+            "rust" => before.ends_with("fn"),
+            "python" => before.ends_with("def"),
+            "go" => {
+                let line = text[line_start..start].trim_start();
+                line.starts_with("func ")
+                    && (before.ends_with("func") || before.ends_with(')') || before.ends_with(']'))
+            }
+            "jsts" | "java" => {
+                before.ends_with("function")
+                    || ((tail.starts_with('{') || tail.starts_with("=>"))
+                        && !before.is_empty()
+                        && !before
+                            .chars()
+                            .any(|ch| matches!(ch, '=' | '.' | '(' | ')' | ',' | '!' | ';')))
+            }
+            "c" => {
+                tail.starts_with('{')
+                    && !before.is_empty()
+                    && !before
+                        .chars()
+                        .any(|ch| matches!(ch, '=' | '.' | '(' | ')' | ',' | '!' | ';'))
+            }
+            _ => false,
+        };
+        if !is_declaration {
+            continue;
+        }
+        let prefix = if family == "jsts" && before.ends_with("function") {
+            format!("function {name}")
+        } else if keyword.is_empty() || (family == "go" && before.ends_with(')')) {
+            name.to_string()
+        } else {
+            format!("{keyword} {name}")
+        };
+        return Some((prefix, split_params(inner)));
+    }
+    None
+}
+
+/// 从调用开括号向前解析被调标识符（跳过空白与 Rust 宏 `!`）。
+fn callee_before<'a>(text: &'a str, open: usize, family: &str) -> Option<(&'a str, bool)> {
+    let mut before = text[..open].trim_end();
+    let macro_call = before.ends_with('!');
+    if macro_call {
+        before = before[..before.len() - 1].trim_end();
+    }
+    let mut start = before.len();
+    for (index, ch) in before.char_indices().rev() {
+        if !is_ident_char(ch) {
+            break;
+        }
+        start = index;
+    }
+    if start == before.len() {
+        return None;
+    }
+    let name = &before[start..];
+    if !macro_call && !valid_in_family(name, family) {
+        return None;
+    }
+    Some((name, macro_call))
+}
+
+/// 光标所在调用表达式的参数提示；不在调用参数上下文或找不到签名时返回 `None`。
+#[must_use]
+pub fn signature_help(text: &str, byte: usize, language: Option<&str>) -> Option<SignatureHelp> {
+    let family = language_family(language);
+    let end = byte.min(text.len());
+    let mask = code_mask(text, family);
+    let mut depth = 0i32;
+    let mut open = None;
+    for (offset, ch) in text[..end].char_indices().rev() {
+        if !mask.get(offset).copied().unwrap_or(false) {
+            continue;
+        }
+        match ch {
+            ')' | ']' | '}' => depth += 1,
+            '(' => {
+                if depth == 0 {
+                    open = Some(offset);
+                    break;
+                }
+                depth -= 1;
+            }
+            '[' | '{' => {
+                if depth == 0 {
+                    return None;
+                }
+                depth -= 1;
+            }
+            ';' if depth == 0 => return None,
+            _ => {}
+        }
+    }
+    let open = open?;
+    let (name, macro_call) = callee_before(text, open, family)?;
+    let mut active = 0usize;
+    let mut nested = 0i32;
+    for (offset, ch) in text[open + 1..end].char_indices() {
+        if !mask.get(open + 1 + offset).copied().unwrap_or(false) {
+            continue;
+        }
+        match ch {
+            '(' | '[' | '{' => nested += 1,
+            ')' | ']' | '}' => nested = (nested - 1).max(0),
+            ',' if nested == 0 => active += 1,
+            _ => {}
+        }
+    }
+    let builtin_key = if macro_call {
+        format!("{name}!")
+    } else {
+        name.to_string()
+    };
+    let (prefix, parameters) = declared_signature(text, name, family, &mask).or_else(|| {
+        BUILTIN_SIGNATURES
+            .iter()
+            .find(|(fam, item, _)| *fam == family && *item == builtin_key)
+            .map(|(_, _, params)| {
+                (
+                    builtin_key.clone(),
+                    params.iter().map(|param| (*param).to_string()).collect(),
+                )
+            })
+    })?;
+    let active_parameter = if parameters.is_empty() {
+        0
+    } else {
+        active.min(parameters.len() - 1)
+    };
+    Some(SignatureHelp {
+        name: name.to_string(),
+        prefix,
+        parameters,
+        active_parameter,
+    })
+}
+
 /// 当前文档诊断：JSON 语法错误、代码括号/引号配平（忽略注释与字符串）、Markdown 未闭合围栏。
 #[must_use]
 pub fn diagnostics(text: &str, language: Option<&str>) -> Vec<Diagnostic> {
@@ -1083,5 +1608,123 @@ mod tests {
         let found = diagnostics(md, Some("markdown"));
         assert_eq!(found.len(), 1);
         assert!(found[0].message.contains("fenced"));
+    }
+
+    #[test]
+    fn rename_plan_collects_code_occurrences_and_skips_strings_comments() {
+        let rust = "fn total(a: i32) -> i32 {\n    let note = \"total\";\n    // total\n    total(a) + total(a)\n}\nfn total2() {}\n";
+        let offset = rust.find("total(a)").expect("call") + 1;
+        let plan = rename_plan(rust, offset, Some("rust")).expect("plan");
+        assert_eq!(plan.name, "total");
+        assert_eq!(
+            plan.occurrences,
+            vec![
+                rust.find("fn total").expect("decl") + 3..rust.find("fn total").expect("decl") + 8,
+                rust.find("total(a)").expect("call 1")..rust.find("total(a)").expect("call 1") + 5,
+                rust.rfind("total(a)").expect("call 2")
+                    ..rust.rfind("total(a)").expect("call 2") + 5,
+            ]
+        );
+
+        let string_offset = rust.find("\"total\"").expect("string") + 1;
+        assert!(rename_plan(rust, string_offset, Some("rust")).is_none());
+        let let_offset = rust.find("let note").expect("let") + 1;
+        assert!(rename_plan(rust, let_offset, Some("rust")).is_none());
+
+        let js = "function greet(name) {\n  // greet name\n  return greet(name);\n}\n";
+        let plan = rename_plan(js, js.find("name)").expect("param") + 1, Some("typescript"))
+            .expect("js plan");
+        assert_eq!(plan.name, "name");
+        assert_eq!(plan.occurrences.len(), 2);
+        assert!(
+            rename_plan(
+                js,
+                js.find("// greet").expect("comment") + 5,
+                Some("typescript")
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn valid_identifier_rejects_keywords_and_invalid_shapes() {
+        assert!(valid_identifier("hello_world", Some("rust")));
+        assert!(valid_identifier("_tmp2", Some("python")));
+        assert!(!valid_identifier("fn", Some("rust")));
+        assert!(!valid_identifier("if", Some("typescript")));
+        assert!(!valid_identifier("2bad", Some("rust")));
+        assert!(!valid_identifier("foo-bar", Some("rust")));
+        assert!(!valid_identifier("", Some("rust")));
+        assert!(!valid_identifier("true", Some("typescript")));
+    }
+
+    #[test]
+    fn signature_help_resolves_declared_functions_and_tracks_active_parameter() {
+        let rust = "fn greet(name: &str, times: usize, prefix: Option<&str>) -> String {\n    todo!()\n}\nfn main() {\n    greet(\"a\", 2, );\n}\n";
+        let caret = rust.find("2, )").expect("arg") + 3;
+        let help = signature_help(rust, caret, Some("rust")).expect("signature");
+        assert_eq!(help.name, "greet");
+        assert_eq!(help.prefix, "fn greet");
+        assert_eq!(
+            help.parameters,
+            vec!["name: &str", "times: usize", "prefix: Option<&str>"]
+        );
+        assert_eq!(help.active_parameter, 2);
+
+        let first = rust.find("greet(\"a\"").expect("call") + 7;
+        assert_eq!(
+            signature_help(rust, first, Some("rust"))
+                .expect("first param")
+                .active_parameter,
+            0
+        );
+
+        let nested = "fn add(a: i32, b: i32) -> i32 { a + b }\nfn main() { add(add(1, 2), 3); }";
+        let inner = nested.find("2), 3").expect("inner") + 1;
+        let help = signature_help(nested, inner, Some("rust")).expect("inner signature");
+        assert_eq!((help.name.as_str(), help.active_parameter), ("add", 1));
+        let outer = nested.find(", 3)").expect("outer") + 2;
+        let help = signature_help(nested, outer, Some("rust")).expect("outer signature");
+        assert_eq!((help.name.as_str(), help.active_parameter), ("add", 1));
+    }
+
+    #[test]
+    fn signature_help_handles_builtins_and_other_language_families() {
+        let rust = "fn main() {\n    println!(\"{}\", x);\n}";
+        let caret = rust.find("x)").expect("arg");
+        let help = signature_help(rust, caret, Some("rust")).expect("println signature");
+        assert_eq!(help.name, "println");
+        assert_eq!(help.prefix, "println!");
+        assert_eq!(help.parameters, vec!["format", "..."]);
+        assert_eq!(help.active_parameter, 1);
+
+        let py = "def fetch(url, timeout=3):\n    pass\nfetch('x', ";
+        let help = signature_help(py, py.len(), Some("python")).expect("python signature");
+        assert_eq!(help.prefix, "def fetch");
+        assert_eq!(help.parameters, vec!["url", "timeout=3"]);
+        assert_eq!(help.active_parameter, 1);
+
+        let go = "func sum(nums []int, scale int) int { return 0 }\nfunc main() { sum(nums, ";
+        let help = signature_help(go, go.len(), Some("golang")).expect("go signature");
+        assert_eq!(help.prefix, "func sum");
+        assert_eq!(help.parameters, vec!["nums []int", "scale int"]);
+        assert_eq!(help.active_parameter, 1);
+
+        let c = "int add(int a, int b) {\n    return a + b;\n}\nint main() { return add(1, ";
+        let help = signature_help(c, c.len(), Some("c")).expect("c signature");
+        assert_eq!(help.prefix, "add");
+        assert_eq!(help.parameters, vec!["int a", "int b"]);
+        assert_eq!(help.active_parameter, 1);
+    }
+
+    #[test]
+    fn signature_help_returns_none_outside_call_context_or_unknown_callee() {
+        let rust = "fn main() {\n    let x = 1;\n    if (x > 0) {}\n    unknown(x);\n}\n";
+        let let_caret = rust.find("1;").expect("literal") - 1;
+        assert!(signature_help(rust, let_caret, Some("rust")).is_none());
+        let if_caret = rust.find("x > 0").expect("condition") + 1;
+        assert!(signature_help(rust, if_caret, Some("rust")).is_none());
+        let unknown_caret = rust.find("x);").expect("unknown arg");
+        assert!(signature_help(rust, unknown_caret, Some("rust")).is_none());
     }
 }

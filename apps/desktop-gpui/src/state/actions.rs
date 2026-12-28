@@ -122,6 +122,7 @@ actions!(
         EditorReplace,
         EditorGoto,
         EditorGotoDefinition,
+        EditorRenameSymbol,
         EditorNextTab,
         EditorPrevTab,
         EditorReopenClosed,
@@ -202,12 +203,14 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-h", EditorReplace, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-g", EditorGoto, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("f12", EditorGotoDefinition, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new("f2", EditorRenameSymbol, Some(EDITOR_KEY_CONTEXT)),
         // 编辑器内部 context：覆盖 gpui-base 的 Search / 词移动默认键位，
         // 让 Ctrl+F / Ctrl+H / Alt+←→ 走工作区自己的查找与位置历史。
         KeyBinding::new("ctrl-f", EditorFind, Some("Input && mode == editor")),
         KeyBinding::new("ctrl-h", EditorReplace, Some("Input && mode == editor")),
         KeyBinding::new("ctrl-g", EditorGoto, Some("Input && mode == editor")),
         KeyBinding::new("f12", EditorGotoDefinition, Some("Input && mode == editor")),
+        KeyBinding::new("f2", EditorRenameSymbol, Some("Input && mode == editor")),
         // 词级补全：Ctrl+Space 显式打开；输入标识符字符时由 provider 自动触发。
         KeyBinding::new(
             "ctrl-space",
