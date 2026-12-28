@@ -5274,19 +5274,30 @@ impl Render for QraftShell {
             )
         } else {
             let theme = cx.theme();
-            self.region(
-                RegionKind::Content,
-                gpui::StyleRefinement::default()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .rounded(px(8.))
-                    .overflow_hidden()
-                    .bg(theme.popover)
-                    .border_1()
-                    .border_color(theme.border),
-                cx,
-            )
+            // `region()` 返回的 cached view 样式只参与布局，不绘制背景/圆角/描边，
+            // 纸面视觉必须由普通 div 承载，否则内容区看不到这一圈发丝线。
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .rounded(px(8.))
+                .overflow_hidden()
+                .bg(theme.popover)
+                .border_1()
+                .border_color(theme.border)
+                .child(
+                    self.region(
+                        RegionKind::Content,
+                        gpui::StyleRefinement::default()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0(),
+                        cx,
+                    ),
+                )
+                .into_any_element()
         };
         // 浮层与 Toast 始终占位为独立区域：打开/关闭只刷新该区域，不重建壳层。
         // 无内容时不创建 cached view，避免首帧为两个空区域付创建/布局成本；
